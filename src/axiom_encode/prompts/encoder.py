@@ -10,7 +10,7 @@ reword guarded content only with a benchmark run.
 
 import re
 
-__version__ = 12
+__version__ = 13
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -321,6 +321,7 @@ _SNAP_PAGE = re.compile(
     r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
     r"|us/regulation/7/273"
     r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
+    r"|us-nh/manual/dhhs/fsm"
     r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"
     r"(?:/.*)?"
 )

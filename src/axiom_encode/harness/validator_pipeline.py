@@ -156,7 +156,9 @@ from axiom_encode.generalist_review_chunks import (
     fits_single_call,
     plan_chunked_review,
     prefix_chunks,
+    quoted_block,
     review_coverage_evidence,
+    whole_block,
 )
 from axiom_encode.generalist_review_record import (
     EVIDENCE_EXPLICIT_PASSED,
@@ -37452,6 +37454,43 @@ def _extract_source_verification_text(
     )
 
 
+def unit_citation_path(content: str, source_citation_path: str | None) -> str:
+    """The corpus path of the unit: the bound one, else the one the module names.
+
+    The complete-source check and the reviewer's entries both take the path from
+    here, and the text of the unit from :func:`unit_source_text`.
+    """
+    if source_citation_path:
+        return source_citation_path
+    source_verification = None
+    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
+        payload = yaml.safe_load(content)
+        if isinstance(payload, dict):
+            source_verification = _source_verification_block(payload)
+    if source_verification is None:
+        return ""
+    citation_paths, _source_label = _source_verification_source_fields(
+        source_verification
+    )
+    return citation_paths[0] if citation_paths else ""
+
+
+def unit_source_text(
+    content: str,
+    source_citation_path: str | None,
+    *,
+    source_texts: dict[str, str] | None = None,
+) -> str | None:
+    """The text of the unit in the bound release, or in ``source_texts``."""
+    if source_citation_path:
+        return _source_verification_text(
+            citation_paths=(source_citation_path,),
+            source_label=source_citation_path,
+            source_texts=source_texts,
+        )
+    return _extract_source_verification_text(content, source_texts=source_texts)
+
+
 def _cited_page_text(content: str) -> str | None:
     """The body of the module's own page in the bound law release.
 
@@ -40661,31 +40700,10 @@ class ValidatorPipeline:
             if validation_source_texts is not None
             else None
         )
-        authoritative_source_text = (
-            _source_verification_text(
-                citation_paths=(self.source_citation_path,),
-                source_label=self.source_citation_path,
-                source_texts=source_texts,
-            )
-            if self.source_citation_path
-            else _extract_source_verification_text(
-                content,
-                source_texts=source_texts,
-            )
+        authoritative_source_text = unit_source_text(
+            content, self.source_citation_path, source_texts=source_texts
         )
-        source_verification = None
-        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
-            rulespec_payload = yaml.safe_load(content)
-            if isinstance(rulespec_payload, dict):
-                source_verification = _source_verification_block(rulespec_payload)
-        citation_paths, _source_label = (
-            _source_verification_source_fields(source_verification)
-            if source_verification is not None
-            else ((), "")
-        )
-        corpus_citation_path = self.source_citation_path or (
-            citation_paths[0] if citation_paths else ""
-        )
+        corpus_citation_path = unit_citation_path(content, self.source_citation_path)
         imported_export_bindings = self._complete_source_unit_import_bindings(
             rules_file
         )
@@ -46188,11 +46206,14 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. When the calls cannot show the whole candidate, no call
+        call passes. When the calls cannot show the whole candidate and the
+        reviewed entries of this source text, no call
         is made: the result has no score and its error starts with
         ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
         start = time.time()
+        if review_source is not None and review_source.incomplete:
+            return self._incomplete_review_result(review_source.incomplete, start=start)
 
         # Read RuleSpec file content
         review_evidence: dict[str, Any] = {}
@@ -46245,16 +46266,24 @@ class ValidatorPipeline:
             "generalist-reviewer": GENERALIST_REVIEWER_PROMPT,
         }.get(reviewer_type)
 
+        # With reviewed entries, each text that is no instruction of ours stands
+        # in a block that carries its digest, so none can look like the entries.
+        marked = review_source is not None and bool(review_source.reviewed_entries)
         # Build oracle context section if available
         oracle_section = ""
         if oracle_context:
-            oracle_section = "\n## Oracle Validation Results (use to diagnose issues)\n"
+            results = ""
             for oracle_name, ctx in oracle_context.items():
-                oracle_section += f"\n### {oracle_name.upper()}\n"
-                oracle_section += f"- Score: {ctx.get('score', 'N/A')}\n"
-                oracle_section += f"- Passed: {ctx.get('passed', 'N/A')}\n"
+                results += f"\n### {oracle_name.upper()}\n"
+                results += f"- Score: {ctx.get('score', 'N/A')}\n"
+                results += f"- Passed: {ctx.get('passed', 'N/A')}\n"
                 if ctx.get("issues"):
-                    oracle_section += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+                    results += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+            if marked:
+                results = quoted_block("ORACLE RESULTS", results.strip("\n"))
+            oracle_section = (
+                f"\n## Oracle Validation Results (use to diagnose issues)\n{results}"
+            )
         review_context_section = ""
         if review_context:
             review_context_section = f"\n## Review Context\n{review_context}\n"
@@ -46262,9 +46291,11 @@ class ValidatorPipeline:
         # Presence decides, not truthiness: an empty companion file is shown
         # as an empty section, because the evidence names it as reviewed.
         if test_content is not None:
-            test_section = (
-                "\n## Companion Test File\n"
-                f"{test_content[:3000]}{'...' if len(test_content) > 3000 else ''}\n"
+            test_section = "\n## Companion Test File\n" + (
+                whole_block("COMPANION TEST", test_content)
+                if marked
+                else f"{test_content[:3000]}"
+                f"{'...' if len(test_content) > 3000 else ''}\n"
             )
 
         source_text = None if review_source is None else review_source.text
@@ -46288,6 +46319,12 @@ class ValidatorPipeline:
             )
 
         if prompt_template is not None:
+            shown_module = (
+                whole_block("MODULE", rulespec_content)
+                if marked
+                else rulespec_content[:6000]
+                + ("..." if len(rulespec_content) > 6000 else "")
+            )
             prompt = f"""{prompt_template}
 
 ---
@@ -46299,7 +46336,7 @@ Review this encoding holistically.
 File: benchmark artifact (RuleSpec YAML)
 
 Content:
-{rulespec_content[:6000]}{"..." if len(rulespec_content) > 6000 else ""}
+{shown_module}
 {test_section}{review_context_section}{oracle_section}
 If oracle validators show discrepancies, investigate WHY the encoding differs from consensus.
 
@@ -46325,6 +46362,14 @@ Output ONLY valid JSON:
 
 {_REVIEW_REPLY_SHAPE}
 """
+        if (
+            review_source is not None
+            and review_source.reviewed_entries
+            and len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES
+        ):
+            return self._incomplete_review_result(
+                f"the call would need more than {MAX_PROMPT_BYTES} bytes", start=start
+            )
         prompt_sha256 = _sha256_text(prompt)
         # The prompt quotes a bounded prefix of each file; record whether the
         # reviewer was shown the whole of what the digests above name.
@@ -46536,11 +46581,19 @@ Output ONLY valid JSON:
         ``passed: true`` itself only when every call did.
         """
 
-        plan = plan_chunked_review(
+        texts = (
             rulespec_content,
             test_content,
             None if review_source is None else review_source.text,
         )
+        plan = plan_chunked_review(*texts)
+        if (
+            plan is None
+            and review_source is not None
+            and review_source.reviewed_entries
+        ):
+            # The stored text may have line ends that the plan above can't cut at.
+            plan = plan_chunked_review(*texts, any_line_end=True)
         if plan is None:
             return self._incomplete_review_result(
                 "the module, the companion test or the source excerpt cannot be "

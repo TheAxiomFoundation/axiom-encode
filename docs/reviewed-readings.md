@@ -146,6 +146,44 @@ A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
 
+## What the module's reviewer reads
+
+The generalist reviewer of a module reads the entries for the module's unit: in
+`encode`, in the second review before an apply, in `promote-reviewed-candidate
+--require-review` and in `review-record create`. An entry applies as in the
+complete-source check: its path is the unit's, its digest is that of the stored text,
+its words stand in that text exactly at `physical_start`, and the whole list is valid.
+In `encode` that is the path that the check takes, also when only the source
+attestation or the module names it.
+
+The review context of the prompt then ends with a quoted block. It has one line of JSON
+for each entry: `physical_start`, `text`, `reading` with the field of that reading,
+`reason`, `reviewer_must_verify` and `not_examined`. So write each point of
+`reviewer_must_verify` for a reader who has the source text, the module and its cases.
+The lines above the block say that the check can take a reading as given where the
+entry's other conditions hold, not that it did: `encode` runs the
+complete-source check only with `--require-complete-source-unit`, and where the cases
+lack the evidence for an entry, the check's demand stays.
+
+With an entry, the reviewer sees the stored text with its own line endings, so that
+`physical_start` counts the characters of the text shown. Each text in the prompt that
+isn't one of its instructions stands in a quoted block that carries its digest, in a
+review of one call too: the source text, the module, its companion test, the surrounding
+law text, the oracle results, a validator's message, the name of a check that the encoder
+doesn't know, and a module that is replaced, with its path.
+
+A review in several calls shows the block in each call. The entries, the source text,
+the module and its companion test are shown whole. The other texts keep the limits that
+they have without an entry: the first ten warnings with up to 6,000 characters each and
+the first three issues of an oracle. A source text is cut into calls by the same rule as
+without an entry. Only where that gives no review is it also cut at line ends that are
+no line feed. The review is incomplete (`review_incomplete`), never passed, and no call
+is made, if a prompt with entries is above 120,000 bytes or if the source excerpt is
+another text than the one that the entries are bound to. Line endings and blanks around
+the text make no other text. A unit without an entry has no such block in its prompt.
+The answers come back as issues of the review; no code reads them for a point. The four
+reviewers of `validate` get no source excerpt of their own and no entries.
+
 ## Numbers that only name something
 
 A `no_amount` entry quotes the exact clause, including any square brackets.
@@ -190,56 +228,58 @@ replace each open finding during review.
 ## Conditions that other modules decide
 
 A case can't set another module's output, so the check can't see that a pair of cases
-switches one. A `decided_elsewhere` entry names the outputs that decide a condition. Its
-`text` is the whole condition, as the check cuts it, with its label and its full stop. In
-place of `operand_words`, `decided_by` maps the exact address of each output to the list of
-its borders. An address has one spelling, `us:statutes/…#name` or
-`us-ne:regulations/…#name`, without a file ending and without an empty or dotted part, and
-names another module.
+switches one. A `decided_elsewhere` entry names the yes or no outputs that decide a
+condition, and no amount, count or date. In place of `operand_words`, `decided_by` lists
+the exact addresses of two to twelve outputs:
 
 ```json
-{"us:statutes/7/9998#alien_status": [], "us:statutes/7/9998#income": [["$30,000", "lower"]]}
+["us:statutes/7/9998#has_number", "us:statutes/7/9998#is_married"]
 ```
 
-A yes or no has no border. An amount has at least one, as the text prints it and with at
-most two decimals, with the side to which the printed amount itself belongs: `lower` for
-"not over $30,000", `higher` for "at least $30,000". `reviewer_must_verify` holds these
-questions word for word, the first for each address and the second for each border:
+`text` is the condition exactly as the finding of the check prints it, with its place in
+`physical_start`. That can leave out the label, or end with "or" or a comma. An entry for
+a part of a condition, or for more than one, changes nothing. An address has one spelling,
+`us:statutes/…#name` or `us-ne:regulations/…#name` (or `policies`), without a file ending
+and without an empty part or one that begins or ends with a dot, and names another module.
 
-* "Is us:statutes/7/9998#income the right output for this condition?"
-* "Is $30,000 the right amount for us:statutes/7/9998#income, and does it go with the
-  lower amounts?"
+`reviewer_must_verify` holds these questions word for word, the first for each address:
+
+* "Is us:statutes/7/9998#has_number the right output for this condition?"
 * "How are the addresses joined: does each one alone decide where the text says so? Name
   one case for each address alone."
 * "Does the unit's own result depend on the result in which the pairs are shown?"
 
-The pair of cases that the check asks for at this place then comes from the listed outputs.
-For each address, one rule of the module hands the output on: its whole formula is this
-import, or for a yes or no the import after `not`. One result of the condition shows a pair
-for each address and for each border. It's a rule that covers the condition and reads more
-than one name. In each pair:
+The pair of cases that the check asks for at this place then comes from these rules:
 
-* Both cases write the period, the facts of this module and the lists of rows alike. `11`
-  and `11.0` are two spellings, and so are `2024-03` and the same month with its two days.
-* The rule for this address changes, and with it the asserted value of the result.
-* The result reads other modules only through such rules. Both cases assert every one of
-  them that it reads, and all others are written alike.
-* A judgment is asserted as `holds` or `not_holds`, every other value as a plain number.
-* For a border, one case has exactly the printed amount, and the other one at most 1 more
-  (`lower`) or less (`higher`), both with at most two decimals.
+* **One rule for each address hands it on.** Its whole formula is the import, or the import
+  after `not`.
+* **One rule holds the condition.** Its formula has only the names of those rules, `and`,
+  `or`, `not` and brackets, and each of them can turn its answer. It quotes the whole
+  condition. No other derived rule does; rules that only hand an output on and parameters
+  don't count.
+* **What else the page asks** stands in another rule. It reads this one and quotes other
+  words, or only a part of these.
 
-The rules for the addresses, the result and every rule between them have one version. The
-result reaches no rule with a `source_relation`, `derived_relation` or `indexed_by`, and no
-rule that a relation of this module names. Cases that the test runner can't read, and cases
-without `input`, count for no pair. If the words govern the outputs of several definitions,
-the entry changes nothing.
+All rules of the first two kinds are derived Judgments with the same entity, the same
+period and one version. They have no field for a relation, an index, a default, a unit or
+rounding, and no `source_relation` of the module names them.
 
-Everything else is asked as before, the readings of numbers and the formula clauses too,
-and an entry for a part of a condition changes nothing. No name counts for anything. A
-reviewer looks at how the addresses are joined, with one case for each address alone. The
-check doesn't examine whether an address is the right one, or whether an asserted value is
-what the other module gives. Nor does it work out the result; a reviewer does. State both
-under `not_examined`.
+For each address, two cases assert the condition's rule and every rule that it reads, each
+as `holds` or `not_holds`. Among these values they differ only in the rule for this address
+and in the condition's rule, and they agree with the formula. Facts, lists of rows and the
+period may differ, because the formula reads none of them. A case counts if
+
+* it has a period, inputs and outputs, and beside them at most a name;
+* the test runner takes its period, and the period lies within the version;
+* it asserts only rules of this module by their complete addresses, all of one entity;
+* no input is named like a rule of this module or like an imported output.
+
+If one of these is missing, the check asks for its pair as before, and the finding says what
+would meet the entry. That also holds for a text of definitions without marks in brackets.
+Everything else is asked as before, the readings of numbers and the formula clauses too. No
+name counts for anything. Whether an address is the right one, how the addresses are
+joined, and whether an asserted value is what the other module gives is for the reviewer to
+say. State what stays open under `not_examined`.
 
 ## Slashes that join words
 
