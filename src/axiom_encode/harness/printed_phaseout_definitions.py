@@ -23,6 +23,7 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Mapping, Sequence
+from datetime import date
 from itertools import combinations
 from typing import Any, NamedTuple
 
@@ -344,6 +345,8 @@ def _shows_earned_income(
             found is not None
             and not found[1].endswith(".yaml")
             and f"{found[1]}#".casefold() != section.module
+            # The validator takes a date and its text for equal, so that is no change.
+            and not any(isinstance(case["input"][changed[0]], date) for case in pair)
             and not any(
                 re.search(r"\bearned_income\b", str(key)) for key in met["input"]
             )

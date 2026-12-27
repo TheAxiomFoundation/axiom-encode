@@ -327,6 +327,21 @@ def test_an_imported_income_that_only_the_spelling_of_its_input_moves_stays_open
 DAY = date(2027, 2, 1)
 
 
+@pytest.mark.parametrize("days", [(DAY, "2027-02-01"), ("2027-02-01", DAY)])
+@pytest.mark.parametrize(
+    "module", ["us:statutes/26/152/c/1/A#", "us:statutes/26/32/c/2#"]
+)
+def test_an_import_stays_open_when_only_the_spelling_of_a_date_changes(module, days):
+    # The validator reads the text as a date, because this module has a date input of
+    # the same name. So nothing differs between the cases.
+    payload, cases = _imported(_module()), _imported_cases()
+    payload["inputs"] = [{"name": "event_date", "dtype": "Date", "entity": "TaxUnit"}]
+    for case, day in zip(cases[:2], days):
+        case["input"][WAGES] = T
+        case["input"][module + "input.event_date"] = day
+    assert _open(payload, cases) == {"threshold"}
+
+
 @pytest.mark.parametrize("imported", [True, False])
 @pytest.mark.parametrize(
     ("days", "shown"),
@@ -791,7 +806,9 @@ def test_the_section_for_2026_takes_no_dates_of_another_year():
 
 
 @pytest.mark.usefixtures("section_of_2026")
-@pytest.mark.parametrize("spelled", [".yaml", "earned", "date", "cell", "index"])
+@pytest.mark.parametrize(
+    "spelled", [".yaml", "earned", "date", "other date", "cell", "index"]
+)
 def test_the_section_for_2026_is_read_as_strictly(spelled):
     payload, cases = _imported(_dated(_module())), _dated(_imported_cases())
     assert _open_2026(payload, cases) == set()
@@ -808,9 +825,12 @@ def test_the_section_for_2026_is_read_as_strictly(spelled):
             case["input"][key] = number
         if spelled == "earned":
             case["input"][HERE + "input.earned_income"] = "5"
+        day = (date(2026, 2, 1), "2026-02-01")[number]
         if spelled == "date":
-            day = date(2026, 2, 1)
-            case["input"][HERE + "input.event_date"] = (day, str(day))[number]
+            case["input"][HERE + "input.event_date"] = day
+        if spelled == "other date":
+            case["input"][WAGES] = 15_000
+            case["input"]["us:statutes/26/152/c/1/A#input.event_date"] = day
     assert _open_2026(payload, cases) == {"threshold"}
 
 
