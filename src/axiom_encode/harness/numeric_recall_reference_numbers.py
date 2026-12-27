@@ -35,7 +35,10 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     A section of the manual chapter that the citation path names
     (``540-resources`` owns ``540.312``, ``2600-...`` owns ``2640.0118``), after
     ``Section``, ``§``, ``see``, ``refer to`` or the handbook's ``HB``, with a
-    list; or a label of three decimals that opens a line with its title.
+    list; or a label of three decimals that opens a line with its title. A label
+    with one digit behind the point needs the word or the sign for a section
+    (``Section 540.5``, not ``see 540.5``). A label with a number behind it
+    (``See 540.34 3 persons``) is not read.
 ``reference/own-manual-section``
     A section of the manual that the citation path names, in the manual's own
     recorded grammar (``OWN_MANUAL_SECTIONS``): Montana ``CMA 602-1`` and the
@@ -363,14 +366,22 @@ def _own_chapter_patterns(corpus_citation_path: str) -> tuple[re.Pattern[str], .
         if not chapter.endswith("00"):
             return ()
         label = rf"{chapter[:2]}[0-9]{{2}}\.[0-9]{{4}}(?![0-9])"
-        heading = label
+        heading = named = label
     else:
-        label = rf"{chapter}\.[1-9][0-9]{{0,3}}(?![0-9])"
+        named = rf"{chapter}\.[1-9][0-9]{{0,3}}(?![0-9])"
+        label = rf"{chapter}\.[1-9][0-9]{{1,3}}(?![0-9])"
         heading = rf"{chapter}\.[1-9][0-9]{{2}}(?![0-9])"
+    # A count behind the number: `See 540.34 3 persons`.
+    ends = rf"{_END}(?![ \t]+[$0-9])"
     return (
         re.compile(
-            r"(?<![A-Za-z])(?:(?i:sections?|see|refer[ \t]+to|see[ \t]+section)|HB|§{1,2})"
-            rf"[ \t]+(?P<number>{_listed(label)}){_END}"
+            r"(?<![A-Za-z])(?:(?i:see|refer[ \t]+to)|HB)"
+            rf"[ \t]+(?P<number>{_listed(label)}){ends}"
+        ),
+        # One digit behind the point can be a decimal (`see 540.5`), so the word
+        # must name a section.
+        re.compile(
+            rf"(?<![A-Za-z])(?:(?i:sections?)|§{{1,2}})[ \t]+(?P<number>{_listed(named)}){ends}"
         ),
         re.compile(
             rf"(?m:^)[ \t]*(?P<number>{heading})"
