@@ -1,0 +1,1 @@
+Three reviewed entries for 26 U.S.C. 32: the openings of (d)(2)(B) and (c)(1)(A)(ii), which end in "if such individual—" and "if—", take a pair of cases for the facts listed below them, and the numbers of three sections of the National Housing Act in (l)(4) are no longer taken for amounts.

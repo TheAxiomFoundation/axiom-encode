@@ -320,3 +320,51 @@ def test_a_recorded_page_line_keeps_its_proof_beside_such_a_line():
     pages = {m: f"{LINE.format(n=m)}\n\nBody {m}." for m in range(35, 46)}
     source = f"{LINE.format(n=40)}\n{header}\n\n{BODY}"
     assert released(source, citation, pages) == [(labels.RULE_RUNNING_HEADER, header)]
+
+
+OK_PLAN = "us-ok/policy/cms/chip-state-plan/spa/ok-chipspa-18-0001/approval-package"
+OK_LINE = "Effective Date: {n} Approval Date: Oklahoma Title XXI Revised"
+
+
+def ok_page(m):
+    return f"{OK_LINE.format(n=m - 3)}\n{BODY}"
+
+
+def test_undated_plan_counter_releases_only_the_counter():
+    pages = {m: ok_page(m) for m in range(4, 9)}
+    source, citation = pages[5], _page(OK_PLAN, 5)
+    assert _readings(source, citation, None)[1:] == ([2.0, 15.0], {2.0, 15.0})
+    assert released(source, citation, None) == []
+    assert released(source, _page(DOC, 5), pages) == []
+    assert released(source, citation, pages) == [(RULE, "2")]
+    assert _readings(source, citation, pages)[1:] == ([15.0], {15.0})
+
+
+@pytest.mark.parametrize("ordinal", [5, 8], ids=["target", "fourth-witness"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: "Year (YY)\n" + s,
+        lambda s: s.replace("\n", "\nYear (YY)\n", 1),
+        lambda s: s.replace("\n", "\nThe Effective Date above gives the year.\n", 1),
+        lambda s: s + "\nThe Effective Date above is the last two digits of the year.",
+        lambda s: s.replace("Revised", "Amended"),
+        lambda s: s.replace(" Approval", "  Approval"),
+        lambda s: s.replace(s.split()[2], "27", 1),
+        lambda s: page(OK_LINE, s.split()[2]),
+        lambda s: s + "\n" + s.splitlines()[0],
+        lambda s: s + "\r",
+    ],
+)
+def test_undated_counter_requires_the_same_proof_on_each_page(ordinal, change):
+    pages = {m: ok_page(m) for m in range(4, 9)}
+    pages[ordinal] = change(pages[ordinal])
+    assert released(pages[5], _page(OK_PLAN, 5), pages) == []
+
+
+def test_undated_counter_yields_to_existing_proof():
+    pages = {
+        m: f"{ok_page(m).splitlines()[0]}\n{LINE.format(n=m)}\n{BODY}"
+        for m in range(4, 9)
+    }
+    assert released(pages[5], _page(OK_PLAN, 5), pages) == [(RULE, "5")]

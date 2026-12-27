@@ -85,6 +85,12 @@ VETERAN = "person_is_veteran"
         ("The days are 90 for an illness, if the person is a veteran.", "allowed", f"not {VETERAN}", True),
         ("The days are 90. The insurer is told, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         # Paragraph (1) also gives something to everyone else.
+        ("If the person is a veteran, the days are 120, and for any person, 90.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a veteran, the days are 120, and are 90 for all persons.", "allowed", f"not {VETERAN}", False),
+        # Paragraph (1) gives everyone else nothing, or its words don't show it.
+        ("If the person is a veteran, the days are 120 for the veteran, and are 90 for all persons living with the veteran.", "allowed", f"not {VETERAN}", True),
+        ("If the person is a veteran, the hours are 48 for a manager, and for any person, 40 in a week of harvest.", "allowed", f"not {VETERAN}", True),
+        ("If the person is a veteran, the 90 days are doubled.", "allowed", f"not {VETERAN}", True),
         ("If the person is a veteran, the days are 120, otherwise 90.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 120, or else 90.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 120, and 90 for everyone else.", "allowed", f"not {VETERAN}", False),
@@ -170,6 +176,53 @@ def test_a_helper_rule_carries_the_exception_of_its_input(fact, bar, right):
         for v in (False, True)
     ]  # fmt: skip
     assert (pair_finding(law, rules, cases) is None) is right
+
+
+@pytest.mark.parametrize(
+    ("provision", "fact", "helper", "output", "negate"),
+    [
+        (
+            "A person is entitled to a supplement unless ",
+            "claim_made",
+            "person_is_entitled",
+            "refusal_notice_due",
+            True,
+        ),
+        (DISPUTE, "dispute", "labor_dispute_bar_stands", "benefits_payable", True),
+        (
+            DISPUTE,
+            "dispute",
+            "labor_dispute_bar_stands",
+            "claimant_is_disqualified",
+            False,
+        ),
+        (
+            "A person is not eligible for benefits if ",
+            "claim_made",
+            "claim_may_proceed",
+            "bar_applies",
+            True,
+        ),
+    ],
+)
+def test_another_rule_reading_a_helper_preserves_its_pair(
+    provision, fact, helper, output, negate
+):
+    law = f"{provision}the employer refused to conform to the agreement."
+    rules = {
+        helper: f"not {REFUSED}",
+        output: f"{fact} and {'not ' if negate else ''}{helper}",
+    }
+    cases = [
+        (
+            "2021",
+            {fact: True, REFUSED: refused},
+            {helper: not refused, output: refused if negate else not refused},
+        )
+        for refused in (False, True)
+    ]
+    assert pair_finding(law, rules, cases) is None
+    assert pair_finding(law, rules, cases[:1]) is not None
 
 
 def _behind(helper, held, facts=({REFUSED: False}, {REFUSED: True}), active=True):

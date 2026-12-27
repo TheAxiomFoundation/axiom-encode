@@ -248,7 +248,8 @@ jobs:
     needs: [bump-proof]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 25 to 45 minutes on different runners in December 2026.
+    timeout-minutes: 75
     concurrency:
       group: ${{ github.workflow }}-real-engine-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}

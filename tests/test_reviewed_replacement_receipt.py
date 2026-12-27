@@ -111,6 +111,35 @@ def owner_bytes(payload: dict) -> bytes:
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
 
 
+def review_of(binding: dict) -> dict:
+    """A replacement-review binding that fits this receipt.
+
+    The three digests that the receipt does not state are placeholders: only
+    the writer can check them.
+    """
+    return {
+        "schema": replacement_review.BINDING_SCHEMA,
+        "rulespec_path": binding["rulespec_path"],
+        "base_commit": binding["base_commit"],
+        "old": {
+            "rulespec_sha256": binding["predecessor"]["primary_sha256"],
+            "companion_sha256": binding["predecessor"]["companion_sha256"],
+        },
+        "new": {
+            "rulespec_sha256": binding["candidate"]["primary_sha256"],
+            "companion_sha256": binding["candidate"]["companion_sha256"],
+        },
+        "replacement_check_sha256": "d" * 64,
+        "behavior_change_record_sha256": binding["replacement_check"][
+            "declared_changes_sha256"
+        ],
+        "generator_sha256": replacement_review.canonical_sha256(binding["generator"]),
+        "context_schema": replacement_review.CONTEXT_SCHEMA,
+        "context_sha256": "e" * 64,
+        "generalist_review_sha256": "f" * 64,
+    }
+
+
 class Replacement:
     """A rulespec-us repository: a base on main and a replacement head.
 
@@ -282,12 +311,10 @@ class Replacement:
             "source_attestation": {},
             "validation_execution": {},
             receipt.BINDING_FIELD: binding if binding is not None else self.binding(),
-            # The readers check its shape; the writer checked its values.
-            cli.REPLACEMENT_REVIEW_FIELD: dict.fromkeys(
-                replacement_review.BINDING_FIELDS
-            )
-            | {"schema": replacement_review.BINDING_SCHEMA},
         }
+        payload[cli.REPLACEMENT_REVIEW_FIELD] = review_of(
+            payload[receipt.BINDING_FIELD]
+        )
         cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
         return payload
 
@@ -1000,6 +1027,7 @@ PIN_CASCADE_CLI_HELPERS = frozenset(
         "_pin_refresh_receipt_binding",
         "_pin_refresh_manifest_issues",
         "_guard_pin_refresh_issues",
+        "_pin_refresh_lock_issue",
         "_reviewed_replacement_full_cascade",
         "_pin_refresh_owner_satisfies_provenance",
     }

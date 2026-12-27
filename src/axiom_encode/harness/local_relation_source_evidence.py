@@ -7,6 +7,7 @@ Its token exists only while the normal source-analysis call holds this scope.
 from __future__ import annotations
 
 import json
+import re
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
@@ -565,6 +566,23 @@ def _row_count_witnesses(
     """
     from .printed_product import printed_product
     from .source_completeness import _selected_rule_formula_version_index
+
+    # The clause splitter leaves a preceding condition outside the product.
+    source = kwargs["source_text"]
+    if not source.startswith(branch.computation_text, branch.start):
+        return set()
+    before = source[: branch.start].rstrip()
+    if before.endswith(";") and not re.match(r"\(\w+\)", branch.computation_text):
+        # A number on its own line separates a heading from the provision.
+        item = re.split(r"[;!?]|\.(?=\s)|\n[ \t]*\d+[ \t]*\r?\n", before[:-1])[-1]
+        item = " ".join(item.split())
+        if re.match(
+            r"(?:\(\w+\) *)*"
+            r"(?:if|where|when|in the case of|for a|for an|for any|provided that)\b",
+            item,
+            re.I,
+        ):
+            return set()
 
     found = set()
     rules = {rule["name"]: rule for rule in bound.policy["rules"]}

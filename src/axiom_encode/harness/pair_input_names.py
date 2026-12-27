@@ -67,6 +67,14 @@ def _plain_condition(text: str) -> str:
     if len(found) != 1:
         return ""
     opens = found[0].start() == 0
+    # A general allowance at the end leaves a baseline even when the opening
+    # condition is false. Words after it may tie it to the condition again.
+    if opens and re.search(
+        r"\band\s+(?:for\s+any\s+person,\s*\d+|(?:are\s+)?\d+\s+for\s+all\s+persons)[\s.;:]*$",
+        text[found[0].end() :],
+        re.I,
+    ):
+        return ""
     ends = (
         found[0].end() == len(text)
         and text.count(",") == 1

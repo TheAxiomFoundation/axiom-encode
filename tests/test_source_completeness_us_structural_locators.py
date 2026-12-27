@@ -19,6 +19,7 @@ All source text in this file is synthetic.
 from __future__ import annotations
 
 import functools
+import re
 from collections import Counter
 
 import pytest
@@ -895,6 +896,88 @@ def test_rule_releases_the_locator(monkeypatch, rule, citation, source, value):
     # The amount of the sentence keeps its demand.
     if "$25" in source:
         assert 25.0 in typed and 25.0 in occurrences
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\n\n"])
+@pytest.mark.parametrize(
+    ("following", "read_across"),
+    [
+        ("The fee is", set()),
+        ("Days of eligibility cost", set()),
+        # The count reads `2026` and the next line's `Percent` as 20.26 too. That
+        # reading stays as it was.
+        ("Percent of income over", {20.26}),
+    ],
+)
+def test_the_head_of_a_reference_table_names_its_bulletin(
+    monkeypatch, ending, following, read_across
+):
+    citation = "us-mi/manual/agency/reference/250/page-3"
+    head = "ABC 250 3 of 8 INCOME LIMITS RFB 2026-007 10-1-2026"
+    source = f"{head}{ending}{following} $25."
+    spans = sorted(
+        span
+        for span in sc._us_structural_locator_spans(
+            source, corpus_citation_path=citation
+        )
+        if span[0] >= head.index("RFB")
+    )
+    # Each part of the number and of the day, at its own place.
+    parts = ["2026", "007", "10", "1", "2026"]
+    assert [source[start:end] for start, end in spans] == parts
+    assert [start for start, _end in spans] == [
+        match.start()
+        for match in re.finditer("[0-9]+", head)
+        if match.start() > head.index("RFB")
+    ]
+    # Of the head, only the page and the total are still asked for.
+    typed, counted = _readings(source, citation)
+    assert typed == {3.0, 8.0, 25.0}
+    assert counted == {3.0, 8.0, 25.0} | read_across
+    assert read_across <= _main_readings(monkeypatch, source, citation)[1]
+
+
+@pytest.mark.parametrize(
+    ("citation", "head"),
+    [
+        # Another State, another page, no page of a total, small letters, no last word.
+        (
+            "us-ca/manual/agency/reference/250/page-3",
+            "ABC 250 3 of 8 INCOME LIMITS RFB",
+        ),
+        (
+            "us-mi/manual/agency/reference/250/page-4",
+            "ABC 250 3 of 8 INCOME LIMITS RFB",
+        ),
+        (
+            "us-mi/manual/agency/reference/250/page-3",
+            "ABC 250 3 of 2 INCOME LIMITS RFB",
+        ),
+        ("us-mi/manual/agency/reference/250/page-3", "ABC 250 INCOME LIMITS RFB"),
+        ("us-mi/manual/agency/reference/250/page-3", "Bids due for RFB"),
+        ("us-mi/manual/agency/reference/250/page-3", "ABC 250 3 of 8 Bids due RFB"),
+    ],
+)
+def test_a_bulletin_outside_such_a_head_keeps_its_demand(citation, head):
+    for rest in ("2026-007 10-15-2027", "2026-007 10-15-2027 or 30 days"):
+        source = f"{head} {rest}\n\nThe fee is $25."
+        spans = sc._us_structural_locator_spans(source, corpus_citation_path=citation)
+        assert not [span for span in spans if span[0] >= source.index("RFB")]
+
+
+def test_a_bulletin_with_more_on_its_line_keeps_its_demand(monkeypatch):
+    citation = "us-mi/manual/agency/reference/250/page-3"
+    head = "ABC 250 3 of 8 INCOME LIMITS RFB 2026-007 10-15-2027"
+    # Main names the first 2026 already.
+    bulletin = {7.0, 10.0, 15.0, 2027.0}
+    for more in (" or 30 days", " 30 days", " and later"):
+        source = f"{head}{more}\n\nThe fee is $25."
+        main = _main_readings(monkeypatch, source, citation)
+        assert bulletin <= main[1]
+        for before, after in zip(main, _readings(source, citation), strict=True):
+            assert bulletin & before <= after
+        spans = sc._us_structural_locator_spans(source, corpus_citation_path=citation)
+        assert not [span for span in spans if span[0] >= source.index("RFB")]
 
 
 @pytest.mark.parametrize(("rule", "citation", "source", "value"), KEPT)

@@ -271,6 +271,8 @@ def with_record(monkeypatch, tmp_path):
         change=lambda records: None,
         fresh=lambda: True,
         bound=lambda context: {},
+        source=SOURCE,
+        recorded_source=None,
     ):
         content = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
         records = [recorded(case) for case in test_cases]
@@ -300,15 +302,17 @@ def with_record(monkeypatch, tmp_path):
         monkeypatch.setattr(evidence.custody, "_fresh", lambda _: fresh())
         monkeypatch.setattr(evidence, "_live_seal", lambda *_: "seal")
         monkeypatch.setattr(evidence, "_request", lambda *a: requests[a[-1] - 1])
+        if recorded_source is None:
+            recorded_source = source
         with evidence.local_relation_source_scope(
-            "capture", pipeline, content, test_cases, {CITATION: SOURCE}
+            "capture", pipeline, content, test_cases, {CITATION: recorded_source}
         ) as token:
             # Only the formula check reads the first of these two registries.
             assert token in evidence._row_count_contexts
             assert token not in evidence._contexts
             context = evidence._row_count_contexts[token]
             evidence._row_count_contexts[token] = replace(context, **bound(context))
-            found = findings(payload, test_cases, local_relation_context=token)
+            found = findings(payload, test_cases, source, local_relation_context=token)
         assert token not in evidence._row_count_contexts
         return found
 
@@ -351,6 +355,76 @@ def test_a_record_of_other_inputs_never_counts(with_record):
 )
 def test_a_record_of_another_file_never_counts(with_record, bound):
     assert with_record(module(), cases(), bound=lambda _: bound) == {FORMULA_CHECK}
+
+
+def test_a_record_of_another_source_never_counts(with_record):
+    other = SOURCE + " Another sentence."
+    assert with_record(module(), cases(), recorded_source=other) == {FORMULA_CHECK}
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "Where the season is open",
+        "If the kite is red",
+        "When the kite is red",
+        "In the case of a red kite",
+        "For a red kite",
+        "The season has begun. WHERE the kite is red",
+        "The colour; in the case of a red kite",
+        "For  a red kite",
+        "(a) For a red kite",
+        "1. For a red kite",
+        "a. If the kite is red",
+        "(1) Where the season is open",
+        "(1) If the kite is red",
+        "1. Where the season is open",
+        "For an owner of a red kite",
+        "For any red kite",
+        "Provided that the kite is red",
+    ],
+)
+def test_a_count_does_not_show_a_condition_before_a_semicolon(with_record, condition):
+    assert FORMULA_CHECK in with_record(
+        module(), cases(), source=f"{condition}; {SOURCE}"
+    )
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "The colour of the kite",
+        "If a kite is lost, see section 5. A kite is a toy on a string",
+        "For a red kite, see Part A. A kite is a toy on a string",
+    ],
+)
+def test_a_list_item_before_a_semicolon_leaves_the_share_alone(with_record, item):
+    assert with_record(module(), cases(), source=f"{item}; {SOURCE}") == set()
+
+
+def test_a_heading_above_a_number_is_not_a_condition(with_record):
+    source = f"When a kite is flown\n1\nA kite is a toy on a string; {SOURCE}"
+    # Without publisher marks the number can have a separate numeric finding.
+    assert FORMULA_CHECK not in with_record(module(), cases(), source=source)
+
+
+def test_a_share_with_its_own_label_starts_a_new_item(with_record):
+    source = f"(a) If the kite is red; (b) {SOURCE}"
+    assert with_record(module(), cases(), source=source) == set()
+
+
+def test_a_condition_in_a_separate_sentence_leaves_the_share_alone(with_record):
+    assert (
+        with_record(module(), cases(), source=f"If the kite is red. {SOURCE}") == set()
+    )
+
+
+def test_a_product_missing_from_the_source_never_counts(with_record, monkeypatch):
+    # Extra whitespace leaves the product readable but breaks the exact match.
+    monkeypatch.setattr(
+        sc.SourceStructureBranch, "computation_text", property(lambda b: b.text + "  ")
+    )
+    assert with_record(module(), cases()) == {FORMULA_CHECK}
 
 
 def test_a_formula_that_gives_the_amounts_by_chance_is_refused(with_record):
@@ -972,11 +1046,19 @@ def test_a_count_as_drafts_write_it_passes(ci):
     assert ci(payload, test_cases, f"{SOURCE} {clause}") == (set(), [])
 
 
-def test_a_new_zealand_clause_with_publisher_marks_passes(ci):
+@pytest.mark.parametrize(
+    ("heading", "prefix", "expected"),
+    [
+        ("When a kite is flown", "", set()),
+        ("When a kite is flown", "A kite is a toy on a string; ", set()),
+        ("Seasonal shares", "Where the season is open; ", {FORMULA_CHECK}),
+    ],
+)
+def test_a_new_zealand_clause_with_publisher_marks(ci, heading, prefix, expected):
     product = "full-season amount × days ÷ 365."
     definition = "days is the number of days in the season on which a kite is flown."
     body = (
-        "When a kite is flown\n1\n"
+        f"{heading}\n1\n{prefix}"
         "For the purposes of this subpart, the amount of the share for a person for "
         f"a season is calculated using the formula—\n{product}\n2\nIn the formula,—\na\n"
         f"full-season amount is the amount for the whole season:\nb\n{definition}\n"
@@ -1017,7 +1099,7 @@ def test_a_new_zealand_clause_with_publisher_marks_passes(ci):
             named=named,
         )
 
-    assert run(module(), cases()) == (set(), [])
+    assert run(module(), cases()) == (expected, [])
     assert run(module(), cases(), named=False) == ({FORMULA_CHECK}, [])
 
 
