@@ -9,11 +9,14 @@ import pytest
 import yaml
 
 from axiom_encode import dated_rule_join
+from axiom_encode import program_assemble as pa
 from axiom_encode.program_amounts import numbers_reached
-from axiom_encode.program_compiled import Tools, compile_program
+from axiom_encode.program_compiled import DERIVED, RELATION, Tools, compile_program
 from axiom_encode.program_year_join import CHECKOUT_RULE_PATH
 from tests.program_stand_in import stand_in
 from tests.test_program_amounts import PAGES, _file, _made
+from tests.test_program_assemble_check import COMMIT
+from tests.test_program_stops import FORMS, HELPERS, Program
 
 
 def _program(folder: Path) -> tuple[Path, Path]:
@@ -92,3 +95,34 @@ def test_the_engine_and_its_stand_in_read_the_same(
     assert real[f"{PAGES}/base#base_limit"] == [455.0]
     assert len(real) == 6
     assert stand == real
+
+
+def test_both_build_the_assemblers_own_rules_alike(
+    tmp_path: Path, monkeypatch, real_program_tools, real_assembled_composer
+) -> None:
+    """A stop, a check, a list and an answer, as the assembler writes them."""
+
+    monkeypatch.setattr(pa, "running_commit", lambda: COMMIT)
+    program = Program(tmp_path)
+    program.file("root", *HELPERS, FORMS["help"])
+    program.map(outputs=("help",))
+    slot_map = pa.load_slot_map(program.slots)
+    assembly = pa.assemble(slot_map, *pa._load_inputs(program.root, slot_map))
+    file = tmp_path / "program.yaml"
+    file.write_bytes(assembly.text)
+    tools = Tools(real_assembled_composer, real_program_tools.program_engine)
+    built = [make(program.root, file, tools) for make in (compile_program, stand_in)]
+    for entry in assembly.spec["transformations"]:
+        kind = RELATION if entry["pattern"] == "derived_relation" else DERIVED
+        real, stand = (
+            [
+                (one.begins, one.ends, [n.says for n in one.numbers], {*one.reads})
+                for one in program.versions((kind, entry["name"]))
+            ]
+            for program in built
+        )
+        assert stand == real, entry["name"]
+        if kind == DERIVED:
+            rules = [program.rule((kind, entry["name"])) for program in built]
+            for field in ("unit", "source"):
+                assert rules[0][field] == rules[1][field] == entry.get(field)

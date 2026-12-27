@@ -1254,6 +1254,10 @@ class Refusal:
         return {"slot": self.slot, "op": self.op, "reason": self.reason}
 
 
+#: The refusal of a program that couldn't be built. Nothing is written then.
+NOT_BUILT = "build"
+
+
 @dataclass
 class Assembly:
     spec: dict[str, Any]
@@ -3312,6 +3316,12 @@ def _encoder_version() -> str:
     return str(__version__)
 
 
+def _are_one_file(one: Path, other: Path) -> bool:
+    if one.exists() and other.exists():
+        return one.samefile(other)
+    return one.resolve() == other.resolve()
+
+
 def run_programs(argv: Iterable[str]) -> int:
     """Entry point of ``axiom-encode programs``."""
 
@@ -3355,11 +3365,7 @@ def run_programs(argv: Iterable[str]) -> int:
     from axiom_encode.program_build import assemble_and_build, load_means
 
     root = options.root.resolve()
-    if (
-        options.emit
-        and options.json
-        and options.emit.resolve() == options.json.resolve()
-    ):
+    if options.emit and options.json and _are_one_file(options.emit, options.json):
         print("programs assemble: --emit and --json name one file", file=sys.stderr)
         return 2
     for flag, path in (("--emit", options.emit), ("--json", options.json)):
@@ -3383,6 +3389,9 @@ def run_programs(argv: Iterable[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
+    if any(item.op == NOT_BUILT for item in assembly.refusals):
+        _print_report(assembly.report, None)
+        return 1
     if options.emit is not None:
         options.emit.write_bytes(assembly.text)
     if options.json is not None:

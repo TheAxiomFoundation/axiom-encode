@@ -26,7 +26,7 @@ import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -439,8 +439,23 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
-def compile_program(root: Path, program_file: Path, tools: Tools) -> Program:
-    """Build ``program_file`` from the checkout ``root`` as the program build does."""
+def _fresh(work: Path) -> Path:
+    """A folder that wasn't there while any tool before ran. So what stands in it is by
+    the next one."""
+
+    return Path(tempfile.mkdtemp(dir=work))
+
+
+def compile_program(
+    root: Path,
+    program_file: Path,
+    tools: Tools,
+    check: Callable[[Path], None] = lambda composed: None,
+) -> Program:
+    """Build ``program_file`` from the checkout ``root`` as the program build does.
+
+    ``check`` gets the composed file before the engine does, and may refuse it.
+    """
 
     root, program_file = root.resolve(), program_file.resolve()
     if root in program_file.parents:
@@ -451,21 +466,25 @@ def compile_program(root: Path, program_file: Path, tools: Tools) -> Program:
             )
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        composed, compiled = work / "composed.yaml", work / "compiled.json"
         tree, spec = root, program_file
         try:
             if (joined := stage_joined_checkout(root, program_file, work)) is not None:
                 tree, spec = joined.root, joined.spec
+            composed = _fresh(work) / "composed.yaml"
             command = [tools.composer, spec, "-o", composed, "--rulespec-root", tree]
             _run("composer", command, tree, work)
+            check(composed)
             if joined is not None:
                 check_composed_program(joined, composed)
             require_each_name_once(composed, tree)
+            compiled = _fresh(work) / "compiled.json"
             command = ["compile", "--program", composed, "--output", compiled]
             _run("engine", [tools.engine, *command], tree, work)
             return Program(json.loads(compiled.read_bytes(), object_pairs_hook=_object))
+        except CompileError:
+            raise
         except (
             *(AttributeError, OSError, RecursionError, TypeError),
-            *(UnicodeError, yaml.YAMLError),
+            *(ValueError, yaml.YAMLError),
         ) as error:
             raise CompileError(f"no program came out: {error!r}") from error

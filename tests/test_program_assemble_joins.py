@@ -159,7 +159,12 @@ class Program:
         return assemble_and_build(self.root, slot_map, inputs, MEANS)
 
     def reasons(self) -> list[str]:
-        return [f"{r.op} {r.slot}: {r.reason}" for r in self.assemble().refusals]
+        """Each refusal. That it can't be built counts only if nothing else is refused:
+        what is refused may be the reason."""
+
+        refused = self.assemble().refusals
+        refused = [one for one in refused if one.op != pa.NOT_BUILT] or refused
+        return [f"{one.op} {one.slot}: {one.reason}" for one in refused]
 
     def slot(self, name: str) -> dict:
         [entry] = [

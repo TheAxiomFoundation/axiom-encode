@@ -17,7 +17,7 @@ import pytest
 
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_build import Means, assemble_and_build
-from axiom_encode.program_compiled import CompileError, Tools
+from axiom_encode.program_compiled import Tools
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.test_program_assemble import write_facts
 from tests.test_program_assemble_check import COMMIT
@@ -158,8 +158,11 @@ def test_a_composer_that_drops_last_days_writes_no_program(
     # assembled. Once it keeps the last days too, this test has nothing to ask.
     _seven_outputs(program)
     tools = real_program_tools.composer, real_program_tools.program_engine
-    with pytest.raises(CompileError, match="is_stated, a rule that the assembler wri"):
-        _assemble(program, *tools)
+    [refusal] = _assemble(program, *tools).refusals
+    assert refusal.op == pa.NOT_BUILT
+    assert (
+        "is_stated" in refusal.reason and "as the assembler wrote it" in refusal.reason
+    )
 
 
 def test_an_import_that_isnt_there_gives_no_program(
@@ -169,8 +172,9 @@ def test_an_import_that_isnt_there_gives_no_program(
     program.file("root", out, imports=("gone",))
     program.map()
     tools = real_assembled_composer, real_program_tools.program_engine
-    with pytest.raises(CompileError, match="gone"):
-        _assemble(program, *tools)
+    [refusal] = _assemble(program, *tools).refusals
+    assert refusal.op == pa.NOT_BUILT
+    assert "gone" in refusal.reason
 
 
 def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
