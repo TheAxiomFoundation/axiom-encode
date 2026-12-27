@@ -166,4 +166,4 @@ jobs:
           AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
           AXIOM_ASSEMBLED_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-assembled-compose-launcher
           AXIOM_ASSEMBLED_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-assembled-compose
-        run: .venv/bin/pytest -o addopts='' -n 4 -rfEs tests/test_program_*.py
+        run: .venv/bin/pytest -o addopts='' -rfEs tests/test_program_*.py
