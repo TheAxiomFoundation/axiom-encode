@@ -38,7 +38,7 @@ Set `close` to true when the verdict depends on how a word of the text, or a nam
 
 For each start date in the module, find the words of the unit text, its heading or its row data that make this date the day from which the rule applies: "effective", "beginning", "on or after", "takes effect", or the first date of a range. Copy them into `start_words` (a list, at most 15 words each, or null). Say in `start_basis` what the date rests on. Other checks of start dates follow other rules: judge only by this standard. When one day has more than one basis, name the first of them in this list and judge the start by it.
 
-- `quoted`: such words of the text or the heading, or of a line such as "Effective Date" of the section, also in another block of its page. A quoted day is an effective date of the section. A month or a year that the text names as the first one gives its first day. A fiscal year gives a day only in a federal statute or regulation, and only in one of three forms: an amount "for fiscal year Y", also when words such as "and each fiscal year thereafter" follow; "beginning with fiscal year Y"; "for fiscal year Y and each following fiscal year". Other words, such as "beginning in fiscal year Y" or "for the period of fiscal years Y through Z", are none of these forms. The day is October 1 of the year before Y. In every source, a fiscal year in a title or a heading is an `edition-line`, and one in an example is a `person-or-deadline-date`. Any other fiscal year that gives no day is no date for the section, and a start on its first day has the basis `none`.
+- `quoted`: such words of the text or the heading, or of a line such as "Effective Date" of the section, also in another block of its page. A quoted day is an effective date of the section. A month or a year that the text names as the first one gives its first day. A fiscal year gives a day only in the closed list below ("When a fiscal year gives a day"). In every source, a fiscal year in a title or a heading is an `edition-line`, and one in an example is a `person-or-deadline-date`. Any other fiscal year that gives no day is no date for the section, and a start on its first day has the basis `none`.
 - `row-field`: a date field of the row that states an effective date: `effective_date_printed`, `source_document_effective_date`, `latest_register_effective_date`, `regulation_effective_date`, `rule_effective_date`, `effective_date`, `effective_start`. Name the field in `start_words`.
 - `revision-date`: the date on which the section itself was last revised: a line of the section such as "Revised", "Reissued" or "Updated ..., replacing ..." with a date (often the last line of its page), or a revision date of this section in the row. A line that names only a month or a year gives its first day. It counts only when the packet states no effective date for the section or its rules. An amendment note in the text about another provision is not such a line.
 - `unchanged-since`: no effective date and no revision date for the section stands in the text, in the text that it stands under, in a heading or in another field of the row, and the start is exactly the day in the field `text_unchanged_since.date`. The publisher printed the same words from that day to the capture. An earlier or a later day does not have this basis. The field gives a day, whatever the start is, only when no such date stands in those places and the unit has no rows below it; an `edition-line` and an `unknown-date` are no such dates. Else read the packet as if the field were not there. Name the field in `start_words`.
@@ -54,6 +54,47 @@ The day of the copy is `source_as_of`. The field `expression_date` does not say 
 - The packet shows that it is a date of a kind that is no basis: `edition-line`.
 - It is the day of `source_as_of` or another date of the capture, such as `retrieved_at`: it is no date for the section. Judge the start as if the field were not there. When the start itself is a day of the capture and no `snapshot`, its basis is `none`, and the answer is `no_basis` (`wrong` when the packet gives an effective date, a revision date or a day of `unchanged-since`).
 - Nothing explains it, or it is an approval, a publication or a filing date: `unknown-date`.
+
+### When a fiscal year gives a day
+
+This is a closed list. A form that is not here is no basis.
+
+- Only units of the United States Code and the Code of Federal Regulations (`us/statute/<title>/...`, `us/regulation/<title>/...`).
+- Not in public laws and bills. They print text that an amendment strikes, and text of other acts.
+- Not in state law, manuals or guidance, also when they say "federal fiscal year".
+- The year is 1977 or later (before that, the fiscal year began on July 1).
+- The start is October 1 of the year before: fiscal year 2009 starts on 2008-10-01.
+- The words are "fiscal year" or "Federal fiscal year". "State fiscal year", "program year" and "FY 2026" are not in the list.
+
+`Y` is a year, `$X` an amount ("$5,000,000", "$40 million").
+
+| Form | Pattern | Real example |
+|---|---|---|
+| A. Amount for one year | `$X` [is/are] [appropriated] for fiscal year(s) `Y` | "$2,000,000 for fiscal year 1993" (12 USC 1701x(f)) |
+| B. Amount for a period, or for each of several years | `$X` [is/are] [appropriated] for {the period of / each of [the]} fiscal years `Y` {through / to / and / ,} ... | "$140,000,000 for the period of fiscal years 2009 through 2015" (42 USC 1397mm(g)) |
+| C. Beginning with a year | {beginning / starting} {with / in / on} [the] fiscal year `Y`, at the start of a clause: after a full stop, comma, semicolon, colon, dash or opening bracket, after "and", or as the first words | "Beginning in fiscal year 1992, the Secretary may ..." (42 USC 8626a(a)) |
+| D. A year and each later year | {for / in / during} fiscal year(s) `Y`[,] and [for / in / during] [each / every / all] {succeeding / subsequent / following} fiscal year(s); or ... and [each / every / all] fiscal year(s) thereafter | "for fiscal year 2027 and each fiscal year thereafter, 25 percent" (7 USC 2025) |
+| E. A year and thereafter | {for / in / during} fiscal year(s) `Y`[,] and thereafter | "for fiscal year 1985 and thereafter" (42 USC 8623(a)(2)) |
+
+What each form gives:
+
+- **A and B:** the start only of a rule version whose value is that amount. In B only the first year of the period is a start.
+- **C, D and E:** the start of the rule that the words stand with. The form shows that the text has this start; a reader checks that it belongs to this rule.
+- **The start only.** A period that ends ("through 2015", "ending with fiscal year 2013") also ends the rule. A version without that end is a fault of its own.
+
+**A rate has no form of its own.** It counts through C, D or E ("for fiscal year 2027 and each fiscal year thereafter, 25 percent"). A rate for one named year or a closed period ("20 percent for fiscal year 1996") does not count.
+
+Shapes that look like the list and are not in it (the years are only examples):
+
+- "in effect during fiscal year 1994", "the allotment for fiscal year 1998", "by the end of fiscal year 1999": the year is a reference.
+- "through fiscal year 2034": an end.
+- "after fiscal year 1981", "before fiscal year 1990": not that year.
+- "fiscal year 1996 or a succeeding fiscal year", "and any fiscal year thereafter for which ...": a condition, not a start.
+- "fiscal year 2013 and each succeeding odd-numbered fiscal year": not every later year.
+- "for the period beginning with fiscal year 1997", "years beginning in fiscal year 2010": the words describe a period, not the start of the rule.
+- A fiscal year only in a title, a heading above the unit or an example.
+
+### The answer
 
 Then answer in `start`. When the module has more than one start, judge each one, and give the first of these answers that any of them gets: `wrong`, `no_basis`, `basis_not_known`, `unsure`, `right`. Give the basis of that start:
 

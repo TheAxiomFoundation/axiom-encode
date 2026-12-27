@@ -304,7 +304,7 @@ lower bound.
    |---|---|---|
    | A line "Revised" or "Effective Date" of the section stands in another block of its page | a start at the capture is wrong | the rule does not see it until the corpus field exists |
    | `text_unchanged_since` beside an `expression_date` that nothing explains | accepted | refused by the rule; change planned in encoder #3006 |
-   | October 1 from a fiscal year that a federal statute or regulation names in one of three forms: an amount "for fiscal year Y", "beginning with fiscal year Y", "for fiscal year Y and each following fiscal year" | accepted; an example or a title that names a fiscal year is no basis | refused by the rule until the fiscal-year PR |
+   | October 1 from a fiscal year that the United States Code or the CFR names in one of the forms A to E of the closed list in the brief | accepted; an example or a title that names a fiscal year is no basis | refused by the rule until the fiscal-year PR |
    | A start on an `expression_date` that nothing explains, without another date | `basis_not_known` | accepted by the rule; change planned in encoder #3006 |
    | A start on `manual_effective_date` or `manual_revision_date`, without a date of the section | `no_basis` | accepted by the rule |
    | A start at the capture beside only the day on which the file was changed on the server | `no_basis` | can be accepted by the rule |
