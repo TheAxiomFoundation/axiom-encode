@@ -393,7 +393,7 @@ def test_the_scripts_own_rules_need_no_entry(program: Program) -> None:
     days = "2026-01-01", "2026-12-31"
     found = numbers_reached(built, spec["outputs"], *days)
     assert names & {one.item[1] for one in found if one.version.numbers}
-    asked = entries.Asked(built, spec["program"], str(spec["period"]), days[1])
+    asked = entries.Asked(built, *days)
     sources = entries.Sources(program.root, {}.__getitem__)
     assert entries.to_cover(asked, found, sources) == ({}, [])
     assert versions_missing(built, spec["outputs"], *days) == []
@@ -410,13 +410,27 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
     both = entries["stated_in_people_1_and_2"]
     assert both["source_relation"] == "x:one#relation.a"
     assert both["predicate"] == "stated_in_people_2"
+    # And everybody is asked, for each relation, on how many lists they are.
+    theirs = entries["stated_in_people_2_by_person"]
+    assert (theirs["entity"], theirs["current_slot"], theirs["related_slot"]) == (
+        *("Person", 0, 1),
+    )
+    assert entries["stated_in_people_2_once"]["entity"] == "Person"
+    assert entries["people_is_of_one_run"]["formula"] == (
+        "if count_where(stated_in_people_1, stated_in_people_1_once) "
+        "== len(stated_in_people_1) "
+        "and count_where(stated_in_people_2, stated_in_people_2_once) "
+        "== len(stated_in_people_2): 1 else: this_program_answers_one_tax_unit_in_each_run"
+        "_so_ask_the_other_one_in_people_by_itself_with_its_own_answers"
+    )
     assert entries["people_is_one_list"]["formula"] == (
         "if len(stated_in_people_1) == len(stated_in_people_2) "
         "and len(stated_in_people_1) == len(stated_in_people_1_and_2): 1 "
         "else: state_the_same_people_in_every_relation_of_people"
     )
     assert entries["answer_out"]["formula"] == (
-        "people_is_stated == 1 and people_is_one_list == 1 and out"
+        "people_is_stated == 1 and people_is_of_one_run == 1 "
+        "and people_is_one_list == 1 and out"
     )
     stop = "state_the_people_of_this_tax_unit_also_if_there_are_no_children"
     days = {
@@ -424,13 +438,23 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
         for name, entry in entries.items()
         if entry["pattern"] == "derived_formula"
     }
-    # Each has two days, so that no engine reads it at any time.
+    # A list has no days in the engine. The question who is on it has the program's.
+    lists = [one for one in entries.values() if one["pattern"] == "derived_relation"]
+    asked = [one["predicate"] for one in lists]
+    assert asked == ["person_is_stated"] * 4 + ["stated_in_people_2"]
+    assert not any("effective_to" in one for one in lists)
+    # Each rule has two days, so that no engine reads it at any time.
     year, never = ("2026-01-01", "2026-12-31"), ("9999-12-31", "9999-12-31")
     assert days == {
         "person_is_stated": year,
         "people_is_stated": year,
+        "stated_in_people_1_once": year,
+        "stated_in_people_2_once": year,
+        "people_is_of_one_run": year,
         "people_is_one_list": year,
         "answer_out": ("2026-01-01", "2026-01-01"),
         stop: never,
+        "this_program_answers_one_tax_unit_in_each_run"
+        "_so_ask_the_other_one_in_people_by_itself_with_its_own_answers": never,
         "state_the_same_people_in_every_relation_of_people": never,
     }

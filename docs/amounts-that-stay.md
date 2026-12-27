@@ -1,13 +1,14 @@
 # Amounts that stay
 
-A program answers for a year. `axiom-encode programs amounts` lists every number
-that an answer reads, and says which ones began before that year. Such a number may
-still hold, like an age limit, or it may be last year's. Nothing in the rule files
-says which.
+A program answers for whole months, twelve at most. `axiom-encode programs amounts` lists
+every number that an answer reads, and says which ones began before the first of them.
+Such a number may still hold, like an age limit, or it may be last year's. Nothing in the
+rule files says which.
 
 `.axiom/composer/amounts-that-stay.jsonl` of a RuleSpec checkout says it, one line
-for one version of one rule and one program. Two readers, models of two companies, have
-read the whole stored section and agree.
+for one version of one rule from one day to another. It serves every program that answers
+for exactly these days. Two readers, models of two companies, have read the whole stored
+section and agree.
 
 ## How to make an entry
 
@@ -49,11 +50,11 @@ All three commands need the checkout and the tools:
 
 ## What an entry is bound to
 
-An entry names five things: the program and its period as the program file has them, the
-last day (`asked_until`), the address of the rule, and one hash. The hash has whole things
-in it:
+An entry names four things: the first and the last day that a program answers for
+(`asked_from` and `asked_until`), the address of the rule, and one hash. The hash has
+whole things in it:
 
-- the first four,
+- the first three,
 - the bytes of the rule's file,
 - the path and the text of the whole stored section that the file's head names,
 - the rule and its version as they stand in the compiled program, with every field, and
@@ -61,7 +62,10 @@ in it:
 
 If one of them changes, the entry is void and the number is read again. That's also so
 for a change that has nothing to do with the number, like another word in the file. The
-next year, another period and another program each get lines of their own.
+next year and any other days get lines of their own, also if they lie within these. Another
+program with the same days needs none, if the rule stands in it as it does here. It may
+stand there otherwise, for example if a name in its formula is a question in one program
+and another rule in the other.
 
 The number, its unit and its section aren't in the entry, because the commands take them
 from the program and the law each time.
@@ -85,10 +89,11 @@ again.
   address of the first year's file, and that file's law isn't the one that states the
   number. The declared year has to cover it.
 
-It names each rule that an answer reads and that has no version on some day of the
-year, and returns 1 for that too. Only the numbers by which the assembler stops a
-program may have none. They're known by their name, their first day, their source and
-their formula together.
+It names each rule that an answer reads and that has no version on some day up to the
+last day, and returns 1 for that too. Only the numbers by which the assembler stops a
+program may have none. They're known by their name, their first and last day (9999-12-31),
+their source and their formula together. An answer of the assembler ends with the last day
+on which its month or year can begin, and what it reads counts until that one is over.
 
 ## What a reader does
 
@@ -101,7 +106,8 @@ no others:
     year to year.
   - `until`: like `fixed`, but only up to `last_day`. Both readers have to name the same
     day. If the law's text ends on a day, say `until` and name that day, also if it is
-    after `read_until`.
+    after `read_until`. That's how long this program reads the number, and another one
+    with the same days may read it for longer.
   - `code`: the number is no amount of the law. It stands for one case of a list, such
     as 1 for a joint return, or for a row of a table. This is possible only if
     `code_is_possible` under `about` says so. Leave `words` and `adjusts` empty, and
@@ -114,7 +120,7 @@ no others:
   year, in the same form, also if they don't touch this amount. Write `none` if there
   are none.
 - `answers`: an answer to each of the four questions, in a sentence of its own and on one
-  line. If one doesn't apply, say why. The program's year is `period` to `asked_until`,
+  line. If one doesn't apply, say why. The program's year is `asked_from` to `asked_until`,
   and the unit is under `about`.
   1. Which words of the law print this amount, and in which unit?
   2. If the law prints it in another form (percent, words, a sum), how does it become
@@ -151,23 +157,37 @@ its public key with `--corpus-release-public-key`.
 
 ## What a program does with it
 
-`axiom-encode programs assemble` leaves out every output that reads an older number
-without an entry that holds, and names it in the program's head with the number, the
-rule and the reason. The other outputs stay. If there are entries, it needs `--corpus`,
-because an entry is bound to the stored law.
+`axiom-encode programs assemble` refuses a program if one of its outputs reads an older
+number without an entry that holds. It names all of them at once: the output, the number,
+the page that states it, and the last day on which the output reads it. Then either the
+request does without these outputs, or the numbers are read:
+
+1. `programs assemble --dry-run --emit FILE` writes the refused program too, and returns 1.
+2. `programs entries propose --program FILE LAST_DAY` writes down what has to be read in
+   it (see "How to make an entry").
+
+If there are entries, `programs assemble` needs `--corpus`, because an entry is bound to
+the stored law.
 
 Two cases need no entry or can't have one:
 
 - A number that a declared year of `.axiom/dated-rule-series.json` states, for as long as
-  that year goes on, needs none.
+  that year goes on, needs none. The program has to load that year's own file, and the
+  file has to have the number since the same day.
 - A number that another rule `sets` can't have one. It stands under the address of the
-  rule that it replaces, and that address doesn't say which law states it.
+  rule that it replaces, and that address doesn't say which law states it. The assembler
+  looks for such rules in every file that the program loads.
 
-The program's own outputs, `answer_...`, end with its last day. A rule of a page can
-still be asked by its full address, and then it gives the number of its page, also an
-older one.
+**For how long a number is read** is asked for each output by itself, up to the program's
+last day. That's later than the last day on which an answer can begin: in a program that
+answers until December 31, a monthly answer begins on December 1 at the latest and a
+yearly one on January 1, and the number has to hold to the end of that month or year.
 
 ## What an entry doesn't say
+
+An entry says that a number of a law holds from one day to another. What a State does
+differently, through a waiver or a rate of its own, isn't its subject. That belongs in the
+program's request. Nor does it say:
 
 - Whether the law was changed after its text was stored.
 - Whether another law, outside the stored section, changes the amount.

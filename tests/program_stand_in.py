@@ -150,7 +150,7 @@ def _own(entry: Mapping) -> dict:
     return rule | {"versions": [version]}
 
 
-def stand_in(root: Path, program_file: Path, _tools: object = None) -> Program:
+def stand_in(root: Path, program_file: Path, *_: object) -> Program:
     """Use it in the place of ``compile_program``."""
 
     spec = yaml.safe_load(program_file.read_bytes())
@@ -174,7 +174,9 @@ def stand_in(root: Path, program_file: Path, _tools: object = None) -> Program:
             mark = "relation." if kind in _RELATIONS else ""
             address = f"{target}#{mark}{rule['name']}"
             if kind == "source_relation":
-                sets[rule[kind]["target"]] = rule[kind]["value"]
+                # Any other relation between two rules changes neither.
+                if rule[kind].get("type") == "sets":
+                    sets[rule[kind]["target"]] = rule[kind]["value"]
                 continue
             if mark:
                 relations[address] = {**rule, "address": address}

@@ -10,9 +10,10 @@ unless that list was stated.
 The entries below are the script's own. They connect no page with another and
 say nothing about the law. The engine has no message of its own for a stop. So a
 stop is a number that has no value before the year 9999, and its name is the
-sentence that the engine prints. Each entry has a first and a last day, because an
-engine may forget the days of a rule with one version that has no last day, and a
-stop without its day is 0 at any time. For a list ``people`` they are
+sentence that the engine prints. Each rule has a first and a last day, because an engine
+may forget the days of a rule with one version that has no last day, and a stop without
+its day is 0 at any time. A list has no days in the engine. It takes in whoever
+``person_is_stated`` holds for, and that rule has the days. For a list ``people`` they are
 
 * ``person_is_stated``: true for everybody;
 * ``stated_in_people``: the people that somebody stated in its relation;
@@ -22,14 +23,18 @@ stop without its day is 0 at any time. For a list ``people`` they are
   the list names. It stops when nobody is stated and that fact is no, and also when
   somebody is stated and the fact is yes. The engine itself stops when the fact is
   missing;
+* ``people_is_of_one_run``: 1, or a stop when somebody on the list is also on the one of
+  another household. A person's own rule that looks at the household would then see both.
+  ``stated_in_people_by_person`` has the households of a person, and
+  ``stated_in_people_once`` says that it's only one;
 * ``people_is_one_list``: only if the list fills several relations of the program:
   1, or a stop when they don't hold the same people;
 * ``stated_in_people_1_and_2``: who is in the first relation and in the second one of
   the same household. If these are as many people as each of the two holds, both hold
   the same ones;
-* ``answer_<output>``: the page's answer, once every list is stated. It has the
-  program's first and last day. Other months get no answer: the amounts behind it
-  may be those of another year.
+* ``answer_<output>``: the page's answer, once every list is stated. It begins on the
+  program's first day and ends with the last one on which its month or year can begin.
+  Other months get no answer: the amounts behind it may be those of another year.
 """
 
 from __future__ import annotations
@@ -44,9 +49,12 @@ PERSON = "Person"
 ANSWER = "answer_"
 #: What the head of a program file says about them.
 HEADER = (
-    "# Ask this program for its answer_... outputs. A page's own rule can still be\n"
-    "# asked by its full address, but then nothing stops an answer about a household\n"
-    "# of which nobody is stated.\n"
+    "# A page's own rule can still be asked by its full address, but then nothing stops\n"
+    "# an answer about a household of which nobody is stated. Leave the program's own\n"
+    "# lists, stated_in_..., alone: people who are given there aren't checked.\n"
+    "# The program answers one household in each run. Ask another one by itself, and answer\n"
+    "# the questions about its people again: some of them are about that household.\n"
+    "# Ask this program for these outputs, each for just such a period:\n"
 )
 SOURCE = "axiom-encode programs assemble"
 _A_STOP = f"{SOURCE}: a stop, no rule of law"
@@ -70,7 +78,7 @@ class People:
     @property
     def checks(self) -> tuple[str, ...]:
         one = (f"{self.name}_is_one_list",) if len(self.relations) > 1 else ()
-        return (f"{self.name}_is_stated", *one)
+        return (f"{self.name}_is_stated", f"{self.name}_is_of_one_run", *one)
 
 
 @dataclass(frozen=True)
@@ -132,7 +140,7 @@ def _stops(people: People, answer: Answer) -> list[dict]:
         f"{stated[0]}_and_{index}": name for index, name in enumerate(stated[1:], 2)
     }
 
-    def those(name: str, relation: str, predicate: str) -> dict:
+    def those(name: str, relation: str, predicate: str, **more: Any) -> dict:
         return {
             "pattern": "derived_relation",
             "name": name,
@@ -144,12 +152,20 @@ def _stops(people: People, answer: Answer) -> list[dict]:
             "slot_entities": [PERSON, people.holder],
             "effective_from": answer.start,
             "source": _A_STOP,
+            **more,
         }
 
-    entries = [
-        those(name, relation, _STATED)
-        for name, relation in zip(stated, people.relations, strict=True)
-    ]
+    # The engine reads a filter only from the side for which it is declared: 1 is the
+    # household, and 0 the person.
+    person = {"entity": PERSON, "current_slot": 0, "related_slot": 1}
+    entries = []
+    for name, relation in zip(stated, people.relations, strict=True):
+        theirs, once = f"{name}_by_person", f"len({name}_by_person) == 1"
+        entries += [
+            those(name, relation, _STATED),
+            those(theirs, relation, _STATED, **person),
+            _entry(f"{name}_once", answer, "Judgment", once, entity=PERSON),
+        ]
     # In a filter, the engine takes another relation's name for the question whether
     # this person and this household stand in that one.
     first = people.relations[0]
@@ -178,6 +194,18 @@ def _stops(people: People, answer: Answer) -> list[dict]:
             number(none, people.nobody, "1", who),
             number(checked, somebody, some, none),
         ]
+    home = _words(people.holder)
+    stop = (
+        f"this_program_answers_one_{home}_in_each_run"
+        f"_so_ask_the_other_one_in_{people.name}_by_itself_with_its_own_answers"
+    )
+    alone = " and ".join(
+        f"count_where({name}, {name}_once) == len({name})" for name in stated
+    )
+    entries += [
+        _never(stop, answer),
+        number(f"{people.name}_is_of_one_run", alone, "1", stop),
+    ]
     if several:
         stop = f"state_the_same_people_in_every_relation_of_{people.name}"
         same = " and ".join(

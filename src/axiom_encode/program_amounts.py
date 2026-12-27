@@ -1,6 +1,6 @@
 """Which numbers the answers of a program read, and since when each one holds.
 
-A program answers for a year. A number that began before that year may still hold, like
+A program answers for a year at most. A number that began before it may still hold, like
 an age limit, or it may be last year's, like an amount that is printed anew every year.
 This lists them all, so that somebody can look at each one. It decides nothing.
 
@@ -32,6 +32,7 @@ from typing import Any
 
 import yaml
 
+from axiom_encode.program_assemble import _last_start, _month_ends
 from axiom_encode.program_compiled import (
     RELATION,
     CompileError,
@@ -51,6 +52,7 @@ _STOPS = re.compile(
     r"|state_who_is_in_\w+_or_that_\w+"
     r"|somebody_is_stated_in_\w+_although_\w+"
     r"|state_the_same_people_in_every_relation_of_\w+"
+    r"|this_program_answers_one_\w+_in_each_run_so_ask_the_other_one_in_\w+_by_itself_with_its_own_answers"
 )
 
 
@@ -90,6 +92,38 @@ class Reached:
         return f"{where} {since}: {numbers} <- {', '.join(self.read_by)}"
 
 
+def _on_the_way(
+    program: Program, output: str, day: str, first: str, last: str
+) -> dict[Item, int | None]:
+    """What an output rests on that day, each with the version that holds.
+
+    An answer of the assembler has one version, which ends when its last month or year
+    begins, and it counts until that is over. So it's asked for days of the program only,
+    and a yearly one for the whole year."""
+
+    answer = program.output(output)
+    if not _is_an_answer(program, answer):
+        return program.reached(output, day)
+    versions, period = program.versions(answer), program.rule(answer).get("period")
+    days = [(one.begins, one.ends) for one in versions]
+    begins = days[0][0]
+    if (
+        None in (*days[0], _last_start(period, (first, last)))
+        or first < begins
+        or not any(
+            days == [(begins, _last_start(period, (begins, until)))] and last <= until
+            for until in _month_ends(begins)
+        )
+    ):
+        said = " and ".join(f"from {start} to {end}" for start, end in days)
+        why = f"{output} is for a {period} that begins {said}"
+        raise CompileError(f"{why}, not for {first} to {last}")
+    found: dict[Item, int | None] = {answer: 0}
+    for _, name in versions[0].reads:
+        found |= program.reached(name, day)
+    return found
+
+
 def numbers_reached(
     program: Program, outputs: Sequence[str], first: str, last: str
 ) -> list[Reached]:
@@ -102,7 +136,7 @@ def numbers_reached(
     ends = [str(date.fromisoformat(day) - timedelta(days=1)) for day in turns[1:]]
     for day, end in zip(turns, [*ends, last], strict=True):
         for output in outputs:
-            for item, place in program.reached(output, day).items():
+            for item, place in _on_the_way(program, output, day, first, last).items():
                 if place is not None and program.versions(item)[place].numbers:
                     found.setdefault((item, place), set()).add(output)
                     until[item, place] = end
@@ -140,20 +174,16 @@ def _is_an_answer(program: Program, item: Item) -> bool:
 def versions_missing(
     program: Program, outputs: Sequence[str], first: str, last: str
 ) -> list[tuple[str, str, str]]:
-    """(output, first day, rule) for each rule that an output lacks on some day.
-
-    Two kinds of the assembler's own rules are left out: the numbers without a value by
-    which it stops a program, and an answer that has ended."""
+    """(output, first day, rule) for each rule that an output lacks on some day, but
+    for the numbers without a value by which the assembler stops a program."""
 
     found: dict[tuple[str, str], str] = {}
     for day in program.turns(first, last):
         for output in outputs:
-            for item, place in program.reached(output, day).items():
+            for item, place in _on_the_way(program, output, day, first, last).items():
                 if place is not None or item[0] == RELATION:
                     continue
-                # An answer ends with the last day on which its period can begin.
-                ended = day > first and _is_an_answer(program, item)
-                if not ended and not _is_a_stop(program, item):
+                if not _is_a_stop(program, item):
                     rule = program.address(item) or item[1]
                     found.setdefault((output, rule), day)
     return sorted((output, day, rule) for (output, rule), day in found.items())

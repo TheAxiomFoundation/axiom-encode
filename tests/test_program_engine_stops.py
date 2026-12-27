@@ -16,9 +16,8 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import program_assemble as pa
-from axiom_encode.program_build import Means
-from axiom_encode.program_compiled import CompileError, Tools
-from axiom_encode.program_left_out import assemble_what_stays
+from axiom_encode.program_build import Means, assemble_and_build
+from axiom_encode.program_compiled import Tools
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.test_program_assemble import write_facts
 from tests.test_program_assemble_check import COMMIT
@@ -56,7 +55,7 @@ def _assemble(program: Program, composer: Path, engine: Path):
     slot_map = pa.load_slot_map(program.slots)
     inputs = pa._load_inputs(program.root, slot_map)
     means = Means(Tools(composer, engine))
-    return assemble_what_stays(program.root, slot_map, inputs, means)
+    return assemble_and_build(program.root, slot_map, inputs, means)
 
 
 @pytest.fixture
@@ -160,8 +159,11 @@ def test_a_composer_that_drops_last_days_writes_no_program(
     # assembled. Once it keeps the last days too, this test has nothing to ask.
     _seven_outputs(program)
     tools = real_program_tools.composer, real_program_tools.program_engine
-    with pytest.raises(CompileError, match="is_stated, a rule that the assembler wri"):
-        _assemble(program, *tools)
+    [refusal] = _assemble(program, *tools).refusals
+    assert refusal.op == pa.NOT_BUILT
+    assert (
+        "is_stated" in refusal.reason and "as the assembler wrote it" in refusal.reason
+    )
 
 
 def test_an_import_that_isnt_there_gives_no_program(
@@ -171,8 +173,32 @@ def test_an_import_that_isnt_there_gives_no_program(
     program.file("root", out, imports=("gone",))
     program.map()
     tools = real_assembled_composer, real_program_tools.program_engine
-    with pytest.raises(CompileError, match="gone"):
-        _assemble(program, *tools)
+    [refusal] = _assemble(program, *tools).refusals
+    assert refusal.op == pa.NOT_BUILT
+    assert "gone" in refusal.reason
+
+
+def test_last_years_amount_is_refused_by_its_page(
+    program: Program, real_engine, real_assembled_composer
+) -> None:
+    """The real two build the program, and what they built says what an output reads."""
+
+    old = {"effective_from": "2025-01-01", "effective_to": "2026-12-31"}
+    old |= {"formula": "2200"}
+    part = _rule("part", None, "Money", "0", kind="parameter", unit="USD")
+    program.file(
+        "root",
+        _until_december(_yes("lives", "1 == 1")),
+        _until_december(_usd("help", "if 1 == 1: part else: asked")),
+        part | {"versions": [old]},
+    )
+    program.map(outputs=("lives", "help"))
+    [refusal] = _assemble(program, real_assembled_composer, real_engine.binary).refusals
+    assert (refusal.op, refusal.slot) == ("amount", "help")
+    assert refusal.reason == (
+        f"reads 2200 (the whole value) of {MANUAL}/root#part until 2026-12-31, a number "
+        "since 2025-01-01: no entry"
+    )
 
 
 @pytest.fixture
@@ -208,8 +234,8 @@ def test_a_person_is_the_same_on_the_lists_of_two_files(sizes) -> None:
     # Everybody but bo: 100 + 3.
     for order in ("ann bo cy", "cy bo ann", "bo cy ann"):
         assert sizes("ann bo cy", order) == "103"
-        # Bo lives in two homes, and each counts bo once.
-        assert sizes("ann bo cy", order, ("bo", "bo")) == "103"
+        # Dan and eve live next door, and their home has another run.
+        assert sizes("ann bo cy", order, ("dan eve", "eve dan")) == "103"
 
 
 def test_two_lists_have_to_hold_the_same_people(sizes) -> None:
@@ -217,7 +243,32 @@ def test_two_lists_have_to_hold_the_same_people(sizes) -> None:
     for part, root in (("ann bo", "ann bo cy"), ("ann bo", "ann cy"), ("ann", "bo")):
         assert same in sizes(part, root)
         assert same in sizes(root, part)
-        # What the list of another home says doesn't count.
-        assert same in sizes(part, root, (root, part))
+        # What the lists of another home say doesn't count.
+        assert same in sizes(part, root, ("dan", "dan"))
     assert sizes("ann bo", "").startswith("stopped: ")
     assert sizes("", "ann bo").startswith("stopped: ")
+
+
+def test_a_person_of_two_homes_stops_the_run(sizes) -> None:
+    # Each of the two relations counts, also if the other one has nobody twice.
+    alone = (
+        "this_program_answers_one_household_in_each_run"
+        "_so_ask_the_other_one_in_member_of_home_by_itself_with_its_own_answers"
+    )
+    for next_door in (("bo", "bo"), ("bo dan", "dan"), ("", "cy")):
+        assert alone in sizes("ann bo cy", "ann bo cy", next_door)
+
+
+def test_a_persons_rule_never_sees_two_homes(program: Program, ask) -> None:
+    """Its amount depends on how many homes the engine knows, so on what else is asked."""
+
+    shared = _usd("shared", "pay / len(member_of_home)", entity="Person")
+    around = _usd("around", "sum(member_of_home.shared)")
+    rules = map(_until_december, (shared, around))
+    program.file("root", RELATION, *rules)
+    program.map(outputs=("around",))
+    given = {"root#input.pay": {"ann": "100", "bo": "20", "cy": "3"}}
+    here, there = {"root": ("ann", "bo")}, {"root": ("cy",)}
+    assert ask("around", given, here) == "120"
+    assert ask("around", given, here, there) == "120"
+    assert "one_household_in_each_run" in ask("around", given, here, {"root": ("bo",)})
