@@ -46188,7 +46188,8 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. When the calls cannot show the whole candidate, no call
+        call passes. When the calls cannot show the whole candidate, or one
+        call cannot show the reviewed entries of the unit, no call
         is made: the result has no score and its error starts with
         ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
@@ -46325,6 +46326,14 @@ Output ONLY valid JSON:
 
 {_REVIEW_REPLY_SHAPE}
 """
+        if (
+            review_source is not None
+            and review_source.reviewed_entries
+            and len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES
+        ):
+            return self._incomplete_review_result(
+                f"the call would need more than {MAX_PROMPT_BYTES} bytes", start=start
+            )
         prompt_sha256 = _sha256_text(prompt)
         # The prompt quotes a bounded prefix of each file; record whether the
         # reviewer was shown the whole of what the digests above name.

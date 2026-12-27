@@ -146,6 +146,24 @@ A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
 
+## What the module's reviewer reads
+
+The generalist reviewer of a module reads the entries for the module's unit: in
+`encode`, in the second review before an apply, in `promote-reviewed-candidate
+--require-review` and in `review-record create`. As for the check, the path and the
+stored text must be the entry's, and the whole list must be valid. The review context
+of the prompt then ends with one line of JSON for each entry: its words, its `reading`
+with the field of that reading, `reason`, `reviewer_must_verify` and `not_examined`.
+So write each point of `reviewer_must_verify` for a reader who has the source text, the
+module and its cases.
+
+A review in several calls shows the lines in each call. Nothing is shortened: a prompt
+with such lines above 120,000 bytes isn't sent, and the review is incomplete
+(`review_incomplete`), never passed. A unit without an entry has no such lines in its
+prompt. The answers come back as issues of the review; no code reads them for a point.
+The four reviewers of `validate` don't get the lines, since their prompts hold no
+source text.
+
 ## Numbers that only name something
 
 A `no_amount` entry quotes the exact clause, including any square brackets.

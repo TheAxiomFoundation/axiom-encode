@@ -188,6 +188,7 @@ from ..yaml_anchor_limit import (
     check_written_out_size,
 )
 from . import import_load_guard as _import_load_guard
+from . import reviewed_readings
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
@@ -11628,6 +11629,13 @@ def _evaluate_artifact_in_scope(
                 if reviewer_runs
                 else None
             ),
+            reviewed_entries=(
+                reviewed_entries_for_the_reviewer(
+                    source_citation_path, local_corpus_release
+                )
+                if reviewer_runs
+                else ""
+            ),
         )
         review_context = review_source.single_call_context()
         if not reviewer_runs:
@@ -12015,6 +12023,7 @@ def generalist_review_source(
     *,
     advisory_context: str = "",
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
+    reviewed_entries: str = "",
 ) -> ReviewSource:
     """The source excerpt of a generalist review and the context around it.
 
@@ -12023,7 +12032,8 @@ def generalist_review_source(
     them. ``advisory_context`` is the text of advisory validator findings,
     empty when there are none. ``surrounding_context`` is the text
     around the slice, as the encoder got it; it stands outside the excerpt,
-    so it is no part of the reviewed source.
+    so it is no part of the reviewed source. ``reviewed_entries`` is the text
+    of :func:`reviewed_entries_for_the_reviewer`.
     """
 
     context_after = _surrounding_context.reviewer_guidance(surrounding_context)
@@ -12049,6 +12059,24 @@ def generalist_review_source(
             "Judge citation fidelity against the embedded source-text docstring and this authoritative source excerpt:\n\n"
         ),
         context_after=context_after,
+        reviewed_entries=reviewed_entries,
+    )
+
+
+def reviewed_entries_for_the_reviewer(
+    citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
+) -> str:
+    """The reviewer's text on the reviewed entries of one unit; empty without one.
+
+    The complete-source check looks an entry up by the unit's path and the
+    text that ``release`` holds for it. This reads the same two.
+    """
+
+    if not reviewed_readings.on_path(citation_path):
+        return ""
+    return reviewed_readings.for_the_reviewer(
+        citation_path,
+        _corpus_resolver.resolve_local_corpus_source(citation_path, release).body,
     )
 
 
