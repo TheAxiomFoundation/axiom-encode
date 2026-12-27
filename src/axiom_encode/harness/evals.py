@@ -12039,6 +12039,7 @@ def generalist_review_source(
     source_text: str,
     *,
     advisory_context: str = "",
+    stated_results: str = "",
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
     reviewed_unit: tuple[str, str] | None = None,
 ) -> ReviewSource:
@@ -12047,7 +12048,8 @@ def generalist_review_source(
     One call shows the first 4,000 characters of the excerpt between the two
     context strings; a chunked review shows each chunk of the excerpt between
     them. ``advisory_context`` is the text of advisory validator findings,
-    empty when there are none. ``surrounding_context`` is the text
+    empty when there are none. ``stated_results`` is what
+    :func:`stated_results.review_notes` gives. ``surrounding_context`` is the text
     around the slice, as the encoder got it; it stands outside the excerpt,
     so it is no part of the reviewed source. ``reviewed_unit`` is what
     :func:`reviewed_unit_source` gives. If entries apply to that text, the
@@ -12061,6 +12063,7 @@ def generalist_review_source(
         # The places count the characters of the stored text, line endings included.
         shown = reviewed_unit[1]
         advisory_context = _with_marked_quotes(advisory_context)
+        stated_results = _with_marked_quotes(stated_results)
     context_after = _surrounding_context.reviewer_guidance(
         surrounding_context, marked=bool(reviewed_entries)
     )
@@ -12074,8 +12077,9 @@ def generalist_review_source(
             "so a boolean day-predicate helper on `period: Day`, plus explicit trigger preconditions from the source text, "
             "is an acceptable representation."
         )
-    if advisory_context:
-        context_after += "\n\n" + advisory_context
+    for context in (advisory_context, stated_results):
+        if context:
+            context_after += "\n\n" + context
     other_text = _one_line_ending(shown) != _one_line_ending(source_text)
     return ReviewSource(
         text=shown.strip(),

@@ -12,7 +12,16 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+import yaml
+
+from axiom_encode.checks import (
+    IssueSubject,
+    ValidationIssue,
+    advisory_issue_records,
+    advisory_review_context,
+    declare_check,
+)
+from axiom_encode.harness.unique_key_yaml import safe_load_unique_keys_with_position
 
 if TYPE_CHECKING:
     from axiom_encode.harness.import_reads import ImportedProgram
@@ -118,6 +127,42 @@ def _notes(
         for address in sorted(stated)
         for rule in readers(address)
     )
+
+
+def _loaded(text: bytes | None) -> Any:
+    try:
+        return safe_load_unique_keys_with_position((text or b"").decode())
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return None
+
+
+def review_notes(rulespec: bytes, companion: bytes | None) -> str:
+    """The same list for a review without the page check: every stated result."""
+
+    from axiom_encode.harness.import_reads import words
+
+    module, cases = _loaded(rulespec), _loaded(companion)
+    cases = cases.get("cases") if isinstance(cases, dict) else cases
+    if (
+        not isinstance(module, dict)
+        or not isinstance(cases, list)
+        or not states_a_result(module, cases)
+    ):
+        return ""
+    rules = module.get("rules")
+    reads = {
+        str(rule.get("name")): words(rule)
+        for rule in (rules if isinstance(rules, list) else ())
+        if isinstance(rule, dict)
+    }
+    stated: dict[str, list[Any]] = {}
+    for case in cases:
+        output = case.get("output") if isinstance(case, dict) else None
+        for address in _imports(module) if isinstance(output, dict) else ():
+            if address in output:
+                stated.setdefault(address, []).append(case.get("name"))
+    notes = _notes(stated, lambda a: [r for r, w in reads.items() if _name(a) in w])
+    return advisory_review_context(advisory_issue_records(notes), source_in_prompt=True)
 
 
 class StatedResults:

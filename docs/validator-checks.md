@@ -2101,7 +2101,9 @@ that the file reads only through stated results is left out of the case that is 
 If less is missing this way, the file is judged by it, and the advisory check
 `complete-source-unit:tests/stated-imported-result` lists each rule that reads a stated
 result, the address of the result and the names of the cases. If not, every finding stays as
-it was. The generalist reviewer reads that list in `encode`. For
+it was. The generalist reviewer reads that list in `encode`. In the second review before an
+apply, in `promote-reviewed-candidate --require-review` and in `review-record create`, the
+reviewer reads such a list of every stated result, also of one that no demand needed. For
 each line, look up both pages: is it the result that the page means, does the rule read it
 the right way round, and is no other result missing that the page takes from elsewhere? Then
 work out a household for each of these three questions that the file's own cases don't answer.

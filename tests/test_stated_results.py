@@ -369,3 +369,14 @@ def test_a_case_without_a_stated_result_is_the_same_object(tmp_path):
     assert results.cases[1] == "no case"
     assert results.for_the_reviewer() == ()
     assert stated_results.known_facts(case) is case["input"]
+
+
+def test_a_review_without_the_page_check_names_every_stated_result(tmp_path):
+    module = yaml.safe_dump(_files(tmp_path)).encode()
+    notes = stated_results.review_notes(module, yaml.safe_dump(_pair()).encode())
+    assert f"[{stated_results.CHECK_STATED_RESULT.id}]" in notes
+    assert f"Rule `proportion_applies` reads the imported result `{RESULT}`" in notes
+    assert "`they allocate`, `nobody signed`" in notes
+    for companion in (None, b"", b"- [", yaml.safe_dump(_pair(stated={})).encode()):
+        assert stated_results.review_notes(module, companion) == ""
+    assert stated_results.review_notes(b"- [", b"") == ""

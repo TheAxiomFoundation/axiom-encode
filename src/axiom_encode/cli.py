@@ -12164,6 +12164,7 @@ def _review_staged_rulespec_pair(
     reviewed_unit: tuple[str, str] | None = None,
 ) -> ValidationResult:
     from axiom_encode.harness.evals import generalist_review_source
+    from axiom_encode.harness.stated_results import CHECK_STATED_RESULT, review_notes
     from axiom_encode.harness.validator_pipeline import run_generalist_review
 
     with tempfile.TemporaryDirectory() as temporary:
@@ -12177,6 +12178,12 @@ def _review_staged_rulespec_pair(
             review_source=generalist_review_source(
                 source_text,
                 advisory_context=advisory_context,
+                # The page check of an encode may have named them already.
+                stated_results=(
+                    ""
+                    if CHECK_STATED_RESULT.id in advisory_context
+                    else review_notes(rulespec, companion)
+                ),
                 surrounding_context=surrounding_context,
                 reviewed_unit=reviewed_unit,
             ),
