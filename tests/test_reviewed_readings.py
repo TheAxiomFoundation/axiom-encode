@@ -1,6 +1,7 @@
 """All law texts and module fixtures here are made up for these tests."""
 
 import json
+import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -66,6 +67,48 @@ def test_registry():
     """The committed list loads strictly: a pending or broken entry fails here."""
     path = rr.Path(rr.__file__).with_name("data") / "reviewed_readings.jsonl"
     assert rr.load() == rr.parse(path.read_text("utf8"))
+
+
+def test_missing_evidence_names_the_file():
+    path = "docs/missing-evidence.md"
+    with pytest.raises(ValueError) as error:
+        rr.parse(json.dumps(entry(CLASS) | dict(review_evidence=path)))
+    assert str(error.value) == f"invalid reviewed reading: no evidence file at {path}"
+
+
+@pytest.mark.parametrize("path", ["/missing.md", "docs/../missing.md", "docs/out.md"])
+def test_unsafe_evidence_keeps_the_generic_error(monkeypatch, path):
+    if path == "docs/out.md":
+        resolve = rr.Path.resolve
+        target = rr.ROOT / path
+
+        def outside(self):
+            return rr.ROOT.parent / "out.md" if self == target else resolve(self)
+
+        monkeypatch.setattr(rr.Path, "resolve", outside)
+    with pytest.raises(ValueError, match="^invalid reviewed reading$"):
+        rr.parse(json.dumps(entry(CLASS) | dict(review_evidence=path)))
+
+
+def test_invalid_list_is_read_twice_but_warns_once(monkeypatch, caplog):
+    from unittest.mock import Mock
+
+    raw = json.dumps(entry(CLASS) | dict(review_evidence="docs/missing-evidence.md"))
+    read = Mock(return_value=raw)
+    monkeypatch.setattr(rr.Path, "read_text", read)
+    monkeypatch.setattr(rr, "load", rr.cache(rr.load.__wrapped__))
+    monkeypatch.setattr(rr, "_warned", False)
+    assert rr.on_path(CITE) == ()
+    assert rr.on_path(CITE) == ()
+    assert read.call_count == 2
+    assert caplog.record_tuples == [
+        (
+            rr.__name__,
+            logging.WARNING,
+            "Refused reviewed readings: invalid reviewed reading: "
+            "no evidence file at docs/missing-evidence.md",
+        )
+    ]
 
 
 def test_unavailable(monkeypatch):
@@ -157,6 +200,14 @@ def test_version_after_the_replacement(monkeypatch):
     assert LAW["citation_path"] in str(
         findings(monkeypatch, text, payload, cases, entry(text, REPLACE))
     )
+
+
+def test_an_installed_package_refuses_blank_evidence(monkeypatch):
+    # It holds no review file, so it can only check the name.
+    monkeypatch.setattr(rr, "in_checkout", lambda: False)
+    assert rr.parse(json.dumps(entry(CLASS) | dict(review_evidence="docs/x.md")))
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(CLASS) | dict(review_evidence=" ")))
 
 
 def test_duplicate():
