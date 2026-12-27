@@ -269,8 +269,11 @@ def page_reference_spans(
             yield RULE_CHAPTER_AND_SECTION, header, "section"
         for pattern in _own_chapter_passages(corpus_citation_path):
             for match in pattern.finditer(text):
-                # `Refer to 0840.0101 3 persons`, as in the own-chapter form.
-                if not _COUNT_FOLLOWS.match(text, match.end()):
+                # `Refer to 0840.0101 3 persons`, `Refer to 0840.0101 per month`.
+                if not (
+                    _COUNT_FOLLOWS.match(text, match.end())
+                    or _VALUE_AFTER.match(text, match.end())
+                ):
                     yield RULE_OWN_CHAPTER_PASSAGE, match, "number"
         for match in _spaced_behind_header(text, corpus_citation_path):
             yield RULE_SPACED_BEHIND_HEADER, match, "page"
