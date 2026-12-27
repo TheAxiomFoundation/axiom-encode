@@ -582,7 +582,8 @@ def test_no_relation_sets_a_value_or_names_these_rules():
         assert not shown(rules=relation("sets", target))
     assert shown(rules=relation("cites", f"{MODULE}#another"))
     for name in (BARRED, WED):
-        assert not shown(rules=relation("cites", f"{MODULE}#{name}"))
+        for module in (MODULE, OTHER):
+            assert not shown(rules=relation("cites", f"{module}#{name}"))
 
 
 @pytest.mark.parametrize(

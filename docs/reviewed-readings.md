@@ -271,8 +271,8 @@ All rules of the first two kinds are derived Judgments with the same entity, the
 period and one version. They have no field for a relation, an index, a default, a unit or
 rounding. Their formulas stand on one line, in lower case and with single blanks, without a
 comment, a quotation mark, `true` or `false`. If the module has a `source_relation` of the
-type `sets`, whatever it sets, the entry changes nothing. A relation of another type doesn't
-name one of these rules.
+type `sets`, whatever it sets, the entry changes nothing. A relation of another type
+doesn't hold the name of one of these rules, also not as the name of another module's rule.
 
 For each address, two cases assert the condition's rule and every rule that it reads, each
 as `holds` or `not_holds`. Among these values they differ only in the rule for this address
@@ -292,7 +292,9 @@ would meet the entry. That also holds if the text is a list of definitions witho
 brackets, or if the word "means" or "mean" stands in the condition or before it, in its
 sentence or in its item. The item is the innermost one with a mark in brackets, or the whole
 text if there is none. A sentence ends at a period, a question mark or an exclamation mark
-after a small letter, a digit or a bracket and before a capital letter or a bracket.
+that comes after a small letter, a digit, a closing bracket or a quotation mark, and before
+a blank and a capital letter, an opening bracket or a quotation mark. Closing brackets and
+quotation marks can stand between the mark and the blank.
 
 Everything else is asked as before, the readings of numbers and the formula clauses too. No
 name counts for anything. Whether an address is the right one, how the addresses are
