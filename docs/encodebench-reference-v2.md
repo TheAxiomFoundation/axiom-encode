@@ -223,7 +223,7 @@ the `reference_run_id`. The block of each stream holds:
 | `start_wrong` | two votes for a wrong start date |
 | `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
 | `start_contradicts` | votes for a right start on a basis that shows none |
-| `fault_classes` | the class of each fault that its readers name, such as a missing condition or an output name that is too wide; two names for one error stand joined |
+| `fault_classes` | the class of each fault that its readers name, such as a missing condition, one answer for several items (`per_item`) or an output name that is too wide; two names for one error stand joined |
 | `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
 | `weighted_rate` | the headline, with its interval and effective sample (production only) |
 | `cells` | the same counts per program and source kind, beside the units that the queue ran in the same days, as short digests, so that a unit of two weeks counts once in the pass rate (production only) |
@@ -236,7 +236,12 @@ answers.
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
 persons outside the rule; an output whose name says more than its formula; a
-missing end date or a missing later version.
+missing end date or a missing later version; one answer for a person or household
+where the text decides for each item (each bill, payment, policy or vehicle).
+Readers look for the last kind since the brief names `per_item`. A read under an
+older brief is another series (`protocol`): do not compare or pool the two. A
+reader names one class per case, so the count of `per_item` in `fault_classes` is a
+lower bound.
 
 ### Protocol, version 1
 
@@ -287,6 +292,11 @@ missing end date or a missing later version.
    is a fault again only with a test case that shows it in the engine. Else it
    is unsettled. A case that cannot be mapped stays a fault and is counted as
    not run.
+   A `per_item` fault has two items, but the check enters one value for both. When
+   it does not show the fault with one value that fits an item, and another value
+   that fits an item was not tried or gives a wrong result, no vote falls and the
+   case is counted as not run. For an input that asks if any item meets the
+   condition, only "yes" fits.
 10. **Control cases.** Two of the 20 cases have a known answer. They never
     enter a rate. There are two types, reported apart:
     - *attention*: a module whose fault an earlier read found. A reader who
@@ -1032,7 +1042,8 @@ not by a reader. The readers saw the whole page or section, with one exception: 
 13 Nebraska regulation cases (8 known-good, 5 known-bad) the packet does not show the
 whole section, only the paragraph and the units near it. 25 of the stored faults
 were read under the brief of the encoding queue, the others under the brief of the
-content read.
+content read. All were read before the brief asked about items (`per_item`), so
+a known-good label does not exclude that fault.
 
 - **Most faults are close readings.** In 55 of the 69 known-bad cases from the content
   read, both readers who name the fault call the case close. A reviewer that passes

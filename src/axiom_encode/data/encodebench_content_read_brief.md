@@ -12,7 +12,9 @@ Read each case alone. Read the unit text word by word against the module, then t
 - `FAULT`: at least one output gives a wrong result for a person or a month that you can name.
 - `UNSURE`: the packet does not let you decide.
 
-Look for: a missing or extra condition, exception or limit; an effect outside what the headings of the unit and of its page state; a necessary condition used as a sufficient one; "and" against "or"; a wrong comparison (more than, at least); a wrong value, period or rounding; a missing end date or a missing later version; a wrong result for persons outside the rule; an output whose name says more than its formula; a deferred part that changes the result of an output that is present.
+Look for: a missing or extra condition, exception or limit; an effect outside what the headings of the unit and of its page state; a necessary condition used as a sufficient one; "and" against "or"; a wrong comparison (more than, at least); a wrong value, period or rounding; an amount that the text counts in one month and the module counts in another month too; a missing end date or a missing later version; a wrong result for persons outside the rule; an output whose name says more than its formula; a deferred part that changes the result of an output that is present.
+
+Ask one question for each input: does the text decide once for the person or the household, or for each item (each bill, payment, policy, vehicle, job, transfer or member)? Look for an input of a person or a household that holds one value (yes or no, a category, or an amount) for all items together. Where the text decides for each item, make a test case with two items in one month: one that meets the condition of the text and one that does not. Enter the value that the name of the input asks for. If one value fits the first item and another value fits the second, try both. When such a value gives a wrong result, that is a `FAULT` of the class `per_item`. Name both items in `inputs`, the result by the text in `by_text` (one result for the person or the household, or one for each item when the text gives each item its own result), and the result of the module for each value that you tried in `by_module`. It is no fault when the text asks only if any item meets the condition and "yes" because of one item gives the right result; when the text itself decides once for all items, or adds them up; when the person cannot have two such items in the month; when the `entity` of the input is the item itself; or when the name of the input says that it holds only the items that count.
 
 Not a fault: style; a part of another paragraph that the module openly leaves to that paragraph and that no present output needs; a missing output that no text asks for. A wrong start date is never a `FAULT`. It has its own field. But a value or a condition that the text changes from a later date on, and that the module leaves out, is a `FAULT`.
 
@@ -21,8 +23,9 @@ For a `FAULT` give the test case: the inputs, the result by the text, the result
 For a `FAULT` also give its class in `fault_class`:
 
 - `missing_condition`, `extra_condition`, `missing_exception`
-- `wrong_value` (a number, a limit, a floor or a rounding), `wrong_comparison`, `wrong_period`
+- `wrong_value` (a number, a limit, a floor or a rounding), `wrong_comparison`, `wrong_period` (or an amount counted in a second month)
 - `missing_version` (a later or an earlier version, or an end date)
+- `per_item` (one answer for several items, where the text decides for each item)
 - `outside_rule` (a wrong result for persons outside the rule)
 - `name_too_wide` (the output name says more than its formula)
 - `other`
