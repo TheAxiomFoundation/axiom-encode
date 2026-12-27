@@ -64,8 +64,8 @@ opens the next page, a condition in the other part of a manual. ``limiting_text`
 selects such text in groups. A group is given whole or not at all: it is left out
 when all text around the unit would be longer than ``CONTEXT_TEXT_LIMIT``. A group
 that is left out is named in the prompt, with its paths, so it is never cut in
-silence; it does not stop the encode. A row that stands inside another given row is
-given once.
+silence; it does not stop the encode. A row whose own text is not proven is named
+in the same way. A row that stands inside another given row is given once.
 
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
@@ -235,11 +235,12 @@ class LimitingText:
 
 @dataclass(frozen=True)
 class LeftOutText:
-    """A group of limiting text that is too long to give."""
+    """Limiting text that is not given: a group that is too long, or rows whose own
+    text is not proven (``characters`` is then ``None``)."""
 
     group: str
     citation_paths: tuple[str, ...]
-    characters: int
+    characters: int | None = None
 
 
 @dataclass(frozen=True)
@@ -339,8 +340,14 @@ class SurroundingContext:
                 {
                     "group": item.group,
                     "corpus_citation_paths": list(item.citation_paths),
-                    "characters": item.characters,
-                    "limit": CONTEXT_TEXT_LIMIT,
+                    **(
+                        {}
+                        if item.characters is None
+                        else {
+                            "characters": item.characters,
+                            "limit": CONTEXT_TEXT_LIMIT,
+                        }
+                    ),
                 }
                 for item in self.left_out
             ]
@@ -943,11 +950,13 @@ def with_limiting_text(
     left_out: list[LeftOutText] = []
     unproven = list(context.unproven)
     for group in limiting_groups(citation_path, rows, _own_text):
-        joined = dict(given)
+        joined, not_proven = dict(given), []
         for selected in group.items:
             item, reasons = _limiting_text(selected.citation_path, selected.whole, rows)
             unproven += [UnprovenText(selected.citation_path, r) for r in reasons]
-            if item is not None:
+            if item is None:
+                not_proven.append(selected.citation_path)
+            else:
                 joined[selected.citation_path] = item
         whole = [path for path, item in joined.items() if item.body_sha256]
         joined = {
@@ -956,10 +965,13 @@ def with_limiting_text(
             if not any(path.startswith(f"{outer}/") for outer in whole)
         }
         size = sum(len(piece) for item in joined.values() for piece in item.pieces)
+        if not_proven:
+            left_out.append(LeftOutText(group.name, tuple(not_proven)))
         if used + size <= CONTEXT_TEXT_LIMIT:
             given = joined
             continue
-        missing = [path for path in joined if path not in given]
+        # A row of which only the own text is given is still missing.
+        missing = [path for path, item in joined.items() if given.get(path) != item]
         left_out.append(LeftOutText(group.name, tuple(missing), used + size))
     return replace(
         context,
@@ -1023,12 +1035,14 @@ _PAGE_BLOCK_USE = """\
 _LIMITING_USE = f"""\
 - The parts under the label "[{LIMITING_LABEL}]" have rules of their
   own; do not encode those rules here. Read them for one question: does a
-  statement there limit a rule of this unit? It does when it says for whom, when,
-  under which condition or up to which amount this unit's rule holds, or when it
-  excepts a case from it. Then this unit's rule must carry that limit: import that
-  part's rule when the workspace has it, or else use an input that names the real
-  fact, never the paragraph or page that states it. A limit that a part states for
-  its own item only does not apply to this unit."""
+  statement there limit a rule of this unit? It does when it says for whom, when
+  or under which condition this unit's rule holds, or when it excepts a case from
+  it. Then this unit's rule must carry that limit: import that part's rule when
+  the workspace has it, or else use an input that names the real fact, never the
+  paragraph or page that states it. When the limit is an amount that only that
+  part prints, such as a maximum, do not write the amount: import that part's rule,
+  or use an input that names the amount. A limit that a part states for its own
+  item only does not apply to this unit."""
 #: One line for all shown text. A separate constant, so that a measurement can
 #: compare the text with and without it.
 _EVERY_LIMIT = """\
@@ -1072,7 +1086,8 @@ that the page was not shown, and do not state that no such limit exists.
     left_out = _left_out_note(context)
     if left_out:
         left_out = f"""
-Text beside this unit that is NOT SHOWN, because it is too long: {left_out}.
+Text beside this unit that is NOT SHOWN, because it is too long or cannot be
+separated from other text: {left_out}.
 It can limit this unit. Do not state that no such limit exists.
 """
     text = context.text
@@ -1092,8 +1107,8 @@ It can limit this unit. Do not state that no such limit exists.
     if context.limiting:
         manual = context.limiting[0].citation_path.split("/")[1] == "manual"
         whats.append(
-            f"{'other pages of the manual' if manual else 'other paragraphs'} that can "
-            "limit it"
+            f"{'other pages of the manual' if manual else 'other text of the section'} "
+            "that can limit this unit"
         )
         uses.append(_LIMITING_USE)
         owners.append("part")
@@ -1171,7 +1186,7 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
     if left_out:
         left_out = f"""
 
-Text beside the source slice that is NOT SHOWN, because it is too long: {left_out}. It can limit the slice. Do not state that the RuleSpec carries every limit."""
+Text beside the source slice that is NOT SHOWN, because it is too long or cannot be separated from other text: {left_out}. It can limit the slice. Do not state that the RuleSpec carries every limit."""
     if not text:
         return left_out
     whats, blockings, wholes = [], [], []
@@ -1204,7 +1219,7 @@ Text beside the source slice that is NOT SHOWN, because it is too long: {left_ou
     if context.limiting:
         whats.append(
             f'under the label "[{LIMITING_LABEL}]", other paragraphs or pages that can '
-            "limit it"
+            "limit the slice"
         )
         blockings.append(
             "a part under that label excepts a person, case, time or amount from the "
@@ -1212,10 +1227,13 @@ Text beside the source slice that is NOT SHOWN, because it is too long: {left_ou
             "gives the slice's effect without it: no condition, import or input, and "
             "no input name, carries that limit. Your issue must quote the words of the "
             "limit and give one concrete case with the result by the text and the "
-            "result by the RuleSpec. A limit that a part states for its own item only "
-            "does not count."
+            "result by the RuleSpec. A limit that a part states for its own item only, "
+            "a duty of staff (what to ask for, record or send), and a later calculation "
+            "that uses the slice's result do not count."
         )
-        wholes.append("the rules, items, conditions or amounts that those parts state")
+        wholes.append(
+            "the rules of those parts, or the conditions and amounts of their own items"
+        )
     what, blocking = ", and ".join(whats), " Also blocking: ".join(blockings)
     whole = "; or ".join(wholes)
     given = f"""=== BEGIN SURROUNDING CONTEXT ===

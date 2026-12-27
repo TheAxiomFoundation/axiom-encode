@@ -95,6 +95,13 @@ def test_a_paragraph_gets_its_siblings_and_the_paragraph_that_names_it(tmp_path)
         ("as defined in paragraph (c) of part 271", False),
         ("as defined in § 271.2(c)", False),
         ("as defined in (c)", False),
+        ("as defined in paragraphs (b)(1) and (c) of § 271.2", False),
+        ("as defined in paragraph (c)(1) of § 271.2", False),
+        ("as defined in paragraph (c) of 7 CFR 271.2", False),
+        ("as defined in paragraph (c) of the Food and Nutrition Act", False),
+        ("as defined in paragraph (c) of that section", False),
+        ("as defined in paragraph (c), § 271.2", False),
+        ("as defined in paragraph (c) of § 900.9", True),
     ],
 )
 def test_a_paragraph_that_the_unit_names_is_given(tmp_path, words, named):
@@ -146,6 +153,73 @@ def test_a_relative_reference_of_a_statute_is_read_in_its_subsection(tmp_path):
     assert _given(context) == [f"{section}/h/2"]
 
 
+def test_a_clause_of_a_statute_is_no_subsection(tmp_path):
+    """Known bad: "clause (i)" in 2014(e)(1)(A) gave the unit all of 2014(i)."""
+
+    section = "us/statute/7/2014"
+    paragraphs = {
+        "e": "(e) Deductions.",
+        "e/1": "(1) Standard deduction.",
+        "e/1/A": "(A) Notwithstanding clause (i), the deduction is indexed.",
+        "i": "(i) Another subject.",
+    }
+    unit = f"{section}/e/1"
+    rows = _section(section, paragraphs)
+    assert _context(tmp_path / "a", rows, unit, STATUTE).limiting == ()
+    below = _section(section, paragraphs | {"e/1/A/i": "(i) A limit."})
+    assert _context(tmp_path / "b", below, unit, STATUTE).limiting == ()
+    named = paragraphs | {"e/1/A": "(A) Subject to subsection (i), it is indexed."}
+    context = _context(tmp_path / "c", _section(section, named), unit, STATUTE)
+    assert _given(context) == [f"{section}/i"]
+
+
+def test_a_section_without_subsections_counts_from_paragraph(tmp_path):
+    section = "us/statute/42/1382"
+    rows = _section(
+        section,
+        {
+            "1": "(1) The rate is paid.",
+            "2": "(2) Notice.",
+            "2/A": "(A) Paragraph (1) does not apply in May.",
+        },
+    )
+    given = _given(_context(tmp_path, rows, f"{section}/1", STATUTE))
+    # The sibling (2) is given whole, so the row (2)(A) inside it is given once.
+    assert given == [f"{section}/2"]
+
+
+@pytest.mark.parametrize(
+    ("words", "names_unit"),
+    [
+        ("Paragraphs (a)(3) and (1) of this section end in May.", True),
+        ("Paragraphs (a)(0) through (a)(3) of this section end in May.", True),
+        ("Paragraphs (a)(0) and (3) of this section end in May.", False),
+    ],
+)
+def test_short_forms_and_ranges_of_a_list_are_read(tmp_path, words, names_unit):
+    rows = _section(
+        SECTION,
+        {
+            "a": "(a) Limits.",
+            "a/0": "(0) First.",
+            "a/1": UNIT,
+            "a/3": "(3) Last.",
+            "c": f"(c) {words}",
+        },
+    )
+    given = _given(_context(tmp_path, rows, UNIT_PATH))
+    assert (f"{SECTION}/c" in given) is names_unit
+
+
+def test_siblings_stand_in_document_order(tmp_path):
+    rows = _section(
+        SECTION,
+        {"a": "(a) List."} | {f"a/{at}": f"({at}) Item {at}." for at in range(1, 12)},
+    )
+    given = _given(_context(tmp_path, rows, UNIT_PATH))
+    assert given == [f"{SECTION}/a/{at}" for at in range(2, 12)]
+
+
 def test_the_other_sections_of_a_part_are_no_siblings(tmp_path):
     rows = [
         *_section(SECTION, PARAGRAPHS),
@@ -182,6 +256,45 @@ def test_a_group_that_is_too_long_is_named_and_the_other_is_given(tmp_path):
     assert record["limit"] == sc.CONTEXT_TEXT_LIMIT
 
 
+def test_a_paragraph_given_by_its_lead_in_only_is_named_when_the_rest_is_missing(
+    tmp_path,
+):
+    rows = _section(
+        SECTION,
+        PARAGRAPHS
+        | {
+            "a/3": "(3) Paragraph (a)(1) of this section holds only if:",
+            "a/3/i": "(i) " + "a" * sc.CONTEXT_TEXT_LIMIT,
+        },
+    )
+    context = _context(tmp_path, rows, UNIT_PATH)
+    assert f"{SECTION}/a/3" in _given(context)
+    [left] = context.left_out
+    assert left.citation_paths == (f"{SECTION}/a/3",)
+
+
+def test_a_paragraph_whose_own_text_is_not_proven_is_named(tmp_path):
+    rows = _section(SECTION, PARAGRAPHS)
+    # The row of (b)(2) prints words that its parent's text does not have, so the
+    # own text of (b), which names the unit, is not proven.
+    for row in rows:
+        if row["citation_path"] == f"{SECTION}/b":
+            row["body"] = "(b) Paragraph (a)(1) of this section ends in May."
+    context = _context(tmp_path, rows, UNIT_PATH)
+    left = [item for item in context.left_out if item.group == lt.NAMING]
+    assert [item.citation_paths for item in left] == [(f"{SECTION}/b",)]
+    assert f"{SECTION}/b)" in sc.encoder_guidance(context)
+    assert "limit" not in context.manifest_payload()["left_out"][0]
+
+
+def test_a_left_out_group_is_named_when_there_is_no_other_text(tmp_path):
+    rows = _section(SECTION, {"a": "(a) Unit.", "b": "(b) " + "a" * 50_000})
+    context = _context(tmp_path, rows, f"{SECTION}/a")
+    assert context.text == ""
+    assert f"{SECTION}/b" in sc.encoder_guidance(context)
+    assert f"{SECTION}/b" in sc.reviewer_guidance(context)
+
+
 def test_the_limit_counts_all_text_around_the_unit(tmp_path):
     def characters(size, root):
         rows = _section(SECTION, PARAGRAPHS | {"a/3": "(3) " + "a" * size})
@@ -203,7 +316,8 @@ PDF = "us-ar/manual/dhs/snap"
 
 
 def _page(number: str, heading: str, *bodies: str) -> list[dict]:
-    source = {"source_path": f"sources/{number}.html"}
+    # As in the release: one stored bundle for nearly all pages.
+    source = {"source_path": "sources/bundle.json"}
     return [
         {"citation_path": f"{MANUAL}/{number}", "heading": heading, "body": ""}
         | source,
@@ -234,20 +348,54 @@ def test_a_page_gets_the_other_part_and_the_page_above_by_number(tmp_path):
         f"{MANUAL}/13/block-1",
         f"{MANUAL}/13/block-2",
         f"{MANUAL}/10/block-1",
+        f"{MANUAL}/14/block-1",
     ]
     assert "Not for a boarder." in context.text
-    # A page of another file is no neighbour: the release states no order.
+    # No row holds the pages together, so the release states no order of them.
     assert "Loans are exempt." not in context.text
 
 
-def test_an_old_edition_and_another_manual_give_no_other_part(tmp_path):
+def test_the_newest_edition_of_a_page_is_given(tmp_path):
     rows = [
         *ILLINOIS[:4],
-        *_page("13--edition-2020-01", "WAG 07-02-18-a: Meals", "Old text."),
+        *_page("13", "WAG 07-02-18-a: Meals", "Old amount."),
+        *_page("13--edition-2026-10", "WAG 07-02-18-a: Meals", "New amount."),
         *_page("15", "WAG 07-02-18-a-1: Meals", "Longer number."),
     ]
     context = _context(tmp_path, rows, f"{MANUAL}/11/block-1", IL)
-    assert _given(context) == [f"{MANUAL}/10/block-1"]
+    assert _given(context) == [
+        f"{MANUAL}/13--edition-2026-10/block-1",
+        f"{MANUAL}/10/block-1",
+    ]
+    # A unit on an edition gets the other part too, and no other edition of itself.
+    context = _context(
+        tmp_path / "edition", rows, f"{MANUAL}/13--edition-2026-10/block-1", IL
+    )
+    assert _given(context) == [f"{MANUAL}/11/block-1", f"{MANUAL}/10/block-1"]
+
+
+@pytest.mark.parametrize("heading", ["PM 03-16-00: Work", "PM-03-16-00: Work"])
+def test_the_page_that_opens_a_chapter_part_stands_above(tmp_path, heading):
+    rows = [*_page("20", heading, "Ages 16 to 59."), *_page("21", "PM 03-16-04", "X.")]
+    context = _context(tmp_path, rows, f"{MANUAL}/21/block-1", IL)
+    assert _given(context) == [f"{MANUAL}/20/block-1"]
+
+
+def test_a_block_gets_the_page_above_its_page_by_path(tmp_path):
+    above = "us-mo/manual/dss/magi/1840-010"
+    rows = [
+        {"citation_path": above, "body": ""},
+        {"citation_path": f"{above}/block-1", "body": "Only for a child."},
+        {"citation_path": f"{above}/1840-010-05", "body": ""},
+        {"citation_path": f"{above}/1840-010-05/block-1", "body": "The unit."},
+    ]
+    context = _context(
+        tmp_path,
+        rows,
+        f"{above}/1840-010-05/block-1",
+        ("us-mo", "manual", "2026-01-01-manual"),
+    )
+    assert _given(context) == [f"{above}/block-1"]
 
 
 def _pdf(*names: str, source="manual.pdf") -> list[dict]:
@@ -267,23 +415,39 @@ def _pdf(*names: str, source="manual.pdf") -> list[dict]:
     [
         ("page-9", ["page-8", "page-10"]),
         ("page-8", ["page-9"]),
-        ("1820", ["1810", "1830"]),
-        ("1830", ["1820"]),
+        ("9820", ["9810", "10100"]),
+        ("10100", ["9820"]),
+        ("9810", ["9820"]),
     ],
 )
 def test_a_page_or_section_gets_the_ones_before_and_after(tmp_path, unit, given):
-    """Pages by number, sections in the order of the file; the kinds do not mix."""
+    """By number and not by letters: 10100 follows 9820. The kinds do not mix."""
 
-    rows = _pdf("page-8", "page-9", "page-10", "1810", "1820", "1830")
-    rows += _pdf("page-7", "1840", source="other.pdf")
+    rows = [{"citation_path": PDF, "heading": "Manual", "body": ""}]
+    rows += _pdf("page-8", "page-9", "page-10", "10100", "9810", "9820")
+    rows += _pdf("page-7", source="other.pdf")
     context = _context(tmp_path, rows, f"{PDF}/{unit}", AR)
     assert _given(context) == [f"{PDF}/{name}" for name in given]
 
 
+def test_sections_without_numbers_stand_in_the_order_of_the_file(tmp_path):
+    rows = [
+        {"citation_path": PDF, "heading": "Manual", "body": ""},
+        *_pdf("scope", "income", "appendix"),
+    ]
+    assert _given(_context(tmp_path, rows, f"{PDF}/income", AR)) == [
+        f"{PDF}/scope",
+        f"{PDF}/appendix",
+    ]
+    # Without a row for the document, the release states no order.
+    context = _context(tmp_path / "none", rows[1:], f"{PDF}/income", AR)
+    assert context.limiting == ()
+
+
 def test_a_block_gets_its_page_first_and_then_the_neighbour_pages(tmp_path):
     rows = [
-        {"citation_path": f"{PDF}/{page}", "heading": page, "body": ""}
-        for page in ("one", "two")
+        {"citation_path": path, "heading": path, "body": ""}
+        for path in (PDF, f"{PDF}/one", f"{PDF}/two")
     ] + [
         {"citation_path": f"{PDF}/{page}/block-{at}", "body": f"Text {page} {at}."}
         for page in ("one", "two")
@@ -296,7 +460,7 @@ def test_a_block_gets_its_page_first_and_then_the_neighbour_pages(tmp_path):
     assert _given(context) == [f"{PDF}/two/block-1", f"{PDF}/two/block-2"]
     assert context.shows_whole_page
     guidance = " ".join(sc.encoder_guidance(context).split())
-    assert "and then other pages of the manual that can limit it" in guidance
+    assert "and then other pages of the manual that can limit this unit" in guidance
     assert "to that block or part's path" in guidance
 
 
