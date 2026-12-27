@@ -1,0 +1,150 @@
+# The central queue for other encoders
+
+This page is for a party that encodes outside the queue's packages, for
+example with direct runs of the signing workflow
+(`targeted-signed-reencode.yml`). The central queue on the state branch
+`central-queue-state` of `TheAxiomFoundation/axiom-encode` is the one place
+where every party says what it encodes. Claim a citation in it before you
+encode, and report the result after. Then no other party encodes the same
+text, and you do not encode text that another party has already done.
+
+## What you need
+
+- A checkout of `axiom-encode` at `main`, at a commit that has direct
+  claims (`queue claim --citation`).
+- Python 3.13 through `uv`: run `uv sync --locked` in the checkout, and run
+  each command below with `uv run`.
+- `gh`, logged in as a GitHub user with write access to the branch
+  `central-queue-state`. The read-only check needs no login.
+- Two labels for every command that writes: `--person` is your GitHub
+  login, and `--machine` is a short name for the line that encodes (not a
+  host name). You can set them once in `AXIOM_ENCODE_QUEUE_PERSON` and
+  `AXIOM_ENCODE_QUEUE_MACHINE`.
+
+## What blocks a citation
+
+A citation is blocked when one of these applies to it, to a unit above it
+or to a unit below it (their text overlaps):
+
+| Entry | Blocks |
+| --- | --- |
+| A hold (`lists/holds.json`) | Every encode. A `unit` hold blocks its unit and the units below it, never a unit above. |
+| An attempt (`lists/attempts.json`) | `candidate` and `unknown`: every encoder version. `refused` and `blocked`: the same encoder version. An attempt with no version: every version. |
+| A live direct claim (`lists/claims.json`) | Every encode, by every party, until it is reported, released or expired. |
+| A reported direct claim | As an attempt with the reported outcome. |
+| An expired direct claim with no report | As an attempt with outcome `unknown`: every encoder version. |
+| A unit of a package that is claimed, encoding, decided or attempted | Every direct claim. |
+| A member of a package assigned to another person | Every direct claim by you. |
+
+The queue owner publishes the modules that landed on RuleSpec main as
+attempts with outcome `blocked` and no version, so they block every version.
+
+## The rule for the signing workflow
+
+**Third-party runs never pass `queue_id` or `queue_item_id` to the signing
+workflow.** Those inputs belong to the queue dispatcher: with `queue_id`
+set, the workflow skips its attempt budget (the check that a citation is not
+encoded again too often), and the two inputs change the run's concurrency
+group. A direct run passes `citation` and the other encode inputs only. The
+direct claim, not those inputs, is what tells the queue about the run.
+
+## Steps
+
+1. Check the citation. This reads the branch with `git fetch` and writes
+   nothing:
+
+   ```text
+   uv run axiom-encode queue --branch central-queue-state check \
+     --citation <citation> --encoder-version <version> \
+     --git-remote https://github.com/TheAxiomFoundation/axiom-encode.git
+   ```
+
+   Continue only when `free` is `true`. `complete: false` means that a list
+   names only the queue's units, so `free` says nothing about a citation
+   outside the queue: ask the queue owner to publish the lists with
+   `--scope all`.
+
+2. Claim the citation:
+
+   ```text
+   uv run axiom-encode queue --repo TheAxiomFoundation/axiom-encode \
+     --branch central-queue-state claim --citation <citation> \
+     --hold-hours 48 --encoder-version <version> \
+     --machine <line> --person <login>
+   ```
+
+   The answer has `claim_id` and `request_id`. Keep both. The claim lasts
+   `--hold-hours` (1 to 168, default 48). The claim checks everything in the
+   table above in one commit. An answer `<citation> is not free: ...` names
+   what blocks it: do not encode that citation. If the command gives no
+   answer, send it again with `--request-id <request_id>`: you get the same
+   claim, never a second one.
+
+3. Dispatch the signing workflow for the citation. Pass no `queue_id` and
+   no `queue_item_id` (see the rule above).
+
+4. If the run takes longer than the claim, extend the claim before it ends:
+
+   ```text
+   uv run axiom-encode queue --repo TheAxiomFoundation/axiom-encode \
+     --branch central-queue-state heartbeat \
+     --claim <citation>=<claim_id> --hold-hours 48 \
+     --machine <line> --person <login>
+   ```
+
+5. Report the result when the run ends:
+
+   ```text
+   uv run axiom-encode queue --repo TheAxiomFoundation/axiom-encode \
+     --branch central-queue-state report <citation> --claim-id <claim_id> \
+     --outcome <candidate|refused|blocked|unknown> \
+     --signing-run <run id> [--candidate-pr <number>] \
+     --machine <line> --person <login>
+   ```
+
+   | Outcome | When |
+   | --- | --- |
+   | `candidate` | The run opened a candidate pull request. |
+   | `refused` | A gate refused the encode. |
+   | `blocked` | The run reached the model but gave no usable result. |
+   | `unknown` | You cannot tell what happened. |
+
+   A report is an attempt. It is never taken back.
+
+6. Release the claim instead only when the encode never reached the model:
+
+   ```text
+   uv run axiom-encode queue --repo TheAxiomFoundation/axiom-encode \
+     --branch central-queue-state release <citation> --claim-id <claim_id> \
+     --category <not-dispatched|run-stopped-before-model> \
+     --machine <line> --person <login>
+   ```
+
+   The citation is free again at once.
+
+## Attempts and holds
+
+Your attempts reach the queue through the report of each claim (step 5).
+Do not run `queue attempts publish` or `queue holds publish`: each replaces
+a whole list that the queue owner keeps, and their guards refuse a list that
+drops another party's rows. To keep a citation from every party for a while,
+claim it. To hold it for longer, ask the queue owner to add a hold.
+
+## When a claim expires
+
+A claim with no report or release counts as an attempt with outcome
+`unknown` two minutes after it ends. It then blocks every encoder version of
+the unit, the units above it and the units below it. Its owner can still
+report or release it. The queue owner can free it only after checking that
+no signing run exists for it (`release ... --sweep --category
+owner-sweep-no-run`).
+
+## When the queue refuses
+
+- `the list of direct claims fails its check or is missing`: stop. Do not
+  encode, and tell the queue owner. A lost list is never read as empty.
+- `this queue is closed; it moved to branch ...`: use that branch.
+- An answer about a lease or an owner: you used a `claim_id` that is not
+  yours, or on another citation.
+
+See `docs/central-encode-queue.md` for the whole queue.

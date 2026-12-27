@@ -1598,8 +1598,10 @@ class Kit:
         encode never started here, so it is not an attempt; the attempt list
         keeps it from every later claim) and is not given to the runner. The
         kit claims only one-attempt packages, so every attempt counts.
-        Returns (units to run, attempted units). A list that cannot be read
-        refuses the batch (fail closed).
+        The same for a direct claim (another party's direct encode) on the
+        unit, a unit above it or a unit below it. Returns (units to run,
+        attempted units). A list that cannot be read refuses the batch
+        (fail closed).
         """
 
         try:
@@ -1608,19 +1610,24 @@ class Kit:
             raise KitError(
                 f"the attempt list of machine 1 cannot be read: {error}"
             ) from None
+        try:
+            claims = self.queue.claim_index()
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            raise KitError(
+                f"the list of direct claims cannot be read: {error}"
+            ) from None
         keep, attempted = [], []
         for x in leases:
             tried = attempts.blocking(x["citation"], None, one_attempt=True)
-            if not tried:
+            direct = claims.blocking(x["citation"], None, one_attempt=True)
+            if not tried and not direct:
                 keep.append(x)
                 continue
-            attempted.append(
-                {
-                    "citation": x["citation"],
-                    "package": x["package"],
-                    "attempts": model.attempt_summary(tried),
-                }
-            )
+            found = {"citation": x["citation"], "package": x["package"]}
+            found["attempts"] = model.attempt_summary(tried)
+            if direct:
+                found["claims"] = model.claim_summary(direct)
+            attempted.append(found)
         self._release([x for x in leases if x not in keep])
         return keep, attempted
 
@@ -1963,6 +1970,11 @@ def _attempted_line(attempted: dict[str, Any]) -> str:
         + (f" on {a['citation']}" if a.get("match") == model.ATTEMPT_MATCH_TREE else "")
         for a in attempted["attempts"]
     )
+    for c in attempted.get("claims", []):
+        named += ("; " if named else "") + (
+            f"direct claim by {c['owner']['person']} on {c['citation']} "
+            f"({c['effective']})"
+        )
     return f"{attempted['citation']} ({named})"
 
 
@@ -2382,6 +2394,7 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
     queue = EncodeQueue(open_store(cfg))
     holds = queue.hold_index()
     attempts = queue.attempt_index()
+    claims = queue.claim_index()
     free = []
     for candidate in candidates:
         on = holds.holds_for(candidate.citation)
@@ -2389,6 +2402,11 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
             a
             for a in attempts.attempts_for(candidate.citation)
             if a["outcome"] == model.ATTEMPT_CANDIDATE
+        ]
+        direct = [
+            c
+            for c in claims.claims_for(candidate.citation)
+            if model.claim_outcome(c, claims.now) == model.ATTEMPT_CANDIDATE
         ]
         if on:
             line = _held_line(
@@ -2403,6 +2421,15 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
                 }
             )
             print(f"kit: not published, a candidate on machine 1: {line}")
+        elif direct:
+            line = _attempted_line(
+                {
+                    "citation": candidate.citation,
+                    "attempts": [],
+                    "claims": model.claim_summary(direct),
+                }
+            )
+            print(f"kit: not published, a candidate of a direct encode: {line}")
         else:
             free.append(candidate)
     candidates = free

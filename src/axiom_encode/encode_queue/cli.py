@@ -182,14 +182,31 @@ def _parser() -> argparse.ArgumentParser:
     claim.add_argument("--package")
     claim.add_argument("--lease-seconds", type=int, default=model.DEFAULT_LEASE_SECONDS)
     claim.add_argument("--encoder-version")
+    claim.add_argument(
+        "--citation",
+        help="A direct claim: reserve this one citation for an encode outside "
+        "the packages (for example a direct signed run). Refused unless the "
+        "citation, the units above it and the units below it are free.",
+    )
+    claim.add_argument(
+        "--hold-hours",
+        type=int,
+        help=f"How long a direct claim lasts: {model.MIN_HOLD_HOURS} to "
+        f"{model.MAX_HOLD_HOURS} hours (default {model.DEFAULT_HOLD_HOURS}).",
+    )
 
     heartbeat = commands.add_parser("heartbeat", help="Extend leases.")
     heartbeat.add_argument(
         "--lease",
         action="append",
-        required=True,
         metavar="CITATION=LEASE_ID",
     )
+    heartbeat.add_argument(
+        "--claim",
+        metavar="CITATION=CLAIM_ID",
+        help="Extend a direct claim instead (with --hold-hours, or its own).",
+    )
+    heartbeat.add_argument("--hold-hours", type=int)
     heartbeat.add_argument(
         "--encoding", action="store_true", help="Mark the units as encoding."
     )
@@ -197,7 +214,18 @@ def _parser() -> argparse.ArgumentParser:
 
     release = commands.add_parser("release", help="Give a unit back.")
     release.add_argument("citation")
-    release.add_argument("--lease-id", required=True)
+    release.add_argument("--lease-id")
+    release.add_argument(
+        "--claim-id", help="Release a direct claim (its encode never ran)."
+    )
+    release.add_argument("--category", choices=model.RELEASE_CATEGORIES)
+    release.add_argument(
+        "--sweep",
+        action="store_true",
+        help="The queue owner frees another person's expired direct claim "
+        "after checking that no signing run exists for it.",
+    )
+    release.add_argument("--note", default="")
     owner(release)
 
     batch = commands.add_parser(
@@ -211,9 +239,12 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("citation")
     report.add_argument(
         "--state",
-        required=True,
         choices=[s for s in model.STATES if s not in (model.RESERVED, model.ENCODING)],
     )
+    report.add_argument(
+        "--claim-id", help="Report the outcome of a direct claim (with --outcome)."
+    )
+    report.add_argument("--outcome", choices=model.ATTEMPT_OUTCOMES)
     report.add_argument("--lease-id")
     owner(report, required=False)
     report.add_argument("--category")
@@ -1291,6 +1322,21 @@ def _status_text(status: dict[str, Any]) -> str:
             f"{attempts['published_at']} by {attempts['published_by']} "
             "(queue attempts show)"
         )
+    claims = status.get("claims")
+    if claims and claims.get("damaged"):
+        lines.append(
+            f"Direct claims: DAMAGED, no unit is claimed ({claims['damaged']})"
+        )
+    elif claims:
+        lines.append(
+            f"Direct claims: {claims['count']} in all, {len(claims['open'])} open"
+        )
+        for claim in claims["open"]:
+            lines.append(
+                f"  {claim['effective']:<9} {claim['owner']['machine']}/"
+                f"{claim['owner']['person']}  {claim['citation']}  "
+                f"(until {claim['expires_at']}, {claim['claim_id']})"
+            )
     lines.append("")
     lines.append("Encoding now:")
     if not status["active"]:
@@ -1410,7 +1456,11 @@ def _run(args: argparse.Namespace) -> Any:
     if command == "status":
         status = queue.status(encoder_version=args.encoder_version)
         return status if args.json else _status_text(status)
+    if command == "claim" and args.citation:
+        return _direct_claim(queue, args)
     if command == "claim":
+        if args.hold_hours is not None:
+            raise QueueError("--hold-hours goes with --citation (a direct claim)")
         # One id for this claim, made before the first attempt and printed,
         # so the caller can send the same claim again after no answer.
         request_id = args.request_id or uuid.uuid4().hex
@@ -1433,7 +1483,20 @@ def _run(args: argparse.Namespace) -> Any:
                 f"--request-id {request_id}"
             ) from None
         return {"claimed": claimed, "request_id": request_id}
+    if command == "heartbeat" and args.claim:
+        if args.lease:
+            raise QueueError("give --lease or --claim, not both")
+        citation, claim_id = _parse_leases([args.claim]).popitem()
+        return queue.heartbeat_citation(
+            citation,
+            claim_id,
+            machine=args.machine,
+            person=args.person,
+            hold_hours=args.hold_hours,
+        )
     if command == "heartbeat":
+        if not args.lease or args.hold_hours is not None:
+            raise QueueError("heartbeat needs --lease, or --claim with --hold-hours")
         return {
             "leases": queue.heartbeat(
                 _parse_leases(args.lease),
@@ -1442,13 +1505,52 @@ def _run(args: argparse.Namespace) -> Any:
                 encoding=args.encoding,
             )
         }
+    if command == "release" and args.claim_id:
+        if args.lease_id:
+            raise QueueError("give --lease-id or --claim-id, not both")
+        if not args.category:
+            raise QueueError(
+                "a direct release needs --category "
+                + "|".join(model.RELEASE_CATEGORIES)
+            )
+        return queue.release_citation(
+            args.citation,
+            args.claim_id,
+            machine=args.machine,
+            person=args.person,
+            category=args.category,
+            sweep=args.sweep,
+            note=args.note,
+        )
     if command == "release":
+        if not args.lease_id or args.category or args.sweep:
+            raise QueueError("release needs --lease-id, or --claim-id with --category")
         return queue.release(
             args.citation, args.lease_id, machine=args.machine, person=args.person
         )
     if command == "apply":
         return {"results": queue.apply(_read_json(args.ops))}
+    if command == "report" and args.claim_id:
+        if args.state or args.lease_id or not args.outcome:
+            raise QueueError(
+                "a direct report needs --claim-id and --outcome, not --state "
+                "or --lease-id"
+            )
+        if not args.machine:
+            raise QueueError("a direct report needs --machine")
+        return queue.report_citation(
+            args.citation,
+            args.claim_id,
+            machine=args.machine,
+            person=args.person,
+            outcome=args.outcome,
+            signing_run=args.signing_run,
+            candidate_pr=args.candidate_pr,
+            note=args.note,
+        )
     if command == "report":
+        if not args.state or args.outcome:
+            raise QueueError("report needs --state, or --claim-id with --outcome")
         if args.state == model.READY and not args.lease_id and args.repo:
             # A requeue acts as the gh login, not as a typed label.
             login = _gh_login()
@@ -1473,6 +1575,32 @@ def _run(args: argparse.Namespace) -> Any:
             override_one_attempt=args.override_one_attempt,
         )
     raise QueueError(f"unknown queue command {command!r}")
+
+
+def _direct_claim(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
+    if args.package or args.count != 1:
+        raise QueueError("a direct claim (--citation) takes no --package or --count")
+    if args.lease_seconds != model.DEFAULT_LEASE_SECONDS:
+        raise QueueError("a direct claim lasts --hold-hours, not --lease-seconds")
+    request_id = args.request_id or uuid.uuid4().hex
+    try:
+        return queue.claim_citation(
+            args.citation,
+            machine=args.machine,
+            person=args.person,
+            encoder_version=_encoder_version(args.encoder_version),
+            hold_hours=(
+                model.DEFAULT_HOLD_HOURS if args.hold_hours is None else args.hold_hours
+            ),
+            request_id=request_id,
+        )
+    except GitHubUnknownResult as error:
+        if args.request_id:
+            raise
+        raise QueueError(
+            f"{error}. The claim may be applied: send it again with "
+            f"--request-id {request_id}"
+        ) from None
 
 
 def _is_export(args: argparse.Namespace) -> bool:

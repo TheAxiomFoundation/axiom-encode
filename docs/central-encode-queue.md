@@ -779,6 +779,52 @@ It reads like `attempts export`: only the backend on its command line
 never `$AXIOM_ENCODE_QUEUE_DIR` or `$AXIOM_ENCODE_QUEUE_REPO`. It writes
 nothing.
 
+## Direct claims
+
+A party that encodes outside the packages (a direct signed run) claims one
+named citation first: `queue claim --citation C --hold-hours H`. The guide
+for such a party is `docs/central-queue-for-other-encoders.md`.
+
+- **Store.** `lists/claims.json` (schema `claims/v1`): one entry per claim,
+  kept after it closes. The first claim writes `claims: required` into
+  `packages.json`. From then on a missing list is damage, which refuses
+  every claim, and code older than direct claims refuses the whole queue
+  (unknown field). **Update machine 1's runtime and every kit before the
+  first direct claim.** No publish repairs the list: restore it from the
+  branch history.
+- **Ids.** `direct:<32 hex>`. The same `--request-id` gives the same claim
+  while it is live.
+- **The claim checks** the citation, every unit above it and every unit
+  below it in one commit: holds, attempts that block its version (the rule
+  of the attempt list, `one_attempt` off), other direct claims, the rows of
+  the export (units claimed, encoding, decided or attempted in a package),
+  and members of packages assigned to another person.
+- **States.** `claimed` (live until `expires_at` plus the 120-second grace,
+  then `expired`), `released` (with category `not-dispatched`,
+  `run-stopped-before-model`, or `owner-sweep-no-run` with `--sweep`) and
+  `reported` (with an attempt outcome, `--signing-run`, `--candidate-pr`).
+  `heartbeat --claim C=ID [--hold-hours H]` extends a live claim.
+- **What a claim blocks.** A live claim blocks every encode of its tree. A
+  reported claim blocks as an attempt with its outcome. An expired claim
+  with no report blocks as an attempt with outcome `unknown` (every
+  version). A released claim blocks nothing.
+- **The package claim** skips a unit that a direct claim blocks
+  (`claimed_directly` in the answer, at most 40 listed). It also skips a
+  unit whose ancestor or descendant has a live lease in **another**
+  package: their text overlaps. Leases in one package keep their order.
+- **Heartbeat.** A `reserved` lease on a unit that a direct claim blocks
+  ends as `attempted`, with `direct: true`, and the unit never starts (a
+  lease that expired once, then a direct claim, then the old heartbeat).
+- **The kit** reads the claims again right before an encode, with the
+  attempt list, and does not publish a candidate whose tree has a reported
+  `candidate` claim.
+- **Status, check, export.** `status` shows the open claims and blocks the
+  units under one. `check` lists the claims with `relation` and counts
+  `blocking_claims`. `attempts export` writes one row per claim that is not
+  released, with class `central-direct-live`, `central-direct-expired` or
+  `central-direct-reported`. Machine 1's filter matches a unit exactly, not
+  by tree.
+
 ## How a worker will use it (worker-wiring milestone, not in this change)
 
 A parallel local runner keeps its own rules (no run on battery, one runner
