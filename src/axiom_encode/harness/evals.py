@@ -12094,7 +12094,13 @@ def review_surrounding_context(
     """The text around a unit and the heading that the encoder saw."""
 
     context = _surrounding_context.surrounding_context(citation_path, release)
-    return replace(context, unit_heading=shown_heading) if shown_heading else context
+    if not shown_heading:
+        return context
+    return replace(
+        context,
+        unit_heading=shown_heading,
+        page_shown=_surrounding_context.shows_the_page(citation_path, context),
+    )
 
 
 def generalist_review_source(
@@ -12139,6 +12145,7 @@ def generalist_review_source(
         heading_guidance=_surrounding_context.reviewer_heading_guidance(
             surrounding_context
         ),
+        page_shown=surrounding_context is None or surrounding_context.page_shown,
     )
 
 

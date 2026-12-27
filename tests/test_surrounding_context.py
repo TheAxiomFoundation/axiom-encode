@@ -1522,11 +1522,12 @@ def _reviewed(
         path.with_suffix(".test.yaml").write_text(companion)
     review = evals.generalist_review_source(
         source,
-        surrounding_context=context
-        or sc.SurroundingContext(
+        surrounding_context=sc.SurroundingContext(
             page_blocks=(sc.PageBlock(f"{PAGE}/block-1", "", around, False),),
             unit_heading=heading,
-        ),
+        )
+        if context is None
+        else context,
     )
     prompts = _model(monkeypatch)
     pipeline = object.__new__(ValidatorPipeline)
@@ -1673,6 +1674,41 @@ def test_a_passage_that_answers_the_heading_is_never_still_to_come(
     # Known bad: the first call got the heading and not the answer.
     assert [answer in prompt for prompt in prompts] == [False, True]
     assert not any("Tenants only" in prompt for prompt in prompts)
+
+
+@FORMS
+@pytest.mark.parametrize(
+    ("page", "characters", "shown"),
+    [
+        # A manual page at the limit is shown, one character more is not.
+        (PAGE, sc.PAGE_BLOCK_TEXT_LIMIT, True),
+        (PAGE, sc.PAGE_BLOCK_TEXT_LIMIT + 1, False),
+        # The other blocks of a page outside a manual are never shown.
+        ("us-az/guidance/agency/notice", 30, False),
+    ],
+)
+def test_the_heading_needs_the_other_blocks_of_the_page(
+    tmp_path, monkeypatch, module, marked, page, characters, shown
+):
+    path = f"{page}/block-2"
+    rows = json.loads(
+        json.dumps(_page("a" * characters, UNIT_BLOCK)).replace(PAGE, page)
+    )
+    scope = (MANUAL[0], path.split("/")[1], MANUAL[2])
+    release = _release(tmp_path, rows, scope)
+    plain = evals.review_surrounding_context(path, release, None)
+    assert plain == sc.surrounding_context(path, release)
+    _result, before = _reviewed(tmp_path, monkeypatch, module, context=plain)
+    context = evals.review_surrounding_context(path, release, "Tenants only")
+    said = _said(monkeypatch)
+    result, prompts = _reviewed(tmp_path, monkeypatch, module, context=context)
+    assert result.details[SHOWN] is shown
+    assert len(said) == (not shown)
+    if shown:
+        assert _quoted_heading(prompts[0]) == ["Tenants only"]
+    else:
+        # Known bad: a block out of sight can say that homeowners count too.
+        assert prompts == before
 
 
 @FORMS

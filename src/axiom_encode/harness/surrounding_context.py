@@ -74,9 +74,10 @@ unit ("... Simplified SNAP work requirements") although no block states the
 limit. ``evals`` keeps the heading when it writes that file and gives it to the
 reviewer in ``unit_heading``. Only the review inside an encode of the unit itself
 gets it: not an encode that an amending section asked for, and no review apart
-from the encode. The reviewer sees it only in a call that shows the whole unit and
-the whole module (``generalist_review_chunks.with_heading``), so that no text which
-answers the heading is missing. It is no part of ``text``, so the encoder input and
+from the encode. The reviewer sees it only in a call that shows the whole unit,
+the other blocks of its page and the whole module
+(``generalist_review_chunks.with_heading``), so that no text which answers the
+heading is missing. It is no part of ``text``, so the encoder input and
 its record do not change.
 """
 
@@ -217,6 +218,8 @@ class SurroundingContext:
     #: The unit's own publisher heading as the encoder input shows it. Only a
     #: review has it; empty otherwise.
     unit_heading: str = ""
+    #: For the heading: whether this context shows every other block of the page.
+    page_shown: bool = True
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
@@ -922,6 +925,20 @@ def _on_one_line(text: str) -> str:
 
     return _NOT_ON_ONE_LINE.sub(
         lambda match: f"\\u{ord(match[0]):04x}", json.dumps(text, ensure_ascii=False)
+    )
+
+
+def shows_the_page(citation_path: str | None, context: SurroundingContext) -> bool:
+    """Whether ``context`` shows every other block of the page of a unit.
+
+    It doesn't for a page that is too long, nor for a block outside a manual, whose
+    page this module never reads. A unit that is no block has no such page.
+    """
+
+    path = citation_path or ""
+    is_block = re.fullmatch(r"block-[0-9]+", path.rpartition("/")[2]) is not None
+    return context.incomplete is None and (
+        not is_block or _PAGE_BLOCK_PATH.fullmatch(path) is not None
     )
 
 

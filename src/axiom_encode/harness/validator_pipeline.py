@@ -849,7 +849,7 @@ def _heading_detail(review_source: ReviewSource | None, shown: bool) -> dict[str
     if not shown:
         logger.warning(
             "The reviewer did not get the publisher heading: no single call shows "
-            "it with the whole source, module and companion test."
+            "it with the whole source, its page, the module and the companion test."
         )
     return {"publisher_heading_shown": shown}
 

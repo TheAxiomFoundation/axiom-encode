@@ -623,6 +623,8 @@ class ReviewSource:
     context_before: str = ""
     context_after: str = ""
     heading_guidance: str = ""
+    #: Whether the context shows every other block of the unit's page.
+    page_shown: bool = True
 
     def single_call_context(self) -> str:
         return (
@@ -1092,15 +1094,15 @@ def with_heading(
     """The prompts of one review, with the unit's heading where it may stand.
 
     The heading asks what the module lacks, so the answer needs the whole unit,
-    the whole module and the whole companion test. Only a review of one call shows
-    them all: the unchanged prompt is for a candidate that it shows whole, and the
-    calls of a plan show every byte together. The heading goes after the review
-    context, and only while the call stays within :data:`MAX_PROMPT_BYTES`.
-    Otherwise the prompts are returned as they are.
+    the other blocks of its page, the whole module and the whole companion test.
+    Only a review of one call shows them all: the unchanged prompt is for a
+    candidate that it shows whole, and the calls of a plan show every byte together.
+    The heading goes after the review context, and only while the call stays within
+    :data:`MAX_PROMPT_BYTES`. Otherwise the prompts are returned as they are.
     """
 
     guidance = "" if review_source is None else review_source.heading_guidance
-    if not guidance or len(prompts) != 1:
+    if not guidance or len(prompts) != 1 or not review_source.page_shown:
         return prompts
     [prompt] = prompts
     end = prompt.rindex(f"\n{oracle_section}\nIf oracle validators show discrepancies")
