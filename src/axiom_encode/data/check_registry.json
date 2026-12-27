@@ -2514,6 +2514,18 @@
       "why": "An expected-error label alone cannot prove that a source restriction rejected the intended principal computation."
     },
     {
+      "category": "tests:stated-import",
+      "cause": "encoder_output",
+      "fix": "Take the result out of `given` and give the facts behind the imported rule under `input`, or change the case so that every part of the requirement holds.",
+      "gate": "tests",
+      "id": "tests:stated-import/refused",
+      "requires": "`given` stands in a companion test only. It states results of derived rules that the tested file imports and reads, if that file is over the limit and enough facts stand behind each result. The case asserts rules of this file only and gives no fact that only a stated result needs. Two results of one imported file stand together in a case of that file's own companion test, and no stated result stands behind another one.",
+      "severity": "important",
+      "site": "axiom_encode/stated_imports.py:read",
+      "title": "A companion case states an imported result that it may not state",
+      "why": "A stated result is not computed from facts. Outside these limits a case could show an answer that the files together don't give."
+    },
+    {
       "category": "tests:table-cell",
       "cause": "encoder_output",
       "fix": "Assign the table's index input in the case and expect the one cell value, or assert the derived rule that reads the table instead.",

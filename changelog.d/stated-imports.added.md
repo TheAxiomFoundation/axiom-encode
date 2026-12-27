@@ -1,0 +1,1 @@
+A companion case may state the result of an imported rule under `given` when the facts behind the imports would make the cases too long. The test runners work it out on a temporary copy in which only the formula of that rule is replaced. Limits, checks and the reviewer's list are in `docs/validator-checks.md`.

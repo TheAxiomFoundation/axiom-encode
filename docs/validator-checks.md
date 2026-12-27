@@ -2470,6 +2470,71 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
 
+## Imported results that a companion states
+
+A file that builds on long files would have to give every fact behind them in each case.
+Such a case may state the imported result under `given` instead
+(`src/axiom_encode/stated_imports.py`):
+
+```yaml
+- name: only the work requirement keeps the person out
+  period: 2026-10
+  input:
+    us:manual/page-1#input.lives_in_a_hospital: false
+  given:
+    us:manual/page-2#meets_work_requirement: not_holds
+  output:
+    us:manual/page-1#may_take_part: not_holds
+```
+
+In a row of a relation, `given` stands among the facts of that person.
+
+**When a file may use it.** It imports something, and one of these holds:
+
+- its rules reach more than 50 facts;
+- its cases have more than 134,000 characters with every fact written out, and the
+  imports bring at least 15 of the facts. 134,000 is a judgment: the longest companion
+  that a run has written so far.
+
+Only a result with more than 10 facts behind it may be stated. The four numbers are named
+in one place, at the top of the module, and the instructions of the encoder take them from
+there.
+
+**How the runner uses it.** `validate` and `axiom-encode test` copy the file and its
+imports into a temporary folder. There the formula of the stated rule reads one input
+instead. Its first day, entity, period, type and unit stay. The engine compiles the copy,
+and the runner compares it with the compiled program: nothing else may differ. Then the
+case runs on the copy. Cases without `given` run as before. The checkout, the compiled
+program and a request don't know the input, and the engine refuses it there. A rule file
+that has the key is refused.
+
+**What a case may state** (`tests:stated-import/refused`):
+
+- a derived rule that this file imports itself, and that a rule of this file reads on the
+  way to an asserted one;
+- a value of that rule's type: `holds` or `not_holds`, a yes or no, or a number;
+- no fact that only the stated result needs. The facts of every other import are given;
+- no result that stands behind another stated one;
+- two results of one imported file for one person only if a case of that file's own
+  companion asserts these values together, from facts alone. Results for several people, or
+  for a person and the household, only if none of them can depend on another.
+
+Such a case asserts derived rules of its own file only. It has no `tables` and no
+`expected_refusal`, and a composition can't use the key. Whatever isn't clearly allowed is
+refused, and a refused case counts for nothing.
+
+**What a stated result counts for.** To the source checks it's an operand of this file's
+rules, like a fact of its own, once all cases have run. It's no evidence for the file that
+it comes from, and no engine record is kept for a companion with `given`.
+
+**Repairs.** The automatic repairs before an apply may change facts and outputs. If one
+changes what the companion states, the candidate is refused.
+
+**What a reviewer compares.** The generalist reviewer gets a list of the stated results.
+For each one it shows what the imported rule's own file says and the formulas that read it
+here. Compare the person, the period, the unit and the direction: does a yes let the
+person in or keep the person out?
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the

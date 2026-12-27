@@ -71,6 +71,7 @@ from axiom_oracles.bridges.registry import (
     load_policyengine_registry,
 )
 
+from axiom_encode import stated_imports
 from axiom_encode.bare_structure import bare_outline, mask_bare_labels
 from axiom_encode.checks import (
     IssueSubject,
@@ -39826,6 +39827,13 @@ def _rulespec_program_has_legal_ids(compiled_payload: dict[str, Any]) -> bool:
     return False
 
 
+def _rulespec_target_of_file(rules_file: Path, policy_repo_path: Path) -> str:
+    """`<jurisdiction>:<repo-path>` of a file in this content root."""
+    root = policy_repo_path.resolve()
+    path = rules_file.resolve().relative_to(root).with_suffix("").as_posix()
+    return f"{root.name}:{path}"
+
+
 def _rulespec_module_target(compiled_payload: dict[str, Any]) -> str | None:
     program = (
         compiled_payload.get("program") if isinstance(compiled_payload, dict) else {}
@@ -43104,6 +43112,13 @@ class ValidatorPipeline:
         companion_actuals: RuleSpecCompanionActuals | None = None,
     ) -> list[str]:
         """Run compact RuleSpec `.test.yaml` cases against the compiled artifact."""
+        if stated_imports.used(cases):
+            return self._run_cases_that_state_imports(
+                rules_file=rules_file,
+                compiled_path=compiled_path,
+                compiled_payload=compiled_payload,
+                cases=cases,
+            )
         with _symlink_audit_memo_scope():
             return self._run_rulespec_test_cases_impl(
                 rules_file=rules_file,
@@ -43113,6 +43128,70 @@ class ValidatorPipeline:
                 execution_capture=execution_capture,
                 companion_actuals=companion_actuals,
             )
+
+    def _run_cases_that_state_imports(
+        self,
+        *,
+        rules_file: Path,
+        compiled_path: Path,
+        compiled_payload: dict[str, Any],
+        cases: list[Any],
+    ) -> list[str]:
+        """Run each case with `given` on a copy that takes the stated results.
+
+        The other cases run as always. No record of an execution is kept: one covers
+        one program, and here there is more than one.
+        """
+        companion = stated_imports.read(
+            cases,
+            rules_file=rules_file,
+            checkout=self.policy_repo_path.parent,
+            compiled=compiled_payload,
+            resolve=lambda imported, current: _resolve_rulespec_import_file_static(
+                imported,
+                rules_file=current,
+                policy_repo_path=self.policy_repo_path,
+                rulespec_dependency_roots=self.rulespec_dependency_roots,
+            ),
+        )
+        refused = list(companion.refused)
+        issues: list[str] = []
+        if companion.plain:
+            issues += self._run_rulespec_test_cases(
+                rules_file=rules_file,
+                compiled_path=compiled_path,
+                compiled_payload=compiled_payload,
+                cases=companion.plain,
+            )
+        for run in companion.runs:
+            with tempfile.TemporaryDirectory(prefix="axiom-stated-imports-") as folder:
+                self._register_validation_temporary_root(Path(folder).resolve())
+                compiled_copy = Path(folder) / "compiled.json"
+                pipeline = copy.copy(self)
+                pipeline.rulespec_dependency_roots = ()
+                try:
+                    copied, pipeline.policy_repo_path = run.stage(Path(folder))
+                    result, program = pipeline._compile_rulespec_to_artifact(
+                        copied, compiled_copy
+                    )
+                    why = (
+                        run.difference(program)
+                        if isinstance(program, dict)
+                        else f"the copy doesn't compile: {result.stderr.strip()[:400]}"
+                    )
+                except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+                    why = str(exc)
+                if why is not None:
+                    refused.append(run.refusal(why))
+                    continue
+                issues += pipeline._run_rulespec_test_cases(
+                    rules_file=copied,
+                    compiled_path=compiled_copy,
+                    compiled_payload=program,
+                    cases=list(run.cases),
+                )
+        check = stated_imports.CHECK_STATED_IMPORT
+        return [*(ValidationIssue(issue, check=check) for issue in refused), *issues]
 
     def _run_rulespec_test_cases_impl(
         self,
@@ -43609,6 +43688,7 @@ class ValidatorPipeline:
                 content, module=self._compile_issue_module(rules_file)
             )
         )
+        issues.extend(stated_imports.outside_a_test(content))
         validation_source_texts = self._source_texts_for_rulespec_content(content)
         numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
             content,
@@ -43985,14 +44065,25 @@ class ValidatorPipeline:
                     else:
                         issues.append("RuleSpec tests must be a YAML list of cases.")
                         payload = None
+                states_imports = stated_imports.used(payload)
+                if states_imports:
+                    # A record of one execution covers one program.
+                    execution_capture = None
+                static_cases = payload
                 if isinstance(payload, list):
                     complete_source_unit_test_cases = payload
+                if states_imports:
+                    static_cases = stated_imports.without_given(payload)
+                    # Until its cases have run, a stated result counts for nothing.
+                    complete_source_unit_test_cases = [
+                        case for case in payload if not stated_imports.used([case])
+                    ]
                 if isinstance(payload, list) and compiled_payload and compiled_path:
                     pre_test_issue_count = len(issues)
                     issues.extend(
                         self._companion_test_payload_issues(
                             content,
-                            payload,
+                            static_cases,
                             rules_file=rules_file,
                             strict_layout_checks=strict_layout_checks,
                             compiled_payload=compiled_payload,
@@ -44002,7 +44093,10 @@ class ValidatorPipeline:
                     if len(issues) == pre_test_issue_count:
                         from .local_case_custody import suite_scope
 
-                        if rules_file == self.capture_companion_actuals_for:
+                        if (
+                            rules_file == self.capture_companion_actuals_for
+                            and not states_imports
+                        ):
                             companion_actuals = RuleSpecCompanionActuals(
                                 hashlib.sha256(test_bytes).hexdigest(),
                                 execution_pipeline._compare_rulespec_output,
@@ -44034,11 +44128,20 @@ class ValidatorPipeline:
                             if observed_suite is not None:
                                 observed_suite.finish(case_issues)
                             issues.extend(case_issues)
+                        if states_imports and not case_issues:
+                            complete_source_unit_test_cases = (
+                                stated_imports.as_facts_of(
+                                    _rulespec_target_of_file(
+                                        rules_file, self.policy_repo_path
+                                    ),
+                                    payload,
+                                )
+                            )
                 elif isinstance(payload, list):
                     issues.extend(
                         self._uncompiled_companion_test_payload_issues(
                             content,
-                            payload,
+                            static_cases,
                             rules_file=rules_file,
                             strict_layout_checks=strict_layout_checks,
                         )
@@ -46287,6 +46390,10 @@ class ValidatorPipeline:
                 start=start,
             )
 
+        if reviewer_type == GENERALIST_REVIEWER_NAME:
+            prompt_template += stated_imports.reviewer_note(
+                rulespec_content, test_content, self.policy_repo_path.parent
+            )
         if prompt_template is not None:
             prompt = f"""{prompt_template}
 
@@ -46550,7 +46657,10 @@ Output ONLY valid JSON:
         try:
             prompts = chunked_review_prompts(
                 plan,
-                prompt_template=GENERALIST_REVIEWER_PROMPT,
+                prompt_template=GENERALIST_REVIEWER_PROMPT
+                + stated_imports.reviewer_note(
+                    rulespec_content, test_content, self.policy_repo_path.parent
+                ),
                 review_source=review_source,
                 review_context=review_context,
                 oracle_section=oracle_section,

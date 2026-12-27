@@ -164,6 +164,7 @@ from axiom_encode.rulespec_citation_paths import (  # noqa: F401
     _source_identifier_to_relative_rulespec_path,
 )
 from axiom_encode.signing_broker import SigningBroker
+from axiom_encode.stated_imports import INSTRUCTION as STATED_IMPORT_INSTRUCTION
 from axiom_encode.statute import (
     CitationParts,
     citation_to_citation_path,  # noqa: F401  (its caller moved; the name stays)
@@ -15955,7 +15956,7 @@ Test file rules:
 - The test file must contain YAML only; do not put prose or markdown fences in it.
 - Use factual predicates or quantities in `input:`, not the output variable being asserted.
 - Never assign an imported module's computed `#rule_name` output in `input:`. If this file imports that rule, the compiled program computes it. To make an imported output true, false, or equal a value, mirror the imported file's companion test pattern by setting its underlying `#input.<fact>` and `#relation.<name>` keys.
-- When a test is meant to exercise a threshold, cap, or boundary on an imported derived output, do not assume one upstream raw input equals that imported output. First compute the imported formula from the upstream inputs you set; if the upstream formula has deductions, rates, or offsets that make the exact boundary awkward, choose clearly below/above-boundary inputs instead of an exact boundary case.
+{STATED_IMPORT_INSTRUCTION}- When a test is meant to exercise a threshold, cap, or boundary on an imported derived output, do not assume one upstream raw input equals that imported output. First compute the imported formula from the upstream inputs you set; if the upstream formula has deductions, rates, or offsets that make the exact boundary awkward, choose clearly below/above-boundary inputs instead of an exact boundary case.
 - When a cap is encoded in its own derived rule because the provision also has a comparison gate, assert that cap rule's output, and the output of any derived rule that computes the capped amount, in every companion case that sets the capped amount, not only in the at-limit case. Include a case with the amount exactly at the limit, and keep below-limit and above-limit cases, plus a negative-amount case when the clamp floors at zero.
 - For every `max(0, <local input>)` in a formula, add a companion case that sets that input below zero (for example `-1`; zero does not exercise the floor) and asserts the rule that holds the clamp and, when one exists, the principal output that consumes it. Keep these cases when a retry rewrites the tests. If guards in the formula prevent every below-zero input from reaching the clamp, restate the formula or remove the redundant clamp instead of adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>` key. For example, use `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not `<jurisdiction>:<repo-path>#input.imported_judgment`.

@@ -151,6 +151,7 @@
     "tests:relation-record/field-not-input": "tests",
     "tests:scoped-execution/incomplete": "tests",
     "tests:scoped-refusal/context-unbound": "tests",
+    "tests:stated-import/refused": "tests",
     "tests:table-cell/unevaluable": "tests",
     "tests:value/not-scalar": "tests",
     "tests:version-coverage/untested": "tests",

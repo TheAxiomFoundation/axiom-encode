@@ -10,7 +10,9 @@ reword guarded content only with a benchmark run.
 
 import re
 
-__version__ = 13
+from axiom_encode.stated_imports import INSTRUCTION as _STATED_IMPORT_INSTRUCTION
+
+__version__ = 14
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -1032,7 +1034,8 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   `implements`.
 """
 
-_TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when tests are requested.
+_TESTS_PROTOCOL = (
+    """- Emit only RuleSpec YAML; use `.test.yaml` companions when tests are requested.
 - Top-level `imports:` entries must be scalar strings, never map entries like
   `- target:` plus `symbols:`. Import a copied export as one exact string such
   as `<jurisdiction>:<repo-path>#<exported_symbol>`.
@@ -1079,7 +1082,9 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
   imported output true, false, or equal a value, mirror the imported file's
   companion test pattern by setting its underlying `#input.<fact>` and
   `#relation.<name>` keys.
-- When a test is meant to exercise a threshold, cap, or boundary on an imported
+"""
+    + _STATED_IMPORT_INSTRUCTION
+    + """- When a test is meant to exercise a threshold, cap, or boundary on an imported
   derived output, do not assume one upstream raw input equals that imported
   output. First compute the imported formula from the upstream inputs you set;
   if the upstream formula has deductions, rates, or offsets that make the exact
@@ -1330,6 +1335,7 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
   Do not add a state-residency input unless the provision itself is encoding a
   residency eligibility test.
 """
+)
 
 _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
 - A formula that holds `: ` (every `if condition: value else: other`) must be a

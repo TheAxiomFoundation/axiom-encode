@@ -105,7 +105,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from axiom_encode import __version__
+from axiom_encode import __version__, stated_imports
 from axiom_encode.companion_entities import (
     assign_generated_fixture_ids,
     cross_entity_input_findings,
@@ -2283,7 +2283,7 @@ def _required_deferred_output_contract_issues(
         candidate = matches[0]
         unsigned_runtime_fields = sorted(
             field
-            for field in ("tables", "inputs", "oracle_inputs")
+            for field in ("tables", "inputs", "oracle_inputs", stated_imports.GIVEN)
             if field in candidate
         )
         if unsigned_runtime_fields:
@@ -8342,6 +8342,20 @@ def _execute_rulespec_test_file(
     }
     declared_relation_slots = _rulespec_declared_relation_slots(artifact)
 
+    count = len(cases)
+    if stated_imports.used(cases):
+        cases, failures = _run_cases_that_state_imports(
+            test_file,
+            cases,
+            program_file=program_file,
+            artifact=artifact,
+            policy_repo_path=item_policy_repo_path,
+            tmp_path=tmp_path,
+            binary=binary,
+            axiom_rules_path=axiom_rules_path,
+            env=env,
+        )
+
     # Each case resolves its input declarations through the program's import
     # closure, and every resolution audits the whole checkout for symlinks.
     # Reuse a passed audit across the cases of this file, as the validator's
@@ -8400,7 +8414,65 @@ def _execute_rulespec_test_file(
             from .harness.scoped_execution import clear_private
 
             clear_private(execution_capture)
-    return {"cases": len(cases), "compiled": compiled_count, "failures": failures}
+    return {"cases": count, "compiled": compiled_count, "failures": failures}
+
+
+def _run_cases_that_state_imports(
+    test_file: Path,
+    cases: list[dict],
+    *,
+    program_file: Path,
+    artifact: dict,
+    policy_repo_path: Path,
+    tmp_path: Path,
+    **engine: Any,
+) -> tuple[list[dict], list[dict[str, str | None]]]:
+    """Run each case with `given` on a copy that takes the stated results.
+
+    Returns the other cases, which run as always, and the failures of these.
+    """
+    companion = stated_imports.read(
+        cases,
+        rules_file=program_file,
+        checkout=policy_repo_path.parent,
+        compiled=artifact,
+        resolve=lambda imported, current: _resolve_rulespec_import_file_static(
+            imported, rules_file=current, policy_repo_path=policy_repo_path
+        ),
+    )
+    refused = list(companion.refused)
+    failures: list[dict[str, str | None]] = []
+    for run in companion.runs:
+        with tempfile.TemporaryDirectory(dir=tmp_path) as folder:
+            compiled: dict[Path, tuple[Path, dict]] = {}
+            try:
+                program, content_root = run.stage(Path(folder))
+                copied = _rulespec_test_path(program)
+                copied.write_text(safe_dump_yaml(list(run.cases), sort_keys=False))
+                found = _execute_rulespec_test_file(
+                    copied,
+                    rulespec_roots=(content_root.parent,),
+                    tmp_path=Path(folder),
+                    compiled_cache=compiled,
+                    policy_repo_path=content_root,
+                    **engine,
+                )["failures"]
+                why = (
+                    run.difference(compiled[program][1])
+                    if program in compiled
+                    else f"the copy doesn't compile: {found[0]['message'][:400]}"
+                )
+            except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
+                why = str(error)
+        if why is None:
+            failures += [{**failure, "file": str(test_file)} for failure in found]
+        else:
+            refused.append(run.refusal(why))
+    failures += [
+        {"file": str(test_file), "case": None, "message": message}
+        for message in refused
+    ]
+    return companion.plain, failures
 
 
 def _load_rulespec_test_cases(path: Path, *, content: str | None = None) -> list[dict]:
@@ -45415,6 +45487,25 @@ _PROMOTION_BATCH_ISOLATION_ATTR = "_axiom_promotion_batch_isolation"
 _PRESERVED_COMPANION_TESTS_ATTR = "_axiom_preserved_companion_tests"
 _REQUIRED_TEST_CASE_CONTRACTS_ATTR = "_axiom_required_test_case_contracts"
 _PRESERVED_REPAIR_COMPANION_ATTR = "_axiom_preserved_repair_companion"
+_STATED_IMPORTS_ATTR = "_axiom_stated_imports"
+
+
+def _stated_imports_issue(result: Any, output_file: Path) -> str | None:
+    """Refuse a companion whose stated results changed since the first validation.
+
+    The encoder writes what a case states under `given`. The automatic repairs between
+    two validations work on facts and outputs, and never on this.
+    """
+    companion = _rulespec_test_path(output_file)
+    stated = stated_imports.stated(companion.read_text()) if companion.exists() else []
+    first = vars(result).setdefault(_STATED_IMPORTS_ATTR, stated)
+    if first == stated:
+        return None
+    return ValidationIssue(
+        "[tests:stated-import] An automatic repair changed what the companion states "
+        f"under `{stated_imports.GIVEN}`. Only the encoder writes these values.",
+        check=stated_imports.CHECK_STATED_IMPORT,
+    )
 
 
 def _validate_preserved_repair_companion(
@@ -75406,6 +75497,9 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     immutable_issue = _immutable_rulespec_digest_issue(result, output_file)
     if immutable_issue is not None:
         return False, [immutable_issue], {}
+    stated_issue = _stated_imports_issue(result, output_file)
+    if stated_issue is not None:
+        return False, [stated_issue], {}
     try:
         _stamp_generated_source_attestation_for_apply(result, output_file)
         source_metadata = _generated_result_source_metadata(result)
