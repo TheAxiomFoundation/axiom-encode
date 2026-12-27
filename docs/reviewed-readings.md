@@ -245,8 +245,10 @@ and without an empty part or one that begins or ends with a dot, and names anoth
 `reviewer_must_verify` holds these questions word for word, the first for each address:
 
 * "Is us:statutes/7/9998#has_number the right output for this condition?"
-* "How are the addresses joined: does each one alone decide where the text says so? Name
-  one case for each address alone."
+* "How are the addresses joined by the page's words (and, or, not): does each one alone
+  decide where the text says so? Name one case for each address alone."
+* "Does anything else in these words decide the condition: an amount, a count, a day or
+  another fact?" If so, write no such entry.
 * "Does the unit's own result depend on the result in which the pairs are shown?"
 
 The pair of cases that the check asks for at this place then comes from these rules:

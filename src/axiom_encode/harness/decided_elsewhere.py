@@ -40,8 +40,10 @@ def questions(row):
     """What the reviewer has to answer, in these words."""
     return [
         *(f"Is {a} the right output for this condition?" for a in row["decided_by"]),
-        "How are the addresses joined: does each one alone decide where the text says so?"
-        " Name one case for each address alone.",
+        "How are the addresses joined by the page's words (and, or, not): does each one"
+        " alone decide where the text says so? Name one case for each address alone.",
+        "Does anything else in these words decide the condition: an amount, a count, a day"
+        " or another fact?",
         "Does the unit's own result depend on the result in which the pairs are shown?",
     ]
 
