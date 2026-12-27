@@ -3119,6 +3119,7 @@ _SPACED_SECTION_NUMBER = re.compile(r"\b\d+[a-z]?\s+(?:l{1,2}|o)\s+$")
 _SLICE_EDITORIAL_NOTE = re.compile(
     r"\b(?:So in original|See References in Text note below)\b[^\n]*$"
 )
+_SLICE_ABBREVIATION = re.compile(r"\b(?:Nos?|seq)\.\s*$", re.IGNORECASE)
 _REFERENCE_SEPARATOR = re.compile(r"(?:,|\b(?:and|or|through|to))$", re.IGNORECASE)
 _MAX_REFERENCE_LIST_CHARS = 300
 
@@ -3177,6 +3178,7 @@ def _end_statute_slice_at_sibling(
             body,
             marker_start,
             {level_kinds[item] for item in sibling_levels} or ordinals.keys(),
+            may_be_sibling=bool(sibling_levels),
         ):
             continue
         if (
@@ -3217,6 +3219,7 @@ def _end_statute_slice_at_sibling(
                     start + marker_start not in enclosed
                     # A footnote can stand between a citation and its marker.
                     and _SLICE_EDITORIAL_NOTE.search(before[-160:]) is None
+                    and _SLICE_ABBREVIATION.search(near) is None
                     # ``Compare the prior provision. (2) ...`` may cite (2).
                     and not _marker_follows_explicit_reference_cue(
                         body, marker_start, context_start=unit_text_start
@@ -3233,12 +3236,18 @@ def _end_statute_slice_at_sibling(
         end = start + _bracket_aware_marker_start(body, marker_start)
         body = text[start:end]
         break
-    _refuse_unplaced_statute_paragraph(text, body, end, fragments, level_kinds[-1])
+    _refuse_unplaced_statute_paragraph(
+        text, body, end, fragments, level_kinds, own_ordinals
+    )
     return body
 
 
 def _statute_marker_is_reference(
-    body: str, marker_start: int, kinds: AbstractSet[str]
+    body: str,
+    marker_start: int,
+    kinds: AbstractSet[str],
+    *,
+    may_be_sibling: bool = False,
 ) -> bool:
     """Return whether the words before an inline marker make it a citation."""
 
@@ -3266,7 +3275,7 @@ def _statute_marker_is_reference(
                 return True
             # ``under paragraph (1), and (ii) files`` leaves the citation.
             plural = label.group("plural") or label.group("short_plural")
-            if has_comma and conjunctions > 1:
+            if may_be_sibling and has_comma and conjunctions > 1:
                 return False  # ``subparagraphs (A) and (B), and (D) files``
             return bool(same_kind and (plural or not has_comma or same_kind > 1))
         separator = _REFERENCE_SEPARATOR.search(tail)
@@ -3328,7 +3337,8 @@ def _refuse_unplaced_statute_paragraph(
     body: str,
     end: int,
     fragments: tuple[str, ...],
-    own_kind: str,
+    level_kinds: list[str],
+    own_ordinals: list[int | None],
 ) -> None:
     """Refuse closing words that may belong to the parent of the unit.
 
@@ -3347,8 +3357,8 @@ def _refuse_unplaced_statute_paragraph(
         return dict(_legal_marker_kind_ordinals(marker.group("token"))).get(kind, 0)
 
     paragraphs = _SLICE_BLANK_LINE.split(body.strip())
-    own = ordinal(body, own_kind)
-    sibling_follows = ordinal(text[end:], own_kind) == own + 1
+    own_kind = level_kinds[-1]
+    sibling_follows = ordinal(text[end:], own_kind) == ordinal(body, own_kind) + 1
     children = [ordinal(paragraph, child_kind) for paragraph in paragraphs]
     next_children = [0] * len(paragraphs)
     for index in range(len(paragraphs) - 2, -1, -1):
@@ -3357,12 +3367,13 @@ def _refuse_unplaced_statute_paragraph(
     for index, paragraph in enumerate(paragraphs[1:], start=1):
         marker = _SLICE_LEADING_MARKER.match(paragraph)
         if marker is not None:
-            if ordinal(paragraph, own_kind) == own + 1 and re.match(
-                r"\s*[,–—-]", paragraph[marker.end() :][:4]
+            if re.match(r"\s*[,–—-]", paragraph[marker.end() :][:4]) and any(
+                own is not None and ordinal(paragraph, kind) == own + 1
+                for kind, own in zip(level_kinds, own_ordinals, strict=True)
             ):
                 raise CorpusSourceSliceError(
                     f"Statute paragraph {'/'.join(fragments)!r} is followed by "
-                    "a range of its next siblings"
+                    "a range of the next paragraphs"
                 )
             last_child = children[index] or last_child
             continue

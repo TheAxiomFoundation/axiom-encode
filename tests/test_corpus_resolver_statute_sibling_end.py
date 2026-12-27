@@ -95,12 +95,20 @@ ROW_2026_D_3 = (
             "(i) In general .— Subject to subparagraph (B), and clause (ii), a State "
             "agency may use one.",
         ),
+        (
+            "7/9999/a/1",
+            "(U) Rule A person meets subclauses (II) and (III), and (IV) of this "
+            "section. (V) Next rule.\n\n(W) End.",
+            "7/9999/a/1/U",
+            "(U) Rule A person meets subclauses (II) and (III), and (IV) of this section.",
+        ),
     ],
     ids=[
         "after-a-sentence",
         "unclosed-parenthesis",
         "after-or",
         "sibling-named-before",
+        "after-citations-of-another-kind",
     ],
 )
 def test_statute_unit_ends_at_its_next_sibling(tmp_path, row, body, path, expected):
@@ -179,13 +187,33 @@ def test_statute_unit_ends_at_its_next_sibling(tmp_path, row, body, path, expect
             "7/9999/a",
             "(1) Rule applies.\n\n(2), (3) Repealed. Pub. L. 100–1.\n\n(4) End.",
             "7/9999/a/1",
-            "range of its next siblings",
+            "range of the next paragraphs",
         ),
         (
             "7/9999/a/1",
             "(C) meets the requirements of subparagraphs (A) and (B), and (D) files "
             "an application.",
             "7/9999/a/1/C",
+            "level the text does not settle",
+        ),
+        (
+            "7/9999/a",
+            "(1) Rule Compare the prior subparagraphs (A) and (B), and (C) of this "
+            "title. (2) shall also apply.\n\n(2) Next.",
+            "7/9999/a/1",
+            "level the text does not settle",
+        ),
+        (
+            "7/9999/a",
+            "(1) Rule applies if—\n\n(A) one; or\n\n(B) two.\n\n(2), (3) Repealed. "
+            "Pub. L. 100–1.\n\n(4) End.",
+            "7/9999/a/1/B",
+            "range of the next paragraphs",
+        ),
+        (
+            "7/9999/a",
+            "(1) Rule A household files Form No. (2) with the agency.\n\n(2) Next.",
+            "7/9999/a/1",
             "level the text does not settle",
         ),
     ],
@@ -202,6 +230,9 @@ def test_statute_unit_ends_at_its_next_sibling(tmp_path, row, body, path, expect
         "closing-words-before-letter-c",
         "repealed-range",
         "sibling-after-citation-list",
+        "citation-cue-before-citation-list",
+        "repealed-range-after-last-child",
+        "abbreviation-before-marker",
     ],
 )
 def test_statute_unit_with_an_open_end_is_refused(tmp_path, row, body, path, reason):
