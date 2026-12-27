@@ -71,6 +71,7 @@ from axiom_oracles.bridges.registry import (
     load_policyengine_registry,
 )
 
+from axiom_encode import borrowed_facts
 from axiom_encode.bare_structure import bare_outline, mask_bare_labels
 from axiom_encode.checks import (
     IssueSubject,
@@ -43105,8 +43106,14 @@ class ValidatorPipeline:
         companion_actuals: RuleSpecCompanionActuals | None = None,
     ) -> list[str]:
         """Run compact RuleSpec `.test.yaml` cases against the compiled artifact."""
+        cases, refused = borrowed_facts.whole(
+            cases,
+            rules_file=rules_file,
+            content_root=self.policy_repo_path,
+            compiled=compiled_payload,
+        )
         with _symlink_audit_memo_scope():
-            return self._run_rulespec_test_cases_impl(
+            return refused + self._run_rulespec_test_cases_impl(
                 rules_file=rules_file,
                 compiled_path=compiled_path,
                 compiled_payload=compiled_payload,
@@ -43610,6 +43617,7 @@ class ValidatorPipeline:
                 content, module=self._compile_issue_module(rules_file)
             )
         )
+        issues.extend(borrowed_facts.outside_a_test(_rulespec_payload(content)))
         validation_source_texts = self._source_texts_for_rulespec_content(content)
         numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
             content,
@@ -43986,6 +43994,16 @@ class ValidatorPipeline:
                     else:
                         issues.append("RuleSpec tests must be a YAML list of cases.")
                         payload = None
+                borrowed = compiled_payload and borrowed_facts.used(payload)
+                if borrowed:
+                    # From here on every check reads the case as if it gave all facts.
+                    payload, refused = borrowed_facts.whole(
+                        payload,
+                        rules_file=rules_file,
+                        content_root=self.policy_repo_path,
+                        compiled=compiled_payload,
+                    )
+                    issues.extend(refused)
                 if isinstance(payload, list):
                     complete_source_unit_test_cases = payload
                 if isinstance(payload, list) and compiled_payload and compiled_path:
@@ -44003,7 +44021,10 @@ class ValidatorPipeline:
                     if len(issues) == pre_test_issue_count:
                         from .local_case_custody import suite_scope
 
-                        if rules_file == self.capture_companion_actuals_for:
+                        if (
+                            rules_file == self.capture_companion_actuals_for
+                            and not borrowed
+                        ):
                             companion_actuals = RuleSpecCompanionActuals(
                                 hashlib.sha256(test_bytes).hexdigest(),
                                 execution_pipeline._compare_rulespec_output,
@@ -46288,6 +46309,10 @@ class ValidatorPipeline:
                 start=start,
             )
 
+        if reviewer_type == GENERALIST_REVIEWER_NAME:
+            prompt_template += borrowed_facts.reviewer_note(
+                test_content, self.policy_repo_path.parent
+            )
         if prompt_template is not None:
             prompt = f"""{prompt_template}
 
@@ -46551,7 +46576,10 @@ Output ONLY valid JSON:
         try:
             prompts = chunked_review_prompts(
                 plan,
-                prompt_template=GENERALIST_REVIEWER_PROMPT,
+                prompt_template=GENERALIST_REVIEWER_PROMPT
+                + borrowed_facts.reviewer_note(
+                    test_content, self.policy_repo_path.parent
+                ),
                 review_source=review_source,
                 review_context=review_context,
                 oracle_section=oracle_section,
@@ -47367,6 +47395,8 @@ print("BENCHMARK:" + json.dumps(result))
                 for test_case in test_cases:
                     if not isinstance(test_case, dict):
                         continue
+                    if borrowed_facts.used([test_case]):
+                        continue  # Most of its facts stand in another companion.
                     outputs = test_case.get("output", test_case.get("expect"))
                     if not isinstance(outputs, dict):
                         continue

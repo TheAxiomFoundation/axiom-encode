@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+from . import borrowed_facts
 from .engine_binding import (
     EnginePin,
     require_engine_ref_sha,
@@ -805,6 +806,16 @@ def _run(args, root, checkout, roots, confined_output, workspace, executor):
         module_record["compile_errors"] = compilation
         test_file = path.with_suffix(".test.yaml")
         cases = cli._load_rulespec_test_cases(test_file) if test_file.exists() else []
+        if artifacts and borrowed_facts.used(cases):
+            cases, refused = borrowed_facts.whole(
+                cases,
+                rules_file=path,
+                content_root=cli.find_policy_repo_root(path) or root,
+                compiled=artifacts.get("new") or artifacts["old"],
+            )
+            report["incomplete"] += [
+                dict(module=name, error=error) for error in refused
+            ]
         seeds = [("companion", case, None, None) for case in cases]
         for rule in inventory(payload, name):
             output = qualified_rule(rule)

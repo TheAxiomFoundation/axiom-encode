@@ -105,7 +105,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from axiom_encode import __version__
+from axiom_encode import __version__, borrowed_facts
 from axiom_encode.companion_entities import (
     assign_generated_fixture_ids,
     cross_entity_input_findings,
@@ -2283,7 +2283,7 @@ def _required_deferred_output_contract_issues(
         candidate = matches[0]
         unsigned_runtime_fields = sorted(
             field
-            for field in ("tables", "inputs", "oracle_inputs")
+            for field in ("tables", "inputs", "oracle_inputs", borrowed_facts.GIVEN)
             if field in candidate
         )
         if unsigned_runtime_fields:
@@ -8341,6 +8341,15 @@ def _execute_rulespec_test_file(
         if isinstance(relation, dict) and relation.get("name")
     }
     declared_relation_slots = _rulespec_declared_relation_slots(artifact)
+    count = len(cases)
+    cases, refused = borrowed_facts.whole(
+        cases,
+        rules_file=program_file,
+        content_root=item_policy_repo_path,
+        compiled=artifact,
+    )
+    for message in refused:
+        failures.append({"file": str(test_file), "case": None, "message": message})
 
     # Each case resolves its input declarations through the program's import
     # closure, and every resolution audits the whole checkout for symlinks.
@@ -8400,7 +8409,7 @@ def _execute_rulespec_test_file(
             from .harness.scoped_execution import clear_private
 
             clear_private(execution_capture)
-    return {"cases": len(cases), "compiled": compiled_count, "failures": failures}
+    return {"cases": count, "compiled": compiled_count, "failures": failures}
 
 
 def _load_rulespec_test_cases(path: Path, *, content: str | None = None) -> list[dict]:
@@ -45415,6 +45424,14 @@ _PROMOTION_BATCH_ISOLATION_ATTR = "_axiom_promotion_batch_isolation"
 _PRESERVED_COMPANION_TESTS_ATTR = "_axiom_preserved_companion_tests"
 _REQUIRED_TEST_CASE_CONTRACTS_ATTR = "_axiom_required_test_case_contracts"
 _PRESERVED_REPAIR_COMPANION_ATTR = "_axiom_preserved_repair_companion"
+_BORROWERS_ATTR = "_axiom_borrowers"
+
+
+def _borrowers(companion: Path) -> list[dict]:
+    cases = (
+        borrowed_facts.cases_of(companion.read_bytes()) if companion.exists() else []
+    )
+    return [case for case in cases if borrowed_facts.used([case])]
 
 
 def _validate_preserved_repair_companion(
@@ -75438,6 +75455,9 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     )
     if artifact_issue is not None:
         return False, [artifact_issue], {}
+    if output_test.exists():
+        # As the encoder wrote them, before the first automatic repair.
+        vars(result).setdefault(_BORROWERS_ATTR, _borrowers(output_test))
     # When the stamp above re-dumps the module, it writes non-ASCII as
     # characters except where PyYAML's emitter escapes them, and the rewrite
     # keeps those escapes, so the rewrite leaves its output unchanged. It still
@@ -76070,6 +76090,16 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         )
                         if final_preservation_issues:
                             return False, final_preservation_issues, {}
+                    for path in sorted({relative_test, *supplemental_files}):
+                        written = _borrowers(policy_content_root / path)
+                        if path == relative_test:
+                            written = vars(result).get(_BORROWERS_ATTR, written)
+                        if _borrowers(overlay_content_root / path) != written:
+                            message = (
+                                f"{path}: an automatic repair changed a case that "
+                                "borrows facts. Only the encoder writes these cases."
+                            )
+                            return False, [borrowed_facts.issue(message)], {}
                     # Repairs and source-attestation stamping can rewrite the
                     # overlay after earlier validators ran. Admit only the final
                     # bytes, under the same authenticated commencement bounds.

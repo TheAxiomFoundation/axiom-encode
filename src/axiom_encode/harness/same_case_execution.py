@@ -798,6 +798,8 @@ def _no_record(why: list[str] | None, reason: str) -> None:
 def _snapshot_plan(
     pipe: Any, rules_file: Path, why: list[str] | None = None
 ) -> tuple | None:
+    from axiom_encode import borrowed_facts
+
     from . import validator_pipeline as v
 
     no_reader = "no single check reads an engine record for this form of module"
@@ -816,6 +818,8 @@ def _snapshot_plan(
             return _no_record(why, "a dependency checkout is in use")
         if not companion.is_file():
             return _no_record(why, "the module has no test file")
+        if borrowed_facts.used(borrowed_facts.cases_of(companion.read_bytes())):
+            return _no_record(why, "the test file borrows facts from another one")
         if imports == []:
             from .actual_floor_evidence import bind_same_page_floors
             from .actual_local_relation_evidence import local_relation_snapshot_eligible

@@ -1,0 +1,1 @@
+A companion case may borrow the facts behind an imported result. It names the result under `given`, and the test runners take the facts from the first case that asserts it and agrees with the case, in this companion or in that of the imported file. The program then works everything out. See `docs/validator-checks.md`.

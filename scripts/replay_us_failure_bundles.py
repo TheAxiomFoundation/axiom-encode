@@ -481,6 +481,7 @@ def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[s
     from axiom_encode.harness.source_completeness import (
         _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
     )
+
     from axiom_encode.harness.validator_pipeline import _safe_load_unique_keys
 
     resolved: list[str] = []
@@ -521,6 +522,7 @@ def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[s
 def _companion_cases(tests: str | None) -> list[object] | None:
     """Load companion tests the way the CI validator hands them to the analyzer."""
 
+    from axiom_encode import borrowed_facts
     from axiom_encode.harness.validator_pipeline import _safe_load_unique_keys
 
     if tests is None:
@@ -531,6 +533,11 @@ def _companion_cases(tests: str | None) -> list[object] | None:
         return None
     if isinstance(payload, dict) and isinstance(payload.get("cases"), list):
         payload = payload["cases"]
+    if borrowed_facts.used(payload):
+        raise ValueError(
+            "a case borrows facts from the companion of an imported file, and a replay "
+            "case doesn't hold that companion"
+        )
     return payload if isinstance(payload, list) else None
 
 
@@ -541,7 +548,6 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
     resolved deferral providers and same-act aliases from the source metadata.
     """
 
-    from axiom_encode.checks import partition_by_enforcement
     from axiom_encode.harness.source_completeness import (
         analyze_complete_source_unit,
         collect_artifact_numeric_bindings,
@@ -549,6 +555,8 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
     from axiom_encode.harness.start_date_evidence import (
         start_date_evidence_from_metadata,
     )
+
+    from axiom_encode.checks import partition_by_enforcement
     from axiom_encode.harness.validator_pipeline import (
         _authenticated_same_act_aliases_from_metadata,
         _numeric_profile_for_citation_path,
@@ -1820,6 +1828,7 @@ def analyzer_module_paths(*, repo: Path = REPO_ROOT) -> list[str]:
     """
 
     import axiom_encode.harness.source_completeness  # noqa: F401
+
     import axiom_encode.harness.validator_pipeline  # noqa: F401
 
     root = repo.resolve()

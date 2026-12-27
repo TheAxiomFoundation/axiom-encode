@@ -2481,6 +2481,68 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
 
+## Facts that a companion borrows
+
+A file that builds on long files needs every fact behind them in each case. Such a case
+may name the imported result under `given` instead
+([`borrowed_facts.py`](../src/axiom_encode/borrowed_facts.py)):
+
+```yaml
+- name: only the work requirement keeps the person out
+  period: 2026-10
+  input:
+    us:manual/page-1#input.lives_in_a_hospital: false
+  given:
+    us:manual/page-2#meets_work_requirement: not_holds
+  output:
+    us:manual/page-1#may_take_part: not_holds
+```
+
+In a row of a list, `given` stands among that person's facts.
+
+**What the runner does.** `validate` and `axiom-encode test` put facts in place of
+`given`. They take them from the first case that asserts this value, an amount to the
+cent, and agrees with every fact that both cases give. They look
+
+1. among the cases of the same companion that have only facts and assert only results of
+   the imported file, in the order of the file;
+2. then in the companion of the imported file, where a case may have `given` too. Its
+   facts are borrowed first, down to cases that give them all.
+
+One case lends for all results of one file. For the results of a second file, the facts
+borrowed for the first one count too. Only the facts behind the results are taken. A list
+is taken whole, and a list that both cases give has to be the same.
+
+Then the case runs on the program as it is, on its own day. A case of its own checks that
+each borrowed value comes out there too. All other checks read the whole case, as if
+somebody had written the facts there.
+
+**What is refused** (`tests:borrowed-facts/refused`):
+
+- a value that no such case asserts;
+- a borrowed fact that the case's own results also read past the named result. The case
+  has to give it, so that its answer doesn't hang on the case that lends the rest;
+- companions that borrow in a circle, or more than 30 in a row;
+- a result that is a list, and the key in a rule file;
+- an automatic repair that changed a case with `given`, in the new file or in one that
+  imports it.
+
+A row can't hold a list, so a person's result that needs one can't be borrowed into a row
+yet.
+
+**If the other companion changes.** All companion tests of a repository run before a
+change reaches main. A case then borrows from the first fitting case of the changed file,
+or fails. Its own answers have to stay the same.
+
+**What the reviewer compares.** The generalist reviewer gets a note with the facts of each
+such case, the case that lends, its facts, and what the imported rule says. Do both cases
+describe the same person, family and month? Does the imported rule say what this file
+takes it for?
+
+**Other readers of companions.** Oracle comparisons leave these cases out. The replay of
+failure bundles has no other companions at hand and says so. No engine record is kept for
+such a companion.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the

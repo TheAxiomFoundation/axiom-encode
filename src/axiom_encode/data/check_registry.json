@@ -2466,6 +2466,18 @@
       "why": "The engine picks the version of each rule by the date of the case. On a day that the named rule does not cover, the formula has no value to read."
     },
     {
+      "category": "tests:borrowed-facts",
+      "cause": "encoder_output",
+      "fix": "Name values that a case in the companion of the imported file asserts, or add a case here that gives the facts and asserts only the imported result. Give a fact that this file reads itself under `input`.",
+      "gate": "tests",
+      "id": "tests:borrowed-facts/refused",
+      "requires": "One case asserts all values that stand under `given` for the same imported file and agrees with every fact given here. A fact that the case's own results also read is given here. A rule file never has the key.",
+      "severity": "important",
+      "site": "axiom_encode/borrowed_facts.py:whole",
+      "title": "A companion case borrows facts that no case lends",
+      "why": "Without a case that lends them, the facts behind the named result are missing."
+    },
+    {
       "category": "tests:period",
       "cause": "encoder_output",
       "fix": "If the expected value names a period, set the case's `period` to it: it is the first full period after the start. Otherwise, choose a period that begins on or after the stated date, while every asserted output is in force. Keep the rule's source-based start date.",
