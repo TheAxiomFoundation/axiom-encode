@@ -172,9 +172,18 @@ range.” Keep a year in which a rule begins, changes or ends out of the list.
 Both numeric checks record the listed places under `reviewed-number/no-amount`.
 Nothing else changes: formula clauses keep their operands and operations, and
 threshold cases, grounding, tables, rates, years and the recall text stay as before.
-Currency before or after a number, a percent sign or known unit or multiplier
-after it, or part of a number left outside the list cancels the entire entry. These
-checks read beyond the clause. List every part of a chain like “Steps 1–10” and of
+Beside a listed number, these printed forms cancel the entire entry:
+
+* before it, a currency sign, `USD`, `EUR`, `GBP` or `kr`;
+* after it, also behind a dash or “in”, a currency sign, `US$` with no digit behind it,
+  `%`, `％`, `USD`, `EUR`, `GBP` or `kr`;
+* after it in the same way, one of these words: percent, per cent, per centum, kroner,
+  people, hundred, thousand, million, billion, or, also in the plural, percentage point,
+  dollar, cent, euro, pound, minute, hour, day, week, month, year, person, member, child;
+* a part of the same number that the list leaves out.
+
+The checks know no other spelling. In “933 US $”, “933 U.S. dollars” and “dollars 933”
+only the reader sees an amount. They read beyond the clause. List every part of a chain like “Steps 1–10” and of
 a number that is printed with blanks round its point, like “1 1 . 1”.
 
 Only an independent reader can reject 18 in “aged 18 to 21 years”, “933 Tage”,
@@ -193,21 +202,24 @@ replace each open finding during review.
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
 case pair. Copy the entire formula clause, including punctuation and literal
 square brackets. List each occurrence in order and in its printed case, omitting
-a line break after the slash, and in a table a blank too. Only `heating/cooling`, `elderly/disabled`,
-`emergency/proposed` and `nassau/suffolk` qualify. Leave out `and/or`.
+a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
+`emergency/proposed` qualify. Leave out `and/or`.
 
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
-such as “is [$1,062] $1,100;”. A clause may also print one table of amounts, if its
-slashes stand in the head line right above the rows. Each row begins with one of the
-listed labels, “Heat & Air Conditioning”, “Basic Utility” or “Phone”, and has two or
-more amounts in whole dollars behind it and nothing else. Outside the rows only full
-dates that exist have digits: no label, section number or fiscal year. Beside the listed
-slashes, no marks but `(`, `)`, `,`, `.` and `:` stand there, so also no “÷” or “=”. And no
-word such as “each”, “first” or “additional” stands in the clause. That
-list of words is short and can't be complete, so the reader checks every sentence
-outside the table. Only the listed slashes disappear from the computation check, and
-only if no computation remains in that clause.
+such as “is [$1,062] $1,100;”.
+
+One clause with a table qualifies too, New York's notice of its SNAP utility allowances
+(`_ALLOWANCE_NOTICE` in `reviewed_readings.py`). Its title, its column headings, its three
+row labels, its note and its last sentence have to stand there word for word. Only the
+date, which has to exist, and the amounts can differ: six in each row, in whole dollars
+and above zero. The slashes stand in the column headings, which are one line:
+`Nassau/ Suffolk` and `Nassau/Suffolk`. List both as `Nassau/Suffolk`. Nowhere else does
+this pair or a blank after a slash qualify. Another page needs a form and a reading of
+its own.
+
+Only the listed slashes disappear from the
+computation check, and only if no computation remains in that clause.
 Amounts still need names, conditions keep their tests and proven readings
 still apply at the same place.
 
@@ -216,9 +228,9 @@ checking the whole clause and its neighbors for arithmetic in words, sharing,
 per-member amounts and continuations across punctuation. Add these two questions to
 `reviewer_must_verify`: “The slash joins two names or kinds and means ‘and’ or ‘or’” and
 “No amount of the clause is divided, added, taken away or given per person”. The first
-fails for “income/number of members”, which is a division and never gets an entry. In a
-table, the amounts check asks once for each value and doesn't see which row and column
-it belongs to, so compare every column of the finished file with the page.
+fails for “income/number of members”, which is a division and never gets an entry. For
+the notice, the amounts check asks once for each value and doesn't see which row and
+column it belongs to, so compare every column of the finished file with the page.
 
 ## Readings that need no entry
 

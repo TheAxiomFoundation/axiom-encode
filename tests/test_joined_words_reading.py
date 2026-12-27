@@ -334,120 +334,158 @@ def test_line_break_and_positions():
     ]
 
 
-TABLE = (
-    "Allowances October 1, 2026\n\n"
-    "Kind City Old City New Nassau/ Suffolk Old Nassau/Suffolk New\n"
-    "Heat & Air Conditioning $1,062 $1,100 $988 $1023\n"
-    "Phone $32 $33 $32 $33\n\n"
-    "These changes may affect the amount that you get."
+NOTICE = (
+    "Standard Utility Allowance October 1, 2026\n\n"
+    "Type of SUA NYC Old SUA NYC New SUA Nassau/ Suffolk Old SUA Nassau/Suffolk New SUA "
+    "Rest of State Old SUA Rest of State New SUA\n"
+    "Heat & Air Conditioning $1,062 $1,100 $988 $1023 $877 $908\n"
+    "Basic Utility $419 $434 $388 $402 $355 $368\n"
+    "Phone $32 $33 $32 $33 $32 $33\n\n"
+    "(Note: SUA values other than the Phone SUA include amounts for water, sewage and "
+    "trash collection.)\n\n"
+    "These changes may affect the amount of SNAP benefits you get."
 )
 COUNTIES = ["Nassau/Suffolk"] * 2
+PHONE = "Phone $32 $33 $32 $33 $32 $33"
+BASIC = "Basic Utility $419 $434 $388 $402 $355 $368"
 
 
-def test_a_table_loses_only_the_slashes_of_its_head(monkeypatch):
-    before = formulas(TABLE)
-    assert [(found.start, found.end) for found in before] == [(0, len(TABLE))]
-    asked = demands(TABLE)
-    assert {1062, 1100, 988, 1023, 32, 33} <= set(asked[1])
+@pytest.mark.parametrize(
+    "text",
+    [
+        NOTICE,
+        NOTICE.replace("October 1, 2026", "February 29, 2028")
+        .replace("$1023", "$1,048")
+        .replace("$32 $33", "$33 $35"),
+    ],
+)
+def test_the_notice_loses_only_its_two_slashes(monkeypatch, text):
+    before = formulas(text)
+    assert [(found.start, found.end) for found in before] == [(0, len(text))]
+    asked = demands(text)
 
-    install(monkeypatch, entry(TABLE, pairs=COUNTIES))
+    install(monkeypatch, entry(text, pairs=COUNTIES))
 
     positions = set()
-    assert formulas(TABLE, positions=positions) == ()
-    assert positions == {i for i, sign in enumerate(TABLE) if sign == "/"}
-    assert demands(TABLE) == asked
+    assert formulas(text, positions=positions) == ()
+    assert positions == {i for i, sign in enumerate(text) if sign == "/"}
+    assert len(positions) == 2
+    assert demands(text) == asked
+
+
+def refuse(text):
+    pairs = [
+        pair.replace("/ ", "/") for pair in re.findall("[a-zA-Z]+/ ?[a-zA-Z]+", text)
+    ]
+    for listed in (COUNTIES, pairs):
+        with pytest.raises(ValueError):
+            rr.parse(json.dumps(entry(text, pairs=listed)))
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Divide the amount by two.",
+        "Halve the listed amount.",
+        "Compute the sum of both amounts.",
+        "The award rounds down to tens.",
+        "Pay the lesser of rent and the listed amount.",
+        "Pay two basis points of the listed amount.",
+        "Add $225 for each additional person.",
+        "Award = $217 + $91",
+        "Award: Phone ÷ household size.",
+        "The Nassau/Suffolk amounts are shared.",
+        "Other words.",
+        "3",
+    ],
+)
+def test_no_other_line_stands_in_the_notice(sentence):
+    lines = NOTICE.split("\n")
+    for i in range(len(lines) + 1):
+        refuse("\n".join([*lines[:i], sentence, *lines[i:]]))
+    for i, line in enumerate(lines):
+        if line:
+            refuse("\n".join([*lines[:i], f"{line} {sentence}", *lines[i + 1 :]]))
+            refuse("\n".join([*lines[:i], f"{sentence} {line}", *lines[i + 1 :]]))
 
 
 @pytest.mark.parametrize(
     "old,new",
     [
-        ("Phone $32 $33 $32 $33", "Phone $32"),
-        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33 a month"),
-        ("Phone $32 $33 $32 $33", "Phone 32 33 32 33"),
-        ("Phone $32 $33 $32 $33", "Phone $32 - $33"),
-        ("Phone $32 $33 $32 $33", "3 people $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Second person $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Phone reduction $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Other Phone $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "phone $32 $33 $32 $33"),
-        ("Conditioning $1,062", "Conditioning plus $1,062"),
-        ("\n\nThese", "\nAward = $217 + $91\n\nThese"),
-        ("\n\nThese", "\n$308 plus $225 for each additional person\n\nThese"),
-        ("\n\nThese", "\nAdd $225 for each additional person\n\nThese"),
-        ("Phone $32 $33 $32 $33", "Phone - $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Each member $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Additional member $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33\n\nOther\nPhone $5 $6"),
-        ("Phone $32 $33 $32 $33", "Phone $32.99 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33.50"),
-        ("Kind City Old", "Kind City 2 Old"),
-        ("New\nHeat", "New\n\nHeat"),
-        ("October 1, 2026", "October 2026"),
-        ("October 1, 2026", "February 30, 2026"),
-        ("October 1, 2026", "Nassau/Suffolk"),
-        ("These changes", "Nassau/Suffolk households: these changes"),
-        ("These changes", "Pay (2) times the listed amount. These changes"),
-        ("These changes", "Title 18 has more. These changes"),
-        ("These changes", "It is for FFY 2026. These changes"),
-        ("These changes", "Pay ½ of the listed amount. These changes"),
-        ("These changes", "Pay it in US$. These changes"),
-        *(
-            ("These changes", f"Award: Phone {sign} household size. These changes")
-            for sign in "÷ × * = + - − % / · x".split()
-        ),
-        ("These changes", "Each of these changes"),
-        ("Phone $32 $33 $32 $33", "Phone $32$33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $1,06"),
-        ("October 1, 2026", "October 1, 2026USD"),
-        ("These changes", "Heating and/or cooling. These changes"),
-        ("These changes", "The first $50 is disregarded. These changes"),
-        ("These changes", "The basic amount is $900. These changes"),
-        ("These changes", "It is 3 percent. These changes"),
-        ("These changes", "The amount is shared by all. These changes"),
+        # Each row has its label and six amounts, in whole dollars and above zero.
+        (PHONE, "Phone $32 $33 $32 $33 $32"),
+        (PHONE, PHONE + " $33"),
+        (PHONE + "\n", ""),
+        (PHONE, BASIC),
+        (PHONE, PHONE + "\n" + PHONE),
+        ("Phone $32", "phone $32"),
+        ("Phone $32", "Second person $32"),
+        ("Phone $32", "Phone - $32"),
+        ("Basic Utility", "Each Member"),
+        ("Heat & Air Conditioning", "Each Member"),
+        ("$419 $434", "$419$434"),
+        ("$419 $434", "$419 + $434"),
+        ("$419 $434", "$419  $434"),
+        ("$419", "419"),
+        ("$419", "$0"),
+        ("$419", "$00"),
+        ("$419", "$0,419"),
+        ("$419", "$419.00"),
+        ("$1,062", "$1,06"),
+        ("$1,062", "$1062,062"),
+        # The headings are one line.
+        ("Nassau/ Suffolk", "Nassau/\nSuffolk"),
+        ("Nassau/ Suffolk", "Nassau/  Suffolk"),
         ("Nassau/ Suffolk", "Income/ Members"),
+        ("Nassau/Suffolk", "Nassau / Suffolk"),
+        ("NYC Old SUA NYC New SUA", "NYC New SUA NYC Old SUA"),
+        ("New SUA\nHeat", "New SUA\n\nHeat"),
+        # One full date that exists.
+        ("October 1, 2026", "February 30, 2026"),
+        ("October 1, 2026", "February 29, 2026"),
+        ("October 1, 2026", "October 0, 2026"),
+        ("October 1, 2026", "October 001, 2026"),
+        ("October 1, 2026", "October 1, 26"),
+        ("October 1, 2026", "October 1, 20266"),
+        ("October 1, 2026", "October 2026"),
+        ("October 1, 2026", "nonOctober 1, 2026"),
+        ("October 1, 2026", "October 1, 2026USD"),
+        # Every word as printed.
+        ("include amounts", "include half of the amounts"),
+        ("may affect", "may halve"),
+        ("Allowance October", "Allowance for each member October"),
+        ("benefits you get.", "benefits you get"),
+        ("\n\nThese", "\nThese"),
     ],
 )
-def test_a_table_of_another_form_is_refused(old, new):
-    assert rr.parse(json.dumps(entry(TABLE, pairs=COUNTIES)))
-    text = TABLE.replace(old, new, 1)
-    assert text != TABLE
-    pairs = [
-        pair.replace("/ ", "/") for pair in re.findall("[a-zA-Z]+/ ?[a-zA-Z]+", text)
-    ]
-    with pytest.raises(ValueError):
-        rr.parse(json.dumps(entry(text, pairs=pairs)))
+def test_a_notice_of_another_form_is_refused(old, new):
+    assert rr.parse(json.dumps(entry(NOTICE, pairs=COUNTIES)))
+    text = NOTICE.replace(old, new, 1)
+    assert text != NOTICE
+    refuse(text)
 
 
 @pytest.mark.parametrize(
-    "word",
-    "each every per first additional extra less plus minus times x half share "
-    "shared".split(),
+    "text",
+    [
+        "The Nassau/Suffolk allowance is $42.",
+        "The Nassau/ Suffolk allowance is available.",
+        "Nassau/Suffolk: Award is Phone ÷ household size, where Phone is $42.",
+        "heating/cooling Old New\nPhone $42 $42",
+        "heating/ cooling",
+    ],
 )
-def test_a_word_that_may_compute_refuses_a_table(word):
-    text = TABLE.replace("These changes", f"They name {word} change. These changes")
+def test_the_pair_and_the_blank_count_only_in_the_notice(text):
+    refuse(text)
     with pytest.raises(ValueError):
-        rr.parse(json.dumps(entry(text, pairs=COUNTIES)))
-    text = text.replace(word, "one")
-    assert rr.parse(json.dumps(entry(text, pairs=COUNTIES)))
+        rr.parse(json.dumps(entry(text)))
 
 
-def test_a_blank_behind_a_slash_makes_a_pair_only_with_a_table(monkeypatch):
-    # Without a table, such a slash is no part of the entry, as it was.
+def test_a_slash_with_a_blank_elsewhere_is_no_part_of_an_entry(monkeypatch):
     text = "The heating/cooling allowance covers rent/ mortgage payments."
     assert list(rr.joined_slashes(text)) == [(text.index("/"), PAIR)]
-    install(monkeypatch, entry(FIRST), entry(text) | dict(citation_path=CITE + "b"))
+    install(monkeypatch, entry(FIRST), entry(text))
     assert formulas(FIRST) == ()
-    with pytest.raises(ValueError):
-        rr.parse(json.dumps(entry("heating/ cooling")))
-    assert len(list(rr.joined_slashes(TABLE))) == 2
-
-
-def test_two_blanks_behind_a_slash_make_no_pair():
-    text = TABLE.replace("Nassau/ Suffolk Old Nassau/Suffolk", "Nassau/  Suffolk")
-    for pairs in (COUNTIES[:1], ["Nassau/  Suffolk"]):
-        with pytest.raises(ValueError):
-            rr.parse(json.dumps(entry(text, pairs=pairs)))
-    assert rr.parse(json.dumps(entry(text.replace("/  ", "/ "), pairs=COUNTIES[:1])))
 
 
 @pytest.mark.parametrize(

@@ -151,48 +151,42 @@ def names_the_fact_alone(row):
     )
 
 
-_JOINED = {
-    "heating/cooling",
-    "elderly/disabled",
-    "emergency/proposed",
-    "nassau/suffolk",
-}
-# The labels that a row of a table can begin with, as the pages print them.
-_ROW_LABELS = ("Heat & Air Conditioning", "Basic Utility", "Phone")
+_JOINED = {"heating/cooling", "elderly/disabled", "emergency/proposed"}
 _DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?"
 _STATED = re.compile(rf"\bis\s+(?:\[{_DOLLARS}\]\s+)?{_DOLLARS}[;.](?=\s|$)", re.I)
 _LABEL_OR_DATE = re.compile(
     r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
     r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
 )
-# A table of amounts: a head line, and right below it rows of a listed label and
-# then two or more amounts in whole dollars.
-_WHOLE_DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
-_TABLE = re.compile(
-    r"^(?P<head>[^\n]+)\n"
-    rf"(?P<rows>(?:(?:{'|'.join(map(re.escape, _ROW_LABELS))})"
-    rf"(?:[ \t]+{_WHOLE_DOLLARS}){{2,}}[ \t]*(?:\n|\Z))+)",
-    re.M,
-)
+# New York's notice of its SNAP utility allowances, whole. From one year to the next
+# only its date and its amounts can differ.
 _MONTHS = (
     "January February March April May June July August September October November "
     "December"
 ).split()
-_FULL_DATE = re.compile(rf"\b({'|'.join(_MONTHS)}) ([0-9]{{1,2}}), ([0-9]{{4}})\b")
-# Words that make an amount of a table a part of a computation.
-_TABLE_COMPUTES = re.compile(
-    r"\b(?:each|every|per|first|additional|extra|less|plus|minus|times|x|half|shared?)\b",
-    re.I,
+_WHOLE_DOLLARS = r"\$[1-9](?:[0-9]{0,2}(?:,[0-9]{3})+|[0-9]*)"
+_SIX_AMOUNTS = rf"(?: {_WHOLE_DOLLARS}){{6}}\n"
+_ALLOWANCE_NOTICE = re.compile(
+    rf"Standard Utility Allowance ({'|'.join(_MONTHS)}) ([0-9]{{1,2}}), ([0-9]{{4}})\n\n"
+    r"Type of SUA NYC Old SUA NYC New SUA Nassau/ Suffolk Old SUA Nassau/Suffolk New SUA "
+    r"Rest of State Old SUA Rest of State New SUA\n"
+    rf"Heat & Air Conditioning{_SIX_AMOUNTS}"
+    rf"Basic Utility{_SIX_AMOUNTS}"
+    rf"Phone{_SIX_AMOUNTS}\n"
+    r"\(Note: SUA values other than the Phone SUA include amounts for water, sewage and "
+    r"trash collection\.\)\n\n"
+    r"These changes may affect the amount of SNAP benefits you get\."
 )
 
 
 def joined_slashes(text):
-    """Read both sides of every slash, including overlapping pairs in a chain.
-
-    A line break may stand behind a slash, and a blank only in a text with a table.
-    """
-    blank = " |" if _TABLE.search(text) else ""
-    for match in re.finditer(rf"(?<=[^\W\d_])/(?:{blank}\r?\n)?(?=[^\W\d_])", text):
+    """Read both sides of every slash, including overlapping pairs in a chain."""
+    if _ALLOWANCE_NOTICE.fullmatch(text):
+        # Two column headings name the same two counties, once with a blank.
+        for match in re.finditer("/", text):
+            yield match.start(), "Nassau/Suffolk"
+        return
+    for match in re.finditer(r"(?<=[^\W\d_])/(?:\r?\n)?(?=[^\W\d_])", text):
         a, b = match.span()
         left, right = a, b
         while left and text[left - 1].isalpha():
@@ -206,35 +200,16 @@ def joined_slashes(text):
             yield a, pair
 
 
-def _is_table_clause(text):
-    """Is this one table with every slash in its head line, and no other number or sign?"""
-    table = _TABLE.search(text)
-    if table is None or _TABLE_COMPUTES.search(text):
-        return False
-    words = list(text)
-    for i, _ in joined_slashes(text):
-        if not table.start() <= i < table.end("head"):
-            return False
-        words[i] = " "
-    words[table.start("rows") : table.end()] = "\n"
-    rest = "".join(words)
-    for found in _FULL_DATE.finditer(rest):
-        try:
-            date(int(found[3]), _MONTHS.index(found[1]) + 1, int(found[2]))
-        except ValueError:
-            return False
-    rest = _FULL_DATE.sub(" ", rest)
-    return all(c.isalpha() or c.isspace() or c in "(),.:" for c in rest)
-
-
 def validate_joined(row):
     text = row["text"]
     require(isinstance(text, str) and text.strip())
     printed = [pair for _, pair in joined_slashes(text)]
     require(printed and printed == row["pairs"])
-    require(not re.search(r"%|per\s*cent", text, re.I))
-    if _is_table_clause(text):
+    if notice := _ALLOWANCE_NOTICE.fullmatch(text):
+        month, day, year = notice.groups()
+        date(int(year), _MONTHS.index(month) + 1, int(day))  # it has to exist
         return
+    require(not re.search(r"%|per\s*cent", text, re.I))
     rest, count = _STATED.subn(" ", text)
     require(count <= 1 and "$" not in rest)
     require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
@@ -257,7 +232,7 @@ _BEFORE_NUMBER = re.compile(r"\b(?:USD|EUR|GBP|kr\.?)$", re.I)
 _POINT_BEFORE = re.compile(r"\d(?=\s+\.\s*$)")
 _POINT_AFTER = re.compile(r"\s+\.\s*(?=\d)")
 _AFTER_NUMBER = re.compile(
-    r"[%％﹪٪‰‱]|[A-Z]{1,3}\$|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
+    r"[%％]|US\$(?![ \t]*[0-9])|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
     r"|dollars?|cents?|euros?|pounds?|kroner|kr|USD|EUR|GBP"
     r"|minutes?|hours?|days?|weeks?|months?|years?|persons?|people|members?|child(?:ren)?"
     r"|hundred|thousand|million|billion)\b",
