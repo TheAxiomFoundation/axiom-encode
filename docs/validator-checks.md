@@ -144,6 +144,15 @@ A finding of an advisory check is computed as before. It does not refuse the
 candidate by itself, and it does not start a feedback retry by itself. It is
 recorded, and the reviewer gets it as a warning to examine.
 
+The findings of the checks in `checks.PEOPLE_ONLY_CHECKS` are for a person. They stand
+in the log and in the records, but no model reviewer gets them: its prompt is the same as
+if such a finding weren't there. The CI step's list of advisory findings stays out of the
+retry feedback. The CI step decides once what blocks: a finding that blocked stays in the
+feedback, also if its check is declared advisory later in the same process.
+At most 200 advisory findings of a run are recorded, the same message once among those for
+people and once among the others. Those for people get the places that the others leave.
+With 200 others they are only in the log and in the CI step's result.
+
 Rules (each has a test in `tests/test_check_enforcement.py`):
 
 - Only the exact value `"advisory"` is advisory. `declare_check` refuses any
@@ -160,6 +169,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
+- Only an advisory check can be in `PEOPLE_ONLY_CHECKS`. The committed registry says
+  `"people_only": true` for each of them. There is one:
+  `complete-source-unit:structure/paragraph-after-reference`. Its list proves nothing, and
+  a reviewer that takes a wrong place for a defect fails the review.
 - Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
@@ -184,7 +197,7 @@ Where an advisory finding goes:
 | CI result | `ValidationResult.advisory_issues` | the typed issues, staging paths removed as for `issues` |
 | Eval result JSON (`metrics`) | `advisory_issues` | `validation-issue/v2` records with `"enforcement": "advisory"` and the whole message; the key is absent when there is none |
 | Operator log | `WARNING` record of `axiom_encode.harness.validator_pipeline` | one line per finding from the CI step: `ADVISORY validator finding (recorded, does not refuse) [<check id>] <unit>, rule <rule>: <start of the message>`. The encoder configures no log handler, so the line goes to stderr. It appears in `validate`, `encode` and the overlay validation of an apply |
-| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged |
+| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged. A finding for people only is not in it |
 | `validate` session events | `validation_ci_end.advisory_issues` | the same records |
 | `run_log.v1` export | `gate.ci` | findings with the check id as `code`, severity `info`, message prefix `[advisory]`; `attrs.advisory_finding_count`, `attrs.advisory_checks` |
 | Replay benchmark | report `advisory`, snapshot `advisory_findings` | messages; they do not decide clean or refused |
@@ -1706,8 +1719,9 @@ of references split across lines.
 In U.S. units the outline can leave out a paragraph that begins inside a line, when
 words of a reference stand shortly before it: in `(a) Rent under this section. (b) Fees.`
 it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` lists such
-places if it can't tell whether a rule covers them. It is advisory: a reviewer sees the
-list and looks, and nothing is refused. It is a step of its own beside the outline. The
+places if it can't tell whether a rule covers them. It is advisory and for people only:
+the log and the records hold the list, a person looks, and nothing is refused. No model
+reviewer gets it. It is a step of its own beside the outline. The
 outline and every other finding stay as they are, also if the step fails.
 
 The list proves nothing. A rule can cover a place by a citation that this step doesn't
@@ -2114,6 +2128,10 @@ only once. A year, month, day or digit cue on the next nonblank line, or a refer
 precedence. Other explanations in prose can still escape these checks.
 
 ## Numbers that only name something
+
+An exact [reviewed reading](reviewed-readings.md#numbers-that-only-name-something)
+can exempt a printed number from the two counts of numbers. Formula and threshold
+checks and every other occurrence stay as they are.
 
 On US paths, both numeric recall checks ignore the later references in
 `106 CMR 364.950 and 364.970;` by position. The recall text stays intact.
@@ -2602,6 +2620,81 @@ record nor the field is required. Values on `sets`, `cites`, `defines` and
 rule belongs to each amount. A computation can read another local parameter
 while the record names a correct copy. Swapped limits can pass if their
 records also swap targets. A later upstream change triggers no recheck.
+
+## Requirement marks
+
+A page can state a requirement: "A household must live in the State in which it
+files an application." The rule says who passes. The mark says that nobody gets
+the benefit without passing, so that a tool that joins rules into a program can
+tell a requirement from a definition:
+
+```yaml
+rules:
+  - name: household_lives_in_state
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "A household must live in the State in which it files an application."
+```
+
+- `benefit` is one of a closed list, today only `snap`.
+- `puts_out` is `household` or `person`: whom a failed test puts out.
+- `quote` is the page's sentence.
+
+The encoder's prompt asks for the mark if the page's corpus path is one of these
+or lies below it (`_SNAP_PAGE` in
+[`encoder.py`](../src/axiom_encode/prompts/encoder.py)):
+
+- `us/statute/7/` with a section from `2011` to `2036`; `2016a` counts, `2036a` doesn't;
+- `us/regulation/7/273`;
+- `us-<state>/manual/<agency>/<manual>`, if the manual's name there is `snap` or
+  begins with `snap-`;
+- `us-nc/manual/dhhs/fns`, `us-nh/manual/dhhs/fsm`, `us-vt/manual/dcf/3squaresvt`
+  and `us-wi/manual/dhs/foodshare`.
+
+Only the path decides, not the program that the corpus names for the page. So the
+list is not the same as the pages on SNAP:
+
+- **Missing:** manuals on several programs with another name, such as Texas's and
+  Michigan's, and every State regulation. The prompt for such a page has no
+  instruction, and nothing says so.
+- **On it without being on SNAP:** 7 U.S.C. 2028 and 2034, and what Indiana's and
+  Wyoming's manuals say about their other program. The instruction itself says that a
+  page on anything else gets no mark.
+
+`rulespec:requirement-mark/invalid`
+([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) refuses a
+finished file in the CI step if a mark
+
+- isn't one mapping with exactly the three keys, each a text, or has a `puts_out`
+  other than the two;
+- names a benefit that isn't on the list;
+- stands on anything but a `derived` rule of dtype `Judgment` about the entity that it
+  puts out (`Household` or `Person`);
+- quotes words that don't stand word for word on the page that
+  `corpus_citation_path` names in the bound law release, white space aside. A text
+  that a caller hands in doesn't count.
+
+What the check can't tell, and a reader has to look at on the page:
+
+- Does the quoted sentence state a requirement for SNAP, or only a definition or an
+  option of the State?
+- Is it the whole sentence that this rule encodes? Any words of the page pass, even
+  one.
+- Does the quote leave out a "No", an "Only" or an exception beside it on the page?
+- Does the rule hold for whoever passes, and not for whoever is barred?
+- Does the sentence put out the one that the mark names, and does no other mark say
+  the opposite?
+- Does the page state a requirement that has no mark? No check asks for one.
+
+`requirement: null` is no mark. A repair that sends a rule again without its mark
+loses the mark, as it loses anything else that it leaves out of a rule. The rules
+engine reads over a rule's `metadata`. The review digest and `replacement-check` see a
+mark as they see other `metadata` of a rule.
 
 ## Publish the registry
 

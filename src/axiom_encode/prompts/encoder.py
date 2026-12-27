@@ -8,7 +8,9 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 12
+import re
+
+__version__ = 14
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -294,6 +296,47 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
 - Interpretation texts document the reading; they do not count as proof atoms
   or source coverage. A publisher-contradicted reading must be repaired: move
   the old reading into `alternatives` and set the new reading's status."""
+
+REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
+- If the page says that nobody gets a benefit without passing a test, write one
+  yes/no rule that holds for whoever passes, and mark it in its own `metadata`,
+  beside `proof`:
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "<the sentence>"
+- `puts_out` is `household` or `person`, as the sentence says. The marked rule is
+  `kind: derived`, `dtype: Judgment` and about that same entity (`Household` or
+  `Person`); a rule that holds for whoever is barred is not that rule. `quote` is
+  the sentence of this page, word for word. The only `benefit` is `snap`, the
+  Supplemental Nutrition Assistance Program under whatever name a State gives it;
+  a page on anything else gets no mark and no extra rule for one.
+- Don't mark a rule that only defines or verifies, or that a State may adopt but
+  need not. An exception on the page belongs in the rule; one from elsewhere is
+  imported or deferred.
+"""
+
+#: The corpus paths of the pages that get the instruction, each with everything below
+#: it. Only the path decides, not the program that the corpus names for the page. Some
+#: pages on SNAP are missing, and some that are on the list are on something else:
+#: docs/validator-checks.md names them.
+_SNAP_PAGE = re.compile(
+    r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
+    r"|us/regulation/7/273"
+    r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
+    r"|us-nh/manual/dhhs/fsm"
+    r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"
+    r"(?:/.*)?"
+)
+
+
+def requirement_mark_guidance(citation_path: str | None) -> str:
+    """The instruction on requirement marks for a page on the list, else ``""``."""
+    return (
+        REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(citation_path or "") else ""
+    )
+
 
 _REPOSITORY_CONTEXT = """
 Repository context:
@@ -1944,6 +1987,8 @@ affected executable surface.
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
 """
+    if marks := requirement_mark_guidance(corpus_citation_path or citation):
+        corpus_section += f"\n{marks}"
 
     return f"""{ENCODER_PROMPT}
 
