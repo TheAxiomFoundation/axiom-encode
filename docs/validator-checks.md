@@ -2025,6 +2025,25 @@ which amount a share is taken of, whether each sum counts each person once, and 
 decides which branch applies. A printed limit on such an amount ("more than $35") is
 refused as before, and so is a rounding on a sum.
 
+The condition of such a sum or count may be a `Judgment` with `entity: Person` in the
+same file. It has one value for each person and none for the household. The check
+doesn't ask for its value in the household's own case if all of this holds:
+
+- This file's cases assert the rule with `holds` and with `not_holds`. An undetermined
+  answer shows neither.
+- Neither the rule nor anything of the file that it reads, however far down, has a
+  second version. It reads a relation by the relation's own name, not under its member's
+  name, through another relation of the file or along a path, and each rule holds its
+  formula in its versions.
+- In the branch that the case takes, of the formula that uses the amount, each name
+  stands once.
+
+Otherwise the case has to give the condition's value, as before. An added-up amount that
+is a rule of its own needs its asserted value in the same case either way. The two
+answers may come from different cases, and a rule that the formula reads isn't searched
+for the same name. So a reviewer also looks at whether one household in the cases has
+both kinds of person, and how often a share is applied.
+
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown

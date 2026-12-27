@@ -37943,6 +37943,12 @@ def _formula_branch_test_witnesses(
         extract_numeric_occurrences=extract_numeric_occurrences,
     )
     witnesses: set[tuple[str, str]] = set()
+    row_conditions = _row_conditions_shown_both_ways(
+        principal_rules,
+        operand_declarations or principal_rules,
+        asserted_by_rule,
+        local_module,
+    )
     for rule_name in sorted(rule_names):
         rule = principal_rules[rule_name]
         has_branching_formula = _rule_has_branching_formula(rule)
@@ -38032,6 +38038,11 @@ def _formula_branch_test_witnesses(
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
                 recorded_counts=recorded_counts,
+                row_conditions=row_conditions
+                if _case_outputs_belong_to_local_module(
+                    case, principal_rules, local_module
+                )
+                else frozenset(),
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -39448,11 +39459,13 @@ def _formula_execution_is_source_branch_witness(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     recorded_counts: Mapping[str, int] | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> bool:
     """Return whether one resolved execution proves the exact source branch.
 
     ``recorded_counts`` holds the numbers of rows that the engine counted in this
     case. The case need not assert them, and their row rules have no one value.
+    ``row_conditions`` are rules of a person that other cases assert both ways.
     """
 
     from .local_relation_source_evidence import (
@@ -39489,6 +39502,7 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=dependency_environment,
             recorded_counts=recorded_counts,
+            row_conditions=row_conditions,
         )
     ):
         return False
@@ -40074,9 +40088,18 @@ def _reached_local_formula_dependency_names(
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
     recorded_counts: Mapping[str, int] | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> set[str]:
-    """Return every local derived rule reached by one formula execution."""
+    """Return every local derived rule reached by one formula execution.
 
+    An amount that is one sum or count over rows ends there with its condition, if
+    that is one of ``row_conditions``: a rule of each row has no one value here. This
+    holds only if each name stands once in the branch that the case takes.
+    """
+
+    names = _FORMULA_IDENTIFIER.findall(_mask_formula_comments(execution.leaf))
+    if len(names) != len(set(names)):
+        row_conditions = frozenset()
     selector_environment = _case_formula_identifier_environment(
         case,
         formula_environment=formula_environment,
@@ -40122,6 +40145,7 @@ def _reached_local_formula_dependency_names(
                 dependency_execution.leaf,
                 environment=selector_environment,
             )
+            - _row_condition(dependency_rule, dependency_execution, row_conditions)
         )
         if selector_environment is not None:
             pending.update(
@@ -43029,6 +43053,91 @@ def _one_row_sum_or_table_cell_names(
         if match["table"]
         else set(_FORMULA_IDENTIFIER.findall(match["rows"]))
     )
+
+
+def _row_condition(
+    rule: dict[str, Any], execution: _FormulaExecution, conditions: frozenset[str]
+) -> set[str]:
+    """The condition of an amount that is one sum or count over rows, if listed.
+
+    A name that also stands as what is added up is more than the condition.
+    """
+
+    if not conditions or not _one_row_sum_or_table_cell_names(rule, execution):
+        return set()
+    match = _ONE_ROW_SUM_OR_TABLE_CELL.fullmatch(execution.leaf)
+    names = _FORMULA_IDENTIFIER.findall(match["rows"] or "") if match else []
+    return set(names[-1:]).difference(names[:-1]) & conditions
+
+
+def _row_conditions_shown_both_ways(
+    principal_rules: Mapping[str, dict[str, Any]],
+    declarations: Mapping[str, dict[str, Any]],
+    asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
+    local_module: str | None,
+) -> frozenset[str]:
+    """Judgments of a person that this module's cases assert as a yes and as a no.
+
+    Both answers must come from one formula, so neither the rule nor anything of this
+    file that it reads, however far down, may have a second version, or be read in a
+    way that could hide one. An undetermined answer shows neither; an answer that the
+    runner doesn't take spoils the evidence.
+    """
+
+    shown = set()
+    unclear = _names_that_can_hide_a_version(declarations)
+    for name, rule in principal_rules.items():
+        if rule.get("dtype") != "Judgment" or rule.get("entity") != "Person":
+            continue
+        answers: set[str] = set()
+        for case in asserted_by_rule.get(name, ()):
+            if _case_outputs_belong_to_local_module(
+                case, principal_rules, local_module
+            ):
+                asserted = _test_case_asserted_output_value(case, name)
+                rows = asserted if isinstance(asserted, list) else [asserted]
+                # As the runner reads the expected value of a judgment.
+                answers |= {
+                    str(value).strip().lower().replace("-", "_") for value in rows
+                }
+        if answers - {"undetermined"} != {"holds", "not_holds"}:
+            continue
+        reads = {name, *_rule_transitive_read_names(name, declarations)}
+        if not reads & unclear and all(
+            len(declarations[item].get("versions") or ()) < 2
+            for item in reads & declarations.keys()
+        ):
+            shown.add(name)
+    return frozenset(shown)
+
+
+def _names_that_can_hide_a_version(
+    declarations: Mapping[str, dict[str, Any]],
+) -> set[str]:
+    """The names that a walk from formula to formula can't follow to every version.
+
+    A relation can be read under its member's name, and can take its rows from a path
+    or from another relation of this file. A rule can hold its formula outside its
+    versions.
+    """
+
+    relations = {
+        name: spec
+        for name, rule in declarations.items()
+        if isinstance(spec := rule.get("derived_relation"), Mapping)
+    }
+    unclear = {name for name, rule in declarations.items() if rule.get("formula")}
+    unclear |= {
+        str(member)
+        for name, spec in relations.items()
+        if (member := spec.get("member_relation")) and member != name
+    }
+    known = unclear | relations.keys()
+    for name, spec in relations.items():
+        rows = str(spec.get("source_relation")).rsplit("#", 1)[-1]
+        if spec.get("source_path") or rows.removeprefix("relation.") in known:
+            unclear.add(name)
+    return unclear
 
 
 def _formula_execution_reached_names(
