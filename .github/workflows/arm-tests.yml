@@ -1,4 +1,4 @@
-# Runs tests of the commit below this one on an ARM Mac. This branch is never merged.
+# Runs tests of the commit named below on an ARM Mac. This branch is never merged.
 # Read rights only, no secrets, nothing is signed.
 name: ARM tests
 on:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -19,13 +19,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The commit under test is the parent: without this workflow file.
+      # Without this workflow file.
       - name: Go to the commit under test
         run: |
           set -euo pipefail
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/arm-tests.yml
-          git checkout -q --detach HEAD^
+          git checkout -q --detach a08e234b767420b4c4dedd25b58a7d2f54d75e60
           test -z "$(git status --porcelain)"
+          test ! -e .github/workflows/arm-tests.yml
           echo "commit under test: $(git rev-parse HEAD)"
 
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
@@ -45,6 +45,8 @@ jobs:
           test "$(command -v git)" = /usr/bin/git
           test "$(stat -f %Su /usr/bin/git)" = root
           git --version
+          # Git 2.39.5 on macos-15 can't answer this; the routing code asks it.
+          git var GIT_CONFIG_SYSTEM
           go version
 
       - name: Choose the test files
