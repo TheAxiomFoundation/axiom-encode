@@ -80,7 +80,10 @@ def definitions_left(
     payload: Mapping[str, Any],
     cases: Sequence[dict[str, Any]],
 ) -> tuple[Any, ...]:
-    """The conditions that still need a pair, each definition with what it lacks."""
+    """The conditions that still need a pair, each definition with what it lacks.
+
+    ``source_text`` is the stored text as it is, with any blank before and after it.
+    """
 
     here = (corpus_citation_path, text_sha256(source_text))
     section = next((s for s in SECTIONS if (s.path, s.text_sha256) == here), None)
@@ -165,6 +168,8 @@ def _lack(
     if (
         printed is None
         or not isinstance(cells, dict)
+        # Keys 0 and "0" would be two cells, and only one of them would be compared.
+        or len(cells) != len(printed)
         or {str(key): sc._rulespec_runtime_decimal(cell) for key, cell in cells.items()}
         != {str(key): cell for key, cell in printed.items()}
     ):
@@ -174,8 +179,8 @@ def _lack(
         for pair in combinations(cases, 2)
     ):
         return (
-            f"two cases must assert `{output}` in {section.year} and differ in earned income "
-            "alone, with an adjusted gross income that doesn't meet the amount: once "
+            f"two cases for the whole tax year {section.year} must assert `{output}` and "
+            "differ in earned income alone, with an adjusted gross income that doesn't meet the amount: once "
             "with earned income below the adjusted gross income, and once with earned "
             "income above it that meets the amount"
         )
@@ -235,6 +240,18 @@ def _printed_cells(text: str, word: str, column: str) -> dict[int, Any] | None:
     return dict(zip((1, 2, 3, 0), amounts))
 
 
+def _is_the_year(period: Any, year: str) -> bool:
+    """Whether a case's period is the whole tax year of the section and nothing else."""
+
+    if isinstance(period, dict):
+        return {str(key): str(value) for key, value in period.items()} == {
+            "period_kind": "tax_year",
+            "start": f"{year}-01-01",
+            "end": f"{year}-12-31",
+        }
+    return str(period) == year
+
+
 def _shows_earned_income(
     pair: tuple[dict[str, Any], dict[str, Any]],
     output: str,
@@ -249,10 +266,9 @@ def _shows_earned_income(
         any(
             case.get("tables")
             or not isinstance(case.get("output"), dict)
-            or not sc._normalized_case_period(case).startswith(f"{section.year}-")
+            or not _is_the_year(case.get("period"), section.year)
             for case in pair
         )
-        or sc._normalized_case_period(pair[0]) != sc._normalized_case_period(pair[1])
         or not sc._cases_differ_by_one_input(*pair)
         or not sc._cases_have_same_output_keys(*pair)
     ):

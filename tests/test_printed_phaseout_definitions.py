@@ -383,6 +383,32 @@ def test_a_table_that_differs_from_the_printed_row_stays_open(cells):
     assert _open(payload, _cases()) == {"completed"}
 
 
+@pytest.mark.parametrize("wrong_first", [True, False])
+def test_a_second_cell_for_the_same_number_stays_open(wrong_first):
+    # 0 and "0" are two keys. Read as text, the later one would hide the earlier one.
+    printed = CELLS["completed", "joint"]
+    wrong = {key: amount + 1 for key, amount in printed.items()}
+    first, second = (wrong, printed) if wrong_first else (printed, wrong)
+    payload = _module()
+    table = _rule(payload, _table("completed", "joint"))
+    table["versions"][0]["values"] = first | {str(k): v for k, v in second.items()}
+    assert len(table["versions"][0]["values"]) == 8
+    assert _open(payload, _cases()) == {"completed"}
+
+
+@pytest.mark.parametrize("part", [_table, _amount, lambda *key: OUTPUTS[key]])
+@pytest.mark.parametrize("right_first", [True, False])
+def test_a_rule_with_a_second_version_stays_open(part, right_first):
+    payload = _module()
+    rule = _rule(payload, part("threshold", "joint"))
+    other = rule["versions"][0] | {
+        "effective_from": "2028-01-01",
+        "effective_to": "2028-12-31",
+    }
+    rule["versions"].insert(1 if right_first else 0, other)
+    assert _open(payload, _cases()) == {"threshold"}
+
+
 def test_the_amounts_come_from_the_printed_row(monkeypatch):
     # The same text with another amount, and with that text's own fingerprint.
     law = LAW.replace("$72,512 $27,684", "$72,512 $27,685")
@@ -461,6 +487,11 @@ def _changed_pair(change):
         ],
         lambda pair: pair[1]["period"].update(start="2028-01-01", end="2028-12-31"),
         lambda pair: pair[1]["period"].update(start="2027-07-01"),
+        lambda pair: pair[0]["period"].update(end="2028-12-31"),
+        lambda pair: [case["period"].update(end="2028-12-31") for case in pair],
+        lambda pair: [case["period"].update(end="2027-06-30") for case in pair],
+        lambda pair: [case["period"].update(start="2027-07-01") for case in pair],
+        lambda pair: [case["period"].pop("end") for case in pair],
         # Only the adjusted gross income moves, and one stated result is wrong.
         lambda pair: [
             case["input"].update(
@@ -516,6 +547,9 @@ CHANGES = [
     ("(1) In general. ", "(1) In general. Amounts follow.\n\n(2) "),
     ("In general. ", "In general.  "),
     ("§ 32(d).", "§ 32(d). Paragraph (1) doesn't apply to nonresident aliens."),
+    # A blank outside the text counts too: a file pins the stored text with it.
+    ("$12,600.", "$12,600.\n"),
+    ("(1) In general. ", "\n(1) In general. "),
 ]
 
 
@@ -600,6 +634,43 @@ def test_each_section_takes_its_own_file_and_amounts_only():
     ):
         assert _open_2026(payload, cases) == BOTH
     assert _open(_dated(_module()), _dated(_cases())) == BOTH
+
+
+def _swapped(value, old, new):
+    return yaml.safe_load(yaml.safe_dump(value).replace(old, new))
+
+
+@pytest.mark.usefixtures("section_of_2026")
+@pytest.mark.parametrize("parts", [("input",), ("output",), ("input", "output")])
+def test_cases_of_the_other_file_stay_open(parts):
+    here, other = IN_2026["HERE"], "us:policies/irs/rev-proc-2026-35/section-3/06#"
+    cases = _dated(_cases())
+    for case in cases:
+        for part in parts:
+            assert here in str(case[part])
+            case[part] = _swapped(case[part], here, other)
+    assert _open_2026(_dated(_module()), cases) == BOTH
+
+
+@pytest.mark.usefixtures("section_of_2026")
+def test_a_right_file_under_the_other_address_stays_open():
+    # Text, file and cases are those of 2026. Only the address is that of 2027.
+    address = "us/guidance/irs/rev-proc-2026-35/section-3.06"
+    payload, cases = _dated(_module()), _dated(_cases())
+    assert _open_2026(payload, cases, citation=address) == BOTH
+
+
+def test_the_text_of_the_other_section_stays_open():
+    # The amounts are those of 2027, and so is the text. All else is that of 2026.
+    swap = {
+        CITATION: IN_2026["CITATION"],
+        HERE: IN_2026["HERE"],
+        "2027-": "2026-",
+    }
+    payload, cases = _module(), _cases()
+    for old, new in swap.items():
+        payload, cases = _swapped(payload, old, new), _swapped(cases, old, new)
+    assert _open(payload, cases, citation=IN_2026["CITATION"]) == BOTH
 
 
 def test_a_sentence_quoted_from_the_other_section_stays_open(monkeypatch):

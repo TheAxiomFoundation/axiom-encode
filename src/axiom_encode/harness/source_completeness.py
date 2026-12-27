@@ -34967,7 +34967,7 @@ def _companion_test_issues(
         missing_exception_branches = definitions_left(
             missing_exception_branches,
             notes=list_feedback,
-            source_text=source_text,
+            source_text=raw_source_text or "",
             corpus_citation_path=corpus_citation_path,
             payload=module_payload or {},
             cases=cases,

@@ -2078,9 +2078,10 @@ other filing statuses:
 - no income and no number of children is a rule of the module, and only earned income may
   be imported, from section 32(c)(2) of the Code;
 - each rule has one version with the dates of the section's own year;
-- two cases of that year differ in one input, and the adjusted gross income never meets the
-  amount. In one case the earned income is the greater one and meets the amount. In the
-  other it doesn't, and a local input for it is below the adjusted gross income.
+- two cases for that whole tax year differ in one input, and the adjusted gross income
+  never meets the amount. In one case the earned income is the greater one and meets the
+  amount. In the other it doesn't, and a local input for it is below the adjusted gross
+  income.
 
 Any other form is refused, also a right one. An imported earned income has no value in this
 check. There the two results prove only that it meets the amount in one case and not in
@@ -2088,8 +2089,8 @@ the other. In the other case it may tie with the adjusted gross income or be gre
 the check doesn't know whether the changed input belongs to the earned income. So such a
 pair shows less than one with a local input; the form of the formula is as strict as there.
 No other section can use this route, and neither can these two after a change of their
-text: the module names each by its address and by the SHA-256 of the whole text. Page 14 of
-Rev. Proc. 2025-32 keeps a route of its own.
+text: the module names each by its address and by the SHA-256 of the whole stored text,
+blanks at its ends included. Page 14 of Rev. Proc. 2025-32 keeps a route of its own.
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
