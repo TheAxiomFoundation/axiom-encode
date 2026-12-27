@@ -5436,6 +5436,10 @@ def recognize_source_structure(
                 ),
             )
         )
+    # So does a text of _US_CODE_EXACT_RECORDS, in exactly its stored characters.
+    exact = _us_code_exact_branches(source_text, corpus_citation_path)
+    if exact is not None:
+        return _with_display_paths(exact)
     if view is None:
         return _with_display_paths(
             _recognize_source_structure(
@@ -5453,6 +5457,86 @@ def recognize_source_structure(
         for branch in _us_code_outline_source_structure(
             view, sentence_markers=sentence_markers
         )
+    )
+
+
+# Whether the unit that is read now is stored without a blank at its edge. The check
+# strips a unit's text before it reads the outline.
+_STORED_WITHOUT_EDGES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "stored_without_edges", default=True
+)
+
+
+@contextlib.contextmanager
+def stored_text_scope(unit_source_text: str) -> Iterator[None]:
+    """Let a record of ``_US_CODE_EXACT_RECORDS`` count only for the stored text."""
+
+    scope = _STORED_WITHOUT_EDGES.set(
+        type(unit_source_text) is str and unit_source_text == unit_source_text.strip()
+    )
+    try:
+        yield
+    finally:
+        _STORED_WITHOUT_EDGES.reset(scope)
+
+
+def _us_code_exact_branches(
+    source_text: str, corpus_citation_path: str
+) -> tuple[SourceStructureBranch, ...] | None:
+    """Read a text of ``_US_CODE_EXACT_RECORDS``, or None for every other call.
+
+    A record counts whole or not at all. Its digest and length have to be the text's.
+    Its outline gives each label a path of its own and keeps every label that the
+    reading without this list has at that place. Its closing passage starts inside the
+    last label below the provision that owns it.
+    """
+
+    records = {path: record for path, *record in _US_CODE_EXACT_RECORDS}
+    if (
+        not _STORED_WITHOUT_EDGES.get()
+        or not type(source_text) is type(corpus_citation_path) is str
+        or corpus_citation_path not in records
+    ):
+        return None
+    sha256, length, closing = records[corpus_citation_path]
+    digest = hashlib.sha256(source_text.encode("utf-8", "surrogatepass")).hexdigest()
+    if (digest, len(source_text)) != (sha256, length):
+        return None
+    earlier, markers = _us_code_outline_readings(source_text, without_earlier=True)
+    branches = _recognize_source_structure(
+        source_text, sentence_markers=False, qualified_markers=markers
+    )
+    unlisted = _recognize_source_structure(
+        source_text,
+        sentence_markers=False,
+        leaf_roman_items=leaf_paragraph_roman_items(source_text, corpus_citation_path),
+    )
+    labels, kept = (
+        {(branch.start, branch.path[-1]) for branch in reading if branch.path}
+        for reading in (branches, unlisted)
+    )
+    paths = {branch.path for branch in branches}
+    if markers == earlier or len(paths) < len(branches) or not kept <= labels:
+        return None
+    if closing is not None:
+        start, owner = closing
+        below = [b for b in branches if b.path != owner == b.path[: len(owner)]]
+        if not below or not below[-1].start < start < below[-1].end:
+            return None
+        branches = tuple(
+            replace(branch, end=start)
+            if branch in below and start < branch.end
+            else branch
+            for branch in branches
+        )
+        if not owner:
+            unit = SourceStructureBranch(
+                (), "source-unit", "source unit", "", start, length
+            )
+            branches = (*branches, unit)
+    return tuple(
+        replace(branch, text=source_text[branch.start : branch.end].strip())
+        for branch in branches
     )
 
 
@@ -6036,6 +6120,94 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 )
 
 
+# Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
+# 2026-12-26-usc-119-162-sections-24-32-152-title-26. Each reads its outline with the
+# U.S. Code levels below a clause, and only in exactly these characters: another
+# spelling of its line ends or a blank at its edge is another text. Each entry holds the
+# citation path, the SHA-256 and the length of the text. The fourth field is for a
+# passage without a label that closes a list: where it starts, and the provision that the
+# Code prints it at, or ``()`` for the text itself.
+# tests/test_usc_26_outline_records.py holds the place of every label and passage. A
+# further text joins only when somebody other than its author has compared them with the
+# printed Code.
+_US_CODE_EXACT_RECORDS: tuple[
+    tuple[str, str, int, tuple[int, tuple[str, ...]] | None], ...
+] = (
+    (
+        "us/statute/26/24/d",
+        "c54fb9972017129b144f483372b309efd17fa1bc6afa937175705b4d482c9698",
+        2673,
+        (878, ("1",)),
+    ),
+    (
+        "us/statute/26/24/d/1",
+        "9615aad1413bd212e35da1a5152ae4d3fafcdef0e099d13044cb2606cc781613",
+        1301,
+        (866, ()),
+    ),
+    (
+        "us/statute/26/24/j",
+        "16f215b27fcf73f9bd31a586bf8fedc0cc6991ca08976dfa6474a2770f018674",
+        2566,
+        None,
+    ),
+    (
+        "us/statute/26/24/j/2",
+        "fc6533e06682c9367466a37cd2b85a10445f0ec34dd2bb42c3ed5b9ee2cd59e3",
+        2142,
+        None,
+    ),
+    (
+        "us/statute/26/24/k",
+        "4d6324b82a995216449a4116d2bbff169745439fb2dd9c3d4b4cf5e85e7197d5",
+        3771,
+        None,
+    ),
+    (
+        "us/statute/26/24/k/3",
+        "9dc877784101c0b40b2a0133ba6f0c515789ab0e5e42cb45f9df13b0dd14db00",
+        1613,
+        None,
+    ),
+    (
+        "us/statute/26/32/c",
+        "8953b8b4a7566173ad52d8e01d2dfed16be8ac1e5ec999a6dbaf65256133af56",
+        5151,
+        None,
+    ),
+    (
+        "us/statute/26/32/c/1",
+        "46ba9c669dc3047cfd66ed199541b5ee5637b940162262e9f8b0a41cff519105",
+        1957,
+        None,
+    ),
+    (
+        "us/statute/26/32/d",
+        "ebcbb2ee5636949762b2f1b6b6b11cc37362b0c9cd68a5511c21b7d70d764c1f",
+        1043,
+        None,
+    ),
+    (
+        "us/statute/26/32/d/2",
+        "1395be83d7ee183b9ecf4d83ca4b68f39ee83567859bd3e3a375ed33b3919bb4",
+        850,
+        None,
+    ),
+    (
+        "us/statute/26/32/i",
+        "5f4ef63652c1f8d38587f07a13a22159cfae502f5186226b057021eb9f4fb1a4",
+        1349,
+        (1240, ("2",)),
+    ),
+    (
+        "us/statute/26/32/i/2",
+        "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
+        1145,
+        (1036, ()),
+    ),
+)
+
+
 # Colorado sections whose outline runs (1), (a), (I), (A), so that (I) and (II) are
 # roman items under a letter, not the letters after (H). Matched as
 # _US_CODE_OUTLINE_RECORDS is. A record joins only when somebody has compared its
@@ -6293,7 +6465,7 @@ def _qualified_parenthesized_legal_outline_markers(
 
 
 def _us_code_outline_readings(
-    source_text: str,
+    source_text: str, *, without_earlier: bool = False
 ) -> tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]:
     """Return the earlier and the U.S. Code readings of a listed record's outline.
 
@@ -6306,6 +6478,10 @@ def _us_code_outline_readings(
     these levels. The earlier reading uses the same candidate markers without
     the U.S. Code levels, and the U.S. Code reading falls back to it when a
     check below fails.
+
+    The earlier reading is empty where subclauses stand between (A) and (B), because
+    they hide that (B) follows (A). With ``without_earlier`` the U.S. Code reading
+    counts there too.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6363,7 +6539,7 @@ def _us_code_outline_readings(
     legacy, legacy_offsets = _parse_us_code_outline_markers(
         *parse_args, **parse_context
     )
-    if not legacy:
+    if not legacy and not without_earlier:
         return legacy, legacy
     wider_matches = _us_code_double_letter_line_matches(source_text, line_matches)
     if not wider_matches and not any(
@@ -6417,7 +6593,7 @@ def _us_code_outline_readings(
     ) != tuple(marker for marker in legacy if marker.start in quoted_starts):
         return legacy, legacy
 
-    if not _us_code_outline_preserves_markers(
+    if legacy and not _us_code_outline_preserves_markers(
         legacy,
         legacy_offsets,
         enhanced,
@@ -10730,6 +10906,7 @@ def _unit_reading_scopes(
         _proven_printed_size_table_scope(corpus_citation_path, unit_source_text),
         _condition_cue_scope(corpus_citation_path),
         _counted_party_scope(unit_source_text),
+        stored_text_scope(unit_source_text),
     ):
         yield
 
@@ -15667,6 +15844,85 @@ def _source_clause_links_dependency(
     )
 
 
+# A U.S. Code unit whose whole text is one reference: a term or an amount that
+# another provision sets. Each form reads the unit from its first to its last
+# character and has no free text except the defined term and the name of an Act.
+# Other words keep the refusal, so a new wording needs a new alternative here.
+_REFERENCE_SECTION = (
+    r"(?P<section>\d+[a-z]{0,2}(?:-\d+)?)(?P<tail>(?:\([A-Za-z0-9]+\))*)"
+)
+_REFERENCE_START = r"\s*(?:\([0-9A-Za-z]{1,4}\)\s*)?"
+_REFERENCE_END = r"\s*(?:(?:[.;]|[,;]\s*(?:and|or))\s*)?"
+_REFERENCE_AMOUNT = (
+    r"(?:the|any)\s+amount\s+(?:\(if\s+any\)\s+)?"
+    r"(?:determined|(?:otherwise\s+)?required\s+to\s+be\s+(?:so\s+)?"
+    r"(?:deducted|withheld|deducted\s+and\s+withheld))"
+    r"(?:\s+from\s+(?:such|the)\s+unemployment\s+compensation)?"
+)
+_REFERENCE_AGREEMENT = (
+    r"(?:\s+pursuant\s+to\s+an\s+agreement\s+submitted\s+to\s+the\s+State\s+"
+    r"(?:supplemental\s+nutrition\s+assistance\s+program\s+(?:benefits\s+)?)?agency)?"
+)
+# `of this title`, with the footnote number that the U.S. Code text prints.
+_OF_THIS_TITLE = r"(?:\s\d{1,2})?\s+of\s+this\s+title"
+_ACT_NAME_WORD = r"(?!(?i:acts?|codes?|amendments|regulations?)\b)[A-Z][\w’'-]*"
+_WHOLE_UNIT_USC_REFERENCES = (
+    # the term "X" has the meaning given such term in section 802 of title 21
+    re.compile(
+        rf"{_REFERENCE_START}[Tt]he\s+term\s+[“\"][^“”\"\n]{{1,120}}[”\"]\s+has\s+the\s+"
+        r"(?:same\s+)?meaning\s+given\s+(?:to\s+)?(?:such|that|the)\s+term\s+in\s+"
+        rf"section\s+{_REFERENCE_SECTION}"
+        rf"(?:\s+of\s+title\s+(?P<title>\d+)|{_OF_THIS_TITLE}){_REFERENCE_END}"
+    ),
+    # any amount ... through legal process (as defined in section 662(e) of this title)
+    re.compile(
+        rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}\s+through\s+legal\s+process\s+"
+        rf"\(as\s+defined\s+in\s+section\s+{_REFERENCE_SECTION}{_OF_THIS_TITLE}\s*\)"
+        rf"{_REFERENCE_END}"
+    ),
+    # any amount ... pursuant to section 13(c) of such Act [ 7 U.S.C. 2022(c) ]
+    re.compile(
+        rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}{_REFERENCE_AGREEMENT}\s+"
+        r"(?:under|pursuant\s+to)\s+"
+        r"section\s+\d+[A-Za-z]?(?P<act_tail>(?:\([A-Za-z0-9]+\))+)\s+of\s+"
+        rf"(?:such|the\s+{_ACT_NAME_WORD}(?:\s+(?:(?:and|of|for)\s+)?{_ACT_NAME_WORD}){{0,9}})"
+        r"\s+Act(?:\s+of\s+\d{4})?\s*"
+        rf"\[\s*(?P<title>\d+)\s+U\.S\.C\.\s+{_REFERENCE_SECTION}\s*\]{_REFERENCE_END}"
+    ),
+)
+
+
+def _unit_is_one_usc_reference(
+    source_scope_text: str,
+    *,
+    title: str,
+    section: str,
+    fragments: tuple[str, ...],
+    unit_title: bool,
+) -> bool:
+    """Whether the deferred text is one of the whole-unit reference forms.
+
+    ``unit_title`` says that the dependency is in the title of the U.S. Code
+    unit, which `of this title` needs.
+    """
+
+    for form in _WHOLE_UNIT_USC_REFERENCES:
+        match = form.fullmatch(source_scope_text)
+        if match is None:
+            continue
+        groups = match.groupdict()
+        named_title = groups.get("title")
+        if (
+            (named_title != title if named_title else not unit_title)
+            or normalize_rulespec_path_segment(match["section"].lower()) != section
+            or _usc_dependency_fragments(match) != fragments
+            or groups.get("act_tail", match["tail"]) != match["tail"]
+        ):
+            continue
+        return True
+    return False
+
+
 def _source_scope_cites_usc_dependency(
     source_scope_text: str,
     *,
@@ -17680,15 +17936,26 @@ def _reason_dependency_is_source_bound(
         ):
             continue
         section = normalize_rulespec_path_segment(match.group("section"))
+        unit_title = (
+            current_citation is not None
+            and current_citation.title.lower() == match.group("title").lower()
+        )
+        if corpus_citation_path.startswith(
+            "us/statute/"
+        ) and _unit_is_one_usc_reference(
+            source_scope_text,
+            title=match.group("title"),
+            section=normalize_rulespec_path_segment(section.lower()),
+            fragments=_usc_dependency_fragments(match),
+            unit_title=unit_title,
+        ):
+            return True
         if _source_scope_cites_usc_dependency(
             source_scope_text,
             title=match.group("title"),
             section=section,
             fragments=_usc_dependency_fragments(match),
-            allow_relative_reference=(
-                current_citation is not None
-                and current_citation.title.lower() == match.group("title").lower()
-            ),
+            allow_relative_reference=unit_title,
         ):
             return True
 
