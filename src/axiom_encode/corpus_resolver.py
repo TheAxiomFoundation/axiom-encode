@@ -525,8 +525,9 @@ class ActiveCorpusBodyRow:
     release_name: str
     release_content_sha256: str
     release_selector_sha256: str
-    # The row's ``source_url``: read for the start-date basis only. It is
-    # never part of the row identity, so no attestation carries it.
+    # The row's ``source_url``: read for the start-date basis, and to tell
+    # whether two manual rows come from one document. It is never part of the
+    # row identity, so no attestation carries it.
     source_url: str | None = None
 
 
