@@ -1061,9 +1061,9 @@ _PARENT_SECTION_USE = """\
   in the same way. An introduction, or a rule of the parent section about
   another question, does not limit this unit.
 - The heading of a parent section can state such a limit too: the program, the
-  group, the kind of case or the stage that all sections below it are for. It is
-  a label here and cannot be quoted: carry the limit and name it in
-  `module.summary`. Most headings name only a subject ("Income", "Forms"): they
+  group, the area, the kind of case, the stage or the process that all sections
+  below it are for. It is a label here and cannot be quoted: carry the limit and
+  name it in `module.summary`. Most headings name only a subject ("Income", "Forms"): they
   limit nothing and need no condition.
 - One limit is carried in another way: a program, from the text or a heading,
   stands in the names of the rules and in `module.summary`. Make no input that
