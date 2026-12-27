@@ -150,6 +150,7 @@
     "tests:period/before-start": "tests",
     "tests:relation-record/field-not-input": "tests",
     "tests:scoped-execution/incomplete": "tests",
+    "tests:borrowed-facts/refused": "tests",
     "tests:scoped-refusal/context-unbound": "tests",
     "tests:table-cell/unevaluable": "tests",
     "tests:value/not-scalar": "tests",

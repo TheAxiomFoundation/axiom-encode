@@ -1,0 +1,1 @@
+In a draft, a companion case may name an imported result under `given` instead of giving every fact behind it. The encoder then copies the facts from a case that asserts the result and adds the result to the outputs of the case. A finished companion with the key is refused. See `docs/validator-checks.md`.

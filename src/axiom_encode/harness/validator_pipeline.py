@@ -71,6 +71,7 @@ from axiom_oracles.bridges.registry import (
     load_policyengine_registry,
 )
 
+from axiom_encode import borrowed_facts
 from axiom_encode.bare_structure import bare_outline, mask_bare_labels
 from axiom_encode.checks import (
     IssueSubject,
@@ -44004,6 +44005,10 @@ class ValidatorPipeline:
                     else:
                         issues.append("RuleSpec tests must be a YAML list of cases.")
                         payload = None
+                payload, refused = borrowed_facts.finished(
+                    payload, rules_file=rules_file, content_root=self.policy_repo_path
+                )
+                issues.extend(refused)
                 if isinstance(payload, list):
                     complete_source_unit_test_cases = payload
                 if isinstance(payload, list) and compiled_payload and compiled_path:

@@ -2500,6 +2500,75 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
 
+## Facts that the encoder writes into a case
+
+A file that builds on long files needs every fact behind them in each of its cases. In
+its draft, the model may name the imported result under `given` instead
+([`borrowed_facts.py`](../src/axiom_encode/borrowed_facts.py)):
+
+```yaml
+- name: only the work requirement keeps the person out
+  period: 2026-10
+  input:
+    us:manual/page-1#input.lives_in_a_hospital: false
+  given:
+    us:manual/page-2#meets_work_requirement: not_holds
+  output:
+    us:manual/page-1#may_take_part: not_holds
+```
+
+**What the encoder writes.** Before the first check it replaces the key, once. It copies
+the facts behind the result into `input` and adds the result to `output`:
+
+```yaml
+- name: only the work requirement keeps the person out
+  period: 2026-10
+  input:
+    us:manual/page-1#input.lives_in_a_hospital: false
+    us:manual/page-2#input.age: 40
+    us:manual/page-2#input.hours_of_work_in_the_month: 0
+  output:
+    us:manual/page-1#may_take_part: not_holds
+    us:manual/page-2#meets_work_requirement: not_holds
+```
+
+From then on it is a case like any other. The engine works the imported result out too,
+from the facts that stand there and for the month of the case.
+
+**Where the facts come from.** From the first case that asserts this value, an amount to
+the cent, and has no other answer for a fact that the draft's case gives. The encoder looks
+
+1. among the cases of the draft that give all their facts themselves;
+2. then in the companion of the imported file.
+
+Facts are compared by the name that the engine reads, so an `age` that two files ask for
+is one fact. One case lends for all results of one file. If a case names results of two
+files, their facts have to agree too; if they don't, the next case is tried. Only the
+facts behind the results are copied. The rule files say which these are. A list is copied
+whole, and a list that both cases give has to be the same.
+
+**A person in a list.** A case asserts results about one kind of person or household. So
+a person's result can't stand in a household's case. In the row of that person, `given`
+takes the facts of a case in the same draft that asserts the result for the person alone,
+in the same period. That case stays in the file and shows that the result is right.
+
+**What stays with the key is refused** (`tests:borrowed-facts/refused`), and the message
+says why:
+
+- no such case asserts the value with these facts;
+- the case's own results also read a copied fact past the named result. The case has to
+  give it, so that its answer doesn't hang on the case that lends the rest;
+- the result is a list, has the name of a rule in this file, or is about another kind of
+  person or household than the case;
+- a row would need a list for it;
+- the file builds on a composition, because no import names all rules of its program.
+
+A finished companion never has the key, also if the encoder could replace it.
+
+**In a further try** the model sees such a case as it wrote it, as long as the checked
+file still holds exactly what the encoder made of it. A case that the answer leaves out
+stays as it was checked.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the

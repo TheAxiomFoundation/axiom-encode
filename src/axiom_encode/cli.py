@@ -105,7 +105,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from axiom_encode import __version__
+from axiom_encode import __version__, borrowed_facts
 from axiom_encode.companion_entities import (
     assign_generated_fixture_ids,
     cross_entity_input_findings,
@@ -8341,6 +8341,11 @@ def _execute_rulespec_test_file(
         if isinstance(relation, dict) and relation.get("name")
     }
     declared_relation_slots = _rulespec_declared_relation_slots(artifact)
+    cases, refused = borrowed_facts.finished(
+        cases, rules_file=program_file, content_root=item_policy_repo_path
+    )
+    for message in refused:
+        failures.append({"file": str(test_file), "case": None, "message": message})
 
     # Each case resolves its input declarations through the program's import
     # closure, and every resolution audits the whole checkout for symlinks.
@@ -44399,8 +44404,9 @@ def _capture_validation_retry_candidate(
         if test_file.exists() or test_file.is_symlink()
         else None
     )
-    prompt_tests = None
-    if tests is not None and len(tests.encode("utf-8")) > limit:
+    drafts = vars(result).get("companion_drafts", {})
+    prompt_tests = borrowed_facts.shown(tests, drafts)
+    if len((prompt_tests or tests or "").encode("utf-8")) > limit:
         prompt_tests = write_repeats_as_aliases(tests)
         if prompt_tests is None or len(prompt_tests.encode("utf-8")) > limit:
             raise UnsafeCorpusPathError(
@@ -44412,6 +44418,7 @@ def _capture_validation_retry_candidate(
         rulespec=rulespec,
         tests=tests,
         prompt_tests=prompt_tests,
+        companion_drafts=drafts,
         pipeline_repairs=tuple(
             dict(record)
             for record in (records if isinstance(records, list) else ())
@@ -45388,6 +45395,7 @@ def _encode_validation_retry_context(
             tuple(sorted(initial_rule_names - current_rule_names)),
             tuple(sorted(initial_test_names - current_test_names)),
             prompt_tests=candidate.prompt_tests,
+            companion_drafts=candidate.companion_drafts,
             pipeline_repairs=candidate.pipeline_repairs,
         )
     return _encode_validation_retry_feedback(prior_attempts), candidate
@@ -48875,7 +48883,8 @@ def _run_encode_attempts_with_retries(
             emittable = tuple(
                 attempt
                 for attempt in failed_attempts
-                if getattr(attempt.candidate, "prompt_tests", None) is None
+                if len((getattr(attempt.candidate, "tests", None) or "").encode())
+                <= VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
             )
             try:
                 terminal_candidate = _capture_validation_retry_candidate(

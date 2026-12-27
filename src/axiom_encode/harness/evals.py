@@ -36,8 +36,9 @@ import requests
 import yaml
 from axiom_oracles.bridges.registry import load_policyengine_registry
 
-from axiom_encode import __version__
+from axiom_encode import __version__, borrowed_facts
 from axiom_encode import corpus_resolver as _corpus_resolver
+from axiom_encode.borrowed_facts import INSTRUCTION as BORROWED_FACTS_INSTRUCTION
 from axiom_encode.checks import (
     _REVIEW_ADVISORY_HEADER,
     REVIEW_MESSAGE_BEGIN,
@@ -395,6 +396,11 @@ class ValidationRetryCandidate:
     # such as the overlay of a partial answer, reads ``tests``. It has to be the
     # text that ``write_repeats_as_aliases`` makes of ``tests``.
     prompt_tests: str | None = field(default=None, compare=False, repr=False)
+    # Cases with `given` as the model wrote them (`borrowed_facts.write_facts`).
+    # ``prompt_tests`` shows them in place of the cases that the encoder made.
+    companion_drafts: Mapping[str, dict[str, object]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     rulespec_sha256: str = field(init=False)
     tests_sha256: str | None = field(init=False)
 
@@ -435,7 +441,11 @@ class ValidationRetryCandidate:
             raise ValueError("Validation retry candidate exceeds aggregate size limit")
         if self.prompt_tests is not None and (
             len(tests_bytes) > MAX_WRITTEN_OUT_BYTES
-            or self.prompt_tests != write_repeats_as_aliases(self.tests or "")
+            or (
+                self.prompt_tests
+                != borrowed_facts.shown(self.tests, self.companion_drafts)
+                and self.prompt_tests != write_repeats_as_aliases(self.tests or "")
+            )
         ):
             raise ValueError(
                 "Validation retry candidate short form is not the one of its tests"
@@ -13976,6 +13986,16 @@ def _run_single_eval_once(
         json.dumps(response.trace or {}, indent=2, sort_keys=True).encode("utf-8"),
     )
 
+    companion_drafts = dict(
+        validation_retry_candidate.companion_drafts
+        if validation_retry_candidate is not None
+        else {}
+    )
+    if wrote_artifact:
+        companion_drafts |= _write_borrowed_facts(
+            output_file, relative_output, policy_path, materialized_paths
+        )
+
     metrics = retained_candidate_metrics if retained_candidate_accepted else None
     eval_repairs: list[str] = []
     if wrote_artifact and not retained_candidate_accepted:
@@ -14115,6 +14135,7 @@ def _run_single_eval_once(
         generated_output_repaired_by_encoder=bool(quoted_source_scalars),
         codex_login_refused=response.codex_login_refused,
     )
+    vars(result)["companion_drafts"] = companion_drafts
     emit_eval_result(result, response.trace)
     return result
 
@@ -14254,6 +14275,29 @@ def _eval_result_outcome(
 
 
 @_records_pipeline_repairs
+def _write_borrowed_facts(
+    output_file: Path,
+    relative_output: Path,
+    policy_path: Path,
+    materialized_paths: set[Path] | frozenset[Path],
+) -> dict[str, dict[str, object]]:
+    """Replace `given` in the staged companion, and return the cases that had it.
+
+    This comes before the first check, and after a partial answer was laid over its
+    candidate: from here on the companion holds every fact.
+    """
+
+    test_file = _rulespec_test_path(output_file)
+    if test_file not in materialized_paths:
+        return {}
+    change = _PipelineFileChanges("staging", test_file)
+    written = borrowed_facts.write_facts(
+        output_file, test_file, content_root=policy_path, relative=relative_output
+    )
+    change.step("borrowed_facts", len(written))
+    return written
+
+
 def _run_single_source_eval(
     source_identifier: str,
     source_text: str,
@@ -14362,6 +14406,9 @@ def _run_single_source_eval(
     metrics = None
     eval_repairs: list[str] = []
     if wrote_artifact:
+        _write_borrowed_facts(
+            output_file, relative_output, policy_path, materialized_paths
+        )
         metrics = _evaluate_generated_artifact_with_repairs(
             rulespec_file=output_file,
             policy_repo_root=policy_path,
@@ -15387,7 +15434,10 @@ def _format_validation_retry_candidate(
     if candidate is None:
         return ""
     validated = ValidationRetryCandidate(
-        candidate.rulespec, candidate.tests, prompt_tests=candidate.prompt_tests
+        candidate.rulespec,
+        candidate.tests,
+        prompt_tests=candidate.prompt_tests,
+        companion_drafts=candidate.companion_drafts,
     )
     if (
         candidate.rulespec_sha256 != validated.rulespec_sha256
@@ -15498,9 +15548,11 @@ companion test file required by the task and deterministic validation.
     if repair_starts:
         repair_instruction += _REPAIR_START_INSTRUCTION
     if candidate.prompt_tests is not None:
-        repair_instruction = (
-            f"{repair_instruction.rstrip()}\n{_SHORT_COMPANION_TESTS_NOTE}"
-        )
+        note = _SHORT_COMPANION_TESTS_NOTE
+        drafts = borrowed_facts.shown(candidate.tests, candidate.companion_drafts)
+        if candidate.prompt_tests == drafts:
+            note = borrowed_facts.PROMPT_NOTE
+        repair_instruction = f"{repair_instruction.rstrip()}\n{note}"
     if passing:
         repair_instruction = repair_instruction.replace(
             "this rejected candidate", "this candidate"
@@ -16046,7 +16098,7 @@ Test file rules:
 - The test file must contain YAML only; do not put prose or markdown fences in it.
 - Use factual predicates or quantities in `input:`, not the output variable being asserted.
 - Never assign an imported module's computed `#rule_name` output in `input:`. If this file imports that rule, the compiled program computes it. To make an imported output true, false, or equal a value, mirror the imported file's companion test pattern by setting its underlying `#input.<fact>` and `#relation.<name>` keys.
-- When a test is meant to exercise a threshold, cap, or boundary on an imported derived output, do not assume one upstream raw input equals that imported output. First compute the imported formula from the upstream inputs you set; if the upstream formula has deductions, rates, or offsets that make the exact boundary awkward, choose clearly below/above-boundary inputs instead of an exact boundary case.
+{BORROWED_FACTS_INSTRUCTION}- When a test is meant to exercise a threshold, cap, or boundary on an imported derived output, do not assume one upstream raw input equals that imported output. First compute the imported formula from the upstream inputs you set; if the upstream formula has deductions, rates, or offsets that make the exact boundary awkward, choose clearly below/above-boundary inputs instead of an exact boundary case.
 - When a cap is encoded in its own derived rule because the provision also has a comparison gate, assert that cap rule's output, and the output of any derived rule that computes the capped amount, in every companion case that sets the capped amount, not only in the at-limit case. Include a case with the amount exactly at the limit, and keep below-limit and above-limit cases, plus a negative-amount case when the clamp floors at zero.
 - For every `max(0, <local input>)` in a formula, add a companion case that sets that input below zero (for example `-1`; zero does not exercise the floor) and asserts the rule that holds the clamp and, when one exists, the principal output that consumes it. Keep these cases when a retry rewrites the tests. If guards in the formula prevent every below-zero input from reaching the clamp, restate the formula or remove the redundant clamp instead of adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>` key. For example, use `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not `<jurisdiction>:<repo-path>#input.imported_judgment`.
@@ -17342,7 +17394,8 @@ Primary legal authority:
      imported test inputs from copied files. Do not stub imported derived
      outputs as test inputs; imported derived outputs are computed. If the downstream
      rule depends on an imported output, assign all current upstream factual
-     inputs and relations needed by that imported output, including false facts.
+     inputs and relations needed by that imported output, including false facts,
+     or name the output under `given`.
      This does not override no-input guardrails: never assign prohibited derived
      classifications such as any imported or local `#input.filing_status` or
      `#input.tax_filing_status`. This prohibition is absolute even when the
@@ -23989,7 +24042,12 @@ def _normalize_test_case_value(value: object) -> object:
         # field that is not an input reference is refused by the validator
         # (`tests:relation-record/field-not-input`), not renamed here.
         return [
-            {key: _normalize_test_case_value(inner) for key, inner in item.items()}
+            {
+                key: inner
+                if key == borrowed_facts.GIVEN
+                else _normalize_test_case_value(inner)
+                for key, inner in item.items()
+            }
             if isinstance(item, dict)
             else _normalize_test_case_value(item)
             for item in value
