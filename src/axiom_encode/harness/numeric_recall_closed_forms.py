@@ -39,7 +39,9 @@ Rules (registered in ``numeric_recall_structural_labels``):
     plurals) or ``<title> United States Code section <n>`` (also ``U.S.
     Code``; singular words only, because ``3 United States Code sections`` counts
     sections): the title, a number from 1 to 54, one space before the name. The
-    number behind the word is not touched.
+    number behind the word is not touched. ``<title> U.S.C. Sec. <n>`` needs an open
+    bracket, a comma or a word like ``under`` before the title: in a table, ``42`` can
+    be the value of a row whose next column names the law.
 ``citation/federal-guidance-number``
     ``Admin. Notice A-<n>-<n>`` and ``Policy Memo <n>-<n>-<n>``, with ``No.`` or
     ``#``. A number of two parts (``Administrative Notice 97-44``, ``Policy Memo
@@ -75,12 +77,21 @@ Rules (registered in ``numeric_recall_structural_labels``):
     before it too, when the text between them is a whole street name with its
     suffix, an optional directional and suite, and the city. A street name that
     starts with a spelled number keeps the number before it.
+
+The numbers that only name something (an OMB control number, a Public Act, the year
+of a date before an amount, a section heading, a footnote, the count of a list, the
+time zone of a signature) are in ``numeric_recall_identifier_forms``.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+
+from axiom_encode.harness.numeric_recall_identifier_forms import (
+    IDENTIFIER_FORM_RULES,
+    identifier_form_spans,
+)
 
 RULE_ENGLISH_ARTICLE = "unit-reading/english-article-an"
 RULE_PARAGRAPH_RUN = "list-ordinal/paragraph-run"
@@ -109,6 +120,7 @@ CLOSED_FORM_RULES = {
     RULE_CFR_LIST: "a further section of a parenthesized CFR citation list",
     RULE_VIRGINIA_FORM: "a complete form code of the Virginia department",
     RULE_STATE_ZIP: "the ZIP code or house number of a whole postal address",
+    **IDENTIFIER_FORM_RULES,
 }
 
 _Span = tuple[int, int]
@@ -244,6 +256,25 @@ _US_CODE_TITLE = re.compile(
     rf"(?:chapter|part|section)){_ONE_GAP}[1-9]"
     r"[0-9]{0,4}(?![0-9])"
 )
+_US_CODE_TITLE_BEFORE_SEC = re.compile(
+    r"(?:[(\[,;]\s*|\b(?i:under|in|by|to|of|with|from|at|and|or|see|title)\s+)"
+    r"(?P<title>[1-9]|[1-4][0-9]|5[0-4]) "
+    rf"U\. ?S\. ?C\.,?{_ONE_GAP}[Ss]ecs?\.{_ONE_GAP}[1-9][0-9]{{0,4}}(?![0-9])"
+)
+
+# A column of ages, limits or rates: `Age limit Authority` above `Under 18 U.S.C. Sec.`
+_VALUE_HEADING = re.compile(r"(?i:\b(?:ages?|limits?|rates?)\b)")
+
+
+def _is_under_a_value_heading(text: str, start: int) -> bool:
+    """Whether one of the two lines above names an age, a limit or a rate."""
+
+    above = text[: text.rfind("\n", 0, start) + 1].rstrip()
+    lines = [line for line in above[-_HEADING_WINDOW:].split("\n") if line.strip()]
+    return any(_VALUE_HEADING.search(line) for line in lines[-2:])
+
+
+_HEADING_WINDOW = 2000
 
 
 # What may stand after a citation whose number alone does not prove it: the end
@@ -392,6 +423,7 @@ def citation_and_address_spans(
         _us_letterhead_continues_amount,
     )
 
+    yield from identifier_form_spans(text, corpus_citation_path=corpus_citation_path)
     for match in _PUBLIC_LAW_CITATION.finditer(text):
         if _is_free(text, match.start(), match.end()):
             yield RULE_PUBLIC_LAW, match.span("number"), match.span()
@@ -401,7 +433,7 @@ def citation_and_address_spans(
         if _is_free(text, match.start(), match.end()):
             yield RULE_US_CODE_SECTION, match.span("section"), match.span()
     for rule, patterns in (
-        (RULE_US_CODE_TITLE, (_US_CODE_TITLE,)),
+        (RULE_US_CODE_TITLE, (_US_CODE_TITLE, _US_CODE_TITLE_BEFORE_SEC)),
         (RULE_FEDERAL_GUIDANCE, _FEDERAL_GUIDANCE),
         (RULE_AMENDMENTS_YEAR, (_AMENDMENTS_YEAR,)),
         (RULE_LOWER_CASE_ACT_YEAR, (_LOWER_CASE_ACT_YEAR,)),
@@ -409,6 +441,10 @@ def citation_and_address_spans(
     ):
         for pattern in patterns:
             for match in pattern.finditer(text):
+                if pattern is _US_CODE_TITLE_BEFORE_SEC and _is_under_a_value_heading(
+                    text, match.start()
+                ):
+                    continue
                 if _is_free(text, match.start(), match.end()):
                     yield rule, match.span(match.lastgroup), match.span()
     for match in _CFR_LIST.finditer(text):

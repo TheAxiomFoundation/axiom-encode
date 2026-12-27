@@ -537,7 +537,7 @@ class TestAgentSDKBackend:
         assert resp.error is None
         assert resp.tokens is not None
         assert resp.rulespec_content == "test:\n  entity: TaxUnit"
-        assert calls[0]["model"] == "claude-opus-5-5"
+        assert calls[0]["model"] == "claude-opus-5-6"
         assert calls[0]["max_tokens"] == AgentSDKBackend.MAX_TOKENS
         assert calls[0]["max_tokens"] > 21_333  # needs streaming
         assert calls[0]["output_config"] == {"effort": "high"}
@@ -556,13 +556,13 @@ class TestAgentSDKBackend:
         )
 
         assert resp.success
-        # Opus 5.5 at $4 / $20 per million: 100 input + 50 output tokens.
+        # Opus 5.6 at $4 / $20 per million: 100 input + 50 output tokens.
         assert resp.cost_usd == pytest.approx(100 * 4.0 / 1e6 + 50 * 20.0 / 1e6)
-        assert resp.cost_usd == estimate_usage_cost_usd("claude-opus-5-5", resp.tokens)
+        assert resp.cost_usd == estimate_usage_cost_usd("claude-opus-5-6", resp.tokens)
         assert resp.trace == {
             "provider": "anthropic",
             "backend": "api",
-            "model": "claude-opus-5-5",
+            "model": "claude-opus-5-6",
             "stop_reason": "end_turn",
             "effort": "max",
         }
@@ -827,7 +827,7 @@ class TestAgentSDKBackend:
         billed = {"bio", "frontier_llm", "reasoning_extraction"}
         free = {"cyber", "general_harms", None}
         full = estimate_usage_cost_usd(
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             TokenUsage(input_tokens=100, output_tokens=output_tokens),
         )
         if output_tokens > 0 or (known and category in billed):
@@ -997,8 +997,8 @@ class TestAgentSDKBackend:
     def test_default_model_is_current_opus(self):
         from axiom_encode.constants import DEFAULT_MODEL
 
-        assert DEFAULT_MODEL == "claude-opus-5-5"
-        assert AgentSDKBackend(api_key="k").model == "claude-opus-5-5"
+        assert DEFAULT_MODEL == "claude-opus-5-6"
+        assert AgentSDKBackend(api_key="k").model == "claude-opus-5-6"
 
     @pytest.mark.asyncio
     async def test_encode_batch_parallel(self):

@@ -1,7 +1,9 @@
 """The signed receipt of a reviewed same-path RuleSpec replacement.
 
-INACTIVE. ``REVIEWED_REPLACEMENT_RECEIPT_ENABLED`` is ``False``. While it is
-not exactly ``True``, no reader in ``cli`` calls this module and the field
+``REVIEWED_REPLACEMENT_RECEIPT_ENABLED`` is ``True``: the readers accept a
+signed receipt. No writer makes one while
+``reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED`` is ``False``.
+While the switch is not exactly ``True``, no reader in ``cli`` calls this module and the field
 below is an unsupported field of the reviewed-candidate v5 manifest, refused
 with the error that the readers give today.
 
@@ -51,13 +53,13 @@ from typing import Callable, Final, Iterable, Mapping
 
 from .checks import ValidationIssue, declare_check
 
-# --- The switch. OFF. ---------------------------------------------------------
+# --- The switch. ON. ----------------------------------------------------------
 #
 # A constant on encoder main, read at call time. Turning it on is a reviewed
 # change of this line in an encoder version that rulespec-us pins for its
 # guard. The writer needs this switch AND the admission switch
 # (``reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED``).
-REVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = False
+REVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = True
 SWITCHED_OFF: Final = "reviewed replacement receipt is switched off"
 
 BINDING_FIELD: Final = "reviewed_replacement"

@@ -1,0 +1,1 @@
+A deferral of a New Zealand subsection that only the publisher's labels show is now accepted if its reason cites the whole subsection and the subsection's own words support the reason. Formula and condition checks still apply.

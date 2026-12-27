@@ -1,0 +1,59 @@
+# Synthetic boundary test for issue 3162.
+format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: us-mn/manual/dhs/chip/epm-2-2-3-3/block-6
+inputs:
+  - name: income
+    entity: Person
+    dtype: Money
+    period: Month
+  - name: federal_poverty_guideline
+    entity: Person
+    dtype: Money
+    period: Month
+rules:
+  - name: rate_0
+    kind: parameter
+    dtype: Rate
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-mn/manual/dhs/chip/epm-2-2-3-3/block-6
+              excerpt: "100% FPG"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: '1.0'
+  - name: rate_1
+    kind: parameter
+    dtype: Rate
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us-mn/manual/dhs/chip/epm-2-2-3-3/block-6
+              excerpt: "133% FPG"
+    versions:
+      - effective_from: '0001-01-01'
+        formula: '1.33'
+  - name: person_eligible
+    kind: derived
+    dtype: Judgment
+    entity: Person
+    period: Month
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-mn/manual/dhs/chip/epm-2-2-3-3/block-6
+              excerpt: "People whose PAI is equal to or greater than 100% FPG, but equal to or less than 133% FPG using the MinnesotaCare income methodology and household composition rules are eligible for MinnesotaCare."
+    versions:
+      - effective_from: '0001-01-01'
+        formula: 'income >= federal_poverty_guideline * rate_0 and income <= federal_poverty_guideline * rate_1'

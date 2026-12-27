@@ -34,6 +34,7 @@ from axiom_encode.harness import evals as evals_module
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.reviewed_pr_admission import AdmissionError, verify_reviewed_pr
 from tests.environment_assertions import Names, hides_environment
+from tests.reviewed_entry_fixtures import entry, list_of, places
 from tests.surrounding_context_fixtures import ancestor_text_of
 from tests.test_multi_unit_promotion_admission import (
     HEAD,
@@ -214,6 +215,24 @@ def test_every_unit_is_reviewed_on_its_own_bytes_before_any_signature(
             (entry["path"], entry["sha256"]) for entry in signed["applied_files"]
         ) == sorted((entry["path"], entry["sha256"]) for entry in record["files"])
     assert reviewed.revalidations == 2
+
+
+def test_each_unit_s_reviewer_reads_the_entries_of_its_own_unit(reviewed, monkeypatch):
+    texts = {citation(name): reviewed.source_body(citation(name)) for name in NAMES}
+    list_of(
+        monkeypatch,
+        *(entry(path, text.strip(), "source text") for path, text in texts.items()),
+    )
+    monkeypatch.setattr(
+        evals_module,
+        "reviewed_unit_source",
+        lambda _content, path, _release: (path, texts[path]),
+    )
+    reviewed.args.require_review = True
+    reviewed(monkeypatch)
+    for name in NAMES:
+        [place] = places(reviewed.prompts[name])
+        assert place["reviewer_must_verify"] == [f"Is it a class of {citation(name)}?"]
 
 
 # --- (b) the second unit's review does not pass: nothing is signed ------------

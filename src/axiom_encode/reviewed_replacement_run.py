@@ -68,9 +68,6 @@ ADMISSION_SCHEMA: Final = "axiom-encode/live-reviewed-replacement-admission/v2"
 SELECTOR_FILE_SCHEMA: Final = "axiom-encode/reviewed-replacement-selector/v1"
 # The attestation key the writer reads, and its exact members.
 ATTESTATION_KEY: Final = "reviewed_replacement_admission"
-# The sixth, ``replacement_review_binding``, is optional for the writer (a
-# local ``--require-review`` run has none); the hosted lane always requires a
-# review record, so it always writes it.
 ATTESTATION_MEMBERS: Final = frozenset(
     {
         "workflow_commit",

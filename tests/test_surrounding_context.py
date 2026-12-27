@@ -957,7 +957,6 @@ def test_every_generalist_review_call_passes_the_ancestor_text():
         "= _promotion_generalist_review(",
         "= _promotion_generalist_review_record(",
         "= _review_validated_apply_pair(",
-        "= _reviewed_replacement_generalist_review(",
         "= _review_staged_rulespec_pair(",
     ):
         assert text.count(call) >= 1

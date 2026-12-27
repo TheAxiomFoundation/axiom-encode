@@ -1,0 +1,1 @@
+The agent instructions now say what may be signed: a whole section of a statute or regulation, or a complete numbered page or section of an agency manual. Smaller pieces may be drafted but not signed on their own.

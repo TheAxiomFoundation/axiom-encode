@@ -1,8 +1,11 @@
 """Whole-tree before/after validation of a reviewed replacement.
 
-INACTIVE. ``UNIVERSE_VALIDATION_ENABLED`` is ``False``. While it is not
-exactly ``True`` every public function refuses before it reads anything, and
-nothing in ``src/``, ``scripts/`` or the workflows imports this module.
+``UNIVERSE_VALIDATION_ENABLED`` is ``True``. While it is not exactly ``True``
+every public function refuses before it reads anything. The replacement writer
+(``cli.py``), the pin cascade and the timing trial
+``scripts/time_whole_tree_validation.py`` import this module, each inside a
+function. The writer and the pin cascade belong to the replacement lane, and
+that lane is off (``REVIEWED_REPLACEMENT_ENABLED``).
 
 Design: ``docs/reviewed-replacement-cross-jurisdiction.md``. The lane never
 decides which units a replacement can affect. It compiles every module and
@@ -51,8 +54,8 @@ from typing import Final, Iterable, Mapping
 from .dated_rule_join import DatedRuleJoinError
 from .program_year_join import check_composed_program, stage_joined_checkout
 
-# --- The switch. OFF. ---------------------------------------------------------
-UNIVERSE_VALIDATION_ENABLED: Final[bool] = False
+# --- The switch. ON. ----------------------------------------------------------
+UNIVERSE_VALIDATION_ENABLED: Final[bool] = True
 SWITCHED_OFF: Final = "reviewed replacement whole-tree validation is switched off"
 
 REPORT_SCHEMA: Final = "axiom-encode/reviewed-replacement-universe/v1"
@@ -591,8 +594,14 @@ def _labelled(text: str, tree: Path, work: Path) -> str:
 
 
 def _normalize(text: str, tree: Path, work: Path) -> str:
-    """The first line of the labelled diagnostic, for people (bounded)."""
-    return (_labelled(text, tree, work).splitlines() or [""])[0][:1000]
+    """The first line of the labelled diagnostic, for people (bounded).
+
+    The engine's warnings are passed over when an error follows them.
+    """
+    from .harness.import_load_guard import without_engine_warnings
+
+    error = without_engine_warnings(_labelled(text, tree, work))
+    return (error.splitlines() or [""])[0][:1000]
 
 
 def _failure(prefix: str, text: str, tree: Path, work: Path) -> "UnitResult":

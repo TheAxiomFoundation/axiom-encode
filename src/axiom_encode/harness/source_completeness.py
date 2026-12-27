@@ -24,7 +24,7 @@ import re
 import textwrap
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import date
@@ -37,6 +37,7 @@ from decimal import (
     InvalidOperation,
     localcontext,
 )
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 import yaml
@@ -87,6 +88,7 @@ from axiom_encode.harness.imported_judgment_resolution import (
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
+    us_code_unit_chain,
 )
 from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
@@ -106,14 +108,18 @@ from axiom_encode.harness.measurement_role_evidence import (
     bind_measurement_roles,
 )
 from axiom_encode.harness.non_computational import (
+    DELEGATES_RECORD_NOTE,
     NonComputationalProof,
     SiblingHeadings,
+    has_no_rules,
+    is_delegates_record,
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
+    RULE_DATE_LABEL_COUNTER,
     RULE_SIBLING_PAGE_HEADER,
     StructuralLabelDischarge,
     digit_joiner_records,
@@ -133,7 +139,12 @@ from axiom_encode.harness.publisher_history_notes import (
     PublisherHistoryNotes,
     as_at_start_issues,
 )
-from axiom_encode.harness.publisher_spans import PublisherSpans
+from axiom_encode.harness.publisher_spans import (
+    MarkedPart,
+    PublisherSpans,
+    marked_outline,
+)
+from axiom_encode.harness.rate_as_amount import rate_as_amount_issues
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
     certify_repayment_alternatives,
@@ -159,6 +170,7 @@ from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
 )
+from axiom_encode.reviewed_unit_rows import UnitDutyRows
 from axiom_encode.rulespec_citation_paths import citation_rulespec_path
 from axiom_encode.statute import (
     CitationParts,
@@ -174,7 +186,17 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .dated_poverty_share import (
+    ADVICE as DATED_POVERTY_SHARE_ADVICE,
+)
+from .dated_poverty_share import (
+    dated_poverty_share,
+    is_monthly_share,
+    quotes_own_words,
+    without_slash_dates,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
+from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
@@ -453,6 +475,8 @@ class _UnboundFormulaDiagnostic:
 
     rule_names: tuple[str, ...]
     scan_capped: bool
+    # A rule was left out: the run that matches already proves its own clause.
+    shares_numbers: bool = False
 
 
 @dataclass(frozen=True)
@@ -517,7 +541,9 @@ class _ExceptionWitness:
     # source condition through `_clause_comparison_witness` alone.
     relaxed_pair: bool = False
     # Only the version of the pair's day shows it, not all versions read as one
-    # text. It's still the same pair, so it doesn't count in a comparison.
+    # text, or it rests on a settled import (`pair_imported_value`). Such a pair may
+    # add a match and never displace one. It's still the same pair, so this doesn't
+    # count in a comparison.
     one_version: bool = dataclass_field(default=False, compare=False)
 
 
@@ -683,7 +709,7 @@ _EXPLICIT_SENTENCE_MARKER = re.compile(
 )
 _EDITORIAL_OMISSION_ONLY = re.compile(
     r"^\s*"
-    r"(?:(?:\((?:\d+[a-z]?|[a-z])\)|\d+[a-z]?\.|[a-z]\))\s*)?"
+    r"(?:(?:\((?:\d+[a-z]?|[a-z]{1,2}|[ivxl]+)\)|\d+[a-z]?\.|[a-z]\))\s*)?"
     r"(?:bis\s+\(\d+[a-z]?\)\s*)?"
     r"(?:\(\s*)?"
     r"(?:weggefallen|aufgehoben|omitted|\.{3,})"
@@ -833,6 +859,12 @@ _PROVEN_HOUSEHOLD_SIZE_LABELS: contextvars.ContextVar[frozenset[tuple[str, str]]
 _CONDITION_CUE_CITATION_PATH: contextvars.ContextVar[str] = contextvars.ContextVar(
     "_CONDITION_CUE_CITATION_PATH", default=""
 )
+# Whether the unit under analysis also speaks of a first or a second party, so
+# that the 3 of a "third party" may count (`_nonnumeric_ordinal_spans`).
+# `_counted_party_scope` looks at the whole unit. Outside it the 3 counts.
+_UNIT_COUNTS_PARTIES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_UNIT_COUNTS_PARTIES", default=True
+)
 _MANUAL_WORD_SLASH = re.compile(r"(?<=[A-Za-z])[ \t]*/[ \t]*(?=[A-Za-z])")
 # A text that states an equation or a division keeps its slashes and dashes,
 # so a formula such as `Family member allowance = (monthly maintenance needs
@@ -876,6 +908,14 @@ _US_PROSE_DESIGNATOR_TITLE_DASH = re.compile(
     r"(?<![\w$.,/-])" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?P<dash>[ \t]+[-–][ \t]+)"
     r"(?=(?:" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?![\w.-])"
     r"|[A-Z][a-z]+(?![\w$])))"
+)
+# The subject line of a yearly memorandum: a program's initials, a spaced dash,
+# then the fiscal year and the next word of the title (`SUBJECT: SNAP – Fiscal
+# Year 2027 Cost-of-Living Adjustments`). Without `SUBJECT:` the same words can
+# be a subtraction (`AGI - FY 2027 Standard Deduction`), so they stay one.
+_US_PROSE_FISCAL_YEAR_TITLE_DASH = re.compile(
+    r"(?<!\w)SUBJECT:[ \t]+[A-Z]{2,}(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=(?:Fiscal[ \t]+Year|FY)[ \t]+(?:19|20)\d{2}[ \t]+[A-Z][a-z]+)"
 )
 _US_PROSE_FIELD_LABEL_RANGE = re.compile(
     r"\((?P<label>[A-Z]{1,3})(?P<low>\d{1,3})(?P<dash>[ \t]+[-\u2013][ \t]+)"
@@ -1937,6 +1977,26 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
 )
+# One paragraph whose choice of amount may be deferred on the Code:
+# Rev. Proc. 2026-35, section 3.15(3), for the 2027 standard deduction. It prints
+# `§ 63(f)` without its title, and which amount applies turns on a filing status,
+# which a module may not declare as an input. The route is bound to this place and
+# to this wording. Only the two dollar amounts are free.
+_AGED_OR_BLIND_UNIT = "us/guidance/irs/rev-proc-2026-35/section-3.15"
+_AGED_OR_BLIND_PATH = ("3",)
+_AGED_OR_BLIND_PARAGRAPH = re.compile(
+    r"\(3\) Aged or blind\. For taxable years beginning in 2027, the additional "
+    r"standard deduction amount under § 63\(f\) for the aged or the blind is "
+    r"\$(?P<amount>\d{1,3}(?:,\d{3})*)\. The additional standard deduction amount is "
+    r"increased to \$(?P<higher>\d{1,3}(?:,\d{3})*) if the individual is also "
+    r"unmarried and not a surviving spouse\."
+)
+# Section 63(f) has its own file, which waits for the surviving spouse definition of
+# section 2(a). So the one accepted reason names section 2(a) as the missing part.
+_AGED_OR_BLIND_REASON = (
+    "Cannot be computed until the surviving spouse definition in 26 U.S.C. 2(a) is "
+    "encoded, which 26 U.S.C. 63(f) needs for the choice between the two amounts."
+)
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
 _CFR_PATH_CITATION = re.compile(
@@ -2628,63 +2688,24 @@ _SOURCE_BOUND_RUNTIME_GAP_LANGUAGE = re.compile(
     r")[a-z-]*\b",
     flags=re.IGNORECASE,
 )
-_ADMINISTRATIVE_SOURCE_ARTIFACT_LANGUAGE = re.compile(
-    r"\b(?:"
-    r"amendment|approval|audit|certification|comment|complaint|consultation|"
-    r"copy|document|filing|hearing|inspection|notice|plan|procedure|"
-    r"recommendation|record|report|return|submission|waiver"
-    r")[a-z-]*\b",
-    flags=re.IGNORECASE,
-)
-_ADMINISTRATIVE_SOURCE_ACTION_LANGUAGE = re.compile(
-    r"\b(?:"
-    r"adopt|approve|certif|consult|contain|conduct|disapprov|enforce|establish|"
-    r"file|investigat|notify|prescrib|publish|recommend|review|submit|waiv"
-    r")[a-z-]*\b",
-    flags=re.IGNORECASE,
-)
-_SOURCE_BOUND_RUNTIME_GAP_STOPWORDS = frozenset(
-    {
-        "administrative",
-        "available",
-        "because",
-        "cannot",
-        "capability",
-        "capabilities",
-        "computed",
-        "current",
-        "encoded",
-        "encoding",
-        "exact",
-        "input",
-        "inputs",
-        "missing",
-        "required",
-        "requires",
-        "representation",
-        "representations",
-        "runtime",
-        "section",
-        "source",
-        "statute",
-        "under",
-        "unavailable",
-        "until",
-    }
-)
+# Each example prints a branch that is nothing but a cross-reference. A branch
+# with a condition of its own would teach the model to defer that condition too.
 _IMPRECISE_DEFERRAL_RETRY_EXAMPLE = """\
-    - output: de:statutes/estg/32a/6#surviving_spouse_splitting_tax
-      reason: Cannot be computed until the joint-assessment conditions cited in EStG § 26 are encoded."""
-# U.S. encodes get a U.S. example: 26 U.S.C. 24(c)(1) defines a qualifying
-# child by reference to section 152(c).
+    # made-up branch: "(1) Die Veranlagung von Ehegatten richtet sich nach § 26."
+    - output: de:statutes/estg/99/1#spousal_assessment
+      reason: Cannot be computed until de/statute/estg/26 is encoded."""
+# U.S. encodes get a U.S. example.
 _US_IMPRECISE_DEFERRAL_RETRY_EXAMPLE = """\
-    - output: us:statutes/26/24/c/1#ctc_qualifying_child
-      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded."""
+    # branch: "(g) For purposes of this section, marital status shall be determined under section 7703."
+    - output: us:statutes/26/63/g#marital_status
+      reason: Cannot be computed until 26 U.S.C. 7703 is encoded."""
 _IMPRECISE_DEFERRAL_RETRY_SHAPE = """\
 Required shape (adapt the output and cited dependency to the omitted branch):
 module:
   deferred_outputs:
 {example}
+The example's branch only refers to another provision; a condition that the branch \
+states itself is encoded, not deferred. \
 `output` and `reason` are required; `blocked_by` is optional and, when present, \
 must list exact absolute upstream RuleSpec outputs. When no external legal dependency \
 exists, cite the exact current source branch and name its concrete source-stated missing \
@@ -3724,6 +3745,179 @@ def _publisher_recall_view(
     return tuple(demanded)
 
 
+def _source_occurrences_left_by_the_masks(
+    source_occurrences: Iterable[NumericOccurrenceLike],
+    source_text: str,
+    recall_text: str,
+    source_map: _NumericRecallSourceMap,
+    *,
+    dropped: Iterable[NumericOccurrenceLike],
+    exempt: Iterable[int] = (),
+) -> tuple[NumericOccurrenceLike, ...]:
+    """The source occurrences whose own characters numeric recall keeps.
+
+    `source_map` is the map of `recall_text`; `dropped` are the occurrences of
+    that text which a filter, not a mask, took out; `exempt` are positions of
+    the source. An occurrence goes only when all its letters and digits go.
+    """
+
+    surviving = {
+        origin
+        for index, origin in enumerate(source_map.offsets)
+        if origin is not None and recall_text[index] == source_text[origin]
+    }
+    removed = set(exempt)
+    for occurrence in dropped:
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None:
+            removed.update(range(*span))
+
+    def is_kept(start: int, end: int) -> bool:
+        characters = [
+            position
+            for position in range(start, end)
+            if source_text[position].isalnum()
+        ]
+        return not characters or any(
+            position in surviving and position not in removed for position in characters
+        )
+
+    return tuple(
+        occurrence
+        for occurrence in source_occurrences
+        if is_kept(occurrence.start, occurrence.end)
+    )
+
+
+_CURRENCY_BEFORE = re.compile(
+    r"(?:[$€£¥₪]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|DKK|FRW|kr\.?))\s*\Z"
+)
+_GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+# `Ordinance No. 12,345`, `100 Stat. 2,085`, `page 1,234`.
+_NAME_BEFORE = re.compile(r"(?<![a-z])(?:nos?\.|stat\.|(?P<page>pages?))\s*\Z", re.I)
+# `Form 1,040`, but not `on this Form 2,000`: there the number is the amount that
+# goes on the form. `form` without a capital names none (`to form 1,200 groups`).
+_FORM_BEFORE = re.compile(r"(?<![A-Za-z])(?:Forms?|Schedule)\s*\Z")
+_ENTRY_WORD = re.compile(
+    rf"this|that|the|a|an|each|every|any|your|our|their|its|both|either|"
+    rf"preceding|first|{_ENGLISH_ORDINAL_WORD}|\d+(?:st|nd|rd|th)",
+    re.IGNORECASE,
+)
+# The numbers after one that share its unit (`1 and 2 person households`).
+_JOINED_NUMBERS = re.compile(
+    r"(?:\s*+(?:,(?:\s*+(?i:and|or)\b)?|[-–]|\b(?i:and|or|to|through)\b)\s*+"
+    r"\d++(?:[.,]\d++)*+){1,12}+"
+)
+
+
+def _names_grouped_number(text: str, start: int) -> bool:
+    # Keep the proximity limits for bare names. The word qualifying a page
+    # or form can be outside those limits, especially in fixed-width text.
+    name = _NAME_BEFORE.search(text, max(0, start - 8), start)
+    if name and not name["page"]:
+        return True
+    label = name or _FORM_BEFORE.search(text, max(0, start - 40), start)
+    if not label:
+        return False
+    end = label.start()
+    while end and text[end - 1].isspace():
+        end -= 1
+    begin = end
+    while begin and (text[begin - 1].isalnum() or text[begin - 1] == "_"):
+        begin -= 1
+    word = text[begin:end]
+    if name is None and word.lower() == "to":
+        return False
+    return not _ENTRY_WORD.fullmatch(word)
+
+
+def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
+    """Whether the words at a number say that it is an amount, not a label: a
+    rate, a currency, a unit or a counted noun, also the unit that it shares with
+    the next numbers, or grouped thousands that no word names (`Form 1,040`)."""
+
+    start, end = occurrence.start, occurrence.end
+
+    def has_a_unit(end: int) -> bool:
+        after = end
+        while (
+            after < min(len(text), end + _US_LOCATOR_WINDOW) and text[after].isspace()
+        ):
+            after += 1
+        return bool(
+            _US_LOCATOR_UNIT_AFTER.match(text, after)
+            or _MORE_VALUE_AFTER.match(text, end)
+        )
+
+    joined = _JOINED_NUMBERS.match(text, end)
+    return bool(
+        getattr(occurrence, "has_rate_context", False)
+        or _US_LOCATOR_QUANTITY_WORD.search(text, start, end)
+        or has_a_unit(end)
+        or (joined is not None and has_a_unit(joined.end()))
+        or _CURRENCY_BEFORE.search(text, max(0, start - 8), start)
+        or (
+            _GROUPED_NUMBER.fullmatch(text, start, end)
+            and not _names_grouped_number(text, start)
+        )
+    )
+
+
+def _quantities_that_the_recall_text_hides(
+    source_occurrences: Iterable[NumericOccurrenceLike],
+    source_text: str,
+    recall_text: str,
+    source_map: _NumericRecallSourceMap,
+    *,
+    asked: Sequence[NumericOccurrenceLike],
+    dropped: Iterable[NumericOccurrenceLike],
+    exempt: Iterable[int],
+) -> tuple[NumericOccurrenceLike, ...]:
+    """Quantities of the source that a reading of the recall text misses (#2338).
+
+    A mask changes how the rest of a line reads. What stands behind a masked
+    marker opens the line, and the tokenizer reads some numbers there as
+    labels (`5. `). The number itself is still there: it is judged by its own
+    characters, as the occurrence count judges it.
+
+    Only a number that its own words call a quantity comes back. Other
+    numbers keep the reading of the recall text, which rightly knows some of
+    them as labels only after a mask (`Page 2 of 2 Table 3: Income Limit`).
+    The occurrences returned carry positions of `recall_text`.
+    """
+
+    if recall_text == source_text or len(source_map.offsets) != len(recall_text):
+        return ()  # nothing masked, or positions that cannot be followed
+    places: dict[float, list[tuple[int, int]]] = {}
+    for occurrence in asked:
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None:
+            places.setdefault(occurrence.value, []).append(span)
+    index_of = {
+        origin: index
+        for index, origin in enumerate(source_map.offsets)
+        if origin is not None
+    }
+    hidden = []
+    for occurrence in _source_occurrences_left_by_the_masks(
+        source_occurrences,
+        source_text,
+        recall_text,
+        source_map,
+        dropped=dropped,
+        exempt=exempt,
+    ):
+        start, end = occurrence.start, occurrence.end
+        if not _states_a_quantity(source_text, occurrence) or any(
+            low < end and start < high for low, high in places.get(occurrence.value, ())
+        ):
+            continue
+        indexes = [index_of[i] for i in range(start, end) if i in index_of]
+        if indexes:
+            hidden.append(replace(occurrence, start=min(indexes), end=max(indexes) + 1))
+    return tuple(hidden)
+
+
 def complete_source_numeric_recall_occurrences(
     authoritative_source_text: str,
     *,
@@ -3803,7 +3997,7 @@ def complete_source_numeric_recall_occurrences(
     )
     label_discharges = structural_label_discharges(
         source_text, corpus_citation_path=corpus_citation_path
-    )
+    ) + reviewed_readings.number_discharges(corpus_citation_path, source_text)
     if rulespec_content is not None:
         label_discharges = label_discharges + requirement_reference_discharges(
             source_text,
@@ -3845,36 +4039,17 @@ def complete_source_numeric_recall_occurrences(
         # Positions cannot be followed: remove nothing, demand everything.
         return source_occurrences + demanded
 
-    surviving = {
-        origin
-        for index, origin in enumerate(source_map.offsets)
-        if origin is not None and recall_text[index] == source_text[origin]
-    }
-    # Characters of recall occurrences that a filter, not a mask, dropped.
     demanded_ids = {id(occurrence) for occurrence in demanded}
-    filtered: set[int] = set()
-    for occurrence in inventory.occurrences:
-        if id(occurrence) in demanded_ids:
-            continue
-        span = source_map.source_span(occurrence.start, occurrence.end)
-        if span is not None:
-            filtered.update(range(*span))
-
-    def removed(start: int, end: int) -> bool:
-        characters = [
-            position
-            for position in range(start, end)
-            if source_text[position].isalnum()
-        ]
-        return bool(characters) and all(
-            position not in surviving or position in filtered or position in exempt
-            for position in characters
-        )
-
-    kept = tuple(
-        occurrence
-        for occurrence in source_occurrences
-        if not removed(occurrence.start, occurrence.end)
+    kept = _source_occurrences_left_by_the_masks(
+        source_occurrences,
+        source_text,
+        recall_text,
+        source_map,
+        # The occurrences of the recall text that a filter dropped.
+        dropped=(
+            item for item in inventory.occurrences if id(item) not in demanded_ids
+        ),
+        exempt=exempt,
     )
     added = []
     applied: list[StructuralLabelDischarge] = []
@@ -4703,8 +4878,8 @@ def _us_street_address_or_amount(match: re.Match[str]) -> str:
 # shapes are only locator candidates: the complete context must establish
 # that neither the leading number nor the stamp is operative. A verified page
 # number is replaced with a neutral mark, not removed: most pages are one
-# line, and a line that then began with `Chapter N:` would be dropped whole
-# as a structural heading, taking the page's real values with it.
+# line, and a line that then began with `Chapter N:` would be read as a
+# heading line, so the rest of the page would read differently.
 _US_MANUAL_PAGE_NUMBER = re.compile(
     r"\A\s*\d{1,4}(?=\s+(?:\((?:0?[1-9]|1[0-2])/(?:19|20)\d{2}\)|Chapter\b))"
 )
@@ -5098,10 +5273,16 @@ def _irs_revenue_procedure_structure(
 def _with_display_paths(
     branches: Iterable[SourceStructureBranch],
 ) -> tuple[SourceStructureBranch, ...]:
-    """Attach printed-case designations (`(A)`, `(I)`) to lowercased paths."""
+    """Attach printed-case designations (`(A)`, `(I)`) to lowercased paths.
+
+    The paths are read into a tree of their components, where `None` holds the
+    printed designation of the path that ends there. So each path is walked
+    once. Building every prefix of every path instead costs the cube of the
+    depth of a nested outline.
+    """
 
     branches = tuple(branches)
-    printed: dict[tuple[str, ...], str] = {}
+    tree: dict = {}
     for branch in branches:
         if not branch.path:
             continue
@@ -5109,15 +5290,21 @@ def _with_display_paths(
             r"\s*\(?(?P<designation>[A-Za-z0-9]+)[.)]?\s*", branch.label
         )
         if label is not None and label.group("designation").lower() == branch.path[-1]:
-            printed.setdefault(branch.path, label.group("designation"))
+            node = tree
+            for component in branch.path:
+                node = node.setdefault(component, {})
+            node.setdefault(None, label.group("designation"))
+
+    def display_path(path: tuple[str, ...]) -> tuple[str, ...]:
+        node: dict = tree
+        printed = []
+        for component in path:
+            node = node.get(component, {})
+            printed.append(node.get(None, component))
+        return tuple(printed)
+
     return tuple(
-        replace(
-            branch,
-            display_path=tuple(
-                printed.get(branch.path[: index + 1], component)
-                for index, component in enumerate(branch.path)
-            ),
-        )
+        replace(branch, display_path=display_path(branch.path))
         if branch.path
         else branch
         for branch in branches
@@ -5232,8 +5419,23 @@ def recognize_source_structure(
         )
     # A listed record reads its outline with the U.S. Code levels below a
     # clause (_US_CODE_OUTLINE_RECORDS). This is the only place they open.
+    # A listed Colorado record reads upper-case roman items under a letter.
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
+    colorado_view = _us_code_outline_listed_view(
+        source_text, corpus_citation_path, _COLORADO_OUTLINE_RECORDS
+    )
+    if colorado_view is not None:
+        return _with_display_paths(
+            replace(branch, text=source_text[branch.start : branch.end].strip())
+            for branch in _recognize_source_structure(
+                colorado_view,
+                sentence_markers=sentence_markers,
+                qualified_markers=_qualified_parenthesized_legal_outline_markers(
+                    colorado_view, upper_roman_items=True
+                ),
+            )
+        )
     if view is None:
         return _with_display_paths(
             _recognize_source_structure(
@@ -5386,6 +5588,8 @@ def _recognize_source_structure(
             # (leaf_paragraph_roman). The flat marker misses (ii) and longer
             # labels and cannot nest (A); each item takes its run path, which
             # keeps the unit-relative path that (i) and (v) already get here.
+            # The address of a U.S. Code unit proves its clauses or subclauses
+            # the same way. An outline that the text proves (above) goes first.
             leaf_item_paths = {
                 item.marker_start: item.path for item in leaf_roman_items
             }
@@ -5832,6 +6036,35 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 )
 
 
+# Colorado sections whose outline runs (1), (a), (I), (A), so that (I) and (II) are
+# roman items under a letter, not the letters after (H). Matched as
+# _US_CODE_OUTLINE_RECORDS is. A record joins only when somebody has compared its
+# reading with the printed law, because a wrong reading can hide a provision from
+# the completeness check (axiom-encode#2921).
+_COLORADO_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
+    (
+        "us-co/statute/39/39-22-2001",
+        "88cd5a2ba276bf1e708a4497d6eda3252c8492ab7d4a17f70d8dde00629c24f5",
+        4015,
+    ),
+    (
+        "us-co/statute/39/39-22-5404",
+        "6633a5ac9ace64171a0ab2e84d241a09b14e855ae7fff3383883117306147e06",
+        1351,
+    ),
+    (
+        "us-co/statute/39/39-31-104.5",
+        "4b6650b9738760126a2da70ff3f73a1084527487de0e3b5e82da9e3fedaafbfb",
+        6876,
+    ),
+    (
+        "us-co/statute/39/39-5-204",
+        "5eb6564fbfa6b40e5fb2c1c1d045154cbc57a5001668751ff6c30102647145ca",
+        1062,
+    ),
+)
+
+
 def _us_code_outline_record_is_listed(
     source_text: str, corpus_citation_path: str
 ) -> bool:
@@ -5846,7 +6079,9 @@ _US_CODE_OUTLINE_BLANK_EDGE = frozenset(" \t\n\r")
 
 
 def _us_code_outline_listed_view(
-    source_text: str, corpus_citation_path: str
+    source_text: str,
+    corpus_citation_path: str,
+    records: tuple[tuple[str, str, int], ...] | None = None,
 ) -> str | None:
     """The text a listed record's outline is read from, or None if none is listed.
 
@@ -5872,14 +6107,16 @@ def _us_code_outline_listed_view(
     what the method does with it can change the reading of an outer call
     that is not listed.
     """
+    if records is None:
+        records = _US_CODE_OUTLINE_RECORDS
     if type(source_text) is not str or type(corpus_citation_path) is not str:
         return None
-    if all(path != corpus_citation_path for path, *_ in _US_CODE_OUTLINE_RECORDS):
+    if all(path != corpus_citation_path for path, *_ in records):
         return None
     text = source_text.replace("\r\n", "\n").replace("\r", "\n").strip()
     # surrogatepass keeps the hash from raising on text main accepts.
     digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    if (corpus_citation_path, digest, len(text)) not in _US_CODE_OUTLINE_RECORDS:
+    if (corpus_citation_path, digest, len(text)) not in records:
         return None
     view = re.sub(r"\r(?!\n)", "\n", source_text)
     first = len(view) - len(view.lstrip())
@@ -5896,6 +6133,8 @@ def _us_code_outline_listed_view(
 
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
+    *,
+    upper_roman_items: bool = False,
 ) -> tuple[_OutlineMarker, ...]:
     """Resolve a proven all-parenthesized U.S. legal outline.
 
@@ -5903,6 +6142,10 @@ def _qualified_parenthesized_legal_outline_markers(
     ``(a)(3)``, ``(a)(6)(ii)(G)(3)``, and ``(c)(3)``.  Use the conventional
     U.S. legal hierarchy only when sequential root subsections prove that the
     source is an outline; otherwise retain the legacy flat recognizer.
+
+    ``upper_roman_items`` reads ``(I)``, ``(II)`` as roman items and never a
+    lower-case label. It is for listed records only. Their outline needs no
+    proof from a second root when its first marker is the root ``(1)``.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6003,6 +6246,7 @@ def _qualified_parenthesized_legal_outline_markers(
                 attached_parent_level=attached_parent_level,
                 outline_levels=outline_levels,
                 following_label=following_label,
+                upper_roman_items=upper_roman_items,
             )
             if (
                 marker_start in inline_marker_starts
@@ -6043,6 +6287,8 @@ def _qualified_parenthesized_legal_outline_markers(
         and _parenthesized_outline_label_follows(first, second, root_category)
         for first, second in itertools.pairwise(root_labels)
     )
+    if upper_roman_items and markers and markers[0].path == ("1",):
+        return tuple(markers)
     return tuple(markers) if has_sequential_roots else ()
 
 
@@ -7231,8 +7477,14 @@ def _parenthesized_legal_outline_level(
     attached_parent_level: int | None,
     outline_levels: Sequence[str],
     following_label: str | None = None,
+    upper_roman_items: bool = False,
 ) -> tuple[int, str]:
     categories = _parenthesized_legal_outline_categories(raw_label)
+    if upper_roman_items and raw_label.islower():
+        # Only upper-case labels are roman items here: (d) is never 500.
+        categories = ("lower-alpha",)
+    elif upper_roman_items and _is_roman_outline_label(raw_label):
+        categories = (*categories, "roman")
     candidate_levels = tuple(
         level for level, category in enumerate(outline_levels) if category in categories
     )
@@ -8656,11 +8908,16 @@ _INCOME_TABLE_EFFECTIVE_LINE = re.compile(r"Effective[ \t]+\d{1,2}/\d{1,2}/\d{4}
 
 @dataclass(frozen=True)
 class _IncomeTableRow:
-    """One published row: size amounts 1..N, the additional amount, its start."""
+    """One published row: size amounts 1..N, the additional amount, its start.
+
+    `end` is the last day that the row prints. It stays out of comparisons: only
+    a rule that states an end is held to it (`_stated_ends_are_printed`).
+    """
 
     amounts: tuple[Decimal, ...]
     extra: Decimal
     start: date | None
+    end: date | None = dataclass_field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -8699,6 +8956,26 @@ def _income_table_date(text: str, *, range_start: bool = False) -> date | None:
         return date(year, month, day)
     except ValueError:
         return None
+
+
+# The end of a row whose range prints something else than one readable date
+# after the dash, such as `12/31/26*` or `9/31/26`. It lies before every start,
+# so no stated end fits it.
+_UNREADABLE_INCOME_TABLE_END = date.min
+
+
+def _income_table_end(label: str) -> date | None:
+    """The last day that the range of a row label prints, None if it is open."""
+
+    match = re.search(
+        r"\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})[ \t]*[-\u2013](?P<end>.*)", label
+    )
+    end = match.group("end").strip() if match is not None else ""
+    if not end:
+        return None
+    if re.fullmatch(r"\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})", end) is None:
+        return _UNREADABLE_INCOME_TABLE_END
+    return _income_table_date(end) or _UNREADABLE_INCOME_TABLE_END
 
 
 def _consecutive_sizes(sizes: Sequence[str]) -> bool:
@@ -8764,6 +9041,7 @@ def _size_income_table_rows(
                 amounts[:-1],
                 amounts[-1],
                 _income_table_date(match.group("label"), range_start=True),
+                _income_table_end(match.group("label")),
             )
         )
         position = match.end()
@@ -8928,6 +9206,73 @@ def _case_named_value(values: object, name: str) -> Decimal | None:
     return None
 
 
+def _stated_ends_are_printed(
+    rows: Sequence[_IncomeTableRow],
+    rules: Mapping[str, Mapping[str, Any]],
+    *,
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    table_name: str,
+    extra_name: str,
+    largest_name: str,
+) -> bool:
+    """Whether every `effective_to` of the rules is a last day the table prints.
+
+    The table and the additional amount already hold exactly these rows, so
+    every row has a start.
+
+    The last day itself counts. The table and the additional amount state the
+    end of a row together, or neither does. The lookup and its aliases may run
+    over rows that follow each other without a gap, and end with the last of
+    them. Nothing else may end.
+    """
+
+    rows = sorted(rows, key=lambda row: row.start or date.min)
+    # The last printed day of the run of rows without a gap that each row is in.
+    run_ends: dict[date | None, date | None] = {}
+    run_end = rows[-1].end
+    for row, following in reversed(list(zip(rows, [*rows[1:], None], strict=True))):
+        if row.end is not None and row.end < row.start:
+            return False
+        if following is not None:
+            if following.start == row.start:
+                return False
+            if row.end is not None:
+                days = (following.start - row.end).days
+                if days < 1:
+                    return False
+                if days > 1:
+                    run_end = row.end
+        run_ends[row.start] = run_end
+
+    printed = {row.start: row.end for row in rows}
+    ended: dict[str, set[date | None]] = {table_name: set(), extra_name: set()}
+    for name, rule in rules.items():
+        versions = _rule_version_mappings(rule)
+        if name in ended and len(versions) != len(rows):
+            return False
+        for version in versions:
+            start = _rule_version_start(version)
+            if name in principal_rules:
+                if start not in run_ends:
+                    return False
+                end = run_ends[start]
+                if "effective_to" not in version:
+                    # Without an end, a version covers every day after its start.
+                    if end != rows[-1].end:
+                        return False
+                    continue
+            elif "effective_to" not in version:
+                continue
+            elif name in ended and name != largest_name:
+                end = printed.get(start)
+                ended[name].add(start)
+            else:
+                return False
+            if end is None or str(version["effective_to"]) != end.isoformat():
+                return False
+    return ended[table_name] == ended[extra_name]
+
+
 def _formula_branch_is_bound_income_table_caption(
     branch: SourceStructureBranch,
     *,
@@ -8952,9 +9297,11 @@ def _formula_branch_is_bound_income_table_caption(
        size (a literal or a parameter with only that value), T and E are
        parameters. Every local rule and every parameter states its formulas
        and values only as `versions` with `effective_from` and one `formula`
-       or `values` (no rule-level formula and no end date). Only T has
-       `values`; every other formula is a numeric literal, or, for another
-       local derived rule, only the lookup rule's name.
+       or `values` (no rule-level formula). Only T has `values`; every other
+       formula is a numeric literal, or, for another local derived rule, only
+       the lookup rule's name. A version may state an `effective_to` only if
+       it is a last day that the table prints (`_stated_ends_are_printed`).
+       Rules that state no end are read without the printed ends.
     3. T and E are exactly the published rows: for each row, a T version that
        starts on the row's date with the row's size amounts, and an E version
        that starts on that date with the row's additional amount; no other T or
@@ -8962,7 +9309,8 @@ def _formula_branch_is_bound_income_table_caption(
     4. The tests witness the lookup: the asserted cases of that rule whose
        period a row governs must equal the amount computed from the parsed
        source row, and at least one such case has a tabulated size and one a
-       size above N.
+       size above N. If a version states an end, a row governs no day after
+       its printed last day.
     5. The local rules are only T, E, N, the lookup rule, its aliases and
        at most the caption's single stated rate as a parameter. Any rule (local
        or imported) with a rate dtype, or a value equal to a caption rate, is
@@ -8994,7 +9342,7 @@ def _formula_branch_is_bound_income_table_caption(
         return False
 
     # Every rule states its formulas as `versions` with a start and one
-    # formula or table, no rule-level formula and no end date.
+    # formula or table, and no rule-level formula.
     if local_rules is None:
         return False
     rules = {**parameter_rules, **local_rules}
@@ -9006,7 +9354,8 @@ def _formula_branch_is_bound_income_table_caption(
             or not versions
             or any(
                 not isinstance(version, Mapping)
-                or set(version) - {"effective_from", "formula", "values"}
+                or set(version)
+                - {"effective_from", "effective_to", "formula", "values"}
                 or ("formula" in version) == ("values" in version)
                 or _rule_version_start(version) is None
                 for version in versions
@@ -9090,6 +9439,20 @@ def _formula_branch_is_bound_income_table_caption(
         return False
     if extra_versions != {(row.start, row.extra) for row in rows}:
         return False
+    states_end = any(
+        "effective_to" in version
+        for rule in rules.values()
+        for version in _rule_version_mappings(rule)
+    )
+    if states_end and not _stated_ends_are_printed(
+        tables[0].rows,
+        rules,
+        principal_rules=principal_rules,
+        table_name=table_name,
+        extra_name=extra_name,
+        largest_name=largest_name,
+    ):
+        return False
 
     # 4. Executed cases computed from the source rows, not from the candidate.
     tabulated_witness = above_witness = False
@@ -9107,6 +9470,8 @@ def _formula_branch_is_bound_income_table_caption(
         if not governing or members is None or asserted is None:
             continue
         row = governing[-1]
+        if states_end and row.end is not None and row.end < case_start:
+            continue
         if members != members.to_integral_value() or members < 1:
             return False
         count = int(members)
@@ -9593,6 +9958,220 @@ def _worksheet_referral_typography_spans(
     return tuple(spans)
 
 
+# A flattened lookup table by household size with percentages in its column
+# headings: `Household Size Maximum Net Monthly Income (100% FPIG) 130% FPIG
+# Maximum Gross Monthly Income* 160% FPIG Maximum Thrifty Food Plan 1 $973 ...`.
+# The labels are a closed list, so that a heading that states how a column is
+# worked out, or names one that is not printed, is never read as a label. A
+# label takes the percentage behind it for good, so labels without rows are given
+# up at once. At most 20 labels and sizes up to 99 are read.
+_PRINTED_SIZE_TABLE_PERCENTAGE = r"\d{1,3}(?:\.\d+)?%\s+FPIG"
+_PRINTED_SIZE_TABLE_LABEL = (
+    r"(?:Maximum\s+(?:Net|Gross)\s+Monthly\s+Income\*?"
+    rf"(?:\s+(?:{_PRINTED_SIZE_TABLE_PERCENTAGE}|\({_PRINTED_SIZE_TABLE_PERCENTAGE}\)))?"
+    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}"
+    r"|Maximum\s+Thrifty\s+Food\s+Plan)"
+)
+_PRINTED_SIZE_TABLE_AMOUNT = r"\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?(?![\d.,])"
+_PRINTED_SIZE_TABLE = re.compile(
+    rf"(?<!\S)Household\s+Size(?P<headings>(?>\s+{_PRINTED_SIZE_TABLE_LABEL}(?=\s)){{1,20}}+)"
+    rf"(?P<rows>(?>\s+[1-9]\d?(?:\s+{_PRINTED_SIZE_TABLE_AMOUNT})++)++)"
+    r"(?:\s+Each\s+[Aa]dditional\s+(?:[Mm]ember|[Pp]erson)"
+    rf"(?P<further>(?:\s+\+?{_PRINTED_SIZE_TABLE_AMOUNT})+))?"
+    r"(?=\s|$)"
+)
+# A percentage between two labels may belong to either: `130% FPIG Maximum Gross
+# Monthly Income* 160% FPIG` names a column `Income* 160% FPIG` when labels take
+# the percentage behind them, and `130% FPIG Maximum Gross Monthly Income*` when
+# they take the one before them.
+_PRINTED_SIZE_TABLE_LABEL_READINGS = (
+    _PRINTED_SIZE_TABLE_LABEL,
+    rf"(?:(?:{_PRINTED_SIZE_TABLE_PERCENTAGE}\s+)?"
+    r"Maximum\s+(?:Net|Gross)\s+Monthly\s+Income\*?"
+    rf"(?:\s+\({_PRINTED_SIZE_TABLE_PERCENTAGE}\))?"
+    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}"
+    r"|Maximum\s+Thrifty\s+Food\s+Plan)",
+)
+# The star of `Monthly Income* 160% FPIG`: it touches the word before it and
+# stands apart from the percentage of the label.
+_PRINTED_SIZE_TABLE_HEADING_STAR = re.compile(
+    rf"(?<=Income)\*(?=\s+{_PRINTED_SIZE_TABLE_PERCENTAGE})"
+)
+# The other text of a page that prints only such tables: these title forms and
+# nothing else. Single words and numbers could state a product (`Income X 2`).
+_PRINTED_SIZE_TABLE_PAGE_TITLE = re.compile(
+    r"(?:\s|(?<!\S)(?:"
+    r"(?:Appendix|Chapter|Page|Section|Table)\s+(?:[A-Z]|\d{1,4})"
+    r"|(?:SNAP\s+)?Income\s+Limits"
+    r"|Effective\s+(?:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\s+\d{1,2},\s+20\d{2}"
+    r")[.,:]?(?!\S))*"
+)
+# Unit tables by household size whose heading stars are proven footnote marks.
+_PROVEN_PRINTED_SIZE_TABLES: contextvars.ContextVar[frozenset[str]] = (
+    contextvars.ContextVar("proven_printed_size_tables", default=frozenset())
+)
+
+
+def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
+    """Whether the table prints every cell, so no column has to be worked out.
+
+    The sizes run from 1 without a gap, and each row, also the row for each
+    further member, has exactly one dollar amount for each column label, whether
+    a label takes the percentage before it or behind it.
+    """
+
+    rows = re.split(r"\s+(?=\d)", table["rows"])[1:]
+    widths = {row.count("$") for row in rows}
+    if table["further"]:
+        widths.add(table["further"].count("$"))
+    names = {
+        len(re.findall(label, table["headings"]))
+        for label in _PRINTED_SIZE_TABLE_LABEL_READINGS
+    }
+    return (
+        len(rows) > 1
+        and [int(row.split()[0]) for row in rows] == list(range(1, len(rows) + 1))
+        and len(widths) == 1
+        and widths == names
+    )
+
+
+# A page with more dollar amounts is not proven: each is compared with the rest.
+_PRINTED_SIZE_TABLE_MAX_AMOUNTS = 400
+
+
+def _no_number_stands_for_a_printed_amount(
+    corpus_citation_path: str, unit_source_text: str
+) -> bool:
+    """Whether no other number of the unit would do for a dollar amount.
+
+    Numeric recall asks for a number that the validator reads, and is content
+    with any scalar of the module that `numeric_value_is_grounded` matches to
+    it. So of two numbers that count as one, such as an amount in two columns,
+    `$3` and the size 3, or `$1.30` and `130.00001%`, a module could leave one
+    out. The same reader and the same match decide here.
+    """
+    from .validator_pipeline import (
+        NUMERIC_GROUNDING_ABS_TOLERANCE,
+        _numeric_profile_for_citation_path,
+        extract_typed_numeric_inventory_occurrences_from_text,
+        numeric_value_is_grounded,
+    )
+
+    printed = list(
+        re.finditer(
+            r"(?P<dollar>\$)?(?P<value>\d+(?:,\d{3})*(?:\.\d+)?)", unit_source_text
+        )
+    )
+    if sum(bool(number["dollar"]) for number in printed) > (
+        _PRINTED_SIZE_TABLE_MAX_AMOUNTS
+    ):
+        return False
+    read = extract_typed_numeric_inventory_occurrences_from_text(
+        unit_source_text,
+        profile=_numeric_profile_for_citation_path(corpus_citation_path),
+    )
+    # The values that a module may hold for the number at each place. One number
+    # in the middle can match two that are up to two tolerances apart.
+    held: list[tuple[tuple[int, int], set[float]]] = []
+    for number in printed:
+        start, end = number.span("value")
+        values = {float(number["value"].replace(",", ""))}
+        for occurrence in read:
+            if occurrence.start < end and start < occurrence.end:
+                values |= {occurrence.value, *occurrence.alternative_values}
+                if occurrence.source_value is not None:
+                    values.add(occurrence.source_value)
+        held.append(
+            (
+                (start, end),
+                {
+                    value + step
+                    for value in values
+                    for step in (
+                        -NUMERIC_GROUNDING_ABS_TOLERANCE,
+                        0.0,
+                        NUMERIC_GROUNDING_ABS_TOLERANCE,
+                    )
+                },
+            )
+        )
+    for number in printed:
+        if not number["dollar"]:
+            continue
+        place = number.span("value")
+        asked = [
+            occurrence
+            for occurrence in read
+            if occurrence.start < place[1] and place[0] < occurrence.end
+        ]
+        if not asked or any(
+            numeric_value_is_grounded(value, asked)
+            for other, values in held
+            if other != place
+            for value in values
+        ):
+            return False
+    return True
+
+
+def _proven_printed_size_tables(
+    corpus_citation_path: str, unit_source_text: str
+) -> frozenset[str]:
+    """The tables of a unit that holds only printed tables and their titles.
+
+    Next to any other text nothing is proven. The other checks read some stated
+    calculations as plain text (`Halve the amounts for a couple`), and there the
+    star is what keeps the demand for a formula.
+    """
+
+    tables = list(_PRINTED_SIZE_TABLE.finditer(unit_source_text))
+    if not tables or not all(map(_is_complete_printed_size_table, tables)):
+        return frozenset()
+    rest = list(unit_source_text)
+    for table in tables:
+        rest[table.start() : table.end()] = " " * len(table[0])
+    if not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch(
+        "".join(rest)
+    ) or not _no_number_stands_for_a_printed_amount(
+        corpus_citation_path, unit_source_text
+    ):
+        return frozenset()
+    return frozenset(table[0] for table in tables)
+
+
+def _printed_size_table_heading_star_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the footnote stars before a percentage in proven headings."""
+
+    proven = _PROVEN_PRINTED_SIZE_TABLES.get()
+    if not proven:
+        return []
+    return [
+        star.span()
+        for table in _PRINTED_SIZE_TABLE.finditer(source_text)
+        if table[0] in proven
+        for star in _PRINTED_SIZE_TABLE_HEADING_STAR.finditer(
+            source_text, *table.span("headings")
+        )
+    ]
+
+
+@contextlib.contextmanager
+def _proven_printed_size_table_scope(
+    corpus_citation_path: str, unit_source_text: str
+) -> Iterator[None]:
+    """Read the heading stars of the unit's proven tables as footnote marks."""
+
+    token = _PROVEN_PRINTED_SIZE_TABLES.set(
+        _proven_printed_size_tables(corpus_citation_path, unit_source_text)
+    )
+    try:
+        yield
+    finally:
+        _PROVEN_PRINTED_SIZE_TABLES.reset(token)
+
+
 def _without_manual_typography_operators(source_text: str) -> str:
     """Blank manual typography that only looks like arithmetic, keeping offsets."""
 
@@ -9607,6 +10186,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
     for start, end in (
         *_worksheet_referral_typography_spans(source_text),
         *_proven_household_size_row_dash_spans(source_text),
+        *_printed_size_table_heading_star_spans(source_text),
     ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
@@ -9631,6 +10211,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
     if _US_ADMINISTRATIVE_PROSE_SCOPE.get() and not states_formula:
         for match in (
             *_US_PROSE_DESIGNATOR_TITLE_DASH.finditer(source_text),
+            *_US_PROSE_FISCAL_YEAR_TITLE_DASH.finditer(source_text),
             *(
                 label_range
                 for label_range in _US_PROSE_FIELD_LABEL_RANGE.finditer(source_text)
@@ -9843,6 +10424,9 @@ def _proven_running_header_scope(
         for discharge in running_header_discharges(
             unit_source_text, corpus_citation_path=corpus_citation_path
         ):
+            if discharge.rule == RULE_DATE_LABEL_COUNTER:
+                # Only its counter is typography; the line holds dates.
+                continue
             runs = released.setdefault(discharge.matched, [])
             if discharge.rule == RULE_SIBLING_PAGE_HEADER:
                 runs.append(discharge.span)
@@ -10006,6 +10590,29 @@ CHECK_SCHEDULE_N_EXECUTION_EVIDENCE = declare_check(
     site=_SITE_ANALYZE,
 )
 
+CHECK_STRUCTURE_MARKED_LABELS_UNREAD = declare_check(
+    "complete-source-unit:structure/marked-labels-unread",
+    title="The publisher's labels don't form one outline",
+    requires=(
+        "The labels that the publisher marks in a New Zealand row are numbered "
+        "subsections in their legal order, with paragraphs and subparagraphs "
+        "below them, each label alone on its line."
+    ),
+    why=(
+        "Without such an outline the check can't ask for each subsection by "
+        "its number, so a module can leave one out without a finding."
+    ),
+    fix=(
+        "Compare the module with every numbered subsection of the source and "
+        "encode or defer each one. The module can't clear this finding."
+    ),
+    cause="source_corpus",
+    gate="ci",
+    site=_SITE_ANALYZE,
+    # The module may be right: only the reader can't tell.
+    enforcement="advisory",
+)
+
 CHECK_STRUCTURE_BRANCH_UNENCODED = declare_check(
     "complete-source-unit:structure/branch-unencoded",
     title="Source branch neither encoded nor precisely deferred",
@@ -10110,6 +10717,23 @@ CHECK_NUMERIC_RECALL_VALUE_UNNAMED = declare_check(
 )
 
 
+@contextlib.contextmanager
+def _unit_reading_scopes(
+    corpus_citation_path: str, unit_source_text: str
+) -> Iterator[None]:
+    """The scopes in which every reader of one source unit reads its text."""
+
+    with (
+        _us_manual_prose_scope(corpus_citation_path, unit_source_text=unit_source_text),
+        _proven_running_header_scope(corpus_citation_path, unit_source_text),
+        _proven_household_size_row_scope(unit_source_text),
+        _proven_printed_size_table_scope(corpus_citation_path, unit_source_text),
+        _condition_cue_scope(corpus_citation_path),
+        _counted_party_scope(unit_source_text),
+    ):
+        yield
+
+
 def analyze_complete_source_unit(
     content: str,
     authoritative_source_text: str,
@@ -10136,6 +10760,7 @@ def analyze_complete_source_unit(
     publisher_spans: PublisherSpans | None = None,
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
+    reviewed_duty_rows: UnitDutyRows | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -10159,16 +10784,12 @@ def analyze_complete_source_unit(
     ``sibling_headings`` are the headings of the unit's siblings in that
     release (or a callable that loads them); a navigation list is proven only
     against them.
+    ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
+    (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
+    accepted as an agency or staff duty.
     """
 
-    with (
-        _us_manual_prose_scope(
-            corpus_citation_path, unit_source_text=authoritative_source_text
-        ),
-        _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
-        _proven_household_size_row_scope(authoritative_source_text),
-        _condition_cue_scope(corpus_citation_path),
-    ):
+    with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
         source_text = authoritative_source_text.strip()
         if not source_text:
             issue = (
@@ -10238,6 +10859,7 @@ def analyze_complete_source_unit(
                     imported_export_bindings=imported_export_bindings,
                     imported_proof_source_context=imported_proof_source_context,
                     resolved_dependency_outputs=resolved_dependency_outputs,
+                    reviewed_duty_rows=reviewed_duty_rows,
                     source_context=source_context,
                 )
                 analysis = None
@@ -10249,6 +10871,19 @@ def analyze_complete_source_unit(
                         analysis = read()
                 if analysis is None or partition_by_enforcement(analysis.issues)[0]:
                     analysis = read()
+            if (
+                _PROVEN_PRINTED_SIZE_TABLES.get()
+                and not partition_by_enforcement(analysis.issues)[0]
+            ):
+                from .printed_table_columns import printed_table_issues
+
+                analysis = replace(
+                    analysis,
+                    issues=(
+                        *analysis.issues,
+                        *printed_table_issues(payload, corpus_citation_path),
+                    ),
+                )
             empty_claim_issues, non_computational = non_computational_unit_issues(
                 payload,
                 source_text,
@@ -10267,6 +10902,34 @@ def analyze_complete_source_unit(
             )
             if list_issues:
                 analysis = replace(analysis, issues=(*analysis.issues, *list_issues))
+            rate_issues = rate_as_amount_issues(
+                payload,
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+                numbers=extract_grounding,
+            )
+            if rate_issues:
+                analysis = replace(analysis, issues=(*analysis.issues, *rate_issues))
+            if analysis.non_computational is None:
+                # It reads the outline and never changes it. Its finding is advisory,
+                # so no error of this step may stop the analysis either.
+                with contextlib.suppress(Exception):
+                    from .paragraph_after_reference import (
+                        paragraph_after_reference_issues,
+                    )
+
+                    analysis = replace(
+                        analysis,
+                        issues=(
+                            *analysis.issues,
+                            *paragraph_after_reference_issues(
+                                payload,
+                                source_text,
+                                corpus_citation_path=corpus_citation_path,
+                                branches=analysis.branches,
+                            ),
+                        ),
+                    )
             if history_notes is not None:
                 as_at_issues = as_at_start_issues(
                     content,
@@ -10443,6 +11106,7 @@ def _analyze_rulespec_payload(
     authenticated_same_act_aliases: Sequence[str],
     imported_symbol_contents: Sequence[tuple[str, str]],
     resolved_dependency_outputs: Sequence[str],
+    reviewed_duty_rows: UnitDutyRows | None,
     imported_export_bindings: Sequence[ResolvedImportedExport] = (),
     imported_proof_source_context: Mapping[str, str | None] | None = None,
     source_context: Mapping[str, str | None] | None = None,
@@ -10524,6 +11188,14 @@ def _analyze_rulespec_payload(
     test_cases = _typed_numeric_expected_cases(test_cases, named_rules)
     test_cases = _typed_date_cases(test_cases, payload)
     deferred_clauses: list[SourceStructureBranch] = []
+    marked = _marked_structure(
+        payload,
+        source_text=source_text,
+        corpus_citation_path=corpus_citation_path,
+        publisher_spans=publisher_spans,
+        authenticated_same_act_aliases=authenticated_same_act_aliases,
+        resolved_dependency_outputs=resolved_dependency_outputs,
+    )
     imprecise_deferral_paths: list[tuple[int, tuple[str, ...]]] = []
     deferred_paths, imprecise_deferrals = _deferred_coverage(
         payload,
@@ -10532,8 +11204,10 @@ def _analyze_rulespec_payload(
         branches=branches,
         authenticated_same_act_aliases=authenticated_same_act_aliases,
         resolved_dependency_outputs=resolved_dependency_outputs,
+        reviewed_duty_rows=reviewed_duty_rows,
         deferred_clauses=deferred_clauses,
         imprecise_paths=imprecise_deferral_paths,
+        marked_words=marked.own_words,
     )
     if not (deferred_paths or imprecise_deferrals or deferred_clauses):
         imprecise_deferrals = _no_rule_foreign_deferral_issues(
@@ -10708,40 +11382,32 @@ def _analyze_rulespec_payload(
     # is reported on its own again as soon as the deferral is removed, and
     # it is covered once the deferral is precise.
     branches_behind_imprecise_deferral: dict[int, dict[str, SourceStructureBranch]] = {}
-    for branch in branches:
-        if _path_covered(
-            branch.path,
-            all_covered_paths,
-            deferred_paths,
-        ) or _is_marker_only_container(
-            branch,
-            branches=branches,
-            source_text=source_text,
-        ):
+    text_reading = _StructureReading(
+        branches, source_text, all_covered_paths, deferred_paths
+    )
+    demanded_branches = [
+        (text_reading, branch)
+        for branch in branches
+        if not (marked.branches and _is_false_sentence(branch, marked, source_text))
+    ] + [
+        (marked, branch)
+        for branch in marked.branches
+        if branch.path not in marked.repealed
+    ]
+    for reading, branch in demanded_branches:
+        if reading.covers(branch):
             continue
         descendants = tuple(
             candidate
-            for candidate in branches
+            for candidate in reading.branches
             if len(candidate.path) > len(branch.path)
             and candidate.path[: len(branch.path)] == branch.path
         )
         covered_descendant_detail = ""
-        if descendants and all(
-            _path_covered(
-                candidate.path,
-                all_covered_paths,
-                deferred_paths,
-            )
-            or _is_marker_only_container(
-                candidate,
-                branches=branches,
-                source_text=source_text,
-            )
-            for candidate in descendants
-        ):
+        if descendants and all(reading.covers(candidate) for candidate in descendants):
             direct_source_text = _source_branch_direct_text(
                 branch,
-                branches=branches,
+                branches=reading.branches,
             )
             direct_text, direct_text_truncated = _bounded_source_feedback_preview(
                 direct_source_text
@@ -10766,7 +11432,9 @@ def _analyze_rulespec_payload(
                     "atom on the affected principal formula when applicable), or "
                     "precisely defer the parent; do not invent a dummy output."
                 )
-        structure_reported_paths.add(branch.path)
+        if reading is text_reading:
+            # Only these branches own boundaries that a finding here can absorb.
+            structure_reported_paths.add(branch.path)
         structure_message = (
             "[complete-source-unit:structure] "
             f"Source branch {branch.label} at "
@@ -10789,11 +11457,13 @@ def _analyze_rulespec_payload(
             branches_behind_imprecise_deferral.setdefault(pending_deferral[1], {})[
                 structure_message
             ] = branch
-            structure_issue_index.setdefault(
-                branch.path, imprecise_deferral_issue_offset + pending_deferral[1]
-            )
+            if reading is text_reading:
+                structure_issue_index.setdefault(
+                    branch.path, imprecise_deferral_issue_offset + pending_deferral[1]
+                )
             continue
-        structure_issue_index.setdefault(branch.path, len(issues))
+        if reading is text_reading:
+            structure_issue_index.setdefault(branch.path, len(issues))
         issues.append(
             ValidationIssue(
                 structure_message,
@@ -10813,6 +11483,19 @@ def _analyze_rulespec_payload(
         issues[issue_index] = _with_branches_behind_imprecise_deferral(
             issues[issue_index], tuple(pending_branches.values())
         )
+    if marked.refusal:
+        issues.append(
+            ValidationIssue(
+                "[complete-source-unit:structure] The publisher marks numbered "
+                f"labels in {corpus_citation_path}, but they don't form one "
+                f"outline: {marked.refusal}. So this check may not ask for each "
+                "numbered subsection. Compare the module with every one of them.",
+                check=CHECK_STRUCTURE_MARKED_LABELS_UNREAD,
+                subject=IssueSubject(citation=corpus_citation_path),
+                expected="one ordered outline of the marked labels",
+                found=marked.refusal,
+            )
+        )
 
     active_branches = tuple(
         branch
@@ -10829,8 +11512,10 @@ def _analyze_rulespec_payload(
         if execution_evidence is not None
         else None,
     )
+    joined_positions: set[int] = set()
     all_formula_branches = _source_formula_branches(
         source_text,
+        joined_positions=joined_positions,
         printed_operations=printed_operations,
         corpus_citation_path=corpus_citation_path,
         branches=branches,
@@ -10929,7 +11614,8 @@ def _analyze_rulespec_payload(
             )
         )
     source_has_computation = source_states_explicit_computation(
-        source_text, corpus_citation_path=corpus_citation_path
+        _mask_joined(source_text, joined_positions),
+        corpus_citation_path=corpus_citation_path,
     )
     # A computation with no bound principal output is reported once, here.
     # Companion-test evidence for it is demanded after an output exists.
@@ -11088,7 +11774,8 @@ def _analyze_rulespec_payload(
         imported_export_bindings,
         extract_numeric_occurrences,
     )
-    if readings:
+    # A condition that other modules decide says nothing about a formula.
+    if any(row["reading"] != "decided_elsewhere" for row in readings):
         formula_branches = tuple(principal_formula_clause_rules)
     if principal_rules:
         companion_issues.extend(
@@ -11278,6 +11965,10 @@ def _analyze_rulespec_payload(
         )
         unrepresented_recall_text = recall_text(unrepresented_source_text, recall_map)
 
+    @functools.cache
+    def read_source_occurrences() -> tuple[NumericOccurrenceLike, ...]:
+        return tuple(extract_numeric_occurrences(source_text))
+
     recall_views = [(source_text, numeric_recall_text)]
     if unrepresented_recall_text is not numeric_recall_text:
         recall_views.append((unrepresented_source_text, unrepresented_recall_text))
@@ -11326,9 +12017,7 @@ def _analyze_rulespec_payload(
         for text, recall in recall_views
     ]
     if any(all_title_spans):
-        source_values = {
-            occurrence.value for occurrence in extract_numeric_occurrences(source_text)
-        }
+        source_values = {occurrence.value for occurrence in read_source_occurrences()}
         dropped_title_spans = [
             tuple(
                 (start, end)
@@ -11385,19 +12074,37 @@ def _analyze_rulespec_payload(
                 extract_numeric_occurrences,
                 read_text=text,
             )
-        return tuple(
+        illustrations = (*example_spans, *reviewed_readings.numeric(readings))
+        asked = tuple(
             occurrence
             for occurrence in (
                 inventory.kept if drop_us_locators else inventory.occurrences
             )
             if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
             and not (
-                (example_spans or readings)
+                illustrations
                 and _in_example_span(
                     mapping.source_span(occurrence.start, occurrence.end),
-                    (*example_spans, *reviewed_readings.numeric(readings)),
+                    illustrations,
                 )
             )
+        )
+        asked_ids = {id(occurrence) for occurrence in asked}
+        hidden = _quantities_that_the_recall_text_hides(
+            read_source_occurrences(),
+            source_text,
+            text,
+            mapping,
+            asked=asked,
+            dropped=(
+                item for item in inventory.occurrences if id(item) not in asked_ids
+            ),
+            exempt={i for span in illustrations for i in range(*span)},
+        )
+        return asked + tuple(
+            occurrence
+            for occurrence in hidden
+            if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
         )
 
     source_occurrences = _structural_source_view(
@@ -11408,11 +12115,14 @@ def _analyze_rulespec_payload(
     )
     # A proven structural label (`numeric_recall_structural_labels`) leaves
     # the source view in both readings; each discharge is recorded.
-    label_discharges = structural_label_discharges(
-        source_text,
-        corpus_citation_path=corpus_citation_path,
-    ) + requirement_reference_discharges(
-        source_text, content, corpus_citation_path=corpus_citation_path
+    label_discharges = (
+        structural_label_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+        + reviewed_readings.number_discharges(corpus_citation_path, source_text)
+        + requirement_reference_discharges(
+            source_text, content, corpus_citation_path=corpus_citation_path
+        )
     )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:
@@ -12038,6 +12748,526 @@ def _numeric_recall_repair_context(
     return "".join(parts) + header + "".join(body) + tail
 
 
+@dataclass(frozen=True)
+class _StructureReading:
+    """The parts of a unit in one reading, and what the module says of them.
+
+    ``text`` is the source as this reading prints it, for the test whether a
+    part has words of its own.
+    """
+
+    branches: tuple[SourceStructureBranch, ...] = ()
+    text: str = ""
+    encoded_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
+    deferred_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
+    # The text of each part that is repealed, without the parts below it.
+    repealed: dict[tuple[str, ...], tuple[int, int]] = dataclass_field(
+        default_factory=dict
+    )
+    marks: PublisherSpans | None = None
+    # What a deferral of a part can rest on: its label and words, no heading.
+    own_words: dict[tuple[str, ...], str] = dataclass_field(default_factory=dict)
+    # Why a New Zealand row with numbered label marks has no parts here.
+    refusal: str = ""
+
+    def covers(self, branch: SourceStructureBranch) -> bool:
+        return _path_covered(
+            branch.path, self.encoded_paths, self.deferred_paths
+        ) or _is_marker_only_container(
+            branch, branches=self.branches, source_text=self.text
+        )
+
+
+_HISTORY_NOTE = re.compile(
+    r"[^:\r\n]{1,80}: (?:amended|inserted|repealed|replaced|revoked|substituted), on "
+)
+_COMPARE_NOTE = re.compile(r"Compare: ")
+_COMPARE_NOTE_GOES_ON = re.compile(r"(?:\d{4} )?(?:No|rr?|ss?|cls?) \d")
+# How a line of law ends. "etc." can end a heading.
+_ENDS_A_SENTENCE = re.compile(
+    r"(?:(?<!\betc)[.]|[;:,\u2012-\u2015]|\b(?:and|but|or))[)\]\u2019\u201d]*\s*\Z"
+)
+# The one form of heading above the first label that takes a false sentence away.
+# A list of verbs can't tell a heading from "Every pilot under section 80KW pays".
+_HEADING_ON_ANOTHER_SECTION = re.compile(
+    r"(?:Application|Effect|Exclusion|Meaning|Modification|Operation|Relationship) "
+    r"(?:from|of|to|with) sections? "
+)
+# What makes 80 in "sections 80KA to 80KW" the number of a section.
+_SECTION_NUMBER = re.compile(r"[0-9]+[A-Z]{2,}(?![^\W_])")
+_SECTION_NUMBERS_BEFORE = re.compile(
+    r"\b(?:[Ss]ections?|[Ss]ubsections?|ss?) \(?"
+    r"(?:[0-9]+[A-Z]*\)?(?:, (?:and |or )?| (?:and|or|to) |[-\u2013])\(?){0,20}\Z"
+)
+# A line with one of these can state law. A heading has none of them.
+_NOT_A_HEADING_LINE = re.compile(
+    r"[.;:?!\u2012-\u2015]|[,-]\s*$|"
+    r"\b(?:must|shall|may|might|can|cannot|could|will|would|should|is|are|was|"
+    r"were|be|has|have|had|do|does|did|applies|apply|means|includes|include)\b"
+)
+
+
+def _marked_structure(
+    payload: dict[str, Any],
+    *,
+    source_text: str,
+    corpus_citation_path: str,
+    publisher_spans: PublisherSpans | None,
+    authenticated_same_act_aliases: Sequence[str],
+    resolved_dependency_outputs: Sequence[str],
+) -> _StructureReading:
+    """The subsections that the publisher's labels prove, for the structure check.
+
+    The precision check reads ``own_words`` for a deferral of one of them.
+    """
+
+    if publisher_spans is None or publisher_spans.numbered_label_count() < 2:
+        return _StructureReading()
+    outline = marked_outline(publisher_spans)
+    if not outline.parts:
+        return _StructureReading(refusal=outline.refusal)
+    branches = tuple(
+        SourceStructureBranch(
+            tuple(token.lower() for token in part.path),
+            "paragraph" if len(part.path) == 1 else "letter",
+            f"({part.path[-1]})",
+            source_text[part.start : part.end].strip(),
+            part.start,
+            part.end,
+        )
+        for part in outline.parts
+    )
+    # A label is no word of its part. NUL keeps the lines around it apart, so
+    # a quote that leaves the label out isn't taken for a verbatim one.
+    pieces: list[str] = []
+    position = 0
+    for part in outline.parts:
+        pieces.append(source_text[position : part.start])
+        pieces.append("\0" * (part.marker_end - part.start))
+        position = part.marker_end
+    unlabelled = "".join((*pieces, source_text[position:]))
+    without_notes = _without_notes(unlabelled)
+    unlabelled_branches = tuple(
+        replace(branch, text=without_notes[branch.start : branch.end])
+        for branch in branches
+    )
+    # Without the marked headings too: what is left can state law.
+    unlabelled_law = _without_headings(unlabelled, publisher_spans)
+    encoded_paths = {
+        path
+        for rule in payload.get("rules") or ()
+        if isinstance(rule, dict)
+        for path in _cited_marked_paths(
+            str(rule.get("source") or ""), corpus_citation_path
+        )
+    }
+    encoded_paths |= _marked_parts_of_excerpts(
+        payload,
+        parts=outline.parts,
+        law=_without_notes(unlabelled_law),
+        unlabelled_branches=unlabelled_branches,
+        source_text=source_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    # The readers of a deferral's reason know a label by its brackets. The heading
+    # of the next subsection is no evidence for this one.
+    law = _without_headings(source_text, publisher_spans)
+    deferred_paths, _ = _deferred_coverage(
+        payload,
+        corpus_citation_path=corpus_citation_path,
+        source_text=source_text,
+        branches=tuple(
+            replace(branch, text=_bracketed_part_text(branch, law))
+            for branch in branches
+        ),
+        authenticated_same_act_aliases=authenticated_same_act_aliases,
+        resolved_dependency_outputs=resolved_dependency_outputs,
+    )
+    # The publisher marks some headings only. So the words of a part end here with
+    # its last line that has a stop.
+    own_words = {
+        branch.path: _bracketed_part_text(
+            replace(
+                branch,
+                end=_own_words_end(unlabelled_law, branch.start, branch.end),
+            ),
+            law,
+        )
+        for branch in branches
+    }
+    return _StructureReading(
+        branches,
+        unlabelled_law,
+        encoded_paths,
+        deferred_paths,
+        own_words=own_words,
+        repealed=_repealed_parts(branches, unlabelled_law),
+        marks=publisher_spans,
+    )
+
+
+def _without_headings(text: str, marks: PublisherSpans) -> str:
+    characters = list(text)
+    for start, end in marks.headings:
+        start = max(start, 0)
+        characters[start:end] = " " * len(characters[start:end])
+    return "".join(characters)
+
+
+_CITATION_CHUNK = re.compile(r"[^\s,;]+")
+_CITED_PART = re.compile(
+    r"(?P<part>(?:/[A-Za-z0-9-]+)+|(?:\([A-Za-z0-9-]+\))+)?(?:#\w+)?", re.ASCII
+)
+_QUOTATION_MARKS = "\"'`[]\u2018\u2019\u201c\u201d"
+# Main's messages name a part as "[Absatz 2, Nummer a]".
+_MARKED_RANGE = re.compile(
+    r"\s+[-–—]\s*(?:/[A-Za-z0-9]+|\((?:[0-9]+[A-Za-z]*|[A-Za-z]{1,5})\)"
+    r"|[0-9]+[A-Z]*\s*(?=$|[,;.:!?]))"
+)
+_MARKED_QUALIFIER_START = re.compile(
+    r"\s+(?:\[\s*)?(?:Absatz|Nummer|Buchstabe)\b", re.IGNORECASE
+)
+_GERMAN_QUALIFIER = re.compile(
+    r"\s+(?P<bracket>\[)?(?P<part>Absatz\s+\d+[a-z]*"
+    r"(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
+    r"(?(bracket)\])",
+    re.IGNORECASE,
+)
+_QUALIFIER_END = re.compile(r"\s*(?=$|[;.\r\n])")
+
+
+def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str, ...]]:
+    """The parts of this unit that a rule's `source:` names.
+
+    The shared reader stops at the last part that it knows and credits a
+    qualifier anywhere in the text, so it takes `8(2)xyz`, `x/<unit>(2)` and
+    "§ 9 Absatz 2" of another law for subsection (2). Here a citation starts with
+    this unit's name and counts whole or not at all, and a qualifier counts only
+    right behind it. Only an explicit part with a closed bracketed qualifier
+    can be followed by more text.
+    """
+
+    units = [
+        unit.lower()
+        for unit in _authoritative_source_unit_aliases(corpus_citation_path)
+    ]
+    paths: set[tuple[str, ...]] = set()
+    for chunk in _CITATION_CHUNK.finditer(source):
+        core = _unwrapped_citation(chunk.group()).lower()
+        for unit in units:
+            cited = _CITED_PART.fullmatch(core, len(unit))
+            if not core.startswith(unit) or cited is None:
+                continue
+            path = tuple(re.findall(r"[a-z0-9-]+", cited["part"] or ""))
+            if _MARKED_RANGE.match(source, chunk.end()):
+                continue
+            if _MARKED_QUALIFIER_START.match(source, chunk.end()):
+                qualifier = _GERMAN_QUALIFIER.match(source, chunk.end())
+                if qualifier is None:
+                    continue
+                if not (path and qualifier["bracket"]) and not _QUALIFIER_END.match(
+                    source, qualifier.end()
+                ):
+                    continue
+                named = tuple(
+                    re.findall(
+                        r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
+                        qualifier["part"].lower(),
+                    )
+                )
+                shared = min(len(path), len(named))
+                if path[:shared] != named[:shared]:
+                    continue
+                if "#" in core and len(named) > len(path):
+                    continue
+                path = max(path, named, key=len)
+            if path:
+                paths.add(path)
+    return paths
+
+
+def _unwrapped_citation(chunk: str) -> str:
+    core = chunk.rstrip(".:?!").strip(_QUOTATION_MARKS).rstrip(".:?!")
+    opened, closed = core.count("("), core.count(")")
+    if opened > closed and core.startswith("("):
+        return core[1:]
+    if closed > opened and core.endswith(")"):
+        return core[:-1]
+    if core.startswith("(") and core.endswith(")"):
+        return core[1:-1]
+    return core
+
+
+# A macron can be a character of its own ("Ma\u0304ori"), and `\w` leaves it out.
+@functools.lru_cache(maxsize=1024)
+def _marked_word_character(ch: str) -> bool:
+    return ch.isalnum() or ch == "_" or unicodedata.category(ch) in {"Mn", "Mc", "Me"}
+
+
+def _holds_a_whole_word(text: str, start: int, end: int) -> bool:
+    at = start
+    while at < end:
+        if not _marked_word_character(text[at]):
+            at += 1
+            continue
+        whole_start = at == 0 or not _marked_word_character(text[at - 1])
+        while at < end and _marked_word_character(text[at]):
+            at += 1
+        if whole_start and (at == len(text) or not _marked_word_character(text[at])):
+            return True
+    return False
+
+
+def _quotes_a_whole_word(quoted: str, text: str) -> bool:
+    at = text.find(quoted)
+    while at >= 0:
+        if _holds_a_whole_word(text, at, at + len(quoted)):
+            return True
+        at = text.find(quoted, at + 1)
+    return False
+
+
+def _bracketed_part_text(branch: SourceStructureBranch, law: str) -> str:
+    own = law[branch.start + len(branch.label) - 2 : branch.end].strip()
+    return f"{branch.label} {own}"
+
+
+# A number may have a decimal point, and a citation can run through
+# "No. 5", "s. 2" or the initials in "N.Z. Kites Act".
+_HISTORY_STOP = re.compile(
+    r"(?<!\bNo)(?<!\bNos)(?<!\b[A-Za-z])(?<!\bss)(?<!\bcl)(?<!\breg)"
+    r"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bLtd)"
+    r"(?<!\bSt)(?<!\bCo)(?<!\bInc)(?<!\bProf)(?<!\bSch)(?<!\bPt)(?<!\bart)"
+    r"(?<!\bApr)\.(?=\s|$)"
+)
+
+
+def _without_notes(text: str) -> str:
+    """``text`` with the publisher's notes left blank, at the same positions.
+
+    "Compare: 1969 No 20 s 4" is one, and "Section 8(2): repealed, on ...". The
+    second kind ends with a stop, so it runs on over lines without one. Labels
+    are NUL here, and no note runs past one.
+    """
+
+    lines: list[str] = []
+    history = compare = False
+    for line in text.splitlines(keepends=True):
+        words = line.strip()
+        history = "\0" not in words and (
+            history or _HISTORY_NOTE.match(words) is not None
+        )
+        compare = (
+            _COMPARE_NOTE.match(words) is not None
+            or compare
+            and (not words or _COMPARE_NOTE_GOES_ON.match(words) is not None)
+        )
+        if history or compare:
+            stop = _HISTORY_STOP.search(line) if history else None
+            while stop:
+                following = _HISTORY_NOTE.match(line[stop.end() :].lstrip())
+                if not following or _HISTORY_STOP.search(following[0]):
+                    break
+                stop = _HISTORY_STOP.search(line, stop.end())
+            end = stop.end() if stop else len(line)
+            line = re.sub(r"[^\r\n]", " ", line[:end]) + line[end:]
+            history = history and stop is None
+        lines.append(line)
+    return "".join(lines)
+
+
+def _repealed_parts(
+    branches: Sequence[SourceStructureBranch], unlabelled_law: str
+) -> dict[tuple[str, ...], tuple[int, int]]:
+    """The parts that only say "[Repealed]", which nobody can encode or defer.
+
+    The parts below a repealed one are read by themselves. One line may follow
+    that reads like the heading of the next part. ``unlabelled_law`` has no
+    heading that the publisher marks.
+    """
+
+    text = _without_notes(unlabelled_law)
+    repealed: dict[tuple[str, ...], tuple[int, int]] = {}
+    for branch, following in zip(branches, (*branches[1:], None), strict=True):
+        end = branch.end if following is None else following.start
+        lines = [
+            line.strip()
+            for line in text[branch.start : end].replace("\0", " ").splitlines()
+            if line.strip()
+        ]
+        if (
+            lines
+            and lines[0] in ("[Repealed]", "[Revoked]")
+            and (
+                len(lines) == 1
+                or len(lines) == 2
+                and following is not None
+                and _NOT_A_HEADING_LINE.search(lines[1]) is None
+            )
+        ):
+            repealed[branch.path] = branch.start, end
+    return repealed
+
+
+def _last_line_start(text: str) -> int:
+    return max(text.rfind("\n"), text.rfind("\r")) + 1
+
+
+def _own_words_end(unlabelled: str, start: int, end: int) -> int:
+    """Where a subsection's own words end, before the headings at its end.
+
+    The headings of the next subsection stand above its label, so in the text
+    before it. A line there counts as one if it has no stop, whatever it says.
+    The first line below a label never does. Labels are NUL here.
+    """
+
+    while (body := unlabelled[start:end].rstrip()) and "\0" not in body[-1]:
+        line = _last_line_start(body)
+        if body[:line].rstrip().endswith("\0") or _ENDS_A_SENTENCE.search(body, line):
+            return start + len(body)
+        end = start + line
+    return start
+
+
+def _is_section_number(
+    source_text: str, start: int, marks: PublisherSpans | None
+) -> bool:
+    """Whether the number at ``start`` is shown to begin no German sentence.
+
+    Either the publisher marks it, as a label or in a reference, or capitals end
+    it and "section" stands before it. "1Pay.2Carry a receipt." has neither.
+    """
+
+    number = re.compile(r"[0-9]+").match(source_text, start)
+    if number is None:
+        return False
+    if marks is not None and marks.covers(*number.span()):
+        return True
+    return (
+        _SECTION_NUMBER.match(source_text, start) is not None
+        and _SECTION_NUMBERS_BEFORE.search(source_text[max(0, start - 200) : start])
+        is not None
+    )
+
+
+def _is_false_sentence(
+    branch: SourceStructureBranch, marked: _StructureReading, source_text: str
+) -> bool:
+    """Whether a "German sentence" is shown to be none and leaves no gap.
+
+    Its number has to be a section's. From the first label on, the parts cover
+    every character of the row, and each part is asked for by itself. Above it,
+    and in a part that isn't asked for since it is repealed, only a sentence
+    goes that starts in the last line, if that is a heading on another section:
+    other words there can state law that nothing else asks for.
+    """
+
+    if branch.kind != "sentence" or not _is_section_number(
+        source_text, branch.start, marked.marks
+    ):
+        return False
+    limit = marked.branches[0].start
+    if branch.start >= limit:
+        limit = max(
+            (
+                end
+                for start, end in marked.repealed.values()
+                if start <= branch.start < end
+            ),
+            default=0,
+        )
+        if not limit:
+            return True
+    above = source_text[:limit].rstrip()
+    line = _last_line_start(above)
+    return (
+        branch.start >= line
+        and _HEADING_ON_ANOTHER_SECTION.match(above, line) is not None
+        and _NOT_A_HEADING_LINE.search(above, line) is None
+    )
+
+
+def _marked_parts_of_excerpts(
+    payload: dict[str, Any],
+    *,
+    parts: Sequence[MarkedPart],
+    law: str,
+    unlabelled_branches: Sequence[SourceStructureBranch],
+    source_text: str,
+    corpus_citation_path: str,
+) -> set[tuple[str, ...]]:
+    """The parts that the excerpts of this unit cover.
+
+    An excerpt inside a part counts for the part that a bracketed one would
+    count for, if it holds a whole word there. One that quotes a label or more
+    than one subsection counts by its place in the row: each subsection's share of the excerpt counts like an excerpt of its own:
+    for the deepest part that holds all of it, if it has a whole word beside labels
+    and beside the headings of the next subsection.
+    An excerpt that the row prints twice names no place and counts for none.
+    """
+
+    # Each subsection comes first in its group, deeper parts later.
+    subsections: list[list[MarkedPart]] = []
+    for part in parts:
+        if len(part.path) == 1:
+            subsections.append([])
+        subsections[-1].append(part)
+    excerpts = {
+        excerpt
+        for rule in payload.get("rules") or ()
+        if isinstance(rule, dict)
+        for citation, excerpt in _rule_source_excerpts(rule)
+        if citation.strip("/").lower() == corpus_citation_path.strip("/").lower()
+    }
+    paths: set[tuple[str, ...]] = set()
+    collapsed_parts = [_collapse_text(branch.text) for branch in unlabelled_branches]
+    wider: list[str] = []
+    for excerpt in excerpts:
+        quoted = _collapse_text(excerpt)
+        holder = _most_specific_excerpt_branch(
+            excerpt,
+            [
+                branch
+                for branch, text in zip(
+                    unlabelled_branches, collapsed_parts, strict=True
+                )
+                if _quotes_a_whole_word(quoted, text)
+            ],
+        )
+        if holder is None:
+            wider.append(quoted)
+        else:
+            paths.add(holder.path)
+    if not wider:
+        return paths
+    characters: list[str] = []
+    offsets: list[int] = []
+    for match in re.finditer(r"\s+|\S", source_text):
+        characters.append(" " if match.group().isspace() else match.group())
+        offsets.append(match.start())
+    collapsed = "".join(characters)
+    for wanted in wider:
+        at = collapsed.find(wanted)
+        if at < 0 or collapsed.find(wanted, at + 1) >= 0:
+            continue
+        start, end = offsets[at], offsets[at + len(wanted) - 1] + 1
+        for group in subsections:
+            share = max(start, group[0].start), min(end, group[0].end)
+            own_end = min(share[1], _own_words_end(law, group[0].start, group[0].end))
+            if share[0] >= own_end or not _holds_a_whole_word(law, share[0], own_end):
+                continue
+            holder = max(
+                (
+                    part
+                    for part in group
+                    if part.start <= share[0] and share[1] <= part.end
+                ),
+                key=lambda part: len(part.path),
+            )
+            paths.add(tuple(token.lower() for token in holder.path))
+    return paths
+
+
 def _rule_coverage(
     payload: dict[str, Any],
     *,
@@ -12060,6 +13290,9 @@ def _rule_coverage(
 
     for rule in rules:
         if not isinstance(rule, dict):
+            continue
+        if is_delegates_record(rule):
+            # It names the authority that sets a value; it encodes no branch.
             continue
         kind = str(rule.get("kind") or "").strip().lower()
         name = str(rule.get("name") or "").strip()
@@ -12969,6 +14202,19 @@ def _authoritative_source_unit_aliases(
         aliases.extend(
             (f"{title} USC {statute_section}", f"{title} U.S.C. {statute_section}")
         )
+    if us_code_unit_chain(canonical) is not None:
+        # A finding names an item of this unit's list as in `42 U.S.C.
+        # 1437c-1(b)(3)(A)(ii)`; the House prints that section with an en dash.
+        title, section, *scope = parts[2:]
+        levels = "".join(f"({part})" for part in scope)
+        aliases.extend(
+            f"{title} {code} {spelled}{levels}"
+            for spelled in (
+                section.replace("\u2013", "-"),
+                section.replace("-", "\u2013"),
+            )
+            for code in ("USC", "U.S.C.")
+        )
     return tuple(dict.fromkeys(alias for alias in aliases if alias))
 
 
@@ -13010,6 +14256,56 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
         segments = [*segments[:-1], *(part for part in segments[-1].split(".") if part)]
     module_root = "/".join([f"us:regulations/{title}-cfr", *segments])
     return tuple(dict.fromkeys((base, module_root)))
+
+
+def unproven_deferral_branches(
+    payload: object,
+    *,
+    corpus_citation_path: str,
+    source_text: str,
+    authenticated_same_act_aliases: Sequence[str] = (),
+    reviewed_duty_rows: UnitDutyRows | None = None,
+) -> list[tuple[str, ...]]:
+    """The deferred source branches that the deferral check does not accept.
+
+    It reads the text as :func:`analyze_complete_source_unit` does, in the same
+    scopes. That function can also credit a deferral to a resolved dependency
+    output, which is not known here: such a deferral is listed. An output
+    outside the unit's own anchors names no source branch and is not listed.
+    """
+
+    module = payload.get("module") if isinstance(payload, dict) else None
+    records = module.get("deferred_outputs") if isinstance(module, dict) else None
+    if not isinstance(records, list):
+        return []
+    with _unit_reading_scopes(corpus_citation_path, source_text):
+        source_text = source_text.strip()
+        covered, _issues = _deferred_coverage(
+            payload,
+            corpus_citation_path=corpus_citation_path,
+            source_text=source_text,
+            branches=recognize_source_structure(
+                source_text, corpus_citation_path=corpus_citation_path
+            ),
+            authenticated_same_act_aliases=authenticated_same_act_aliases,
+            reviewed_duty_rows=reviewed_duty_rows,
+        )
+    anchors = [
+        anchor.lower() for anchor in _deferral_anchor_bases(corpus_citation_path)
+    ]
+    found: list[tuple[str, ...]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        target = str(record.get("output") or "").strip().split("#", 1)[0].lower()
+        for anchor in anchors:
+            if target != anchor and not target.startswith(f"{anchor}/"):
+                continue
+            path = tuple(part for part in target[len(anchor) :].split("/") if part)
+            if path not in covered:
+                found.append(path)
+            break
+    return list(dict.fromkeys(found))
 
 
 def _manual_or_form_module_target(corpus_citation_path: str) -> str | None:
@@ -13264,7 +14560,7 @@ def _no_rule_foreign_deferral_issues(
 
     module = payload.get("module")
     records = module.get("deferred_outputs") if isinstance(module, Mapping) else None
-    if not records or payload.get("rules") not in (None, []):
+    if not records or not has_no_rules(payload):
         return []
     own_targets = _own_unit_targets(corpus_citation_path)
     for record in records if isinstance(records, list) else ():
@@ -13274,12 +14570,13 @@ def _no_rule_foreign_deferral_issues(
         named = output.strip().partition("#")[0]
         if any(named == own or named.startswith(f"{own}/") for own in own_targets):
             return []
+    record_note = DELEGATES_RECORD_NOTE if payload.get("rules") else ""
     return [
         ValidationIssue(
             "[complete-source-unit:deferral] The module has no rules, and no "
             "`module.deferred_outputs` entry names an output of its own source "
             f"unit {corpus_citation_path}, so it says nothing about the unit's "
-            "text. Remove each deferral that names an output of another unit, "
+            f"text.{record_note} Remove each deferral that names an output of another unit, "
             "and encode every rule the unit states. Do not invent a rule the "
             "source does not state.",
             check=CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT,
@@ -13300,14 +14597,19 @@ def _deferred_coverage(
     branches: Sequence[SourceStructureBranch],
     authenticated_same_act_aliases: Sequence[str] = (),
     resolved_dependency_outputs: Sequence[str] = (),
+    reviewed_duty_rows: UnitDutyRows | None = None,
     deferred_clauses: list[SourceStructureBranch] | None = None,
     imprecise_paths: list[tuple[int, tuple[str, ...]]] | None = None,
+    marked_words: Mapping[tuple[str, ...], str] | None = None,
 ) -> tuple[set[tuple[str, ...]], list[str]]:
     """Return precisely deferred paths and the deferral findings.
 
     ``imprecise_paths`` receives ``(finding index, path)`` for each deferral
     rejected only because its reason is imprecise: the path it would cover
     once the reason names an exact missing dependency.
+
+    ``marked_words`` holds the words of the parts that only the publisher's marks
+    show. A reason that they prove gets no finding, and its path isn't returned.
     """
 
     module = payload.get("module")
@@ -13336,6 +14638,9 @@ def _deferred_coverage(
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
     uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
+    # A sweep can evict every branch from re's cache before the next record.
+    # Keep the patterns only for this coverage pass.
+    root_patterns = functools.cache(_current_statute_branch_patterns)
     covered: set[tuple[str, ...]] = set()
     issues: list[str] = []
     for index, record in enumerate(records):
@@ -13492,11 +14797,17 @@ def _deferred_coverage(
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
                 )
-                or _reason_names_source_bound_runtime_gap(
+                or _aged_or_blind_paragraph_waits_on_code_section(
                     reason,
-                    candidate_scope_text,
-                    path=candidate_path,
+                    candidate_path,
                     corpus_citation_path=corpus_citation_path,
+                    source_text=source_text,
+                    branches=branches,
+                )
+                or _reviewed_duty_covers_branch(
+                    candidate_path,
+                    branches=branches,
+                    reviewed_duty_rows=reviewed_duty_rows,
                 )
                 or _reason_covers_source_authenticated_repeal(
                     reason,
@@ -13516,11 +14827,11 @@ def _deferred_coverage(
                 branch.path
                 for branch in branches
                 if branch.path
-                and _reason_cites_exact_current_statute_branch(
-                    reason,
-                    corpus_citation_path=corpus_citation_path,
-                    path=branch.path,
-                    strict_terminal=True,
+                and any(
+                    pattern.search(reason)
+                    for pattern in root_patterns(
+                        corpus_citation_path, branch.path, strict_terminal=True
+                    )
                 )
             }
             most_specific_cited_branches = {
@@ -13670,10 +14981,26 @@ def _deferred_coverage(
             )
         elif precise:
             covered.add(path)
+        elif (
+            marked_words is not None
+            and path in marked_words
+            and path in _cited_marked_paths(reason, corpus_citation_path)
+            and reason_is_precise_for(marked_words[path], path)
+        ):
+            # The formula and condition checks read the text alone, so they must
+            # still see this part as uncovered.
+            continue
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
             unread_branch_note = _unread_deferral_branch_note(path, branches)
+            if unread_branch_note and marked_words and path in marked_words:
+                labels = "".join(f"({part})" for part in display_path or path)
+                unread_branch_note = (
+                    "\nOnly the publisher's label marks show this branch. Its "
+                    f"`reason` must cite it in full, as `{corpus_citation_path}{labels}`, "
+                    "and name a missing provision that the branch's own words cite."
+                )
             if output_anchor == uncredited_anchor:
                 # No reason earns credit at this target, so the required
                 # reason shape would send the retry to
@@ -20135,49 +21462,77 @@ def _prose_dependency_is_external(
     )
 
 
-def _reason_names_source_bound_runtime_gap(
+def _aged_or_blind_paragraph_waits_on_code_section(
     reason: str,
-    source_scope_text: str,
-    *,
     path: tuple[str, ...],
+    *,
     corpus_citation_path: str,
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
 ) -> bool:
-    """Accept a concrete runtime gap anchored to the exact current legal branch."""
+    """Whether Rev. Proc. 2026-35, section 3.15(3) waits for 26 U.S.C. 2(a).
 
+    The paragraph must stand once on the page, because a deferral covers every
+    branch with its path: two such branches joined don't fit the wording, and no
+    other text may print the number. The second amount must be the higher one. Both
+    amounts stay due in the file.
+    """
+
+    if corpus_citation_path != _AGED_OR_BLIND_UNIT or path != _AGED_OR_BLIND_PATH:
+        return False
+    own = " ".join(branch.text for branch in branches if branch.path == path)
+    paragraph = _AGED_OR_BLIND_PARAGRAPH.fullmatch(" ".join(own.split()))
     if (
-        not path
-        or not source_scope_text.strip()
-        or not _MISSING_DEPENDENCY_LANGUAGE.search(reason)
-        or not _SOURCE_BOUND_RUNTIME_GAP_LANGUAGE.search(reason)
-        or not _ADMINISTRATIVE_SOURCE_ARTIFACT_LANGUAGE.search(source_scope_text)
-        or not _ADMINISTRATIVE_SOURCE_ACTION_LANGUAGE.search(source_scope_text)
-        or source_states_explicit_computation(source_scope_text)
+        paragraph is None
+        or source_text.count("(3)") != 1
+        or " ".join(reason.split()) != _AGED_OR_BLIND_REASON
     ):
         return False
-    citation_parts = [
-        part for part in corpus_citation_path.strip("/").split("/") if part
-    ]
-    if len(citation_parts) < 3 or not (
-        citation_parts[1] == "statute" or citation_parts[:2] == ["us", "regulation"]
-    ):
-        return False
-    if not _reason_cites_exact_current_statute_branch(
-        reason,
-        corpus_citation_path=corpus_citation_path,
-        path=path,
-    ):
-        return False
+    amount, higher = (
+        int(paragraph.group(name).replace(",", "")) for name in ("amount", "higher")
+    )
+    return higher > amount
 
-    def substantive_tokens(text: str) -> set[str]:
-        return {
-            token
-            for token in re.findall(r"[a-z][a-z0-9]+", text.lower())
-            if len(token) >= 5 and token not in _SOURCE_BOUND_RUNTIME_GAP_STOPWORDS
-        }
 
-    # Two shared source terms keep an exact self-citation from laundering a vague
-    # or invented capability assertion into complete-source coverage.
-    return len(substantive_tokens(reason) & substantive_tokens(source_scope_text)) >= 2
+def _reviewed_duty_covers_branch(
+    path: tuple[str, ...],
+    *,
+    branches: Sequence[SourceStructureBranch],
+    reviewed_duty_rows: UnitDutyRows | None,
+) -> bool:
+    """The deferred branch is a reviewed agency or staff duty.
+
+    Only the reviewed row decides (:mod:`axiom_encode.reviewed_unit_rows`): it
+    binds the exact branch and its exact text. The wording of the reason is no
+    proof and is not read. No word of the source is one either: a sentence
+    about a notice or a report can end with a rule. A branch that states a
+    computation is refused also with a row.
+
+    A deferral covers every branch with this path and all their descendants,
+    also when a unit uses one label twice. So each text with this path needs
+    its row, a descendant must stand inside one of these texts, and no text of
+    a descendant may have a withdrawn row.
+    """
+
+    if reviewed_duty_rows is None or not path:
+        return False
+    own = [branch for branch in branches if branch.path == path]
+    return (
+        bool(own)
+        and all(
+            reviewed_duty_rows.proves(path, branch.text)
+            and not source_states_explicit_computation(branch.text)
+            for branch in own
+        )
+        and all(
+            not reviewed_duty_rows.withdraws(branch.text)
+            and any(
+                owner.start <= branch.start and branch.end <= owner.end for owner in own
+            )
+            for branch in branches
+            if len(branch.path) > len(path) and branch.path[: len(path)] == path
+        )
+    )
 
 
 def _reason_covers_source_authenticated_repeal(
@@ -20521,6 +21876,26 @@ def _reason_cites_exact_current_statute_branch(
 ) -> bool:
     """Bind a runtime-gap reason to one complete current-source branch."""
 
+    return any(
+        pattern.search(reason)
+        for pattern in _current_statute_branch_patterns(
+            corpus_citation_path,
+            path,
+            strict_terminal=strict_terminal,
+            citation_must_end=citation_must_end,
+            citation_must_start=citation_must_start,
+        )
+    )
+
+
+def _current_statute_branch_patterns(
+    corpus_citation_path: str,
+    path: tuple[str, ...],
+    *,
+    strict_terminal: bool = False,
+    citation_must_end: bool = False,
+    citation_must_start: bool = False,
+) -> tuple[re.Pattern[str], ...]:
     dash_pattern = (
         "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\ufe58\\ufe63\\uff0d]"
     )
@@ -20544,7 +21919,7 @@ def _reason_cites_exact_current_statute_branch(
         try:
             citation = parse_usc_citation(corpus_citation_path)
         except ValueError:
-            return False
+            return ()
         complete_usc_branch = (*citation.fragments, *path)
         usc_branch_pattern = r"\s*".join(
             rf"\(\s*{re.escape(normalize_rulespec_path_segment(part))}\s*\)"
@@ -20560,15 +21935,14 @@ def _reason_cites_exact_current_statute_branch(
         )
         start_guard = r"^\s*" if citation_must_start else ""
         end_guard = r"\s*$" if citation_must_end else ""
-        return bool(
-            re.search(
+        return (
+            re.compile(
                 rf"{start_guard}\b{re.escape(citation.title)}\s+"
                 rf"U\.?\s*S\.?\s*C\.?\s*"
                 rf"(?:§{{1,2}}\s*)?{section_pattern}\s*{usc_branch_pattern}"
                 rf"{usc_terminal_guard}{end_guard}",
-                reason,
                 flags=re.IGNORECASE,
-            )
+            ),
         )
 
     start_guard = r"^\s*" if citation_must_start else ""
@@ -20579,26 +21953,25 @@ def _reason_cites_exact_current_statute_branch(
         rf"\s*{branch_pattern}{state_branch_terminal_guard}{end_guard}",
         flags=re.IGNORECASE,
     )
-    if canonical_pattern.search(reason):
-        return True
+    canonical = (canonical_pattern,)
 
     citation_parts = [
         part for part in corpus_citation_path.strip("/").split("/") if part
     ]
     if len(citation_parts) < 3 or citation_parts[0].lower() != "us-la":
-        return False
+        return canonical
     statute_tail = citation_parts[2:]
     if not statute_tail:
-        return False
+        return canonical
     if ":" in statute_tail[0]:
         title_section = statute_tail[0].split(":")
         if len(title_section) != 2 or not all(title_section):
-            return False
+            return canonical
         title, section = title_section
         existing_scope = statute_tail[1:]
     else:
         if len(statute_tail) < 2:
-            return False
+            return canonical
         title, section, *existing_scope = statute_tail
     complete_louisiana_branch = (*existing_scope, *path)
     louisiana_branch_pattern = r"\s*".join(
@@ -20612,7 +21985,7 @@ def _reason_cites_exact_current_statute_branch(
         rf"{state_branch_terminal_guard}{end_guard}",
         flags=re.IGNORECASE,
     )
-    return bool(louisiana_rs_pattern.search(reason))
+    return canonical_pattern, louisiana_rs_pattern
 
 
 def _rulespec_target_base(corpus_citation_path: str) -> str:
@@ -24950,7 +26323,10 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 #     `passage <nnnn>.<nn>` and a line that opens with that same number.
 #  5. Form and release designators: `item <n> of [the] <SERIES>-<nnnn>`;
 #     `<L>-<nnn[n]>` before `application` or `form`; `Release Number: NN-NN`;
-#     on the first line, `BPB <yyyy>-<nnn>` and the page date after it.
+#     on the first line, `BPB <yyyy>-<nnn>` and the page date after it; in
+#     Michigan, `RFB <yyyy>-<nnn> <m>-<d>-<yyyy>` where the whole line is the head
+#     of a reference table: page label, `<n> of <m>` with the page of the path, a
+#     title in capitals.
 #  6. Addresses: `Suite <n>` (not before another number, a dash or a
 #     fraction); `<n> <N|S|E|W|North|...> <Name> <Street|Avenue|Square|...>`.
 #  7. Telephone: `1-8XX-NNN-NNNN` or `-LLLL`, and a parenthesised four-digit
@@ -25074,6 +26450,12 @@ _STRUCTURAL_LIST_LABEL = re.compile(
 _STRUCTURAL_PASSAGE = re.compile(
     r"\bpassage[ \t]+(?P<n1>[0-9]{4}\.[0-9]{2,4})(?![0-9])"
 )
+_STRUCTURAL_REFERENCE_HEAD = re.compile(
+    r"[ \t]*[A-Z]{2,5}[ \t]+[0-9]{1,4}[ \t]+(?P<page>[1-9][0-9]{0,3})[ \t]+of[ \t]+"
+    r"(?P<total>[1-9][0-9]{0,3})[ \t]+[A-Z][A-Z&,/()'’-]*(?:[ \t]+[A-Z&,/()'’-]+)*"
+    r"[ \t]+RFB[ \t]+(?P<n1>(?:19|20)[0-9]{2}-[0-9]{3})"
+    r"[ \t]+(?P<n2>(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])-(?:19|20)[0-9]{2})\s*"
+)
 _STRUCTURAL_BULLETIN = re.compile(
     r"\bBPB[ \t]+(?P<n1>[0-9]{4}-[0-9]{3})(?:[ \t]+(?P<n2>[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}))?"
     r"[ \t]*$"
@@ -25127,6 +26509,67 @@ def _structural_number_in_family(number: str, others: Iterable[str]) -> bool:
     return False
 
 
+_CMR_FIRST = re.compile(r"(?<![0-9.$])[0-9]{3}[ \t]+CMR[ \t]+([0-9]{3})\.[0-9]{3}")
+_CMR_GAP = r"[ \t]*(?:\r?\n[ \t]*)?"
+_CMR_NEXT = re.compile(
+    rf"{_CMR_GAP}(?:,(?:{_CMR_GAP}(?:and|or)\b)?|\b(?:and|or|through)\b)"
+    rf"{_CMR_GAP}(?P<section>[0-9]{{3}}\.[0-9]{{3}})"
+)
+_CMR_NAMES = re.compile(
+    r"[ \t]+\([A-Z]{2,6}(?:(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
+    r"[A-Z]{2,6})+ only\)"
+)
+_CMR_SEPARATOR = re.compile(r"[\s,;]+|(?:and|or|plus)\b")
+
+
+def _cmr_end(text: str, pos: int) -> int | None:
+    if names := _CMR_NAMES.match(text, pos):
+        if not re.search(r"[A-Z]{4}", names[0]):
+            return None
+        # The names close nothing by themselves: `(TAFDC and SSI only) a month`.
+        pos = names.end()
+    if text.startswith(")", pos):
+        pos += 1
+    if pos == len(text):
+        return pos
+    if text[pos] == "." and (pos + 1 == len(text) or text[pos + 1].isspace()):
+        return pos + 1
+    if text[pos] != ";":
+        return None
+
+    # A semicolon can still join quantities that share a unit.
+    cursor = pos + 1
+    while separator := _CMR_SEPARATOR.match(text, cursor):
+        cursor = separator.end()
+    if cursor < len(text):
+        char = text[cursor]
+        if char.isdigit() or char == "." or _us_locator_binding_character(char):
+            return None
+    return pos + 1
+
+
+def _cmr_later_digit_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Commit a whole CMR list only after its last section closes it."""
+    for first in _CMR_FIRST.finditer(text):
+        pos = first.end()
+        sections = []
+        while item := _CMR_NEXT.match(text, pos):
+            start, stop = item.span("section")
+            if text.count("\n", pos, start) > 1:
+                break
+            pos = stop
+            if item["section"][:3] != first[1] or _us_locator_is_bound(
+                text, start, pos
+            ):
+                break
+            sections.append((start, pos))
+        else:
+            if sections and (end := _cmr_end(text, pos)) is not None:
+                if not _us_locator_is_bound(text, first.start(), end):
+                    for start, stop in sections:
+                        yield from _structural_digit_spans(text, start, stop)
+
+
 def _us_structural_locator_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
@@ -25134,7 +26577,7 @@ def _us_structural_locator_spans(
 
     if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
         return ()
-    found: list[tuple[int, int]] = []
+    found = list(_cmr_later_digit_spans(text))
 
     def take(start: int, end: int) -> None:
         if start < end and not _us_locator_is_bound(text, start, end):
@@ -25385,6 +26828,16 @@ def _us_structural_locator_spans(
         bulletin = _STRUCTURAL_BULLETIN.search(text, 0, first_end)
         if bulletin is not None:
             take_groups(bulletin, ["n1", "n2"])
+        if corpus_citation_path.startswith("us-mi/"):
+            head = _STRUCTURAL_REFERENCE_HEAD.fullmatch(text, 0, first_end)
+            if (
+                head is not None
+                and head["page"] == number
+                and int(head["total"]) >= int(number)
+            ):
+                # The head fills its line, so the next line is no part of it.
+                for name in ("n1", "n2"):
+                    found.extend(_structural_digit_spans(text, *head.span(name)))
     found.extend(
         _us_structural_locator_spans_more(
             text, corpus_citation_path=corpus_citation_path
@@ -32411,6 +33864,113 @@ def _with_absorbed_obligations(issue: str, count: int) -> str:
     )
 
 
+# Match the relation operand of the four RuleSpec aggregate forms. The
+# tokenizer discards comments and keeps quoted strings as single tokens.
+_RELATION_ARGUMENTS = {
+    "len": ("IDENT", "RPAREN"),
+    "count_where": ("IDENT", "COMMA", "IDENT", "RPAREN"),
+    "sum": ("IDENT", "DOT", "IDENT", "RPAREN"),
+    "sum_where": ("IDENT", "COMMA", "IDENT", "COMMA", "IDENT", "RPAREN"),
+}
+
+
+def _relation_formula_reads(
+    rule: dict[str, Any], case: dict[str, Any]
+) -> tuple[set[str], set[str]]:
+    """Separate scalar reads from relation operands in the case's formula."""
+    reads: set[str] = set()
+    operands: set[str] = set()
+    formula = _rule_formula_text_for_case(rule, case)
+    tokens = _rulespec_formula_tokens(formula or "") or ()
+    for i, (kind, value, _, _) in enumerate(tokens):
+        if kind != "IDENT" or (i and tokens[i - 1][0] == "DOT"):
+            continue
+        if tokens[i + 1][0] != "LPAREN":
+            if tokens[i + 1][0] != "DOT":
+                reads.add(value)
+            continue
+        shape = _RELATION_ARGUMENTS.get(value)
+        if not shape:
+            continue
+        args = tokens[i + 2 : i + 2 + len(shape)]
+        if tuple(token[0] for token in args) == shape:
+            operands.add(args[0][1])
+            if value == "sum":
+                reads.add(args[2][1])
+    return reads, operands
+
+
+def _case_fills_relation(case: dict[str, Any], relation: object) -> bool:
+    """The case puts at least one row into a relation."""
+    tables = case.get("tables")
+    rows = [
+        row
+        for table in (tables.values() if isinstance(tables, dict) else ())
+        for row in (table if isinstance(table, list) else ())
+    ]
+    name = str(relation).rsplit("#", 1)[-1].removeprefix("relation.")
+    return any(
+        isinstance(members, list) and bool(members)
+        for given in (case.get("input"), *rows)
+        if isinstance(given, dict)
+        for key, members in given.items()
+        if str(key).rsplit("#", 1)[-1] == f"relation.{name}"
+    )
+
+
+def _relations_used_by_asserted_rules(
+    rules: dict[str, dict[str, Any]],
+    cases: Sequence[dict[str, Any]],
+    paths: dict[str, set[tuple[str, ...]]],
+    deferred_paths: set[tuple[str, ...]],
+) -> set[str]:
+    """The derived relations that a case reaches from a rule it asserts.
+
+    Follows the formulas in force on the case's day, without excusing the
+    intermediate scalar outputs. An empty relation shows nothing of its filter,
+    so the case must give a row to the relation that it filters.
+    """
+    # In the module's order: two relations can share a member name.
+    relations = {
+        name: rule.get("derived_relation")
+        for name, rule in rules.items()
+        if str(rule.get("kind")).strip().lower() == "derived_relation"
+    }
+    # A filtered entity can expose its relation under a member name shared
+    # with another entity. Resolve that name only on the declaring entity.
+    members = {
+        (str(spec["entity"]), str(spec["member_relation"])): name
+        for name, spec in relations.items()
+        if isinstance(spec, dict) and spec.get("entity") and spec.get("member_relation")
+    }
+
+    covered: set[str] = set()
+    for case in cases if relations else ():
+        filled = {
+            name
+            for name, spec in relations.items()
+            if isinstance(spec, dict)
+            and _case_fills_relation(case, spec.get("source_relation"))
+        }
+        used: set[str] = set()
+        seen: set[str] = set()
+        pending = (_test_case_output_names(case) & rules.keys()) - relations.keys()
+        while pending:
+            name = pending.pop()
+            seen.add(name)
+            if paths.get(name) and all(
+                _path_is_deferred(p, deferred_paths) for p in paths[name]
+            ):
+                continue
+            rule = rules[name]
+            reads, operands = _relation_formula_reads(rule, case)
+            pending.update((reads & rules.keys()) - relations.keys() - seen)
+            for operand in operands:
+                used.add(members.get((str(rule.get("entity")), operand), operand))
+        covered |= used & filled
+    return covered
+
+
 def _companion_test_issues(
     principal_rules: dict[str, dict[str, Any]],
     *,
@@ -32577,10 +34137,20 @@ def _companion_test_issues(
             obligation_sink=obligations,
         )
     )
+    used_relations = _relations_used_by_asserted_rules(
+        principal_rules,
+        cases,
+        principal_rule_paths,
+        deferred_paths,
+    )
     for name, asserted_cases in asserted_by_rule.items():
-        if not asserted_cases and not (
-            certified_transfers is not None
-            and certified_transfers.owns_output(name, principal_rules[name])
+        if (
+            not asserted_cases
+            and name not in used_relations
+            and not (
+                certified_transfers is not None
+                and certified_transfers.owns_output(name, principal_rules[name])
+            )
         ):
             obligations.append(
                 CompanionTestObligation("principal-output", (name,), label=name)
@@ -32638,6 +34208,10 @@ def _companion_test_issues(
         return schedule_incomes.get((branch.start, branch.end), ())
 
     allocation_gaps = {}
+    missing_numbers: dict[SourceStructureBranch, _MissingFormulaNumbers] = {}
+    used_evidence: dict[
+        SourceStructureBranch, dict[tuple[str, str], SourceStructureBranch]
+    ] = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
@@ -32658,7 +34232,9 @@ def _companion_test_issues(
                 local_rules=local_rules,
             )
         ),
+        missing_numbers=missing_numbers,
         allocation_gaps=allocation_gaps,
+        used_evidence=used_evidence,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
         execution_content=partnership_content,
@@ -32684,6 +34260,13 @@ def _companion_test_issues(
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
         local_module=local_module,
+        row_conditions=_row_conditions_shown_both_ways(
+            principal_rules,
+            {**parameter_rules, **principal_rules, **(input_declarations or {})},
+            (module_payload or {}).get("rules") or (),
+            asserted_by_rule,
+            local_module,
+        ),
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -32748,6 +34331,20 @@ def _companion_test_issues(
         )
         if not any(row.lower is None or x > row.lower for x in bracket_inputs(branch)):
             missing_formula_branches = (*missing_formula_branches, branch)
+    own_clause_runs: dict[tuple[str, int], bool] = {}
+
+    @functools.cache
+    def module_numbers() -> frozenset[float]:
+        """Every number that a formula or a value table of the module prints."""
+        return frozenset(
+            float(number.value)
+            for rule in (local_rules or {}).values()
+            for version in _rule_version_mappings(rule)
+            for number in extract_numeric_occurrences(
+                f"{version.get('formula')} {version.get('values')}"
+            )
+        )
+
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -32755,6 +34352,8 @@ def _companion_test_issues(
             corpus_citation_path=corpus_citation_path,
             principal_rules=principal_rules,
             bound_rule_names=principal_formula_clause_rules[branch],
+            clause_rules=principal_formula_clause_rules,
+            own_clause_runs=own_clause_runs,
             asserted_by_rule=asserted_by_rule,
             extract_numeric_occurrences=extract_numeric_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -32859,6 +34458,8 @@ def _companion_test_issues(
                 "including every overlapping operand and alias version; a valid "
                 "case cannot excuse an invalid alternative."
             )
+        if _dated_poverty_share(branch) is not None:
+            witness_requirement += DATED_POVERTY_SHARE_ADVICE
         observed_periods = sorted(
             {
                 period
@@ -32870,6 +34471,9 @@ def _companion_test_issues(
                 )
             }
         )
+        row_count_detail = row_count_advice(
+            principal_formula_clause_rules[branch], principal_rules
+        )
         observed_period_detail = (
             " Observed asserted candidate-case periods: "
             + _bounded_period_feedback(observed_periods)
@@ -32877,21 +34481,31 @@ def _companion_test_issues(
             if observed_periods
             else " No asserted candidate principal-output case has a usable period."
         )
+        lacking = missing_numbers.get(branch)
+        missing_number_detail = (
+            lacking.feedback(branch, module_numbers())
+            if lacking is not None and lacking.common and branch not in used_evidence
+            else ""
+        )
         issues.append(
             ValidationIssue(
                 "[complete-source-unit:tests] Companion tests do not demonstrate "
                 f"formula branch {branch.label} at "
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
-                f"{witness_requirement}{observed_period_detail}"
-                f"{source_binding_detail}{dependency_detail} Each formula branch "
-                "needs distinct executed "
+                f"{missing_number_detail}{witness_requirement}{observed_period_detail}"
+                f"{source_binding_detail}"
+                f"{_used_evidence_feedback(used_evidence.get(branch, {}))}"
+                f"{dependency_detail}{row_count_detail} "
+                "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
                 "paragraph number.",
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="no executed case reaches it",
+                found="the evidence that fits is assigned to other clauses"
+                if branch in used_evidence
+                else "no executed case reaches it",
                 evidence=source_excerpt,
             )
         )
@@ -32960,9 +34574,14 @@ def _companion_test_issues(
                 missing_boundaries.append((branch, boundary))
                 first_missing_boundary = first_missing_boundary or (branch, boundary)
             continue
+        place_context = (
+            source_text[max(0, branch.start - 256) : branch.start],
+            corpus_citation_path,
+        )
         if _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=asserted_by_rule,
@@ -33072,6 +34691,7 @@ def _companion_test_issues(
         if row_case_originals and _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=row_cases_by_rule,
@@ -33442,6 +35062,21 @@ def _companion_test_issues(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
+        )
+        from .printed_phaseout_definitions import definitions_left
+
+        missing_exception_branches = definitions_left(
+            missing_exception_branches,
+            notes=list_feedback,
+            source_text=raw_source_text or "",
+            corpus_citation_path=corpus_citation_path,
+            payload=module_payload or {},
+            # As the file has them, before dates and amounts are converted.
+            cases=[
+                written
+                for written, case in zip(execution_test_cases or (), test_cases or ())
+                if case in cases
+            ],
         )
         if (
             missing_exception_branches
@@ -33875,6 +35510,16 @@ def _companion_test_issues(
                     f"{row_output_feedback}"
                     + "".join(
                         list_feedback.get(b, "") for b in missing_exception_branches
+                    )
+                    + _imported_condition_note(
+                        principal_rules,
+                        (module_payload or {}).get("imports"),
+                        # The module's own names, and constants with a known value.
+                        {
+                            *(local_rules or {}),
+                            *declared_input_names,
+                            *formula_environment,
+                        },
                     ),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
@@ -34497,6 +36142,26 @@ def _unconflicted_printed_rows(
     return evidence
 
 
+def _clause_computes(text, start, end, printed_rows, bare_chapeau):
+    return (
+        source_states_explicit_computation(text)
+        or (
+            printed_rows is not None
+            and any(start <= a < b <= end for a, b in printed_rows.additions)
+        )
+        or (bare_chapeau and bool(_formula_operation_kinds(text)))
+    )
+
+
+def _mask_joined(text: str, positions: set[int]) -> str:
+    if not positions:
+        return text
+    chars = list(text)
+    for i in positions:
+        chars[i] = _TYPOGRAPHY_MASK
+    return "".join(chars)
+
+
 def _source_formula_branches(
     source_text: str,
     *,
@@ -34505,6 +36170,7 @@ def _source_formula_branches(
     active_branches: Sequence[SourceStructureBranch],
     deferred_paths: set[tuple[str, ...]],
     printed_operations: _PrintedOperationContext | None = None,
+    joined_positions: set[int] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Return every explicit computation clause with its structural owner."""
 
@@ -34577,6 +36243,16 @@ def _source_formula_branches(
     )
     obligations: list[SourceStructureBranch] = []
     inherited_chapeaux: list[tuple[tuple[str, ...], int, tuple[int, int, str]]] = []
+    # Bind on the structural cut only. The punctuation pass uses other boundaries.
+    offset = len(source_text) - len(source_text.lstrip())
+    joined = {
+        (a + offset, b + offset): row
+        for row in reviewed_readings.matching(
+            corpus_citation_path, source_text.strip(), joined=True
+        )
+        for a, b in (reviewed_readings.span(row),)
+    }
+    masked: set[int] = set()
     schedule_rows = {}
     for clause_index, (start, end, clause) in enumerate(
         _source_clause_spans(
@@ -34660,17 +36336,17 @@ def _source_formula_branches(
         classification_clause = classification_text[start:end]
         if schedule_rows.get((start, end)) is False:
             classification_clause = brackets.masked_title(classification_clause)
-        explicit_computation = (
-            source_states_explicit_computation(classification_clause)
-            or (
-                printed_rows is not None
-                and any(start <= a < b <= end for a, b in printed_rows.additions)
-            )
-            or (
-                authenticated_bare_chapeau
-                and bool(_formula_operation_kinds(classification_clause))
-            )
+        explicit_computation = _clause_computes(
+            classification_clause, start, end, printed_rows, authenticated_bare_chapeau
         )
+        if explicit_computation and (row := joined.get((start, end))):
+            local = reviewed_readings.signs(row)
+            candidate = _mask_joined(classification_clause, local)
+            if not _clause_computes(
+                candidate, start, end, printed_rows, authenticated_bare_chapeau
+            ):
+                masked.update(start + i for i in local)
+                explicit_computation = False
         if not explicit_computation and (
             not computation_chapeaux
             or _collapse_text(clause).lower()
@@ -34760,7 +36436,10 @@ def _source_formula_branches(
         ):
             continue
         obligations.append(obligation)
+    if joined_positions is not None:
+        joined_positions.update(masked)
     if bare_labels:
+        classification_text = _mask_joined(classification_text, masked)
         obligations = _retain_bare_punctuation_computations(
             bare_display_text,
             classification_text=mask_bare_labels(classification_text, bare_labels),
@@ -35431,10 +37110,58 @@ def _most_specific_containing_branch(
     )
 
 
+@dataclass
+class _MissingFormulaNumbers:
+    """Numbers that every formula tried for a clause lacks.
+
+    A formula that is refused before its numbers are compared may hold any of
+    them. One such try, or one rule without any comparison, names no number.
+    """
+
+    common: set[tuple[int, str, float]] | None = None
+    tried: int = 0
+    compared: int = 0
+
+    def record(self, missing: set[tuple[int, str, float]]) -> None:
+        self.compared += 1
+        self.common = missing if self.common is None else self.common & missing
+
+    def feedback(
+        self, branch: SourceStructureBranch, module_numbers: Collection[float]
+    ) -> str:
+        absent = {
+            number
+            for number in self.common or ()
+            if not any(math.isclose(number[2], held) for held in module_numbers)
+        }
+        if not absent or self.compared < self.tried:
+            return ""
+        offset, raw, value = min(absent)
+        text = branch.text
+        if offset < 0 or text[offset : offset + len(raw)] != raw:
+            text = branch.computation_text
+            offset = text.find(raw, max(offset, 0))
+        context = text
+        if offset >= 0:
+            start = text.rfind(" ", 0, max(0, offset - 32)) + 1
+            end = text.find(" ", offset + len(raw) + 32)
+            context = text[start : end if end >= 0 else None]
+        return (
+            f"No matching formula value for `{raw}` "
+            f"({Decimal(f'{value:.15g}'):f}) "
+            f"in `{_bounded_source_feedback_excerpt(context)}`. "
+        )
+
+
 def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
     *,
+    missing_numbers: dict[SourceStructureBranch, _MissingFormulaNumbers] | None = None,
     allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
+    used_evidence: dict[
+        SourceStructureBranch, dict[tuple[str, str], SourceStructureBranch]
+    ]
+    | None = None,
     source_text: str = "",
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
@@ -35456,12 +37183,18 @@ def _unwitnessed_formula_branches(
     local_relation_context: object | None = None,
     execution_content: str | None = None,
     local_module: str | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
     candidate_witnesses = {
         branch: _formula_branch_test_witnesses(
             branch,
+            missing_numbers=(
+                missing_numbers.setdefault(branch, _MissingFormulaNumbers())
+                if missing_numbers is not None
+                else None
+            ),
             printed_operations=printed_operations,
             operand_declarations=operand_declarations,
             certified_replacement=certified_replacement,
@@ -35480,6 +37213,7 @@ def _unwitnessed_formula_branches(
             dependency_cache=dependency_cache,
             execution_cache=execution_cache,
             local_module=local_module,
+            row_conditions=row_conditions,
         )
         for branch in branches
     }
@@ -35570,20 +37304,60 @@ def _unwitnessed_formula_branches(
             # A case that shows the subtraction may be used up by another sentence.
             if allocation_gaps is not None and not witnesses:
                 allocation_gaps[branch] = missing
-    return _unmatched_evidence_obligations(candidate_witnesses)
+    holders: dict[tuple[str, str], SourceStructureBranch] = {}
+    missing_branches = _unmatched_evidence_obligations(
+        candidate_witnesses,
+        holders=holders,
+        order=_evidence_order(principal_rules, asserted_by_rule),
+    )
+    if used_evidence is not None:
+        # Each piece of evidence that fits a missing clause is assigned to another one.
+        for branch in missing_branches:
+            if pieces := candidate_witnesses[branch]:
+                used_evidence[branch] = {piece: holders[piece] for piece in pieces}
+    return missing_branches
+
+
+def _evidence_order(
+    principal_rules: Mapping[str, Any],
+    asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> Callable[[tuple[str, str]], tuple[Any, ...]]:
+    """Order evidence by the places of its rule and its case in their files.
+
+    A case is known by its object's id, which differs between runs. The order can't
+    change which clauses are left over, but it changes which clause holds what.
+    """
+
+    rules = {name: place for place, name in enumerate(principal_rules)}
+    cases = {
+        (name, f"case:{id(case)}"): place
+        for name, rule_cases in asserted_by_rule.items()
+        for place, case in enumerate(rule_cases)
+    }
+
+    def order(evidence: tuple[str, str]) -> tuple[Any, ...]:
+        name, key = evidence
+        case, _, rest = key.partition("|")
+        if (name, case) in cases:
+            return rules[name], cases[name, case], rest
+        return rules[name], -1, key
+
+    return order
 
 
 def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
     *,
     previously_missing: Sequence[Any] = (),
+    holders: dict[Any, Any] | None = None,
+    order: Callable[[Any], Any] | None = None,
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
-    assigned_obligation_by_witness: dict[Any, Any] = {}
+    assigned_obligation_by_witness = {} if holders is None else holders
 
     def assign(obligation: Any, visited: set[Any]) -> bool:
-        for witness in sorted(candidate_witnesses[obligation]):
+        for witness in sorted(candidate_witnesses[obligation], key=order):
             if witness in visited:
                 continue
             visited.add(witness)
@@ -36390,6 +38164,7 @@ def _statutory_credit_execution_binds_operands(
 def _formula_branch_test_witnesses(
     branch: SourceStructureBranch,
     *,
+    missing_numbers: _MissingFormulaNumbers | None = None,
     corpus_citation_path: str,
     principal_rules: dict[str, dict[str, Any]],
     rule_names: set[str],
@@ -36410,6 +38185,8 @@ def _formula_branch_test_witnesses(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     local_module: str | None = None,
+    row_conditions: frozenset[str] = frozenset(),
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> set[tuple[str, str]]:
     # A good execution must never hide another invalid source-owned version,
     # alternative, operand or alias after the closed credit demand removal.
@@ -36430,6 +38207,7 @@ def _formula_branch_test_witnesses(
     for rule_name in sorted(rule_names):
         rule = principal_rules[rule_name]
         has_branching_formula = _rule_has_branching_formula(rule)
+        compared = missing_numbers.compared if missing_numbers is not None else 0
         asserted_cases = asserted_by_rule.get(rule_name, ())
         if max_cases_per_rule is not None:
             asserted_cases = asserted_cases[:max_cases_per_rule]
@@ -36500,6 +38278,7 @@ def _formula_branch_test_witnesses(
             )
             if not _formula_execution_is_source_branch_witness(
                 execution,
+                missing_numbers=missing_numbers,
                 printed_operations=printed_operations,
                 branch=branch,
                 operand_declarations=operand_declarations,
@@ -36513,6 +38292,12 @@ def _formula_branch_test_witnesses(
                 dependency_environment=dependency_environment,
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
+                recorded_counts=recorded_counts,
+                row_conditions=row_conditions
+                if _case_outputs_belong_to_local_module(
+                    case, principal_rules, local_module
+                )
+                else frozenset(),
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -36597,6 +38382,9 @@ def _formula_branch_test_witnesses(
                     )
                 )
             witnesses.add((rule_name, f"case:{id(case)}"))
+        if missing_numbers is not None and missing_numbers.compared == compared:
+            # No case of this rule got as far as its numbers.
+            missing_numbers.tried += 1
     return witnesses
 
 
@@ -37131,6 +38919,46 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
     )
 
 
+_NONNUMERIC_ORDINAL = re.compile(
+    r"\b(?:(?P<party>(?:a\s+)?third)(?=(?:-\s*|\s+)(?:parties|party)\b)"
+    r"|second(?=\s+opinions?\b))",
+    re.IGNORECASE,
+)
+# "first party", "2nd parties", "the first, the second and the third party",
+# "the first contracting party"
+_COUNTED_PARTY = re.compile(
+    r"\b(?:first|second|1st|2nd)"
+    r"(?:\W+(?:and|or|the|a|first|second|third|1st|2nd|3rd))*"
+    r"(?:\W+\w+)?\W+(?:parties|party)\b",
+    re.IGNORECASE,
+)
+
+
+@contextlib.contextmanager
+def _counted_party_scope(unit_source_text: str) -> Iterator[None]:
+    """Read "third party" with an eye to the unit's first and second party."""
+
+    token = _UNIT_COUNTS_PARTIES.set(
+        _COUNTED_PARTY.search(unit_source_text) is not None
+    )
+    try:
+        yield
+    finally:
+        _UNIT_COUNTS_PARTIES.reset(token)
+
+
+def _nonnumeric_ordinal_spans(text: str) -> Iterator[tuple[int, int]]:
+    for match in _NONNUMERIC_ORDINAL.finditer(text):
+        if match["party"] and _UNIT_COUNTS_PARTIES.get():
+            continue
+        if not re.search(
+            r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]$",
+            text[: match.start()],
+            re.I,
+        ):
+            yield match.span()
+
+
 def _formula_branch_computation_occurrences(
     branch: SourceStructureBranch,
     *,
@@ -37151,7 +38979,10 @@ def _formula_branch_computation_occurrences(
                 _mask_numeric_spans(branch.text, represented_years),
                 branch.structural_numeric_spans,
             ),
-            _method_sequence_adverb_spans(branch.text),
+            (
+                *_method_sequence_adverb_spans(branch.text),
+                *_nonnumeric_ordinal_spans(branch.text),
+            ),
         )
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
@@ -37781,10 +39612,90 @@ def _rules_without_stray_numbers(
     return frozenset(rules) - refused
 
 
+def _condition_rule_trace(
+    execution: _FormulaExecution,
+    rules: Mapping[str, dict[str, Any]],
+    *,
+    branch: SourceStructureBranch,
+    operand_declarations: Mapping[str, dict[str, Any]],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    case: dict[str, Any],
+    formula_environment: dict[str, Any],
+    dependency_environment: dict[str, Any],
+) -> tuple[_FormulaTraceStep, ...]:
+    """Add the tests of each yes-or-no rule that decides a reached condition.
+
+    ``rules`` are those that may give evidence: asserted, and quoting the clause.
+
+    A rule decides a condition when the opposite value of the rule alone would
+    turn the condition. One that is only named beside another true test, or is
+    never evaluated, says nothing about how the case got its result.
+    """
+
+    environment = _case_formula_identifier_environment(
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=dependency_environment,
+    )
+    if environment is None:
+        return execution.trace
+
+    def quotes_number(rule: dict[str, Any]) -> bool:
+        return any(
+            _formula_source_excerpt_matches(branch, excerpt)
+            and extract_numeric_occurrences(excerpt)
+            for _, excerpt in _rule_formula_source_excerpts(rule)
+        )
+
+    trace = list(execution.trace)
+    pending = [selector for step in trace for selector in step.selectors]
+    seen: set[str] = set()
+    while pending:
+        condition = pending.pop()
+        value = _evaluate_formula_selector(condition, environment)
+        names = set(_FORMULA_IDENTIFIER.findall(condition)) & rules.keys() - seen
+        for name in sorted(names):
+            held = environment.get(name)
+            if not isinstance(value, bool) or not isinstance(held, bool):
+                continue
+            turned = _evaluate_formula_selector(
+                condition, {**environment, name: not held}
+            )
+            if turned is not (not value):
+                continue
+            replay = _case_formula_execution(
+                rules[name],
+                case,
+                formula_environment=formula_environment,
+                dependency_environment=dependency_environment,
+            )
+            if replay is None:
+                continue
+            seen.add(name)
+            steps = (
+                *replay.trace,
+                _FormulaTraceStep("condition-rule", (replay.leaf,), 0),
+            )
+            # Follow a word-only condition even when only a deeper rule
+            # supplies the number. Count its own tests only with local proof.
+            if quotes_number(rules[name]) or any(
+                (parameter := operand_declarations.get(identifier))
+                and parameter.get("kind") == "parameter"
+                and quotes_number(parameter)
+                for identifier in _formula_execution_reached_names(
+                    replay, environment=environment
+                )
+            ):
+                trace.extend(steps)
+            pending.extend(selector for step in steps for selector in step.selectors)
+    return tuple(trace)
+
+
 def _formula_execution_is_source_branch_witness(
     execution: _FormulaExecution | None,
     branch: SourceStructureBranch,
     *,
+    missing_numbers: _MissingFormulaNumbers | None = None,
     rule: dict[str, Any],
     case: dict[str, Any],
     principal_rules: dict[str, dict[str, Any]],
@@ -37802,8 +39713,15 @@ def _formula_execution_is_source_branch_witness(
     certified_replacement: BoundWorksheetReplacement | None = None,
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
+    recorded_counts: Mapping[str, int] | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> bool:
-    """Return whether one resolved execution proves the exact source branch."""
+    """Return whether one resolved execution proves the exact source branch.
+
+    ``recorded_counts`` holds the numbers of rows that the engine counted in this
+    case. The case need not assert them, and their row rules have no one value.
+    ``row_conditions`` are rules of a person that other cases assert both ways.
+    """
 
     from .local_relation_source_evidence import (
         corroborated_dependencies,
@@ -37827,6 +39745,7 @@ def _formula_execution_is_source_branch_witness(
         name not in dependency_environment
         or (
             _test_case_asserted_output_value(case, name) is _UNRESOLVED_CONDITION_VALUE
+            and name not in (recorded_counts or {})
             and not corroborates(
                 local_corroboration, case, name, dependency_environment[name]
             )
@@ -37837,6 +39756,8 @@ def _formula_execution_is_source_branch_witness(
             principal_rules=principal_rules,
             formula_environment=formula_environment,
             dependency_environment=dependency_environment,
+            recorded_counts=recorded_counts,
+            row_conditions=row_conditions,
         )
     ):
         return False
@@ -37897,6 +39818,7 @@ def _formula_execution_is_source_branch_witness(
             _formula_execution_matches_source_branch(
                 binding_execution,
                 reading,
+                missing_numbers=missing_numbers,
                 source_operation_kinds=operation_kinds,
                 printed_operations=printed_operations,
                 source_text=source_text,
@@ -38007,8 +39929,6 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
         )
-        if expanded == execution.leaf:
-            return False
         reached = _asserted_reached_rule_executions(
             rule,
             execution,
@@ -38017,12 +39937,31 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
         )
-        binding_execution = replace(
+        traces = []
+        if expanded != execution.leaf:
+            traces.append(tuple(step for _, replay in reached for step in replay.trace))
+        condition_trace = _condition_rule_trace(
             execution,
-            leaf=expanded,
-            trace=tuple(step for _, replay in reached for step in replay.trace),
+            {
+                name: dependency
+                for name, dependency in corroborated_rules.items()
+                if any(
+                    _formula_source_excerpt_matches(branch, excerpt)
+                    for _citation, excerpt in _rule_formula_source_excerpts(dependency)
+                )
+            },
+            branch=branch,
+            operand_declarations=operand_declarations or {},
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            case=case,
+            formula_environment=formula_environment,
+            dependency_environment=independent_environment,
         )
-        if not matches(binding_execution):
+        if condition_trace != execution.trace:
+            traces.append(condition_trace)
+        if not any(
+            matches(replace(execution, leaf=expanded, trace=trace)) for trace in traces
+        ):
             return False
     if interval is None:
         return True
@@ -38059,8 +39998,14 @@ def _unbound_matching_formula_rules(
     dependency_cache: dict[int, dict[str, Any]],
     execution_cache: dict[tuple[str, int], _FormulaExecution | None],
     printed_operations: _PrintedOperationContext | None = None,
+    clause_rules: Mapping[SourceStructureBranch, set[str]] | None = None,
+    own_clause_runs: dict[tuple[str, int], bool] | None = None,
 ) -> _UnboundFormulaDiagnostic:
-    """Find asserted formulas that match a clause but lack its source binding."""
+    """Find asserted formulas that match a clause but lack its source binding.
+
+    A run that already proves the rule's own clause matches here only because
+    the two clauses share their numbers, so it is no reason to name the rule.
+    """
 
     eligible_rule_names = [
         rule_name
@@ -38072,24 +40017,49 @@ def _unbound_matching_formula_rules(
         len(asserted_by_rule[rule_name]) > _UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT
         for rule_name in scanned_rule_names
     )
-    witnesses = _formula_branch_test_witnesses(
-        branch,
-        printed_operations=printed_operations,
-        source_text=printed_operations.source_text if printed_operations else "",
-        corpus_citation_path=corpus_citation_path,
-        principal_rules=principal_rules,
-        rule_names=set(scanned_rule_names),
-        asserted_by_rule=asserted_by_rule,
-        extract_numeric_occurrences=extract_numeric_occurrences,
-        numeric_value_is_grounded=numeric_value_is_grounded,
-        formula_environment=formula_environment,
-        dependency_cache=dependency_cache,
-        execution_cache=execution_cache,
-        max_cases_per_rule=_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT,
-    )
+    own_clause_runs = {} if own_clause_runs is None else own_clause_runs
+
+    def witnesses(
+        clause: SourceStructureBranch,
+        names: Sequence[str],
+        cases_by_rule: dict[str, list[dict[str, Any]]] = asserted_by_rule,
+    ) -> set[str]:
+        found = _formula_branch_test_witnesses(
+            clause,
+            printed_operations=printed_operations,
+            source_text=printed_operations.source_text if printed_operations else "",
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            rule_names=set(names),
+            asserted_by_rule=cases_by_rule,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment=formula_environment,
+            dependency_cache=dependency_cache,
+            execution_cache=execution_cache,
+            max_cases_per_rule=_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT,
+        )
+        return {rule_name for rule_name, _witness in found}
+
+    def only_shares_numbers(name: str) -> bool:
+        own = [c for c, names in (clause_rules or {}).items() if name in names]
+        for case in asserted_by_rule[name][:_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT]:
+            run = {name: [case]}
+            if not own or not witnesses(branch, [name], run):
+                continue
+            key = (name, id(case))
+            if key not in own_clause_runs:
+                own_clause_runs[key] = any(witnesses(c, [name], run) for c in own)
+            if not own_clause_runs[key]:
+                return False
+        return bool(own)
+
+    matched = witnesses(branch, scanned_rule_names)
+    left_out = {name for name in matched if only_shares_numbers(name)}
     return _UnboundFormulaDiagnostic(
-        rule_names=tuple(sorted({rule_name for rule_name, _witness in witnesses})),
+        rule_names=tuple(sorted(matched - left_out)),
         scan_capped=scan_capped,
+        shares_numbers=bool(left_out),
     )
 
 
@@ -38114,6 +40084,13 @@ def _unbound_formula_binding_feedback(
             "rule-level `source:`, or self-import does not distinguish one "
             "internal formula clause from another."
         )
+    elif diagnostic.shares_numbers:
+        detail = (
+            " A rule that already proves another clause has the same numbers or "
+            "the same kind of sum. If "
+            "that rule computes this clause too, quote this clause on it as well; "
+            "otherwise this clause needs an output of its own."
+        )
     if diagnostic.scan_capped:
         detail += (
             " The best-effort unbound-formula diagnostic scan was capped at "
@@ -38123,6 +40100,58 @@ def _unbound_formula_binding_feedback(
             "reported names."
         )
     return detail
+
+
+def _used_evidence_feedback(
+    assigned_to: Mapping[tuple[str, str], SourceStructureBranch],
+) -> str:
+    """Name the clauses that hold the evidence which fits a missing clause too.
+
+    ``assigned_to`` maps that evidence to the clause that holds it. To fit isn't to be
+    right: the clause may be meant for a branch that is missing, wrong or untested. So
+    the words state facts and ask for a case, and they give no other advice.
+    """
+
+    if not assigned_to:
+        return ""
+    by_case = [name for name, key in assigned_to if key.startswith("case:")]
+    by_branch = [name for name, key in assigned_to if not key.startswith("case:")]
+    counts = []
+    if by_case:
+        counts.append(
+            f"each case of {_bounded_identifier_feedback(by_case)} counts once "
+            "among clauses settled by cases"
+        )
+    if by_branch:
+        counts.append(
+            "a computation in a rule with `if` or `match` in any version "
+            f"({_bounded_identifier_feedback(by_branch)}) counts for one such clause "
+            "only, however many cases reach it at the same rates"
+        )
+    holders = [
+        f"`{_bounded_source_feedback_excerpt(clause.text, limit=80)}`"
+        for clause in sorted(
+            set(assigned_to.values()),
+            # Clauses can start at the same character, and a set has no fixed order.
+            key=lambda clause: (clause.start, clause.end, clause.text),
+        )
+    ]
+    if len(holders) > 3:
+        holders[3:] = [f"{len(holders) - 3} more"]
+    rules = _bounded_identifier_feedback([name for name, _ in assigned_to])
+    return (
+        f" A formula of {rules} fits this clause, but {', and '.join(counts)}. "
+        + (
+            "A rule without `if` or `match` in any version counts in each case that "
+            "shows the computation with a result other than zero. "
+            if by_branch
+            else ""
+        )
+        + f"All evidence that fits is assigned to other clauses: {', '.join(holders)}. "
+        "If no case has this clause apply yet, add one, with the amount that you work "
+        "out from the text, other than zero if the text of the law permits that, and check "
+        "what the module gives there."
+    )
 
 
 def _uncorroborated_formula_dependency_diagnostic(
@@ -38313,9 +40342,19 @@ def _reached_local_formula_dependency_names(
     principal_rules: dict[str, dict[str, Any]],
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
+    recorded_counts: Mapping[str, int] | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> set[str]:
-    """Return every local derived rule reached by one formula execution."""
+    """Return every local derived rule reached by one formula execution.
 
+    An amount that is one sum or count over rows ends there with its condition, if
+    that is one of ``row_conditions``: a rule of each row has no one value here. This
+    holds only if each name stands once in the branch that the case takes.
+    """
+
+    names = _FORMULA_IDENTIFIER.findall(_mask_formula_comments(execution.leaf))
+    if len(names) != len(set(names)):
+        row_conditions = frozenset()
     selector_environment = _case_formula_identifier_environment(
         case,
         formula_environment=formula_environment,
@@ -38346,7 +40385,7 @@ def _reached_local_formula_dependency_names(
         if dependency_rule is None:
             continue
         dependencies.add(name)
-        if name not in dependency_environment:
+        if name not in dependency_environment or name in (recorded_counts or {}):
             continue
         dependency_execution = _case_formula_execution(
             dependency_rule,
@@ -38361,6 +40400,7 @@ def _reached_local_formula_dependency_names(
                 dependency_execution.leaf,
                 environment=selector_environment,
             )
+            - _row_condition(dependency_rule, dependency_execution, row_conditions)
         )
         if selector_environment is not None:
             pending.update(
@@ -39169,10 +41209,46 @@ def _reached_constant_comparison_values(
     return tuple(values)
 
 
+def _quotes_dated_entry(
+    rule: Mapping[str, Any],
+    case: Mapping[str, Any] | None,
+    text: str,
+    page: str,
+    citation: str,
+) -> bool:
+    selected = _selected_rule_formula_version_index(rule, case or {})
+    required = {
+        index
+        for index, version in enumerate(rule.get("versions") or ())
+        if isinstance(version, dict)
+        and version.get("formula") is not None
+        and (selected is None or index == selected)
+    }
+    for path, source, excerpt in _rule_source_excerpt_atoms(rule):
+        index = _formula_proof_version_index(path)
+        if (
+            index in required
+            and source.strip("/").casefold() == citation.strip("/").casefold()
+            and quotes_own_words((excerpt,), text, page)
+        ):
+            required.remove(index)
+            if not required:
+                return True
+    return False
+
+
+def _dated_poverty_share(branch: SourceStructureBranch) -> float | None:
+    # Under the caption of a table the printed amounts are the rule.
+    if _captioned_poverty_income_tables(branch.text):
+        return None
+    return dated_poverty_share(branch.computation_text)
+
+
 def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
     *,
+    missing_numbers: _MissingFormulaNumbers | None = None,
     annual_evidence: tuple[_AnnualSourceEvidence, ...] = (),
     measurement_evidence: tuple[MeasurementSourceEvidence, ...] = (),
     interval: _NumericInterval | None,
@@ -39189,6 +41265,9 @@ def _formula_execution_matches_source_branch(
     case: Mapping[str, Any] | None = None,
 ) -> bool:
     """Bind a reached leaf to numeric evidence in its exact source formula."""
+
+    if missing_numbers is not None:
+        missing_numbers.tried += 1
 
     # Row segmentation is not an operand certificate. A recognized form row
     # must satisfy the ordered source/AST gate before any generic witness path.
@@ -39260,6 +41339,24 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
+    if (
+        source_rule is not None
+        and source_operation_kinds is None
+        and (poverty_share := _dated_poverty_share(branch)) is not None
+    ):
+        product = is_monthly_share(operative_leaf, poverty_share, binding_environment)
+        if product is False:
+            return False
+        if product and _quotes_dated_entry(
+            source_rule,
+            case,
+            branch.computation_text,
+            source_text,
+            corpus_citation_path,
+        ):
+            # The slashes of its date ask for no division.
+            operation_text = without_slash_dates(operation_text)
+            source_operations = _formula_operation_kinds(operation_text)
     clamp_subject_names = _formula_progressive_clamp_subject_names(operative_leaf)
     if interval is not None and clamp_subject_names:
         if len(clamp_subject_names) != 1 or not _formula_subject_matches_source(
@@ -39267,16 +41364,16 @@ def _formula_execution_matches_source_branch(
             operation_text,
         ):
             return False
-    source_topology = _explicit_source_arithmetic_topology(
-        _without_manual_typography_operators(
+    if not _formula_has_printed_arithmetic_shape(
+        operative_leaf,
+        binding_environment,
+        printed_text=_without_manual_typography_operators(
             authoritative_numeric_recall_text(
                 _without_proven_running_header_line(operation_text)
             )
-        )
-    )
-    if source_topology is not None and source_topology != _formula_arithmetic_topology(
-        operative_leaf,
-        environment=binding_environment,
+        ),
+        raw_text=operation_text,
+        source_text=source_text or operation_text,
     ):
         return False
     artifact_operations = _formula_ast_operation_kinds(
@@ -39445,14 +41542,18 @@ def _formula_execution_matches_source_branch(
             occurrence.is_word_number,
         )
         evidence_groups.setdefault(key, []).append(occurrence)
-    return bool(candidate_values) and all(
-        any(
+    missing = {
+        (alternatives[0].start, alternatives[0].raw, alternatives[0].value)
+        for alternatives in evidence_groups.values()
+        if not any(
             numeric_value_is_grounded(value, (source_occurrence,))
             for source_occurrence in alternatives
             for value in candidate_values
         )
-        for alternatives in evidence_groups.values()
-    )
+    }
+    if missing_numbers is not None:
+        missing_numbers.record(missing)
+    return not missing
 
 
 # Every temporal occurrence in a source text asks the same question of the
@@ -39593,8 +41694,20 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
     result is a nested tuple of immutable scalars that callers only compare.
     """
 
+    largest = _largest_source_arithmetic_expression(text)
+    if largest is None:
+        return None
+    return _formula_arithmetic_topology(largest[3], environment={})
+
+
+@functools.lru_cache(maxsize=4096)
+def _largest_source_arithmetic_expression(
+    text: str,
+) -> tuple[int, int, int, str] | None:
+    """The operation count, start, end and normalized text of that expression."""
+
     tokens = tuple(_SYMBOLIC_ARITHMETIC_TOKEN.finditer(text))
-    candidates: list[tuple[int, int, str]] = []
+    candidates: list[tuple[int, int, int, str]] = []
     for start_index, start_token in enumerate(tokens):
         for end_token in tokens[start_index:]:
             expression_text = _normalized_source_arithmetic_expression(
@@ -39611,17 +41724,17 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
                     candidates.append(
                         (
                             operation_count,
-                            end_token.end() - start_token.start(),
+                            start_token.start(),
+                            end_token.end(),
                             expression_text,
                         )
                     )
     if not candidates:
         return None
-    _operation_count, _length, expression_text = max(
+    return max(
         candidates,
-        key=lambda candidate: (candidate[0], candidate[1]),
+        key=lambda candidate: (candidate[0], candidate[2] - candidate[1]),
     )
-    return _formula_arithmetic_topology(expression_text, environment={})
 
 
 # The mapping is constant, but ``str.maketrans`` was rebuilding it on every
@@ -39679,6 +41792,486 @@ def _is_supported_arithmetic_expression(expression: ast.expr) -> bool:
         )
         for node in ast.walk(expression)
     )
+
+
+# The reader of a printed formula whose names have several words, or that
+# divides with "÷". It reads only a text that it recognizes from end to end: one
+# sentence that leads to the formula, the formula on one line (more lines only
+# inside brackets), and definitions of its names. A line or a phrase that it
+# doesn't recognize may hold a step ("rounded up", the denominator of a printed
+# fraction), and then the older reader decides.
+_PRINTED_FORMULA_LEAD = re.compile(
+    r"""
+    \s*(?:\(?\d+[A-Z]*\)?\s+)?(?:\((?:[a-z]|[ivx]+)\)\s+)?
+    (?:
+        (?:(?:Despite|Under|For\s+the\s+purposes\s+of)\s[^,.;:=—\n]*,?\s)?
+        [^,.;:=—\n]*?\b(?:
+            (?:(?:calculated|worked\s+out|determined|found)\s+)?
+            (?:using|by|under|with)\s+(?:the|this)\s+(?:following\s+)?
+            formula\s*[—:]?\s*
+            | (?:is|are|equals|equal\s+to)\s+
+              (?!(?:equal|calculated|worked|determined|found)\b)(?:the\s+)?
+        )
+    )?
+    """,
+    re.VERBOSE,
+)
+_PRINTED_FORMULA_TOKEN = re.compile(
+    r"""
+    (?P<end>(?<!\s)[.,;](?=\s|$) | \bwhere\b)
+    | (?P<line>\s*\n\s*)
+    | (?P<space>\s+)
+    | (?P<number>(?!\$?[1-9]\d{0,2}\.\d{3}(?!\d))\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\w%‰¢]|[.,]\d)
+    | (?P<sign>\b(?:plus|minus|mal)\b|(?<!\S)[-–](?!\S)|[+*/×÷·•∗∙−])
+    | (?P<bracket>[()])
+    | (?P<word>[A-Za-zÀ-ÖØ-öø-ɏ]+(?:['’][A-Za-z]+)?)(?![\w'’])
+    | (?P<unread>.)
+    """,
+    re.VERBOSE,
+)
+_PRINTED_DEFINITIONS_LEAD = re.compile(
+    r"[.,;]?\s*(?:\(?\d+[A-Z]*\)?\s+)?(?:where|[Ii]n\s+(?:the|this)\s+formula)"
+    r"\s*[,:]?\s*—?\s*"
+)
+_PRINTED_DEFINITION = re.compile(
+    r"(?:\([a-z0-9]{1,4}\)\s*|[a-z]{1,4}\s*\n\s*)?"
+    r"(?P<name>[^,.;:=—\n]+?)\s+(?:is|means)\s+"
+    r"(?:(?![1-9]\d{0,2}\.\d{3}(?!\d))\$?(?P<value>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"|(?P<meaning>[^\d$%,.;:=—\n]+))"
+    r"\s*(?:[;.]\s*(?:and\s+)?|\Z)"
+)
+# A name with one of these words may be no name, or hold a step of its own.
+_NOT_IN_PRINTED_NAME = frozenset(
+    "is are be was were equals equal to as follows formula using the of in by for "
+    "on at with within and or that which where if when then than not no nor but "
+    "until unless from times less over plus minus mal plus moins per cent percent "
+    "half twice double triple third quarter squared square cubed root power sum "
+    "total product difference average mean maximum minimum lesser greater lower "
+    "higher excess above below exceeding beyond under after before without net "
+    "excluding including one two three four five six seven eight nine ten eleven "
+    "twelve twenty dozen hundred thousand million billion x round rounded "
+    "rounding truncated whole nearest cents ignoring disregarding absolute "
+    "negative nil zero ln log sqrt max min pct percentage index indexed beyond "
+    "more fewer extra reciprocal logarithm inclusive exclusive who".split()
+)
+# Of those, the words that the text around a formula may use.
+_AROUND_PRINTED_FORMULA = frozenset(
+    "is are be was were equals equal to as follows formula using the of in by for "
+    "on at with within and or that which where from total".split()
+)
+_PRINTED_NAME_WORDS = 4
+
+
+def _printed_operand_name(words: Sequence[str]) -> str | None:
+    """Join the words of one printed name ("weekly periods")."""
+
+    text = " ".join(words)
+    lowered = [word.casefold() for word in words]
+    if lowered[:2] == ["number", "of"]:
+        lowered = lowered[2:]
+    if (
+        not 0 < len(lowered) <= _PRINTED_NAME_WORDS
+        or not _NOT_IN_PRINTED_NAME.isdisjoint(lowered)
+        # A last small letter can be an exponent that lost its place.
+        or (len(words) > 1 and any(len(w) == 1 and w.islower() for w in words))
+        or _UNREAD_OPERATION.search(text)
+        or _formula_operation_kinds(text)
+    ):
+        return None
+    return re.sub(r"['’]", "", text.replace(" ", "_"))
+
+
+@dataclass(frozen=True)
+class _PrintedFormula:
+    """A formula that was read whole, and the values given to its names."""
+
+    expression: str
+    printed: str
+    values: tuple[tuple[str, float], ...]
+
+
+def _printed_definitions(text: str, names: Collection[str]) -> dict[str, float] | None:
+    """The values that a text of definitions gives, or ``None`` if it says more."""
+
+    if not text.strip(" \t\n.;"):
+        return {}
+    lead = _PRINTED_DEFINITIONS_LEAD.match(text)
+    if lead is None:
+        return None
+    values: dict[str, float] = {}
+    undefined = set(names)
+    position = lead.end()
+    while position < len(text):
+        definition = _PRINTED_DEFINITION.match(text, position)
+        if definition is None:
+            return None
+        name = _printed_operand_name(definition["name"].split())
+        if name not in undefined:
+            return None
+        undefined.remove(name)
+        if definition["value"]:
+            values[name] = float(definition["value"].replace(",", ""))
+        # "Amount B is amount A" is a rule of its own.
+        elif any(
+            re.search(rf"\b{other.replace('_', ' ')}\b", definition["meaning"])
+            for other in names
+            if other != name
+        ):
+            return None
+        position = definition.end()
+    return values
+
+
+@functools.lru_cache(maxsize=4096)
+def _whole_printed_formula(text: str) -> _PrintedFormula | None:
+    """The formula that is all a text prints, as an expression with joined names.
+
+    ``None`` when any part of the text can't be read for certain, or when the
+    older reader reads as much.
+    """
+
+    lead = _PRINTED_FORMULA_LEAD.match(text)
+    start = lead.end() if lead else 0
+    tokens: list[re.Match[str]] = []
+    end = len(text)
+    depth = 0
+    line_open = False
+    lone_sign = False
+    for token in _PRINTED_FORMULA_TOKEN.finditer(text, start):
+        kind = token.lastgroup
+        if kind == "unread":
+            return None
+        if kind == "end" or (kind == "line" and depth <= 0):
+            end = token.start()
+            break
+        if kind in {"line", "space"}:
+            line_open |= kind == "line"
+            continue
+        # Two lines of words inside brackets can be a printed fraction.
+        if line_open and (
+            lone_sign or {kind, tokens[-1].lastgroup} <= {"word", "number"}
+        ):
+            return None
+        # So can a sign alone on its line: the bar of the fraction.
+        lone_sign = kind == "sign" and line_open
+        line_open = False
+        depth += {"(": 1, ")": -1}.get(token[0], 0)
+        tokens.append(token)
+
+    parts: list[str] = []
+    spellings: dict[str, str] = {}
+    signs = 0
+    for is_word, group in itertools.groupby(
+        tokens, key=lambda token: token.lastgroup == "word"
+    ):
+        if is_word:
+            name = _printed_operand_name([token[0] for token in group])
+            # "A" and "a" can be two names; a formula with both isn't read.
+            if name is None or spellings.setdefault(name.casefold(), name) != name:
+                return None
+            parts.append(name)
+            continue
+        for token in group:
+            signs += token.lastgroup == "sign"
+            part = token[0].lstrip("$")
+            if token.lastgroup == "number":
+                part = part.replace(",", "")
+            elif token.lastgroup == "sign":
+                part = _normalized_source_arithmetic_expression(part)
+                part = part.replace("÷", "/")
+            parts.append(part)
+    # A word of the sentence that reached the first name would hide that the
+    # formula prints the same name twice.
+    if signs < (1 if "÷" in text[start:end] else 2) or any(
+        parts[0].casefold().endswith(f"_{n}") for n in spellings
+    ):
+        return None
+    around = text[:start] + " " + text[end:]
+    if (
+        "÷" in around
+        or not (_NOT_IN_PRINTED_NAME - _AROUND_PRINTED_FORMULA).isdisjoint(
+            re.findall(
+                r"[^\W\d_]+", re.sub(r"\A[^A-Za-z]*Under\b", "", around).casefold()
+            )
+        )
+        or _UNREAD_OPERATION.search(around)
+        or _formula_operation_kinds(around)
+    ):
+        return None
+    values = _printed_definitions(text[end:], spellings.values())
+    if values is None:
+        return None
+    expression_text = " ".join(parts)
+    with contextlib.suppress(SyntaxError):
+        expression = ast.parse(expression_text, mode="eval").body
+        if _is_supported_arithmetic_expression(expression) and signs == sum(
+            isinstance(node, ast.BinOp) for node in ast.walk(expression)
+        ):
+            # What the older reader reads as fully, or takes from elsewhere,
+            # keeps its demand.
+            largest = _largest_source_arithmetic_expression(text)
+            if largest is None or (
+                largest[0] < signs and start <= largest[1] and largest[2] <= end
+            ):
+                return _PrintedFormula(
+                    expression_text,
+                    text[start:end],
+                    tuple(sorted(values.items())),
+                )
+    return None
+
+
+def _linked_printed_names(
+    printed: Iterable[str], used: Iterable[str]
+) -> dict[str, str]:
+    """The printed name that each name of a rule states.
+
+    Both have the same words in the same order, and only a leading "number of" may
+    differ. The same name comes before one that differs so.
+    """
+
+    links = {name.casefold(): name for name in printed}
+    same = {name: links[name.casefold()] for name in used if name.casefold() in links}
+    open_names = {
+        name.casefold().removeprefix("number_of_"): name
+        for name in links.values()
+        if name not in same.values()
+    }
+    near = {
+        name: open_names[key]
+        for name in used
+        if name not in same
+        and (key := name.casefold().removeprefix("number_of_")) in open_names
+    }
+    return same | near
+
+
+def _arithmetic_symbol(kind: str, key: object) -> int:
+    """A large whole number that stands for one operand in an identity test."""
+
+    digest = hashlib.sha256(f"{kind}:{key}".encode()).hexdigest()
+    return int(digest[:40], 16)
+
+
+def _number_symbol(value: Any) -> int:
+    # Each number is its own symbol, so 2 + 2 is not 2 × 2.
+    number = float(value)
+    if number in {0.0, 1.0}:
+        return int(number)
+    symbol = _arithmetic_symbol("number", abs(number))
+    return symbol if number > 0 else -symbol
+
+
+def _arithmetic_value(node: ast.expr, symbols: Mapping[str, int]) -> Fraction | None:
+    """The exact value of an expression, or ``None`` if it isn't plain arithmetic."""
+
+    if isinstance(node, ast.Name):
+        return Fraction(symbols[node.id]) if node.id in symbols else None
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            return None
+        return Fraction(_number_symbol(node.value))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        value = _arithmetic_value(node.operand, symbols)
+        return -value if value and isinstance(node.op, ast.USub) else value
+    if not isinstance(node, ast.BinOp):
+        return None
+    left = _arithmetic_value(node.left, symbols)
+    right = _arithmetic_value(node.right, symbols)
+    if left is None or right is None:
+        return None
+    if isinstance(node.op, ast.Add):
+        return left + right
+    if isinstance(node.op, ast.Sub):
+        return left - right
+    if isinstance(node.op, ast.Mult):
+        return left * right
+    if isinstance(node.op, ast.Div) and right:
+        return left / right
+    return None
+
+
+def _divisors(
+    node: ast.expr, symbols: Mapping[str, int], environment: dict[str, Any]
+) -> list[int]:
+    """What an expression that has a value divides by, without known numbers."""
+
+    return [
+        _arithmetic_value(part.right, symbols).numerator
+        for part in ast.walk(node)
+        if isinstance(part, ast.BinOp)
+        and isinstance(part.op, ast.Div)
+        and not _known_numeric_formula_value(part.right, environment)
+    ]
+
+
+def _adds_no_divisor(rule: Iterable[int], printed: Iterable[int]) -> bool:
+    """Whether each divisor of a rule is a product of printed ones and numbers.
+
+    A new one could be zero where the printed formula has a value. The symbols
+    are large, so one that shares no factor with the printed divisors doesn't
+    divide a power of their product.
+    """
+
+    allowed = math.prod(printed)
+    return all(pow(allowed, 64, abs(divisor)) == 0 for divisor in rule)
+
+
+class _LookupOperands(ast.NodeTransformer):
+    """Replace a table lookup (``salary[grade]``) by the name of its table."""
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
+        return node.value if isinstance(node.value, ast.Name) else node
+
+
+# After this many ways to bind the names of a rule, the older check decides.
+_PRINTED_BINDING_LIMIT = 720
+
+
+def _printed_bindings(
+    options: Sequence[Sequence[tuple[str | None, int]]],
+) -> Iterator[tuple[tuple[str | None, int], ...]]:
+    """Each way to give every name an option, with no printed place used twice."""
+
+    def extend(
+        chosen: tuple[tuple[str | None, int], ...],
+    ) -> Iterator[tuple[tuple[str | None, int], ...]]:
+        if len(chosen) == len(options):
+            yield chosen
+            return
+        taken = {place for place, _symbol in chosen if place is not None}
+        for option in options[len(chosen)]:
+            if option[0] not in taken:
+                yield from extend((*chosen, option))
+
+    places = {place for names in options for place, _symbol in names if place}
+    needed = sum(all(place for place, _symbol in names) for names in options)
+    # More names than places: no binding exists, and none needs a search.
+    return extend(()) if needed <= len(places) else iter(())
+
+
+def _formula_has_printed_arithmetic_shape(
+    formula: str,
+    environment: dict[str, Any],
+    *,
+    printed_text: str,
+    raw_text: str,
+    source_text: str,
+) -> bool:
+    """Compare a formula with the arithmetic that the source prints.
+
+    A formula that only ``_whole_printed_formula`` reads whole must equal the
+    printed one as an algebraic identity, so the order of factors is free. In any
+    other text the older reader's piece decides, even when it is a fragment: the
+    other checks compare the kinds of operation and not the steps, so without a
+    shape they would pass an extra "* 2".
+
+    Where the older reader demanded a fragment, no right formula passed, so the
+    new demand is strict: each name of the rule must state its printed name, a
+    named constant needs its value in the source, and a rounded formula stays
+    refused. Where it demanded nothing, a name that states no
+    printed name may stand for any that is left, as before, and a table lookup
+    counts as its operand.
+    """
+
+    printed = _whole_printed_formula(printed_text)
+    topology = _explicit_source_arithmetic_topology(printed_text)
+    # A reference that the cleaning took out of the formula may be part of a name.
+    if printed is None or printed.printed not in raw_text:
+        return topology is None or topology == _formula_arithmetic_topology(
+            formula, environment=environment
+        )
+    strict = topology is not None
+    try:
+        rule = ast.parse(formula.strip(), mode="eval").body
+    except SyntaxError:
+        return False
+    # The older check never passed a formula here, with or without rounding.
+    if not strict:
+        rule = _unwrap_formula_result_wrapper(rule)
+        # The text prints no index, so a lookup counts as its operand. Which row of
+        # a table is which operand isn't certain: then nothing is asked, as before.
+        tables = [
+            node.value.id
+            for node in ast.walk(rule)
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
+        ]
+        rule = _LookupOperands().visit(rule)
+        names = Counter(n.id for n in ast.walk(rule) if isinstance(n, ast.Name))
+        if any(names[table] > 1 for table in tables):
+            return True
+
+    expression = ast.parse(printed.expression, mode="eval").body
+    # Values count only when the whole source is this formula and definitions:
+    # other text can give a second value for some cases.
+    whole = _whole_printed_formula(source_text)
+    stated = dict(whole.values) if whole else {}
+    printed_names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
+    numbers = {
+        float(n.value) for n in ast.walk(expression) if isinstance(n, ast.Constant)
+    }
+    used = sorted({n.id for n in ast.walk(rule) if isinstance(n, ast.Name)})
+    constants = {
+        name: float(environment[name])
+        for name in used
+        if _rulespec_runtime_decimal(environment.get(name)) is not None
+    }
+    links = _linked_printed_names(printed_names, used)
+
+    places = {name: _arithmetic_symbol("name", name) for name in printed_names}
+    bound: dict[str, int] = {}
+    for name, target in links.items():
+        if name in constants and (
+            strict if target not in stated else constants[name] != stated[target]
+        ):
+            return False
+        bound[name] = places[target]
+    open_places = printed_names - set(links.values())
+    known = numbers | {stated[name] for name in open_places & stated.keys()}
+    free = [name for name in used if name not in bound]
+    choices: list[list[tuple[str | None, int]]] = []
+    for name in free:
+        options: list[tuple[str | None, int]] = []
+        if name in constants and (strict or constants[name] in known):
+            options.append((None, _number_symbol(constants[name])))
+        if not strict:
+            options.extend(
+                (place, places[place])
+                for place in sorted(open_places)
+                if name not in constants or place not in stated
+            )
+        choices.append(options)
+    for tried, choice in enumerate(_printed_bindings(choices)):
+        if tried == _PRINTED_BINDING_LIMIT:
+            return True
+        taken = {place for place, _symbol in choice if place is not None}
+        # A place that no name of the rule takes can hold its stated value.
+        values = places | {
+            place: _number_symbol(stated[place])
+            for place in (open_places & stated.keys()) - taken
+        }
+        symbols = bound | {
+            name: symbol for name, (_place, symbol) in zip(free, choice, strict=True)
+        }
+        expected = _arithmetic_value(expression, values)
+        if (
+            expected is not None
+            and expected == _arithmetic_value(rule, symbols)
+            and _adds_no_divisor(
+                _divisors(rule, symbols, environment),
+                [
+                    *_divisors(expression, values, {}),
+                    *(
+                        _number_symbol(node.value)
+                        for node in ast.walk(rule)
+                        if isinstance(node, ast.Constant) and node.value
+                    ),
+                    *(symbols[name] for name, value in constants.items() if value),
+                ],
+            )
+        ):
+            return True
+    return False
 
 
 def _formula_arithmetic_topology(
@@ -40662,7 +43255,11 @@ def _formula_execution_is_blocked_only_by_external_imports(
     environment: dict[str, Any],
     ignore_literals: bool = False,
 ) -> bool:
-    """Allow engine-checked assertions to bridge opaque imported outputs."""
+    """Allow engine-checked assertions to bridge opaque imported outputs.
+
+    A sum or count over rows and a table cell are as opaque here as an import, so
+    an amount that is nothing else takes the same bridge.
+    """
 
     unresolved_names = (
         _formula_execution_reached_names(execution, environment=environment)
@@ -40673,7 +43270,146 @@ def _formula_execution_is_blocked_only_by_external_imports(
         unresolved_names -= {"true", "false"}
     if not unresolved_names:
         return False
-    return unresolved_names <= _rule_external_import_output_names(rule)
+    imported = _rule_external_import_output_names(rule)
+    opaque = _one_row_sum_or_table_cell_names(rule, execution)
+    return unresolved_names <= imported | opaque
+
+
+# One lookup by one key, or one sum or count over rows. Each argument is a name.
+_ONE_ROW_SUM_OR_TABLE_CELL = re.compile(
+    r"\s*(?:(?P<table>[A-Za-z_]\w*)\s*\[\s*[A-Za-z_]\w*\s*\]|"
+    r"(?P<rows>(?:sum_where\s*\(\s*[A-Za-z_]\w*\s*,|count_where\s*\()"
+    r"\s*[A-Za-z_]\w*\s*,\s*[A-Za-z_]\w*\s*\)))\s*",
+    re.ASCII,
+)
+
+
+def _one_row_sum_or_table_cell_names(
+    rule: dict[str, Any], execution: _FormulaExecution
+) -> set[str]:
+    """Name what the check can't read in an amount that is one such value.
+
+    The amount's whole formula is one ``sum_where``, ``count_where`` or table cell.
+    A branch, a second term, a number or a field that changes the value makes it
+    another rule. A cell's key stays out: without a value of its own it blocks.
+    """
+
+    if (
+        execution.trace
+        or rule.get("dtype") not in {"Money", "Decimal", "Rate", "Count", "Integer"}
+        or not set(rule) <= PLAIN_RULE_FIELDS
+    ):
+        return set()
+    match = _ONE_ROW_SUM_OR_TABLE_CELL.fullmatch(execution.leaf)
+    if match is None:
+        return set()
+    return (
+        {match["table"]}
+        if match["table"]
+        else set(_FORMULA_IDENTIFIER.findall(match["rows"]))
+    )
+
+
+def _row_condition(
+    rule: dict[str, Any], execution: _FormulaExecution, conditions: frozenset[str]
+) -> set[str]:
+    """The condition of an amount that is one sum or count over rows, if listed.
+
+    A name that also stands as what is added up is more than the condition.
+    """
+
+    if not conditions or not _one_row_sum_or_table_cell_names(rule, execution):
+        return set()
+    match = _ONE_ROW_SUM_OR_TABLE_CELL.fullmatch(execution.leaf)
+    names = _FORMULA_IDENTIFIER.findall(match["rows"] or "") if match else []
+    return set(names[-1:]).difference(names[:-1]) & conditions
+
+
+def _row_conditions_shown_both_ways(
+    principal_rules: Mapping[str, dict[str, Any]],
+    declarations: Mapping[str, dict[str, Any]],
+    listed_rules: Sequence[object],
+    asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
+    local_module: str | None,
+) -> frozenset[str]:
+    """Judgments of a person that this module's cases assert as a yes and as a no.
+
+    Both answers must come from one formula, so neither the rule nor anything of this
+    file that it reads, however far down, may have a second version, or be read in a
+    way that could hide one. An undetermined answer shows neither; an answer that the
+    runner doesn't take spoils the evidence.
+    """
+
+    if not listed_rules:
+        return frozenset()
+    shown = set()
+    unclear = _names_that_can_hide_a_version(listed_rules, declarations)
+    for name, rule in principal_rules.items():
+        if rule.get("dtype") != "Judgment" or rule.get("entity") != "Person":
+            continue
+        answers: set[str] = set()
+        for case in asserted_by_rule.get(name, ()):
+            if _case_outputs_belong_to_local_module(
+                case, principal_rules, local_module
+            ):
+                asserted = _test_case_asserted_output_value(case, name)
+                rows = asserted if isinstance(asserted, list) else [asserted]
+                # As the runner reads the expected value of a judgment.
+                answers |= {
+                    str(value).strip().lower().replace("-", "_") for value in rows
+                }
+        if answers - {"undetermined"} != {"holds", "not_holds"}:
+            continue
+        reads = {name, *_rule_transitive_read_names(name, declarations)}
+        if not reads & unclear and all(
+            len(declarations[item].get("versions") or ()) < 2
+            for item in reads & declarations.keys()
+        ):
+            shown.add(name)
+    return frozenset(shown)
+
+
+def _names_that_can_hide_a_version(
+    rules: Sequence[object], declarations: Mapping[str, dict[str, Any]]
+) -> set[str]:
+    """The names that a walk from formula to formula can't follow to every version.
+
+    ``rules`` are the file's rules as listed: the engine joins two entries of one
+    name, and ``declarations`` hold only one of them. A ``sets`` record gives its
+    target another rule's versions. A relation can be read under its member's name,
+    and can take its rows from a path or from another relation of this file. A rule
+    can hold its formula outside its versions.
+    """
+
+    listed = [rule for rule in rules if isinstance(rule, Mapping)]
+    names = [str(rule.get("name") or "").strip() for rule in listed]
+    relations = [
+        (name, spec)
+        for name, rule in zip(names, listed, strict=True)
+        if isinstance(spec := rule.get("derived_relation"), Mapping)
+    ]
+    unclear = {name for name, count in Counter(names).items() if count > 1}
+    unclear |= {
+        str(record.get("target")).rsplit("#", 1)[-1].strip()
+        for rule in listed
+        if isinstance(record := rule.get("source_relation"), Mapping)
+        and record.get("type") == "sets"
+    }
+    unclear |= {name for name, rule in declarations.items() if rule.get("formula")}
+    unclear |= {
+        str(member)
+        for name, spec in relations
+        if (member := spec.get("member_relation")) and member != name
+    }
+    known = unclear | {name for name, _spec in relations}
+    for name, spec in relations:
+        source = spec.get("source_relation", spec.get("source"))
+        rows = str(source).rsplit("#", 1)[-1]
+        if spec.get("source_path") or rows.removeprefix("relation.") in known:
+            unclear.add(name)
+    # The engine reads a name such as ``limits/older_age`` whole, the walk its parts.
+    unclear |= {name for name in names if not _FORMULA_IDENTIFIER.fullmatch(name)}
+    return set(_FORMULA_IDENTIFIER.findall(" ".join(unclear)))
 
 
 def _formula_execution_reached_names(
@@ -43252,6 +45988,7 @@ def _branch_boundary_test_witnesses(
     branch: SourceStructureBranch,
     boundary: NumericOccurrenceLike,
     *,
+    place_context: tuple[str, str] = ("", ""),
     principal_rules: dict[str, dict[str, Any]],
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     asserted_by_rule: dict[str, list[dict[str, Any]]],
@@ -43372,6 +46109,7 @@ def _branch_boundary_test_witnesses(
                         bound_execution,
                         boundary,
                         source_text=authoritative_numeric_recall_text(branch.text),
+                        place_context=place_context,
                         input_names=input_names,
                         formula_environment=bound_execution.constant_environment,
                         evaluation_environment=execution_environment,
@@ -43448,6 +46186,7 @@ def _branch_boundary_test_witnesses(
                                 scaled_execution,
                                 boundary,
                                 selector_names=selector_names,
+                                place_context=place_context,
                                 source_text=authoritative_numeric_recall_text(
                                     branch.text
                                 ),
@@ -43586,6 +46325,7 @@ def _case_scaled_percentage_boundary_evidence(
     boundary: NumericOccurrenceLike,
     *,
     selector_names: set[str],
+    place_context: tuple[str, str] = ("", ""),
     source_text: str,
     source_interval: _NumericInterval | None,
     source_boolean_polarity: int,
@@ -43647,6 +46387,7 @@ def _case_scaled_percentage_boundary_evidence(
                                 source_text,
                                 boundary=boundary,
                                 base_name=base_node.id,
+                                place_context=place_context,
                             )
                         ):
                             continue
@@ -43824,6 +46565,7 @@ def _formula_execution_binds_boundary(
     boundary: NumericOccurrenceLike,
     *,
     source_text: str,
+    place_context: tuple[str, str] = ("", ""),
     input_names: set[str],
     formula_environment: dict[str, Any],
     evaluation_environment: dict[str, Any] | None = None,
@@ -43871,6 +46613,7 @@ def _formula_execution_binds_boundary(
             boundary_names=boundary_names,
             boundary=boundary,
             source_text=source_text,
+            place_context=place_context,
             formula_environment=resolved_environment,
             source_bound_boundary_names=source_bound_boundary_names,
             source_bound_constant_occurrences=source_bound_constant_occurrences,
@@ -43891,6 +46634,7 @@ def _formula_text_has_boundary_comparison(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     source_interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
@@ -43932,6 +46676,7 @@ def _formula_text_has_boundary_comparison(
                     boundary_names=boundary_names,
                     boundary=boundary,
                     source_text=source_text,
+                    place_context=place_context,
                     formula_environment=formula_environment,
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
@@ -44361,6 +47106,7 @@ def _formula_node_boundary_value(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
     numeric_value_is_grounded: NumericGroundingPredicate,
@@ -44394,6 +47140,7 @@ def _formula_node_boundary_value(
                     source_text,
                     boundary=boundary,
                     base_name=base.id,
+                    place_context=place_context,
                 )
             ):
                 boundary_factor = candidate
@@ -44438,13 +47185,120 @@ def _formula_node_boundary_value(
     )
 
 
+# Manuals print the base of a percentage by its acronym too, with or without "of"
+# ("133% FPG", "133% of FPL"). Only these two are read, each as its words.
+_POVERTY_ACRONYM_WORDS = {
+    "fpg": ("federal", "poverty", "guideline"),
+    "fpl": ("federal", "poverty", "level"),
+}
+
+
+# States and territories by postal code, and two names of the 48 adjoining States.
+_POVERTY_PLACES = dict(
+    entry.split("=")
+    for entry in """
+    al=alabama ak=alaska az=arizona ar=arkansas ca=california co=colorado
+    ct=connecticut de=delaware dc=district_of_columbia fl=florida ga=georgia
+    hi=hawaii id=idaho il=illinois in=indiana ia=iowa ks=kansas ky=kentucky
+    la=louisiana me=maine md=maryland ma=massachusetts mi=michigan mn=minnesota
+    ms=mississippi mo=missouri mt=montana ne=nebraska nv=nevada nh=new_hampshire
+    nj=new_jersey nm=new_mexico ny=new_york nc=north_carolina nd=north_dakota
+    oh=ohio ok=oklahoma or=oregon pa=pennsylvania ri=rhode_island sc=south_carolina
+    sd=south_dakota tn=tennessee tx=texas ut=utah vt=vermont va=virginia
+    wa=washington wv=west_virginia wi=wisconsin wy=wyoming as=american_samoa
+    gu=guam mp=northern_mariana_islands pr=puerto_rico vi=virgin_islands
+    um=minor_outlying_islands contiguous=contiguous lower_48=lower_48
+    """.split()
+)
+_POVERTY_PLACE_CODES = {name: code for code, name in _POVERTY_PLACES.items()}
+_POVERTY_PLACE_PATTERN = re.compile(
+    r"(?:^|_)(?P<place>"
+    + "|".join(sorted(_POVERTY_PLACE_CODES.keys() | _POVERTY_PLACES.keys()))
+    + r")(?=_|$)"
+)
+
+
+def _percentage_place_evidence(
+    source_text: str, offset: int, place_context: tuple[str, str]
+) -> tuple[str, str]:
+    preceding, citation = place_context
+    before = source_text[:offset]
+    previous, _, line = (preceding + before).rpartition("\n")
+    heading = previous.rstrip().split("\n")[-1]
+    if not _is_title_case_manual_heading(heading) or re.search(r"[.;!?%]", heading):
+        heading = ""
+    clause_start = re.split(r"[.;!?]", line)[-1]
+    clause_end = re.split(r"[;!?\n]|\.(?!\d)", source_text[offset:], maxsplit=1)[0]
+    return f"{heading} {clause_start}{clause_end}", citation
+
+
+def _poverty_name_places(name: str) -> list[re.Match[str]]:
+    """The places in the name of a poverty amount.
+
+    A place written out counts anywhere. A postal code counts only at either end of
+    the name or beside the amount's own words (``fpg_ak``): "in", "or" and "as" are
+    ordinary words as well (``fpg_for_individual_or_household``).
+    """
+
+    places = []
+    for match in _POVERTY_PLACE_PATTERN.finditer(name):
+        before = name[: match.start()].rpartition("_")[2]
+        after = name[match.end() :].removeprefix("_").partition("_")[0]
+        if (
+            match["place"] in _POVERTY_PLACE_CODES
+            or not (before and after)
+            or _POVERTY_NAME_WORD.fullmatch(before)
+            or _POVERTY_NAME_WORD.fullmatch(after)
+        ):
+            places.append(match)
+    return places
+
+
+def _percentage_place_named(place: str, evidence: tuple[str, str]) -> bool:
+    text, citation = evidence
+    code = _POVERTY_PLACE_CODES.get(place, place)
+    # A code counts in capitals, so that "in" and "or" name no State, and as the
+    # jurisdiction of the citation path.
+    if re.search(rf"\b{code.upper()}\b", text) or code in re.split(
+        r"[-/]", citation.partition("/")[0]
+    ):
+        return True
+    # Read whole names ("West Virginia" is not Virginia).
+    words = re.sub(r"\W+", "_", f"{text} {citation}".lower())
+    return any(
+        match["place"] == _POVERTY_PLACES[code]
+        for match in _POVERTY_PLACE_PATTERN.finditer(words)
+    )
+
+
+_POVERTY_NAME_WORD = re.compile(r"federal|poverty|fp[gl]|guidelines?|levels?")
+# Behind "of", only these words may stand before the poverty amount: "60% of state
+# median income (200% FPG)" and "60% of SMI or the FPG" take another base. Behind the
+# amount, only its household size still belongs to it.
+_POVERTY_BASE = re.compile(
+    r"\s*(?:%|percent)?\s*(?P<base>(?:FP[GL]|of\s+"
+    r"(?:(?:the|current|applicable|appropriate|annual|monthly|federal|income|HHS|"
+    r"(?:FY\s*)?(?:19|20)\d\d)\s+)*"
+    r"(?:FP[GL]|poverty\s+(?:income\s+)?(?:guidelines?|levels?)))\b"
+    r"(?:\s+for\s+(?:(?:a|the)\s+)?(?:family|household)"
+    r"(?:\s+of\s+(?:the\s+same|that))?\s+size\b)?)",
+    re.IGNORECASE,
+)
+
+
 def _source_percentage_base_matches(
     source_text: str,
     *,
     boundary: NumericOccurrenceLike,
     base_name: str,
+    place_context: tuple[str, str] = ("", ""),
 ) -> bool:
-    """Require an explicit ``percent of`` base when the source provides one."""
+    """Require an explicit ``percent of`` base when the source provides one.
+
+    The words of the input's name are looked for in the base as it is printed, up to
+    the next percentage. Only where that fails, ``FPG`` and ``FPL`` are read as their
+    words, in the text and in the name, also directly behind the percentage.
+    """
 
     trailing_text = source_text[boundary.end :]
     explicit_base = re.match(
@@ -44454,11 +47308,41 @@ def _source_percentage_base_matches(
         trailing_text,
         flags=re.IGNORECASE,
     )
-    if explicit_base is None:
+    normalized = _normalized_selector_name(base_name)
+    if explicit_base is not None and _percentage_tokens_match(
+        _collapse_text(explicit_base.group("base")).lower(),
+        tuple(normalized.split("_")),
+    ):
+        return True
+
+    poverty_base = _POVERTY_BASE.match(trailing_text)
+    if poverty_base is None:
         return False
-    searchable_text = explicit_base.group("base")
-    collapsed = _collapse_text(searchable_text).lower()
-    selector_tokens = tuple(_normalized_selector_name(base_name).split("_"))
+    places = _poverty_name_places(normalized)
+    if places:
+        evidence = _percentage_place_evidence(
+            source_text, boundary.start, place_context
+        )
+        if not all(_percentage_place_named(m["place"], evidence) for m in places):
+            return False
+    for place in reversed(places):
+        normalized = normalized[: place.start()] + normalized[place.end() :]
+    selector_tokens = tuple(
+        word
+        for token in normalized.strip("_").split("_")
+        for word in _POVERTY_ACRONYM_WORDS.get(token, (token,))
+    )
+    return "poverty" in selector_tokens and _percentage_tokens_match(
+        re.sub(
+            r"\bfp[gl]\b",
+            lambda acronym: " ".join(_POVERTY_ACRONYM_WORDS[acronym.group()]),
+            _collapse_text(poverty_base["base"]).lower(),
+        ),
+        selector_tokens,
+    )
+
+
+def _percentage_tokens_match(collapsed: str, selector_tokens: tuple[str, ...]) -> bool:
     concept_tokens = tuple(
         token
         for token in selector_tokens
@@ -45131,6 +48015,57 @@ def _formula_has_direct_connectorless_upper_bound(
     )
 
 
+# A comparison worded in two halves, one of them equality: "equal to or less
+# than $133", "equals or exceeds $133", "at/below $133", "less than, or equal
+# to, $133". Both halves state one limit, and the limit holds at the amount
+# itself. This closed list serves the reader of a sentence's limits, its split
+# into clauses and the filter before it; `_STATED_BOUND_ALTERNATIVE` and
+# `_source_relation_tokens` keep their own wordings. A half that isn't listed here
+# is read alone.
+_EQUAL_HALF = (
+    r"(?:equal(?:s|l?ed|l?ing)?(?:\s+to)?|equivalent\s+to|(?:the\s+)?same\s+as|"
+    r"meet(?:s|ing)?)"
+)
+_UPPER_HALF = r"(?:(?:less|lower|smaller|fewer)\s+than|below|under)"
+_LOWER_HALF = (
+    r"(?:(?:more|greater|higher|larger)\s+than|above|over|in\s+excess\s+of|"
+    r"exceed(?:s|ed|ing)?)"
+)
+_HALVES_JOINED = r"(?:\s+or\s+|\s*/\s*)(?:(?:is|are|be)\s+)?"
+_INCLUSIVE_COMPARISON = re.compile(
+    # "no more than or equal to" is left alone: "no" belongs to the first half.
+    r"(?P<no>\bno\s+)?\b(?:"
+    rf"(?:(?P<equal>{_EQUAL_HALF})|at)(?P<comma>\s*,)?{_HALVES_JOINED}"
+    rf"(?:(?P<upper>{_UPPER_HALF})|{_LOWER_HALF})\b(?(comma)(?:\s*,)?)|"
+    # "less or equal to" leaves out the "than" of its first half.
+    rf"(?:(?P<first_upper>{_UPPER_HALF}|less)|{_LOWER_HALF}|more|greater)"
+    r"(?P<first_comma>\s*,)?"
+    rf"{_HALVES_JOINED}equal(?:s|l?ed|l?ing)?(?:\s+to)?\b"
+    r"(?(first_comma)(?:\s*,)?))"
+    # The numbers reader takes "2/3" for 2, so no wording before a slash fraction.
+    r"(?!(?:\s*,)?\s*(?:to(?:\s*,)?\s*)?\d+\s*/\s*\d)",
+    flags=re.IGNORECASE,
+)
+
+
+def _with_inclusive_comparisons_joined(text: str) -> str:
+    """Write each two-half comparison as `at most` or `at least`.
+
+    The replacement is filled up with spaces to the wording's length, so every
+    offset in the text stays valid.
+    """
+
+    def joined(match: re.Match[str]) -> str:
+        wording = match.group()
+        is_upper = match["upper"] or match["first_upper"]
+        comparison = "at most" if is_upper else "at least"
+        if match["no"] or len(wording) < len(comparison):
+            return wording
+        return comparison.ljust(len(wording))
+
+    return _INCLUSIVE_COMPARISON.sub(joined, text)
+
+
 def _formula_bound_from_comparison(
     comparison: str,
     occurrence: NumericOccurrenceLike,
@@ -45538,6 +48473,14 @@ _FIRST_GAP_FILLER = re.compile(
     r")",
     flags=re.IGNORECASE,
 )
+# A two-half comparison with its amount behind it. "Meets or exceeds the standards
+# under 7 AAC 70" states no limit of 7.
+_INCLUSIVE_LIMIT = re.compile(
+    _INCLUSIVE_COMPARISON.pattern
+    + _FIRST_GAP_FILLER.pattern
+    + rf"(?:\d|{_ENGLISH_CARDINAL_PHRASE}\b)",
+    flags=re.IGNORECASE,
+)
 # The raw text after the first amount of "von 500 Euro an": an optional unit,
 # then the open-range word.
 _VON_OPEN_RANGE_CONTINUATION = re.compile(
@@ -45705,6 +48648,7 @@ def _formula_interval_from_text(
     text = _mask_quoted_integer_delimiters(text)
     if _formula_has_unequal_english_parenthetical_amount(text):
         return None
+    text = _with_inclusive_comparisons_joined(text)
     lowered = text.lower()
     clause = _strip_source_clause_marker(text).lower()
     if re.match(
@@ -46210,7 +49154,7 @@ def _source_exception_branches(
     ] = {}
     with _condition_cue_scope(corpus_citation_path):
         condition_cues = _source_exception_or_applicability_matches(
-            source_text, raw_source_text=raw_source_text
+            source_text, raw_source_text=raw_source_text, branch_openers=True
         )
     for match in condition_cues:
         if any(
@@ -46229,6 +49173,10 @@ def _source_exception_branches(
             deferred_paths=deferred_paths,
         ):
             continue
+        if corpus_citation_path.startswith("nz/") and _nz_falls_dates_an_amount(
+            source_text, match
+        ):
+            continue
         clause = next(
             (
                 (start, end, text)
@@ -46238,6 +49186,14 @@ def _source_exception_branches(
             (match.start(), match.end(), match.group(0)),
         )
         matches_by_clause.setdefault(clause, []).append(match)
+
+    # A clause with another condition word is one branch per such word, as before
+    # the UK exclusion wording. Cut at "is not a person who", its "if" branch would
+    # lose the words that say what the condition does.
+    for clause, found in matches_by_clause.items():
+        matches_by_clause[clause] = [
+            match for match in found if match.re is not _UK_CONDITION
+        ] or found
 
     for (
         clause_start,
@@ -46347,8 +49303,13 @@ def _source_exception_or_applicability_matches(
     source_text: str,
     *,
     raw_source_text: str | None = None,
+    branch_openers: bool = False,
 ) -> tuple[re.Match[str], ...]:
-    """Return ordered, de-duplicated negative and positive condition cues."""
+    """Return ordered, de-duplicated negative and positive condition cues.
+
+    Only branch discovery (``branch_openers``) reads the UK exclusion wording;
+    the readers of one branch's text keep their old cues.
+    """
 
     raw_source = source_text if raw_source_text is None else raw_source_text
     header_cue = None
@@ -46365,6 +49326,7 @@ def _source_exception_or_applicability_matches(
         for match in (
             *_EXCEPTION_LANGUAGE.finditer(source_text),
             *_APPLICABILITY_LANGUAGE.finditer(source_text),
+            *(_uk_condition_cues(source_text) if branch_openers else ()),
         )
         if match.span() != header_cue
         and not _is_concessive_condition_cue(source_text, match)
@@ -46389,11 +49351,77 @@ def _source_exception_or_applicability_matches(
     )
 
 
+_UK_CONDITION = re.compile(
+    r"\bis\s+not\s+a\s+person\s+(?:who|to\s+whom)\b", re.IGNORECASE
+)
+
+
+def _uk_condition_cues(source_text: str) -> Iterator[re.Match[str]]:
+    if _condition_cues_read_uk_text():
+        yield from _UK_CONDITION.finditer(source_text)
+
+
 def _condition_cues_read_uk_text() -> bool:
     """Whether the condition-cue reader sees text from a UK corpus."""
 
     namespace = _CONDITION_CUE_CITATION_PATH.get().split("/", 1)[0]
     return namespace == "uk" or namespace.startswith("uk-")
+
+
+# "The levy is the rate for the tax year in which the relationship period falls." says
+# what an amount is, and "falls" only which year's amount it takes. In "not entitled to a
+# grant for the week in which the holiday period falls" the same words are the condition.
+# So the sentence must be this one, without a word that can limit it.
+_NZ_PLAIN_WORD = (
+    r"(?!(?:not|no|never|only|if|unless|when|where|except|other|than|entitled|eligible|"
+    r"payable|paid|due|charged|granted|liable|must|may|shall|can|cannot|who|whose|which|"
+    r"that|and|or|but|per|within|until|before|after)\b)[\w()$'\u2019-]+\s+"
+)
+_NZ_TIME = (
+    r"(?:(?!(?:for|of|in|on|to|by|from|with)\b)[^\W\d_]+\s+){0,2}"
+    r"(?:time|day|date|week|fortnight|month|quarter|year|period)\s+"
+)
+_NZ_AMOUNT_OF_A_TIME = re.compile(
+    rf"\s*(?:{_NZ_PLAIN_WORD})+(?:is|means|equals)\s+the\s+(?:{_NZ_PLAIN_WORD}){{0,6}}"
+    rf"(?:rate|amount|income|value|average|total)\s+(?:of\s+(?:{_NZ_PLAIN_WORD}){{1,4}})?"
+    rf"(?:\([^()]*\)\s+)?(?:for|of|in)\s+the\s+{_NZ_TIME}(?:in|on|during)\s+which\s+"
+    rf"the\s+{_NZ_TIME}",
+    flags=re.IGNORECASE,
+)
+# ME 3(3)(a)(i) puts "is" in the parent item and continues after "falls".
+_NZ_AMOUNT_ITEM = re.compile(
+    rf"\s*(?:\([ivx]+\)\s*)?the\s+amount\s+of\s+(?:{_NZ_PLAIN_WORD})+"
+    rf"for\s+the\s+{_NZ_TIME}in\s+which\s+the\s+{_NZ_TIME}",
+    flags=re.IGNORECASE,
+)
+# The parent says that the item is an amount. "Is not entitled to" says something else.
+_NZ_AMOUNT_PARENT = re.compile(
+    r"(?:\A|\b(?:is|means|equals)\s*\u2014?)(?:\s*\([a-z\d]+\))*\s*\Z",
+    re.IGNORECASE,
+)
+_NZ_LABEL_LINE = re.compile(r"^[^\S\n]*(?:\d+[A-Z]*|[a-z]{1,4})[^\S\n]*$", re.MULTILINE)
+
+
+def _nz_falls_dates_an_amount(source_text: str, match: re.Match[str]) -> bool:
+    """Whether "falls" only says which time's amount a definition takes."""
+
+    if match.group(0).lower() != "falls":
+        return False
+    if re.compile(r"\s+that\s+is\s+attributable\s+to\b", re.IGNORECASE).match(
+        source_text, match.end()
+    ):
+        start = source_text.rfind("\n", 0, match.start()) + 1
+        parent = _NZ_LABEL_LINE.sub(" ", source_text[:start])
+        return (
+            _NZ_AMOUNT_ITEM.fullmatch(source_text[start : match.start()]) is not None
+            and _NZ_AMOUNT_PARENT.search(parent) is not None
+        )
+    if re.compile(r"\s*[.;]").match(source_text, match.end()) is None:
+        return False
+    sentence = re.split(r"[.;:]\s", source_text[: match.start()])[-1]
+    # A dash and a label open the list of times: "is the rate for—", "i".
+    sentence = _NZ_LABEL_LINE.sub(" ", sentence).replace("\u2014", " ")
+    return _NZ_AMOUNT_OF_A_TIME.fullmatch(sentence) is not None
 
 
 def _is_english_verb_falls(match: re.Match[str]) -> bool:
@@ -48634,6 +51662,27 @@ def _unwitnessed_exception_branches(
         if bare_outline(source_text, corpus_citation_path=corpus_citation_path)
         else ()
     )
+    from .pair_named_fact import drop_poorly_named_pairs
+
+    well_named = functools.partial(
+        drop_poorly_named_pairs,
+        switched={
+            witness.selector_name
+            for witness in toggled_exception_selectors
+            | (row_allocation.witnesses if row_allocation is not None else set())
+        },
+        principal_rules=principal_rules,
+        formula_environment=formula_environment or {},
+        notes=list_feedback,
+    )
+    from .pair_version import drop_ended_pairs
+
+    still_shown = functools.partial(
+        drop_ended_pairs,
+        principal_rules=principal_rules,
+        formula_environment=formula_environment or {},
+        notes=list_feedback,
+    )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
         witnesses = _exception_witnesses_for_branch(
@@ -48649,6 +51698,8 @@ def _unwitnessed_exception_branches(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
+        witnesses = well_named(witnesses, branch, asserted_by_rule)
+        witnesses = still_shown(witnesses, branch, asserted_by_rule)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -48742,10 +51793,13 @@ def _unwitnessed_exception_branches(
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
             )
+            witnesses = well_named(witnesses, branch, row_allocation.assertions)
+            witnesses = still_shown(witnesses, branch, row_allocation.assertions)
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses
-                if branch.required_principal_output in (None, witness.rule_name)
+                if not witness.one_version
+                and branch.required_principal_output in (None, witness.rule_name)
             )
         row_allocation.candidates = normalized
         row_allocation.missing = missing
@@ -50727,6 +53781,49 @@ def _formula_comparison_changes_boolean_output(
     ) is (not actual)
 
 
+def _uk_exclusion_regulations(clause: str) -> set[str]:
+    """Filter only a complete list ending in 'and' or 'or' and a verb."""
+    lead = re.search(
+        r"\bis\s+not\s+a\s+person\s+to\s+whom\s+regulation\s+", clause, re.I
+    )
+    if not lead:
+        return set()
+    item = re.compile(
+        rf"(\d+[a-z]*)\b(?:{_ENGLISH_TITLE_GAP}{_ENGLISH_REFERENCE_TITLE})?",
+        re.I,
+    )
+    separator = re.compile(
+        r"(?:(?:\s*,)?\s+(and|or)\s+|\s*,\s*)(?:regulation\s+)?", re.I
+    )
+    numbers = set()
+    pos = lead.end()
+    last = False
+    while member := item.match(clause, pos):
+        numbers.add(member[1].lower())
+        if last:
+            if re.match(r"\s+appl(?:y|ies)\b", clause[member.end() :], re.I):
+                return numbers
+            break
+        join = separator.match(clause, member.end())
+        if not join:
+            break
+        last = bool(join[1])
+        pos = join.end()
+    return set()
+
+
+def _matches_exclusion_list(name: str, owner: str, numbers: set[str]) -> bool:
+    """Whether a toggle's name allows it to witness an exclusion by this list.
+
+    A name that begins with a regulation must name one of the list, or none but
+    the unit's own (``owner``), which only says where the condition stands.
+    """
+    if not re.match(r"regulation_\d+[a-z]*_", name):
+        return True
+    references = set(re.findall(r"regulation_(\d+[a-z]*)(?![a-z0-9])", name))
+    return bool(references & numbers) or references <= {owner}
+
+
 def _exception_witnesses_for_branch(
     branch: SourceStructureBranch,
     *,
@@ -50747,6 +53844,35 @@ def _exception_witnesses_for_branch(
         _source_has_greater_alternative_condition(branch.text)
     ):
         return set()
+    # In a UK exclusion by a list of regulations, a toggle explicitly naming
+    # a different regulation cannot witness the list just by sharing "applies".
+    # A clause with another condition word is that word's branch, and its pair may
+    # rightly name a regulation outside the list ("if regulation 5 applies and ...").
+    if _condition_cues_read_uk_text():
+        clause = _strip_source_clause_marker(branch.text)
+        if (
+            numbers := _uk_exclusion_regulations(clause)
+        ) and not _source_exception_or_applicability_matches(branch.text):
+            # The unit's own regulation, as in uk/regulation/ssi/2012/319/14. The
+            # last number of schedule/1/paragraph/20 or article/20 is none.
+            unit = re.match(
+                r"[^/]+/regulation/[a-z]+/\d+/\d+/(\d+[a-z]*)(?![^/])",
+                corpus_citation_path,
+                re.I,
+            )
+            owner = unit[1].lower() if unit else ""
+            # Only declared inputs may use their owner's prefix. Computed rules
+            # for other paragraphs can also end in "applies".
+            inputs = input_declarations or {}
+            toggled_exception_selectors = {
+                witness
+                for witness in toggled_exception_selectors
+                if _matches_exclusion_list(
+                    witness.selector_name,
+                    owner if witness.selector_name in inputs else "",
+                    numbers,
+                )
+            }
     # Pairs proven only by the module's reads bind through the clause-owned
     # comparison route below, never through the name or cue routes.
     candidate_selectors = toggled_exception_selectors
@@ -50886,6 +54012,9 @@ def _exception_witnesses_for_branch(
     )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
+    from .case_opening import sentence_pairs
+    from .pair_input_names import named_witnesses
+
     return (
         equality_witnesses
         | residence_witnesses
@@ -50978,6 +54107,31 @@ def _exception_witnesses_for_branch(
                 rule=principal_rules[witness.rule_name],
             )
         }
+        # Last: of two equal pairs, a union keeps the first, and these only add.
+        | named_witnesses(
+            {
+                witness
+                for witness in toggled_exception_selectors
+                - residence_candidates
+                - equality_candidates
+                if witness.rule_name in affecting_rules
+            },
+            branch,
+            condition_text=condition_text,
+            numeric_interval=numeric_interval,
+            requirement=requirement,
+            source_text=source_text,
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            asserted_by_rule=asserted_by_rule,
+        )
+        | sentence_pairs(
+            toggled_exception_selectors,
+            source_text,
+            branch.start,
+            principal_rules=principal_rules,
+            asserted_by_rule=asserted_by_rule,
+        )
     )
 
 
@@ -52463,6 +55617,103 @@ _BARE_REFERENCE_LEAD = re.compile(
 )
 
 
+class _LiftedBar(str):
+    """ "enable", where the exception lifts a bar on using something.
+
+    An output can state the use ("formula_may_be_used"), the bar itself or what applies
+    instead, and a fact can state the exception or its opposite. Only an output whose
+    name says that the barred thing is used is read as enabled, and only by a fact in
+    plain words. For any other the exception goes on excluding, as before.
+    """
+
+    subject: tuple[str, ...] = ()
+
+    def __format__(self, spec: str) -> str:
+        return "enable, where the output's name says that it is used"
+
+    def is_stated_by(
+        self, witness: _ExceptionWitness, rule: Mapping[str, Any] | None
+    ) -> bool:
+        from .exception_fact_orientation import _UNSURE
+
+        said = _bar_words(witness.rule_name)
+        described = str((rule or {}).get("description") or "")
+        return (
+            witness.active_value is True
+            and _UNSURE.search(witness.selector_name.replace("_", " ")) is None
+            # "The daily formula in subsection (2)": a formula, and maybe which.
+            and self.subject[0] in said
+            and not _WORDS_FOR_USE.isdisjoint(said)
+            and _WORDS_FOR_USE.union(self.subject, _WORDS_AROUND_USE).issuperset(said)
+            and _SAYS_NOT_USED.search(described) is None
+        )
+
+
+_WORDS_FOR_USE = frozenset("use used using apply applie applied allowed".split())
+_WORDS_AROUND_USE = frozenset("may can is are be to for in of the a an".split())
+_SAYS_NOT_USED = re.compile(
+    r"\b(?:no|not|nor|never|neither|none|non|without|cannot|false|unused|unavailable|"
+    r"dis(?:allow|appl|regard)\w*|inapplicable|invalid|void|prohibit\w*|barr?(?:ed|s)?|"
+    r"bann?(?:ed|s)?|forbid\w*|restrict\w*|limit\w*|exclu\w*|except\w*|unless|"
+    r"den(?:y|ied|ies|ial)|reject\w*|refus\w*|stop\w*|ceas\w*|other\w*|instead)\b",
+    flags=re.IGNORECASE,
+)
+# "The formula in subsection (2) should not be used to calculate an amount, except ...":
+# one plain subject, at most a purpose, and one plain exception. A day, a person or a
+# number would limit the bar itself, and a second verb could own the exception.
+_NZ_BAR_ON_USE = re.compile(
+    r"(?:\A|[.;:,\u2014\n])\s*(?:(?:and|but|or)\s+)?"
+    r"(?P<subject>(?:(?!(?:that|which|who|whom|whose|where|when|if|unless|except|and|or)\b)"
+    r"[\w()'\u2019-]+[^\S\n]+)+?)"
+    r"(?:should|must|may|shall)\s+not\s+be\s+used"
+    r"(?:\s+to(?:\s+(?!(?:and|or|but|nor|that|which|who|whom|whose|where|when|whether|if|"
+    r"unless|except|on|by|after|before|during|while|until|within|outside|more|less|than)"
+    r"\b)[^\W\d_][\w'\u2019-]*)+"
+    r"(?:\s+(?:paragraph|subsection|section)\s+"
+    r"(?:(?:[A-Z]{1,3}\s+)?\d+[A-Z]*|\([a-z0-9]+\))(?:\([a-z0-9]+\))*)?)?"
+    r"\s*,?\s+(?P<cue>unless|except(?!\s+(?:that|as)\b))\b"
+    r"(?P<exception>(?:(?!\b(?:and|or|but)\b)[^.;:,])+)[.;:]?\s*",
+    flags=re.IGNORECASE,
+)
+
+
+def _bar_words(text: str) -> list[str]:
+    return [
+        word.removesuffix("s") if len(word) > 3 else word
+        for word in re.findall(r"[a-z]+|\d+", text.casefold())
+    ]
+
+
+def _nz_lifted_bar(text: str) -> _LiftedBar | None:
+    """Read "the formula should not be used ..., except ..." in New Zealand law.
+
+    The exception must be the clause's only condition ("except if" is one), in words
+    that don't leave open whether a fact or its opposite brings it about.
+    """
+
+    from .exception_fact_orientation import _UNSURE
+
+    if not _CONDITION_CUE_CITATION_PATH.get().startswith("nz/"):
+        return None
+    bar = _NZ_BAR_ON_USE.search(text)
+    if bar is None or bar.end() != len(text) or _UNSURE.search(bar["exception"]):
+        return None
+    cue, *others = _source_exception_or_applicability_matches(text) or (None,)
+    if (
+        cue is None
+        or cue.start() != bar.start("cue")
+        or any(text[cue.end() : other.start()].strip() for other in others)
+        or _source_positive_effect_matches(text[: cue.start()])
+    ):
+        return None
+    lifted = _LiftedBar("enable")
+    # The noun first: the last word before "in", "of" and the like.
+    noun, *rest = re.split(r"\b(?:in|of|for|to|under|on)\b", bar["subject"], maxsplit=1)
+    words = _bar_words(noun)
+    lifted.subject = (*words[::-1], *_bar_words(" ".join(rest)))
+    return lifted if words else None
+
+
 def _source_exception_effect_requirement(text: str) -> str:
     """Classify the minimum isolated effect expressly required by one clause."""
 
@@ -52472,7 +55723,7 @@ def _source_exception_effect_requirement(text: str) -> str:
         return requirement
     lead = _BARE_REFERENCE_LEAD.match(collapsed)
     if lead is None:
-        return requirement
+        return _nz_lifted_bar(text) or requirement
     remainder = collapsed[lead.end() :]
     if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
         r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
@@ -53286,11 +56537,26 @@ def _source_selector_distinctive_concept_matches(
     )
 
 
+# "is not participating in, financing or interested": what `neither_..._nor_...` says.
+_ONE_NOT_FOR_A_LIST = re.compile(
+    r"^(?!.*\bneither\b).*\bnot\b"
+    r"(?!.*\b(?:not|and|but|is|are|was|were|has|have|had|does|do)\b)"
+    # Check every alternative, even if an earlier "or" joins two adjectives.
+    r"(?!.*\bor\s+(?:\w+ly\s+)?(?:\w+s|can|could|may|might|must|"
+    r"shall|should|will|would|lived)\b)"
+    r".*\bor\b"
+)
+
+
 def _source_exception_selector_active_value(text: str, name: str) -> bool:
     """Resolve exception orientation from source wording, not formula output."""
 
     normalized_name = _normalized_selector_name(name)
     collapsed = _collapse_text(text).lower()
+    if "neither" in normalized_name.split("_") and _ONE_NOT_FOR_A_LIST.search(
+        collapsed
+    ):
+        return True
     bilingual_predicate = _source_age_relative_deviation_predicate(
         collapsed, normalized_name
     ) or _source_impairment_expectation_predicate(collapsed, normalized_name)
@@ -53684,6 +56950,9 @@ def _relational_exception_witness_has_source_effect(
         requirement = "exclude"
     else:
         requirement = _source_exception_effect_requirement(effect_text)
+        if isinstance(requirement, _LiftedBar):
+            # The relation brings the bar about. The exception is another condition.
+            requirement = "exclude"
     if requirement == "zero":
         return witness.zeroes
     if requirement == "exclude":
@@ -53968,6 +57237,10 @@ def _exception_witness_satisfies_requirement(
     *,
     rule: Mapping[str, Any] | None = None,
 ) -> bool:
+    if isinstance(requirement, _LiftedBar):
+        if requirement.is_stated_by(witness, rule):
+            return not (witness.boolean_effect and witness.blocks)
+        requirement = "exclude"
     negative_output = _rule_has_negative_output_semantics(
         rule,
         fallback_name=witness.rule_name,
@@ -54526,6 +57799,7 @@ def _toggled_formula_boolean_selectors(
         asserted_by_rule=asserted_by_rule,
         formula_environment=formula_environment,
         allow_judgment_bridges=False,
+        imported_input_reads=imported_input_reads,
     )
     numeric_witnesses = _toggled_formula_numeric_selectors(
         principal_rules,
@@ -54579,6 +57853,8 @@ def _boolean_selector_pair_witnesses(
     local_module: str | None = None,
     imported_input_reads: _ImportedInputReads | None = None,
 ) -> set[_ExceptionWitness]:
+    from .pair_imported_value import pair_beside_imported_value
+
     toggled: set[_ExceptionWitness] = set()
     for rule_name, rule in principal_rules.items():
         joined_names = _rule_exception_selector_names(rule)
@@ -54653,16 +57929,15 @@ def _boolean_selector_pair_witnesses(
                 for selector_name, active_value in itertools.product(
                     sorted(switched), (False, True)
                 ):
-                    witness = _exception_witness_for_case_pair(
+                    build = functools.partial(
+                        _exception_witness_for_case_pair,
                         rule_name,
                         rule,
                         selector_name=selector_name,
                         active_value=active_value,
                         left_case=left_case,
-                        left_dependencies=left_dependencies,
                         left_selector_value=switched[selector_name][0],
                         right_case=right_case,
-                        right_dependencies=right_dependencies,
                         # With assertion-supplied dependencies, intervene in
                         # the ordinary case without borrowing the other closure.
                         same_bridged_judgments=not (left_bridged or right_bridged),
@@ -54670,11 +57945,64 @@ def _boolean_selector_pair_witnesses(
                         principal_rules=principal_rules,
                         imported_input_reads=imported_input_reads,
                     )
+                    witness = build(
+                        left_dependencies=left_dependencies,
+                        right_dependencies=right_dependencies,
+                    )
+                    beside_import = witness is None and not allow_judgment_bridges
+                    if beside_import:
+                        witness = pair_beside_imported_value(
+                            lambda values: build(
+                                left_dependencies={**left_dependencies, **values},
+                                right_dependencies={**right_dependencies, **values},
+                            ),
+                            rule,
+                            (left_case, right_case),
+                            (left_dependencies, right_dependencies),
+                            formula_environment=formula_environment,
+                            principal_rules=principal_rules,
+                            imported_input_reads=imported_input_reads,
+                        )
                     if witness is not None:
                         toggled.add(
-                            replace(witness, one_version=switched[selector_name][1])
+                            replace(
+                                witness,
+                                one_version=beside_import or switched[selector_name][1],
+                            )
                         )
     return toggled
+
+
+def _imported_condition_note(
+    principal_rules: Mapping[str, dict[str, Any]], imports: Any, own_names: set[str]
+) -> str:
+    """Name imported values that a condition or a plain result reads, as a possible reason."""
+
+    imported = {
+        item.rsplit("#", 1)[1].strip()
+        for item in (imports if isinstance(imports, list) else ())
+        if isinstance(item, str) and "#" in item
+    }
+    read: set[str] = set()
+    for rule in principal_rules.values():
+        versions = rule.get("versions")
+        for version in versions if isinstance(versions, list) else ():
+            text = str(version.get("formula")) if isinstance(version, dict) else ""
+            if _rulespec_formula_tokens(text) is None:
+                continue
+            # Tokens tell a variable from quoted text and from a called name.
+            read |= _formula_exception_selector_names(
+                _mask_formula_comments(text), condition_names=_formula_read_names
+            )
+    names = sorted((read & imported) - own_names)
+    if not names:
+        return ""
+    return (
+        " Rules here read values imported from another module: "
+        + ", ".join(f"`{name}`" for name in names)
+        + ". A test case can't set such a value directly, so a pair of cases that "
+        "depends on one may not be counted, which may be the reason here."
+    )
 
 
 def _calendar_age_witness_matches_source(text: str, witness: _ExceptionWitness) -> bool:
@@ -56357,8 +59685,18 @@ def _version_selector_names(rule: dict[str, Any]) -> set[str]:
     }
 
 
-def _formula_exception_selector_names(formula_text: str) -> set[str]:
-    """Return boolean-control identifiers from one formula text."""
+def _formula_exception_selector_names(
+    formula_text: str,
+    *,
+    condition_names: Callable[[str], set[str]] | None = None,
+) -> set[str]:
+    """Return boolean-control identifiers from one formula text.
+
+    ``condition_names`` reads one condition; the default also returns quoted text
+    and function names.
+    """
+
+    condition_names = condition_names or _exception_condition_names
 
     selector_names: set[str] = set()
 
@@ -56395,11 +59733,11 @@ def _formula_exception_selector_names(formula_text: str) -> set[str]:
             return
         if node.kind == "if":
             for condition in node.selectors:
-                for name in _exception_condition_names(condition):
+                for name in condition_names(condition):
                     record(name)
         elif node.kind == "match":
             for selector in node.selectors:
-                for name in _exception_condition_names(selector):
+                for name in condition_names(selector):
                     record(name)
         for choice in node.choices:
             inspect(choice, depth=depth + 1)
@@ -57547,7 +60885,7 @@ def _source_boundary_obligations(
                 context=boundary_context,
             ):
                 continue
-            if not re.search(
+            if not _INCLUSIVE_LIMIT.search(range_fragment) and not re.search(
                 r"\b(?:zwischen|between|bis|von|ab|unter|über|"
                 r"mehr\s+als|weniger\s+als|from|to|"
                 r"through|less\s+than|more\s+than|at\s+least|up\s+to|"
@@ -57666,6 +61004,12 @@ _PERMISSIVE_THRESHOLD_SCOPE = re.compile(
 )
 
 
+_THRESHOLD_NEGATION = re.compile(
+    r"\b(?:cannot|not|no|nor|neither|without|never)\b|n['\u2019]t\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _source_conjoined_threshold_pieces(
     fragment: str,
 ) -> tuple[tuple[int, str], ...]:
@@ -57673,15 +61017,27 @@ def _source_conjoined_threshold_pieces(
 
     Only a coordinating conjunction separates two clauses. A comparator's own
     `or` (`less than or equal to`, `at or below`, `$500 or more`) and the
-    `and` of a `between ... and ...` range stay inside one piece.
+    `and` of a `between ... and ...` range stay inside one piece. A comparison
+    in two halves (`equal to or less than`) stays whole and starts a piece of its
+    own, because no conjunction needs to stand before it (`greater than 100%,
+    equal to or less than 120%`), unless a negation before it could turn it round.
     """
 
     pieces: list[tuple[int, str]] = []
     cursor = 0
-    for separator in _CONJOINED_THRESHOLD_SEPARATOR.finditer(fragment):
-        conjunction = (separator.group("conjunction") or "").lower()
-        before = fragment[cursor : separator.start()]
-        after = fragment[separator.end() :]
+    separators = [
+        (match.start(), match.start(), "")
+        for match in _INCLUSIVE_COMPARISON.finditer(fragment)
+        if match["equal"] and not _THRESHOLD_NEGATION.search(fragment, 0, match.start())
+    ]
+    joined = _with_inclusive_comparisons_joined(fragment)
+    separators += [
+        (match.start(), match.end(), (match["conjunction"] or "").lower())
+        for match in _CONJOINED_THRESHOLD_SEPARATOR.finditer(joined)
+    ]
+    for start, end, conjunction in sorted(separators):
+        before = joined[cursor:start]
+        after = joined[end:]
         if conjunction in {"or", "oder"} and (
             re.search(
                 r"\b(?:than|at|als|more|less|greater|fewer)\s*$",
@@ -57712,8 +61068,8 @@ def _source_conjoined_threshold_pieces(
             flags=re.IGNORECASE,
         ):
             continue
-        pieces.append((cursor, before))
-        cursor = separator.end()
+        pieces.append((cursor, fragment[cursor:start]))
+        cursor = end
     if not pieces:
         return ()
     pieces.append((cursor, fragment[cursor:]))
@@ -57873,7 +61229,7 @@ def _source_conjoined_threshold_obligations(
                     # `not less than 3 percent, and more than 15 percent ...`:
                     # a bare comparator after a negated one is not read alone.
                     continue
-                if not re.search(
+                if not _INCLUSIVE_LIMIT.search(piece) and not re.search(
                     r"\b(?:zwischen|between|bis|von|ab|unter|über|"
                     r"mehr\s+als|weniger\s+als|from|to|"
                     r"through|less\s+than|more\s+than|at\s+least|up\s+to|"

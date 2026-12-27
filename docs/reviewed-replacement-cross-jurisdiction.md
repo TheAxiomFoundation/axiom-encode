@@ -1,9 +1,9 @@
 # Reviewed replacement across jurisdictions (design and measurement)
 
-Status: **built and switched off** (`reviewed_replacement_universe`, the
-writer, the receipt field and the guard; the section split of section 11 is
-design only). No replacement can be admitted until the program engine is
-bound in the signing runtime (section 13.6). The measurement below shows
+Status: **built; the readers and the validator are on, the writer is off**
+(`docs/reviewed-replacement-activation.md`; the section split of section 11 is
+switched off). No replacement can be admitted while the writer is off
+(section 13.6 names the engine that it needs). The measurement below shows
 that the signing runtime cannot execute the programs that read the federal
 SNAP sections today. Section 12 names what is missing and the smallest change
 that supplies it. Section 13 explains why the served programs execute on
@@ -555,6 +555,92 @@ reloads the corpus each time, so 134 programs on two trees cost
 2 × 134 × 55 s ≈ **4.1 hours** serial through the launcher, against about 2
 minutes when the corpus loads once.
 
+`.github/workflows/whole-tree-validation-timing.yml` runs the validation on the
+hosted runner: by dispatch only, on the runner class of the signing job, with no
+secret, no signature and no write. `scripts/time_whole_tree_validation.py` sets
+the validation switch inside its own process only, and changes no committed
+switch. The first lines of its report (`mode`) say whether the run had a
+stand-in or a real candidate. In both modes a pass is no approval and signs
+nothing.
+
+**Stand-in** (`rulespec_ref` alone). The unit is fixed,
+`us/statutes/42/1397ff/e.yaml`, and the candidate is the base tree with one
+trailing comment line in it, so **a run measures time, not correctness**. No
+other module imports this unit, so two
+stages are at their floor: only the unit's own companion test and the test of
+every composition that a program serves run, and the determinism recheck has no
+changed unit. A replaced module with importers adds the companion test of every module that reaches it,
+and its real changes add rechecks. So **a run inside the job limit does not
+show that the lane fits that limit for a widely imported unit**; the compile
+stages are the part that carries over.
+
+**Real candidate** (`candidate_ref`, `module_path` and `citation` as well, all
+three or none). The candidate tree is the tree of that commit, so a corrected
+module can meet the whole-tree validation before the signing run is approved.
+
+- The commit is on a branch of rulespec-us and descends from `rulespec_ref`. It
+  differs from it in the module, its companion test and the derived index at
+  most; the module must change. Any other path refuses by name before a tool is
+  built, and so does a renamed module, a symlink, a submodule, a file over the
+  lane's size limit, a commit of a fork, or a citation that is not the
+  module's.
+- Anybody with write access can push such a commit. The script reads it as raw
+  Git objects; no step checks it out, imports a file of it or runs one as a
+  program. The engines and the test executor read its module and test as data,
+  as they read every module of main.
+- The declared changes come from the writer's own `replacement_check` and
+  `declared_changes`. The signing run also has a behaviour-change record, which
+  the author writes and the dispatch carries; no code builds it, and the trial
+  does not see it. `replacement_check` passes only a record that declares every
+  difference exactly, so each record that passes gives the declared changes that
+  the trial uses. The report lists what the record must declare
+  (`record_must_declare`) and, apart from it, the rules that the candidate adds
+  (`added_rules`): the lane asks for no declaration of an added rule and refuses
+  one. A difference that nobody meant stands in one of the two lists, so the
+  author reads both. Not compared: a rule's source, summary and proof, the
+  module's own summary, source pin and proof setting, and the description of an
+  input.
+- What no record can settle refuses before anything is compiled: for example a
+  removed rule that another module reads, a `source_relation` rule whose type,
+  target, authority, value or delegation is lost, a dropped
+  `module.proof_validation.required: true`, or a module with no rules. The
+  lane's own functions decide each of them.
+- Anything but a pass ends red. The report gives the result, the refusals, the
+  paths of the units that hold the module and the times.
+- The validation refuses a candidate whose own companion test gains, loses,
+  renames or moves a case, or has no counterpart on main. A real correction often
+  changes its test, so expect this refusal. It is a result, not a fault of the
+  trial: `companion_cases` in the report gives it, the case names of both sides,
+  the cases that fail and the number of other refusals.
+- A case of that test which fails on both trees passes the whole-tree
+  validation. The signing run's validation of the module runs the cases again
+  and refuses those that fail there, so the trial refuses such a case too. In a
+  few forms the trial is the stricter of the two: a quoted whole number (`'120'`
+  where the module gives the integer 120) fails in the trial, as it does under
+  `axiom-encode test`, and passes in the signing run's validation.
+- A module that another module pins cannot be tried. The lane also has a form of
+  candidate that refreshes those pins (the pin cascade). The trial refuses such a
+  commit by the path of the pinning module, and without the refresh the
+  validation stops at the pin.
+- A pass covers `replacement_check` and the whole-tree validation only. The
+  signing run also checks the pull request and its review, the owner manifests,
+  the behaviour-change record itself, the module's proof and source text
+  against the corpus, and the cases of the module's test with a reading of its
+  own. So a green run can still hold a case that the signing run refuses: a case
+  of a parameter that is dated before the parameter's first version, or a case
+  without a `name` or a `period`.
+
+In both modes the report gives the selected and the
+skipped tests and the units that hold the replaced module, by kind. When tests
+were refused without a run (for example because the composer failed on one
+program), when every selected test ended with a file error, or when no program
+compiled on both trees, the result is `refused-incomplete` and the job fails:
+the run is then not a measurement.
+Some tests end with a file error in a normal run, so the report counts the
+selected tests by the stage of that error; many of them mean that the run is
+not a full measurement. The report is a JSON artifact that keeps every finished
+stage if the time limit stops the run.
+
 ## 9. Attack analysis
 
 Each finding of the five review rounds of slices 3–4, and what makes it
@@ -621,10 +707,10 @@ Also refused: an interface change that a non-primary entry reads, any
 dependent test that goes from pass to fail, any program that fails on B or C,
 composition files (#1723), and the generalist review (not run yet).
 
-### 10.1 Pin cascade (switched off)
+### 10.1 Pin cascade (readers on, writer off)
 
 `src/axiom_encode/reviewed_replacement_pin_cascade.py` holds
-`PIN_CASCADE_ENABLED = False`. The readers (the guard and the manifest
+`PIN_CASCADE_ENABLED = True`. The readers (the guard and the manifest
 readers of a pin refresh) need it and the receipt switch; the admission, the
 writer and whole-tree validation need it and all three lane switches.
 Switched off, rule 7 above holds unchanged: the whole-tree validation
@@ -790,13 +876,14 @@ receipt names, in every jurisdiction and owner layout, and refuses any other
 change of the checkout or of the candidate (`verify_publication`; the table is
 in `docs/reviewed-pr-promotion.md`, "Pin cascade publication").
 
-**Owner class (owner decision, switched off).** A pin-refresh manifest is
+**Owner class (owner decision, on).** A pin-refresh manifest is
 its own owner kind, never a generator owner: it re-encoded nothing. Each
 superseded owner's class (`generated`, `not-generated`, `pin-refresh`,
 `pin-refresh-of-generated`) and the pinner's `prior_owner_class` are recorded
 in the admission record, the receipt and the binding.
-`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`: a cascade is admitted only
-when every pinner has an owner and each superseded owner counts as generated
+`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = True`: an owner of any of these
+classes, or no owner, may be superseded. With the switch off, a cascade is
+admitted only when every pinner has an owner and each superseded owner counts as generated
 (a pin refresh of a generator owner counts); otherwise it refuses
 (`manifest:reviewed-replacement/pin-owner-class`, naming the pinner and its
 class), at admission and again at signing. The gates that read the owner
@@ -805,7 +892,9 @@ class:
 | Gate | What it does with a pin-refresh owner |
 | --- | --- |
 | `_generated_provenance_gate_issues` (protected content in the guard) | passes only when the recorded prior owner class is `generated`, or the owner decision is on |
-| `_retired_source_metadata_prior_owners` (retired-metadata migration) | refuses: needs a generator owner |
+| `_guard_base_manifest_claims` (the owner on the protected base that a change displaces) | admits it while its own proof holds, read from Git: the signature and the exact binding; the pinner's bytes at the recorded base replay to the signed digest, which the pinner still has at the base; the superseded owners were the owners at the recorded base |
+| `_base_owner_lock_issue` (what may displace that owner) | gives the answer from before the refresh: a module with a canonical v1 owner, or with a locked owner, stays closed to a plain re-encode; a module with a verified owner, with old-layout records only or with no owner stays open |
+| `_retired_source_metadata_prior_owners` (retired-metadata migration) | plan v3 takes a verified one as kind `migrated`, never as a generator owner; plans v1 and v2 refuse |
 | `_cmd_migrate_rulespec_paths` (path migration) | refuses: needs one generated owner |
 | `_manifest_census` (census report) | not counted as an encoder owner |
 | `cmd_retire` | reads coverage only (sole owner), not the class: unchanged |
@@ -1037,8 +1126,8 @@ engine (option 2).
 
 ## 14. Remaining work after the program engine is provisioned
 
-Done on this branch, switched off: the validator, the writer, the receipt
-field, the guard's read-set checks, the removal of the resolver, real-tool
+Done: the validator, the receipt field and the guard's read-set checks
+(switched on), the writer (switched off), the removal of the resolver, real-tool
 tests and mutation testing. Remaining:
 
 1. The workflow slice: turn on the program-engine provisioning, select the

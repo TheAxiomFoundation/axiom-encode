@@ -1,0 +1,1 @@
+A RuleSpec checkout's identity is kept during an operation or a scan only if its Git configuration, `HEAD` and remote files are ordinary files, neither `core.worktree` nor a variable such as `GIT_DIR` points Git elsewhere, and the settings can be read as text. Otherwise Git is asked each time.
