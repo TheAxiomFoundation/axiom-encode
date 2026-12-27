@@ -1,4 +1,5 @@
 {
+ "attempts": "required",
  "holds": "required",
  "packages": [
   {
