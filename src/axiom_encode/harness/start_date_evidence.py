@@ -549,13 +549,19 @@ def _expression_states_a_start(
     )
 
 
-def _row_revision_date(record: Any) -> date | None:
+def _names_a_revision_date(metadata: Mapping[str, Any]) -> bool:
+    """Whether the row has a value for the revision date; a blank one is none."""
+
+    return str(metadata.get(REVISION_DATE_FIELD) or "").strip() != ""
+
+
+def _row_revision_date(record: Any, records: Sequence[Any]) -> date | None:
     """The revision date of a row: the named field, else an ``expression_date`` of
     the kind :data:`EXPRESSION_REVISION_KIND` that is neither the capture day nor
-    the day of a server date."""
+    the day of a server date of any of the unit's ``records``."""
 
     metadata = record.metadata or {}
-    if metadata.get(REVISION_DATE_FIELD) is not None:
+    if _names_a_revision_date(metadata):
         return _strict_iso_date(metadata[REVISION_DATE_FIELD])
     if metadata.get(EXPRESSION_DATE_KIND_FIELD) != EXPRESSION_REVISION_KIND:
         return None
@@ -564,7 +570,7 @@ def _row_revision_date(record: Any) -> date | None:
         expression is None
         or expression == _strict_iso_date(record.row.source_as_of)
         or not _expression_marker_fits(metadata, expression)
-        or expression in _server_dates((record,))
+        or expression in _server_dates(records)
     ):
         return None
     return expression
@@ -1006,7 +1012,8 @@ class StartDateEvidence:
 
         Such a date can still be a printed start when a server date, a missing
         printed line or an ``expression_date`` that does not say what it is takes
-        the corpus field away. A date that is refused for
+        the corpus field away. An ``expression_date`` that does not say what it is
+        gives a revision date no support: that date keeps its own rule. A date that is refused for
         another reason cannot.
         """
 
@@ -1014,8 +1021,10 @@ class StartDateEvidence:
             self,
             server_dates=frozenset(),
             unprinted_revision_dates=frozenset(),
-            expression_states_a_start=True,
-            unexplained_component_dates=frozenset(),
+            expression_states_a_start=self.expression_states_a_start
+            or self.expression_date not in self.revision_dates,
+            unexplained_component_dates=self.unexplained_component_dates
+            & self.revision_dates,
         ).metadata_dates
 
     @property
@@ -4202,8 +4211,8 @@ def _merged_metadata_start_dates(
         )
         yearly_edition = yearly_edition or read.yearly_edition
         found = list(read.dates)
-        revision = _row_revision_date(record)
-        if revision is not None and not record.metadata.get(REVISION_DATE_FIELD):
+        revision = _row_revision_date(record, (unit_record, *components))
+        if revision is not None and not _names_a_revision_date(record.metadata):
             found.append((REVISION_DATE_FIELD, revision))
         dates.extend(item for item in found if item not in dates)
         for name in read.unreadable_fields:
@@ -4225,7 +4234,7 @@ def _merged_metadata_start_dates(
         tuple(dates),
         tuple(unreadable),
         yearly_edition,
-        refused_revisions=tuple(refused_revisions),
+        refused_revisions=tuple(dict.fromkeys(refused_revisions)),
     )
 
 
@@ -4301,7 +4310,7 @@ def _unprinted_revision_dates(
     unproved: list[tuple[date, tuple[str, str, str, str] | None]] = []
     for record in records:
         metadata = record.metadata or {}
-        value = _row_revision_date(record)
+        value = _row_revision_date(record, records)
         reader = {
             "prefixes": manual_prefixes(metadata),
             "manual": is_manual_citation(record.row.citation_path),
@@ -5095,8 +5104,8 @@ UNPRINTED_REVISION_REASON = (
 UNEXPLAINED_EXPRESSION_REASON = (
     "the row does not state this day as a start in a form that counts: a named date "
     "field with the same day, an `expression_date_kind` `section-effective` or "
-    "`document-effective`, or January 1 of the row's `tax_year` (a `_month_only` "
-    "marker must fit its date). The day can be an edition, a download, a memo or a "
+    "`document-effective` (or `section-revision`, with a printed line), or January 1 "
+    "of the row's `tax_year` (a `_month_only` marker must fit its date). The day can be an edition, a download, a memo or a "
     "compile date"
 )
 REVISION_MARKER_REASON = (

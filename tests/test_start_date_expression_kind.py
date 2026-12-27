@@ -20,6 +20,7 @@ from tests.test_start_date_basis import (
 )
 
 DAY = "2025-10-01"
+CAPTURE = "2026-07-17"
 PAGE = "us-xx/manual/agency/snap/page"
 UNIT = f"{PAGE}/block-1"
 
@@ -137,11 +138,11 @@ def test_a_section_revision_is_read_as_the_revision_date_of_the_page(tmp_path):
 
     printed = f"Revised October 1, 2025\n{SILENT}"
     assert result("printed", printed)[0] is None
-    # The conditions of a revision date: the page prints its line, and the text
-    # gives no effective date. Beside an effective field only the text supports it.
+    # The conditions of a revision date: the page prints its line, and neither a
+    # field nor the text gives an effective date.
     check, ev, _body = result("silent")
     assert check == WITHOUT and ev.unproved_revision_dates == {date(2025, 10, 1)}
-    assert result("field", effective_date="2024-07-01")[0] == WITHOUT
+    assert result("field", printed, effective_date="2024-07-01")[0] == WITHOUT
     text = f"Revised October 1, 2025. Effective July 1, 2024, {SILENT}"
     assert result("text", text)[0] == WITHOUT
     # It is no start on the day of a server date, and an empty field changes nothing.
@@ -151,10 +152,40 @@ def test_a_section_revision_is_read_as_the_revision_date_of_the_page(tmp_path):
     assert result("server-proof", **server, **PROOF)[0] == WITHOUT
     assert result("proof", **PROOF)[0] is None
     assert result("empty", manual_revision_date=None, **PROOF)[0] is None
+    assert result("blank", manual_revision_date=" ", **PROOF)[0] is None
     # A named revision field on the row decides.
     assert (
         result("named", manual_revision_date="2025-09-01")[1].stated_metadata.dates
     ) == ((sde.REVISION_DATE_FIELD, date(2025, 9, 1)),)
+
+
+@pytest.mark.parametrize("on_the_unit_row", [False, True])
+def test_a_server_day_of_one_row_refuses_the_revision_of_another(
+    tmp_path, on_the_unit_row
+):
+    server = {"source_last_modified": DAY}
+    line = row(f"{PAGE}-2/block-9", body="Revised October 1, 2025", day="2026-07-17")
+    proof = {**PROOF, "section_date_citation_path": line["citation_path"]}
+
+    def result(name, fields):
+        unit_row = row(PAGE, **fields) if on_the_unit_row else row(PAGE, day=CAPTURE)
+        second = {} if on_the_unit_row else fields
+        rows = [
+            {**unit_row, "body": None},
+            row(expression_date_kind="section-revision", **proof),
+            row(
+                f"{PAGE}/block-2",
+                body="(2) It ends then.",
+                day=CAPTURE if on_the_unit_row else DAY,
+                **second,
+            ),
+            line,
+        ]
+        (tmp_path / name).mkdir()
+        return refused(tmp_path / name, *rows, unit=PAGE)
+
+    assert result("without", {})[0] is None
+    assert result("with", server)[0] == WITHOUT
 
 
 @pytest.mark.parametrize("year", [2026, "2026"])
@@ -276,6 +307,12 @@ def test_an_overridden_date_and_a_wrong_marker_have_their_own_reason(tmp_path):
     assert check == WITHOUT
     text = sde.refused_dates_text(ev)
     assert sde.REVISION_MARKER_REASON in text and "effective date" not in text
+
+
+def test_an_unexplained_date_gives_a_wrongly_marked_revision_no_support(tmp_path):
+    fields = {REVISED: DAY, f"{REVISED}_month_only": "2025-10"}
+    page = row(body=f"Revised October 1, 2025\n{SILENT}", **fields)
+    assert refused(tmp_path, page)[0] == WITHOUT
 
 
 def test_each_date_of_the_component_rows_is_named(tmp_path):
