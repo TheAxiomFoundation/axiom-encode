@@ -306,7 +306,7 @@ from .start_date_evidence import (
     metadata_date_fields,
     metadata_start_dates,
     publisher_heading_in_records,
-    refused_dates_text,
+    refused_revision_dates_text,
     start_date_evidence_from_metadata,
     version_bound,
 )
@@ -16276,6 +16276,9 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
+        # The title-month checks are not in the first prompt: a change of its text
+        # needs a measurement. The finding of a refused start names them.
+        start_date_evidence = replace(start_date_evidence, title_months=())
         snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
         guidance_parts.append(
             render_start_basis_guidance(
@@ -16293,7 +16296,13 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
-                refused_dates_note=refused_dates_text(start_date_evidence),
+                refused_dates_note=(
+                    refused_revision_dates_text(
+                        start_date_evidence.refused_revision_dates
+                    )
+                    if start_date_evidence.refused_revision_dates
+                    else None
+                ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
                     or (

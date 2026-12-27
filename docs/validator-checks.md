@@ -769,8 +769,8 @@ month of August gets no snapshot start. A `carried` start must pass too.
 A start that the unit text or its heading states is not judged, except the row's
 revision date, which is `revision` also when the page prints it. "Effective on or
 after September 1, 2008", "July 2026 edition: ..." and a period with two months
-("October 1981 - March 1982") are not in the form. The prompt and the issue name
-the refusal. Limits: a table that stays in force for more than 12 months gets no
+("October 1981 - March 1982") are not in the form. The issue names the refusal;
+the first prompt does not, so it can still offer such a date. Limits: a table that stays in force for more than 12 months gets no
 start from a later page date, also when the release holds no later table. A title
 that names a calendar year ("Exhibit of values for CY 2006") is not in the form,
 so its values can still get the page date. Statutes and regulations are not read.

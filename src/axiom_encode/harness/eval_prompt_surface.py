@@ -221,8 +221,8 @@ def render_start_basis_guidance(
     is named only when the heading states it in the effective-label shape.
     ``preferred_start`` is the metadata date to prefer, or the floor when the
     snapshot is a basis, or ``None``. ``refused_dates_note`` names the
-    corpus dates that are no basis
-    (``start_date_evidence.refused_dates_text``), if any.
+    revision dates that are no basis
+    (``start_date_evidence.refused_revision_dates_text``), if any.
     """
 
     bases = [

@@ -22,6 +22,7 @@ from tests.test_start_date_basis import (
     WITHOUT,
     _candidate,
     _row,
+    _sliced_workspace,
     found,
     module,
 )
@@ -313,3 +314,36 @@ def test_rows_that_cannot_be_read_support_no_page_date(tmp_path, monkeypatch):
     unread = sde.replace(ev, title_months=None)
     assert unread.metadata_dates == frozenset()
     assert unread.title_refusal(date(2026, 6, 28)) is not None
+
+
+@pytest.mark.parametrize(
+    ("page_date", "offered"),
+    [("2024-08-13", "2024-08-13"), ("2026-07-17", "2026-08-01")],
+)
+def test_the_first_prompt_is_the_same_with_and_without_the_check(
+    tmp_path, monkeypatch, page_date, offered
+):
+    """A date that the check refuses, and the capture day (the snapshot floor)."""
+
+    title = SECTIONS["01415.050"][0]
+    rows = _section("01415.050", title, page_date, body=SILENT)
+    if page_date == "2026-07-17":
+        rows = [{**row, "metadata": {}} for row in rows]
+    unit = rows[1]["citation_path"]
+    release = _candidate(tmp_path, rows, unit)[0]
+
+    def built(name):
+        monkeypatch.chdir(tmp_path)
+        _unit, workspace, prompt = _sliced_workspace(tmp_path / name, release, unit)
+        text = str(prompt).replace(str(tmp_path / name), "<root>")
+        assert f"`{offered}`" in text
+        return workspace.start_date_evidence, text
+
+    checked, with_check = built("with")
+    monkeypatch.setattr(sde, "_title_months", lambda *_args: ())
+    unchecked, without_check = built("without")
+    assert checked.title_months and not unchecked.title_months
+    assert sde.available_start_bases_text(
+        checked, SILENT
+    ) != sde.available_start_bases_text(unchecked, SILENT)
+    assert with_check == without_check
