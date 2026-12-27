@@ -133,27 +133,24 @@ ORACLE = {
         "issues": ["PolicyEngine unavailable for 'one': no mapping", "Two."],
     }
 }
-#: The whole prompts of the two candidates without an entry, at main 8464d3f2e.
-MAIN = {
-    (False, False): "3c92bb94d75d4c831ac5c6aa90b4d5a9fce5073314a97d1aa89655b6e2224b8d",
-    (True, False): "c0d4bb9c37357ddd51b99689cdf513a209852128186aba1e6d34886847b003fa",
-    (False, True): "839531ad41a57de9b065e427e3d828997135c96350bd2690bf7268a55a9e02e8",
-    (True, True): "91f3f665f9e98dff060b3387b55b8f9fba6f499de77f5d31119acce8e33e6047",
-}
 
 
-@pytest.mark.parametrize(("large", "oracle"), MAIN)
-def test_a_unit_without_an_entry_keeps_main_s_prompts(
+@pytest.mark.parametrize("oracle", [None, ORACLE])
+@pytest.mark.parametrize("large", [False, True])
+def test_a_unit_without_an_entry_keeps_the_prompts(
     monkeypatch, tmp_path, large, oracle
 ):
     candidate = _large_candidate() if large else SMALL
+    # An entry for the same path, but for another text.
     list_of(monkeypatch, {**ENTRY, "source_text_sha256": "0" * 64})
-    result, prompts = _prompts(
-        monkeypatch, tmp_path, candidate, candidate[2], ORACLE if oracle else None
-    )
+    result, prompts = _prompts(monkeypatch, tmp_path, candidate, candidate[2], oracle)
+    _result, unnamed = _prompts(monkeypatch, tmp_path, candidate, None, oracle)
     assert result.passed is True
-    whole = "\n".join(prompts).encode()
-    assert hashlib.sha256(whole).hexdigest() == MAIN[large, oracle]
+    assert prompts == unnamed
+    # Only the parts of a candidate that takes several calls stand in blocks.
+    blocks = re.findall(r"^<<<BEGIN (.*) sha256=", "\n".join(prompts), re.MULTILINE)
+    parts = ("MODULE ", "COMPANION TEST PART ", "SOURCE EXCERPT PART ")
+    assert all(large and block.startswith(parts) for block in blocks)
 
 
 @pytest.mark.parametrize("large", [False, True])

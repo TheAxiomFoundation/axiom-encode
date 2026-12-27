@@ -332,6 +332,34 @@ per-member amounts and continuations across punctuation. Add these two questions
 fails for “income/number of members”, which is a division and never gets an entry. For
 the notice, compare every column of the finished file with the page.
 
+## A row of SNAP amounts with a month and "or more"
+
+An `amount_row` entry covers one stored text, whole, and supplies `signs` instead of
+`operand_words`: the month and the last group size as printed, `["10/26", "6+ AG"]`. It
+needs no case pair. The formula check would read the slash as a division and the plus
+sign as a sum.
+
+The text has one form, with an empty line between its lines and nothing else in it:
+
+* `1 2 3 4 5 6 7`, the numbers of the columns;
+* the month and its year, such as `10/26`;
+* the group sizes, such as `1-3 AG = $217` and `4 AG = $229`. They start at 1 and leave
+  none out. The last has the plus sign, such as `6+ AG = $308`;
+* `HCS`, `NHCS` and `OUS`, each with one amount;
+* two amounts without a name.
+
+Every amount is above zero and in whole dollars, and only the last may have cents.
+
+The parser refuses any other line, name, sign or order. The entry takes the slash and
+the plus sign out of the computation check, and the month and its year out of the two
+counts of printed numbers. Every other number still needs its name, also the 6, its
+amount and the number of the last column. A month in a sentence gets no entry of this
+kind.
+
+The reader compares each amount with its size and its column on the page.
+`reviewer_must_verify` asks for separate cases for the last printed size, for one more
+person and for a much larger group.
+
 ## Readings that need no entry
 
 `src/axiom_encode/harness/proven_readings.py` holds the few words that have one
