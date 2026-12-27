@@ -17,9 +17,27 @@ from axiom_encode.harness.validator_pipeline import (
 
 FIXTURES = Path(__file__).parent / "fixtures" / "reviewed_result_entities"
 LINES = registry.load_reviewed_result_entities()
-# No copy of these files can be kept here. A reader compares their lines with
-# rulespec-us (docs/reviewed-result-entities.md).
-WITHOUT_COPY = {"us/statutes/26/24.yaml", "us/statutes/26/32.yaml"}
+# These files have no copy among the fixtures; any other file without one fails
+# the test. Their results are named here a second time, so that a misspelled line
+# is noticed: it would do nothing.
+WITHOUT_COPY = {
+    "us/statutes/26/24.yaml": {
+        "ctc_before_advance_payments",
+        "ctc_maximum_before_phaseout",
+        "ctc_qualifying_children_count",
+    },
+    "us/statutes/26/32.yaml": {
+        "eitc",
+        "eitc_child_count",
+        "eitc_demographic_eligible",
+        "eitc_maximum",
+        "eitc_phase_in_rate",
+        "eitc_phase_out_rate",
+        "eitc_phase_out_start",
+        "eitc_phased_in",
+        "eitc_reduction",
+    },
+}
 COPIED = [line for line in LINES if line.rulespec_path not in WITHOUT_COPY]
 PATHS = sorted({line.rulespec_path for line in COPIED})
 GOOD = {
@@ -82,7 +100,13 @@ def test_every_other_file_has_a_copy_and_every_copy_has_a_line():
         path.relative_to(FIXTURES).as_posix() for path in FIXTURES.rglob("*.yaml")
     }
     assert copies == set(PATHS)
-    assert WITHOUT_COPY <= {line.rulespec_path for line in LINES}
+
+
+@pytest.mark.parametrize("path", sorted(WITHOUT_COPY))
+def test_the_lines_of_a_file_without_a_copy_are_the_ones_named_here(path):
+    lines = [line for line in LINES if line.rulespec_path == path]
+    assert {line.rule for line in lines} == WITHOUT_COPY[path]
+    assert {line.entity for line in lines} == {"TaxUnit"}
 
 
 def test_a_file_has_one_digest():

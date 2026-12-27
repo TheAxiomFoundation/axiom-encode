@@ -18,7 +18,7 @@ what it did before.
 | `rulespec_path`, `rulespec_sha256` | the old file and the digest of its bytes |
 | `rule` | the result |
 | `entity` | the entity that this file declares for it |
-| `citation_path`, `words` | where the law says it, and its words, letter for letter |
+| `citation_path`, `words` | where the law says it, and its words, letter for letter (a line break stands as a space) |
 | `reason` | what follows from the words, in one sentence |
 
 ## Rules
@@ -30,7 +30,16 @@ what it did before.
 3. A line is written only for a result for which the check asks for something
    else. The test refuses a line that changes nothing.
 4. The old file goes into `tests/fixtures/reviewed_result_entities/`, byte for
-   byte, and the test compares every line with it. Where a copy can't be kept
-   here, the test names the file in `WITHOUT_COPY`, and the reader compares the
-   path, the digest, the entity and rule 3 with rulespec-us.
+   byte, and the test compares every line with it. A file without a copy stands in
+   `WITHOUT_COPY` in the test, with the names of its results; the reader compares
+   its path, digest and entities, and rule 3, with rulespec-us.
 5. Somebody who didn't write the line compares its words with the law.
+
+## Where a line reaches
+
+The prompt of a replacement and the automatic repair of a draft read the same
+contract. With a line, the prompt names the entity of the line, and the repair sets
+it, also in a draft that says something else.
+
+When a file is replaced, its lines no longer apply. The next replacement is asked
+for the other entity again until somebody writes new lines.
