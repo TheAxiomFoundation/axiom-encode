@@ -10,6 +10,7 @@ from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.coverage_index import format_coverage_index
+from tests.test_reviewed_numbers import demands
 
 SOURCES = [
     json.loads(line)
@@ -72,7 +73,7 @@ def test_exact_registry():
                 (source["citation_path"], source["sha256"], a, text[a:b], pairs)
             )
     rows = [r for r in rr.load() if r["reading"] == "joined_words"]
-    assert len(rows) == len(expected) == 15
+    assert len(rows) == len(expected) == 16
     assert sorted(
         (
             r["citation_path"],
@@ -85,7 +86,7 @@ def test_exact_registry():
     ) == sorted(expected)
 
 
-@pytest.mark.parametrize("source,count", zip(SOURCES, [7, 5, 1, 1, 1], strict=True))
+@pytest.mark.parametrize("source,count", zip(SOURCES, [7, 5, 1, 1, 1, 1], strict=True))
 def test_real_places(monkeypatch, source, count):
     text, cite = source["text"], source["citation_path"]
     assert formulas(text, cite) == ()
@@ -331,6 +332,171 @@ def test_line_break_and_positions():
         (7, PAIR),
         (text.rindex("/"), "Elderly/Disabled"),
     ]
+
+
+NOTICE = (
+    "Standard Utility Allowance October 1, 2026\n\n"
+    "Type of SUA NYC Old SUA NYC New SUA Nassau/ Suffolk Old SUA Nassau/Suffolk New SUA "
+    "Rest of State Old SUA Rest of State New SUA\n"
+    "Heat & Air Conditioning $1,062 $1,100 $988 $1023 $877 $908\n"
+    "Basic Utility $419 $434 $388 $402 $355 $368\n"
+    "Phone $32 $33 $32 $33 $32 $33\n\n"
+    "(Note: SUA values other than the Phone SUA include amounts for water, sewage and "
+    "trash collection.)\n\n"
+    "These changes may affect the amount of SNAP benefits you get."
+)
+COUNTIES = ["Nassau/Suffolk"] * 2
+PHONE = "Phone $32 $33 $32 $33 $32 $33"
+BASIC = "Basic Utility $419 $434 $388 $402 $355 $368"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        NOTICE,
+        NOTICE.replace("October 1, 2026", "February 29, 2028")
+        .replace("$1023", "$1,048")
+        .replace("$32 $33", "$33 $35"),
+        NOTICE.replace("$419 $434", "$9 $1,234,567"),
+    ],
+)
+def test_the_notice_loses_only_its_two_slashes(monkeypatch, text):
+    before = formulas(text)
+    assert [(found.start, found.end) for found in before] == [(0, len(text))]
+    asked = demands(text)
+
+    install(monkeypatch, entry(text, pairs=COUNTIES))
+
+    positions = set()
+    assert formulas(text, positions=positions) == ()
+    assert positions == {i for i, sign in enumerate(text) if sign == "/"}
+    assert len(positions) == 2
+    assert demands(text) == asked
+
+
+def refuse(text):
+    pairs = [
+        pair.replace("/ ", "/") for pair in re.findall("[a-zA-Z]+/ ?[a-zA-Z]+", text)
+    ]
+    for listed in (COUNTIES, pairs):
+        with pytest.raises(ValueError):
+            rr.parse(json.dumps(entry(text, pairs=listed)))
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Divide the amount by two.",
+        "Halve the listed amount.",
+        "Compute the sum of both amounts.",
+        "The award rounds down to tens.",
+        "Pay the lesser of rent and the listed amount.",
+        "Pay two basis points of the listed amount.",
+        "Add $225 for each additional person.",
+        "Award = $217 + $91",
+        "Award: Phone ÷ household size.",
+        "The Nassau/Suffolk amounts are shared.",
+        "Other words.",
+        "3",
+    ],
+)
+def test_no_other_line_stands_in_the_notice(sentence):
+    lines = NOTICE.split("\n")
+    for i in range(len(lines) + 1):
+        refuse("\n".join([*lines[:i], sentence, *lines[i:]]))
+    for i, line in enumerate(lines):
+        if line:
+            refuse("\n".join([*lines[:i], f"{line} {sentence}", *lines[i + 1 :]]))
+            refuse("\n".join([*lines[:i], f"{sentence} {line}", *lines[i + 1 :]]))
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        # Each row has its label and six amounts, in whole dollars and above zero.
+        (PHONE, "Phone $32 $33 $32 $33 $32"),
+        (PHONE, PHONE + " $33"),
+        (PHONE + "\n", ""),
+        (PHONE, BASIC),
+        (PHONE, PHONE + "\n" + PHONE),
+        ("Phone $32", "phone $32"),
+        ("Phone $32", "Second person $32"),
+        ("Phone $32", "Phone - $32"),
+        ("Basic Utility", "Each Member"),
+        ("Heat & Air Conditioning", "Each Member"),
+        ("$419 $434", "$419$434"),
+        ("$419 $434", "$419 + $434"),
+        ("$419 $434", "$419  $434"),
+        ("$419", "419"),
+        ("$419", "$0"),
+        ("$419", "$00"),
+        ("$419", "$0,419"),
+        ("$419", "$419.00"),
+        ("$1,062", "$1,06"),
+        ("$1,062", "$1062,062"),
+        ("$1,062", "$1,0022"),
+        ("$419", "$4\uff199"),
+        # The headings are one line.
+        ("Nassau/ Suffolk", "Nassau/\nSuffolk"),
+        ("Nassau/ Suffolk", "Nassau/  Suffolk"),
+        ("Nassau/ Suffolk", "Nassau/Suffolk"),
+        ("Nassau/ Suffolk", "Income/ Members"),
+        ("Nassau/Suffolk", "Nassau / Suffolk"),
+        ("NYC Old SUA NYC New SUA", "NYC New SUA NYC Old SUA"),
+        ("New SUA\nHeat", "New SUA\n\nHeat"),
+        # One full date that exists.
+        ("October 1, 2026", "February 30, 2026"),
+        ("October 1, 2026", "February 29, 2026"),
+        ("October 1, 2026", "October 0, 2026"),
+        ("October 1, 2026", "October 001, 2026"),
+        ("October 1, 2026", "October 1, 26"),
+        ("October 1, 2026", "October 1, 20266"),
+        ("October 1, 2026", "October 2026"),
+        ("October 1, 2026", "nonOctober 1, 2026"),
+        ("October 1, 2026", "October 1, 2026USD"),
+        # Every word as printed.
+        ("include amounts", "include half of the amounts"),
+        ("may affect", "may halve"),
+        ("Allowance October", "Allowance for each member October"),
+        ("benefits you get.", "benefits you get"),
+        ("\n\nThese", "\nThese"),
+    ],
+)
+def test_a_notice_of_another_form_is_refused(old, new):
+    assert rr.parse(json.dumps(entry(NOTICE, pairs=COUNTIES)))
+    text = NOTICE.replace(old, new, 1)
+    assert text != NOTICE
+    refuse(text)
+
+
+def test_both_slashes_of_the_notice_are_listed_and_its_date_exists():
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(NOTICE, pairs=COUNTIES[:1])))
+    with pytest.raises(ValueError):
+        list(rr.joined_slashes(NOTICE.replace("October 1, 2026", "February 29, 1900")))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The Nassau/Suffolk allowance is $42.",
+        "The Nassau/ Suffolk allowance is available.",
+        "Nassau/Suffolk: Award is Phone ÷ household size, where Phone is $42.",
+        "heating/cooling Old New\nPhone $42 $42",
+        "heating/ cooling",
+    ],
+)
+def test_the_pair_and_the_blank_count_only_in_the_notice(text):
+    refuse(text)
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(text)))
+
+
+def test_a_slash_with_a_blank_elsewhere_is_no_part_of_an_entry(monkeypatch):
+    text = "The heating/cooling allowance covers rent/ mortgage payments."
+    assert list(rr.joined_slashes(text)) == [(text.index("/"), PAIR)]
+    install(monkeypatch, entry(FIRST), entry(text))
+    assert formulas(FIRST) == ()
 
 
 @pytest.mark.parametrize(

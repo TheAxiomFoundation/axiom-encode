@@ -142,6 +142,7 @@ installed package doesn't hold that file, so only a checkout looks for it.
 Use `pending-owner-review` with a null date only locally or in draft.
 Check the exact source and proof, add positive and negative tests and run
 `uv run pytest tests/test_reviewed_readings.py` before accepting a review.
+One line that can't be read makes the whole list unreadable, and then no entry counts.
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
@@ -213,6 +214,7 @@ Currency before or after a number, a percent sign or known unit or multiplier
 after it, or part of a number left outside the list cancels the entire entry. These
 checks read beyond the clause. List every part of a chain like “Steps 1–10” and of
 a number that is printed with blanks round its point, like “1 1 . 1”.
+The reader looks for every other spelling of an amount.
 
 Only an independent reader can reject 18 in “aged 18 to 21 years”, “933 Tage”,
 an age range in “340:50-16-18” or a date listed as three numbers in “8-22-1996”,
@@ -225,6 +227,77 @@ Record a listed place absent from both counts in `not_counted` only if it stands
 beside another listed number. Include the reason under its evidence table and
 replace each open finding during review.
 
+## Conditions that other modules decide
+
+A case can't set another module's output, so the check can't see that a pair of cases
+switches one. A `decided_elsewhere` entry names the yes or no outputs that decide a
+condition, and no amount, count or date. In place of `operand_words`, `decided_by` lists
+the exact addresses of two to twelve outputs:
+
+```json
+["us:statutes/7/9998#has_number", "us:statutes/7/9998#is_married"]
+```
+
+`text` is the span of the stored text that the check cut out for this condition, unshortened
+and with its line breaks and blanks, and `physical_start` is its place. It can leave out the
+label, or end with "or" and the blank after it. The finding prints it on one line, without
+a blank at its end, and shortens a long one, so take it from the stored text. An entry for
+a part of a condition, or for more than one, changes nothing. An address has one spelling,
+`us:statutes/…#name` or `us-ne:regulations/…#name` (or `policies`), without a file ending
+and without an empty part or one that begins or ends with a dot, and names another module.
+
+`reviewer_must_verify` holds these questions word for word, the first for each address:
+
+* "Is us:statutes/7/9998#has_number the right output for this condition?"
+* "How are the addresses joined by the page's words (and, or, not): does each one alone
+  decide where the text says so? Name one case for each address alone."
+* "Does anything else in these words decide the condition: an amount, a count, a day or
+  another fact?" If so, write no such entry.
+* "Does the unit's own result depend on the result in which the pairs are shown?"
+
+The pair of cases that the check asks for at this place then comes from these rules:
+
+* **Exactly one rule for each address hands it on.** Its whole formula is the import, or the
+  import after one `not`.
+* **One rule holds the condition.** Its formula has only the names of those rules, `and`,
+  `or`, `not` and brackets, and each of them can turn its answer. It quotes the whole
+  condition, in a passage that stands only once in the text. No other rule quotes it, in
+  `excerpt` or in `quote`; the rules of the first kind and parameters don't count.
+* **What else the page asks** stands in another rule. It reads this one and quotes other
+  words, or only a part of these.
+
+All rules of the first two kinds are derived Judgments with the same entity, the same
+period and one version. They have no field for a relation, an index, a default, a unit or
+rounding. Their formulas stand on one line, in lower case and with single blanks, without a
+comment, a quotation mark, `true` or `false`. If the module has a `source_relation` of the
+type `sets`, whatever it sets, the entry changes nothing. A relation of another type doesn't
+name one of these rules.
+
+For each address, two cases assert the condition's rule and every rule that it reads, each
+as `holds` or `not_holds`. Among these values they differ only in the rule for this address
+and in the condition's rule, and they agree with the formula. Facts, lists of rows and the
+period may differ, because the formula reads none of them. A case counts if
+
+* it has a period, inputs and outputs, and beside them at most a name;
+* the test runner takes its period, and the period doesn't end before it starts. The version
+  is the one in force on the first day;
+* it asserts only rules of this module by their complete addresses, all of one entity;
+* no input, also in the rows of a list, is named like a rule of this module or like an
+  imported output. Only the rows of a list that the module declares stand under its name,
+  as `#relation.<name>`.
+
+If one of these is missing, the check asks for its pair as before, and the finding says what
+would meet the entry. That also holds if the text is a list of definitions without marks in
+brackets, or if the word "means" or "mean" stands in the condition or before it, in its
+sentence or in its item. The item is the innermost one with a mark in brackets, or the whole
+text if there is none. A sentence ends at a period, a question mark or an exclamation mark
+after a small letter, a digit or a bracket and before a capital letter or a bracket.
+
+Everything else is asked as before, the readings of numbers and the formula clauses too. No
+name counts for anything. Whether an address is the right one, how the addresses are
+joined, and whether an asserted value is what the other module gives is for the reviewer to
+say. State what stays open under `not_examined`.
+
 ## Slashes that join words
 
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
@@ -235,14 +308,29 @@ a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
 
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
-such as “is [$1,062] $1,100;”. Only the listed slashes disappear from the
+such as “is [$1,062] $1,100;”.
+
+One clause with a table qualifies too, New York's notice of its SNAP utility allowances
+(`_ALLOWANCE_NOTICE` in `reviewed_readings.py`). Its title, its column headings, its three
+row labels, its note and its last sentence have to stand there word for word. Only the
+date, which has to exist, and the amounts can differ: six in each row, in whole dollars
+and above zero. The slashes stand in the column headings, which are one line:
+`Nassau/ Suffolk` and `Nassau/Suffolk`. List both as `Nassau/Suffolk`. Nowhere else does
+this pair or a blank after a slash qualify. Another page needs a form and a reading of
+its own.
+
+Only the listed slashes disappear from the
 computation check, and only if no computation remains in that clause.
 Amounts still need names, conditions keep their tests and proven readings
 still apply at the same place.
 
 The parser reads no sentences, so each entry depends on an independent reader
 checking the whole clause and its neighbors for arithmetic in words, sharing,
-per-member amounts and continuations across punctuation.
+per-member amounts and continuations across punctuation. Add these two questions to
+`reviewer_must_verify`: “The slash joins two names or kinds and means ‘and’ or ‘or’” and
+“No amount of the clause is divided, added, taken away or given per person”. The first
+fails for “income/number of members”, which is a division and never gets an entry. For
+the notice, compare every column of the finished file with the page.
 
 ## Words that only describe a step
 
@@ -257,34 +345,58 @@ belongs to an arithmetic step that answers it. It supplies `step` instead of
   sentence can also say "any amount" or "the dollar amount", name no place, or add
   ", after being increased under paragraph (2)," before "is not".
 
-The check then compares the words with the formulas. The pair of cases for these words
+The words have to end where words of the source end, the full stop has to end a sentence,
+and no other condition word may stand among them. Otherwise the entry does nothing.
+
+The check then looks for the step as a rule of its own. The pair of cases for these words
 falls away where all of this holds:
 
-* A rule of the clause quotes the words in a formula proof. A rule belongs to the clause
-  if it cites it or a part of it.
-* Each rule that quotes them has the step in the formula of every version:
-  `max(0, a - b)`, `max(a, b)` with the names of two amounts, or
-  `floor(a / unit) * unit` with the same unit twice.
-* Every other amount of the clause reads that rule or is read by it.
+* One derived rule gives the amount of the step. Its `source` cites the clause itself,
+  and it has one version.
+* The whole formula of this rule is the step, on one line: `max(0, a - b)`,
+  `max(a - b, 0)`, `max(a, b)` or `floor(a / u) * u`. Each letter stands for one plain
+  name in lower-case letters, and two letters for two names. An amount that is worked
+  out first, such as a sum of two deductions, needs a rule of its own.
+* Its formula proof quotes all of the entry's words in a passage that stands once in the
+  source. No other rule of the file, of whatever kind, quotes all of them.
+* Every other amount of the clause reads this rule or is read by it, and so does every
+  rule that quotes a part of the words. Every rule on the way between the two has one
+  version.
+* Each entry of this kind has a rule of its own: the rule quotes the words of no other.
+* No rule of the file has a relation of the type `sets`.
 
-Otherwise the finding is the one that the module gets without the entry. Every other
-condition of the clause still needs its pair of cases, and no other demand changes.
+Otherwise the check asks for the pair as it does without the entry, and the finding says
+what would meet the entry. Every other condition of the clause still needs its pair of
+cases, and no other demand changes.
 
 `reviewer_must_verify` holds the two questions of the form, word for word. The first asks
 about the page and the second about the file under review: the module's reviewer reads
-both together with the module and its cases. Add more questions where the page needs
-them.
+both together with the module and its cases.
 
-* `excess_if_any`: "Which amount is taken from which, and is the whole difference meant,
-  before anything else is done with it?" and "Does the file put the floor at zero on
-  exactly this difference, on the whole of it and in every branch, and does it do
-  nothing to the result that the page doesn't say?"
-* `greater_of`: "Which two amounts does the page compare, and where does it use the
-  greater one?" and "Does the file compare exactly these two amounts, in every branch,
-  and does it use the greater one where the page says so, and nowhere else?"
-* `rounding_applies`: "Which amount is rounded, after which steps, and is anything done
-  to it afterwards?" and "Does the file round exactly this amount, down to this multiple
-  and in every branch, and does it do nothing to the result that the page doesn't say?"
+The author adds a question in numbers, up to what the page does with the result of the
+step. For a credit that "shall not exceed the excess (if any) of" one amount over another:
+"With 4,000 and 1,000, the limit is 3,000. Is the credit then 2,500 where paragraph (1)
+gives 2,500, and 3,000 where it gives 3,500?" The evidence page holds the cases behind the
+numbers.
+
+This kind is for six places in 26 U.S.C. 24 and 32. An entry for any other place needs a
+decision of its own. For that decision the author first works out, for the clause, files
+that take another amount and files that use the result in another way, with the numbers
+that tell each of them from the right file.
+
+* `excess_if_any`: "Which amount is taken from which, for whom (each person, each
+  activity or all together), and what does the page do with the excess: pay it, use it
+  as a limit, or take it into another step?" and "Does the file take exactly these two
+  amounts, each whole and not already limited or netted with another, for the same
+  people, and then use the excess just as the page says, with no step left out and none
+  added?"
+* `greater_of`: "Which two amounts does the page compare, and what does it work out from
+  the greater one: from all of it, or only from the part above another amount?" and
+  "Does the file compare exactly these two amounts, work out from the greater one
+  exactly what the page says, and use it nowhere else?"
+* `rounding_applies`: "Which amount is rounded, after which steps, and how many times?"
+  and "Does the file round exactly this whole amount, not only the increase and not an
+  amount already rounded, down to this multiple, and leave the result as it is?"
 
 ## Readings that need no entry
 

@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 from ..generalist_review_chunks import _marked_block
-from . import arithmetic_step, proven_readings
+from . import arithmetic_step, decided_elsewhere, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
@@ -29,9 +29,12 @@ EXTRA = {
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
+    "decided_elsewhere": "decided_by",
     "joined_words": "pairs",
     "no_amount": "numbers",
 }
+# These settle one condition and hold questions for the reviewer.
+ASKS = {"decided_by": decided_elsewhere, "step": arithmetic_step}
 
 
 def require(ok):
@@ -160,10 +163,36 @@ _LABEL_OR_DATE = re.compile(
     r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
     r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
 )
+# New York's notice of its SNAP utility allowances, whole. From one year to the next
+# only its date and its amounts can differ.
+_MONTHS = (
+    "January February March April May June July August September October November "
+    "December"
+).split()
+_WHOLE_DOLLARS = r"\$[1-9](?:[0-9]{0,2}(?:,[0-9]{3})+|[0-9]*)"
+_SIX_AMOUNTS = rf"(?: {_WHOLE_DOLLARS}){{6}}\n"
+_ALLOWANCE_NOTICE = re.compile(
+    rf"Standard Utility Allowance ({'|'.join(_MONTHS)}) ([0-9]{{1,2}}), ([0-9]{{4}})\n\n"
+    r"Type of SUA NYC Old SUA NYC New SUA Nassau/ Suffolk Old SUA Nassau/Suffolk New SUA "
+    r"Rest of State Old SUA Rest of State New SUA\n"
+    rf"Heat & Air Conditioning{_SIX_AMOUNTS}"
+    rf"Basic Utility{_SIX_AMOUNTS}"
+    rf"Phone{_SIX_AMOUNTS}\n"
+    r"\(Note: SUA values other than the Phone SUA include amounts for water, sewage and "
+    r"trash collection\.\)\n\n"
+    r"These changes may affect the amount of SNAP benefits you get\."
+)
 
 
 def joined_slashes(text):
     """Read both sides of every slash, including overlapping pairs in a chain."""
+    if notice := _ALLOWANCE_NOTICE.fullmatch(text):
+        month, day, year = notice.groups()
+        date(int(year), _MONTHS.index(month) + 1, int(day))  # it has to exist
+        # Two column headings name the same two counties, once with a blank.
+        for match in re.finditer("/", text):
+            yield match.start(), "Nassau/Suffolk"
+        return
     for match in re.finditer(r"(?<=[^\W\d_])/(?:\r?\n)?(?=[^\W\d_])", text):
         a, b = match.span()
         left, right = a, b
@@ -183,6 +212,8 @@ def validate_joined(row):
     require(isinstance(text, str) and text.strip())
     printed = [pair for _, pair in joined_slashes(text)]
     require(printed and printed == row["pairs"])
+    if _ALLOWANCE_NOTICE.fullmatch(text):
+        return
     require(not re.search(r"%|per\s*cent", text, re.I))
     rest, count = _STATED.subn(" ", text)
     require(count <= 1 and "$" not in rest)
@@ -322,14 +353,17 @@ def parse(raw):
                 validate_joined(row)
             else:
                 validate_numbers(row)
-        elif row["reading"] == "arithmetic_step":
-            require(set(row) == fields - {"operand_words"})
-            registry._literal(row["text"], "text")
         else:
-            require(set(row) == fields)
+            asks = extra in ASKS
+            require(set(row) == fields - ({"operand_words"} if asks else set()))
             registry._literal(row["text"], "text")
             require(row["text"].strip())
-            words(row["operand_words"])
+            if asks:
+                require(ASKS[extra].valid(row))
+                questions = ASKS[extra].questions(row)
+                require(set(questions) <= set(row["reviewer_must_verify"]))
+            else:
+                words(row["operand_words"])
         for key in ("citation_path", "review_evidence"):
             registry._literal(row[key], key)
             require(row[key].strip())
@@ -351,8 +385,6 @@ def parse(raw):
             require(isinstance(row[field], list) and row[field])
             for item in row[field]:
                 registry._one_line(item, field)
-        if row["reading"] == "arithmetic_step":
-            require(arithmetic_step.is_valid(row))
         author, reviewer = (
             " ".join(row[field].split()).casefold() for field in ("author", "reviewer")
         )
@@ -490,7 +522,8 @@ def for_the_reviewer(cite, text):
 def lookup(cite, text):
     """The reviewed entries for this text, then the readings its words prove."""
     reviewed = matching(cite, text)
-    taken = [span(r) for r in reviewed]
+    # A condition that other modules decide says nothing about its numbers.
+    taken = [span(r) for r in reviewed if r["reading"] != "decided_elsewhere"]
     return reviewed + tuple(
         r
         for r in proven_readings.rows(cite, text)
@@ -940,6 +973,10 @@ def evaluate(
         if "fixed_by" in row and not stands_alone(row, text):
             # No evidence can meet such an entry, so it gives no steps either.
             continue
+        if row["reading"] == "arithmetic_step" and not arithmetic_step.stands_alone(
+            row, text
+        ):
+            continue
 
         def holds(b):
             return bool(list(local(b, text, [span(row)])))
@@ -948,6 +985,7 @@ def evaluate(
         if numeric([row]):
             containing = [b for b in clauses if holds(b)] or containing
         owners = elsewhere = totals = unplaced = set()
+        place = None
         if containing:
             branch = min(containing, key=lambda b: len(b.text))
             owners = clauses.get(branch, sc._rules_covering_branch(branch, paths))
@@ -976,6 +1014,7 @@ def evaluate(
             # Words before the first child belong to the unit itself, as the
             # pair check reads them. A deferred child still has no owner here.
             owners = {n for n in paths if () in paths[n]}
+            place = f"{cite} [source unit]"
             if "fixed_by" in row:
                 owners = {n for n in paths if paths[n]}
         if "fixed_by" in row:
@@ -992,6 +1031,11 @@ def evaluate(
             if isinstance(i, dict) and i.get("name")
         }
         try:
+            if "decided_by" in row:
+                listed = [c for c in cases or [] if isinstance(c, dict)]
+                require(decided_elsewhere.shown(row, text, payload, listed))
+                accepted.append(row)
+                continue
             covering = {n: rules[n] for n in owners}
             if "fixed_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
@@ -999,9 +1043,26 @@ def evaluate(
                 accepted.append(row)
                 continue
             if row["reading"] == "arithmetic_step":
+                cited = {
+                    name
+                    for name, rule in rules.items()
+                    if (branch.path if containing else ())
+                    in sc._rule_cited_source_paths(
+                        rule, branches=branches, corpus_citation_path=cite
+                    )
+                }
                 # A rule that cites only a part of the clause belongs to it too.
-                clause = set(owners) | (here if containing else set())
-                require(arithmetic_step.is_carried(row, clause, rules))
+                clause = cited.union(owners, here if containing else ())
+                others = [
+                    r
+                    for r in lookup(cite, text)
+                    if r["reading"] == "arithmetic_step" and r != row
+                ]
+                require(
+                    arithmetic_step.is_carried(
+                        row, text, others, cited, clause, payload
+                    )
+                )
                 accepted.append(row)
                 continue
             if groups and all(
@@ -1032,6 +1093,16 @@ def evaluate(
             RecursionError,
         ):
             pass
+        if row["reading"] == "arithmetic_step":
+            # The finding that lists this clause says what would meet the entry. It says
+            # nothing on a deferred clause, or where another condition asks for a pair.
+            if containing and not arithmetic_step.has_condition(
+                residual(branch, text, lookup(cite, text))
+            ):
+                place = sc._branch_citation(cite, branch)
+            if place:
+                failures.append((place, row))
+            continue
         failures.append((cite, row))
     if accepted:
         clauses = {
@@ -1048,12 +1119,14 @@ def explain(issues, failures):
     """
     from . import source_completeness as sc
 
-    for _cite, row in failures:
+    for place, row in failures:
         if row["reading"] == "arithmetic_step":
-            # The finding stays as it is without the entry.
+            arithmetic_step.explain(issues, place, row)
             continue
-        words = " or ".join(" ".join(g) for g in row["operand_words"])
-        if "fixed_by" in row:
+        words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
+        if "decided_by" in row:
+            hint = decided_elsewhere.steps(row)
+        elif "fixed_by" in row:
             law = row["fixed_by"]
             hint = (
                 f" For `{row['text']}`, a law fixes the fact, so no pair inside its"
@@ -1105,7 +1178,7 @@ def explain(issues, failures):
             for i, issue in enumerate(issues)
             if getattr(issue, "check", None) in checks
         ]
-        if "fixed_by" in row:
+        if "fixed_by" in row or "decided_by" in row:
             # Only for this clause.
             listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
             found = [i for i in found if f"]: `{listed}`" in issues[i]]
@@ -1133,12 +1206,13 @@ def needs_pair(branch, text, rows):
     if not rows:
         return True
     if any(
-        row["reading"] == "fixed_by_law"
+        row["reading"] in ("fixed_by_law", "decided_elsewhere")
         and (row["physical_start"], row["text"]) == (branch.start, branch.text)
         for row in rows
     ):
-        # The phrase is the whole clause, in the one form that holds no other condition
-        # and no other result that a pair could show.
+        # The phrase is the whole clause: in the one form that holds no other condition
+        # and no other result that a pair could show, or with a pair for each output
+        # that a reviewer named for it.
         return False
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(
