@@ -1,8 +1,8 @@
 """Older numbers that two readers have found to go on: the list of entries.
 
 ``axiom-encode programs amounts`` lists the numbers that a program's answers read, and
-says which of them began before the program's year. Nothing in the files says whether
-such a number still holds. An entry says it, for one version of one rule and one
+says which of them began before the first day that is asked. Nothing in the files says
+whether such a number still holds. An entry says it, for one version of one rule and one
 program, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec checkout. One
 line is one entry::
 

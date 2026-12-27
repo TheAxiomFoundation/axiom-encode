@@ -140,6 +140,7 @@ def test_an_answer_is_for_a_month_or_for_twelve(program: Program, period: str) -
     ("period", "changes", "until", "refused"),
     [
         # Each day of the program counts, also if no month or year begins on it.
+        ("Month", "2026-01-02", "2026-09-30", True),
         ("Month", "2026-10-01", "2026-09-30", False),
         ("Month", "2026-09-30", "2026-09-30", True),
         ("Month", "2026-12-02", "2026-12-31", True),
