@@ -808,6 +808,23 @@ class StartDateEvidence:
     def snapshot_permitted(self, source_text: str) -> bool:
         return not self.snapshot_barriers(source_text)
 
+    def without_unchanged_since(self) -> StartDateEvidence:
+        """This evidence as if the row had no proved date; a bad field stays."""
+
+        stated = self.stated_metadata
+        if stated is None or stated.unchanged_since is None:
+            return self
+        without = replace(
+            stated,
+            unreadable_fields=tuple(
+                name
+                for name in stated.unreadable_fields
+                if name != UNCHANGED_SINCE_FIELD
+            ),
+            unchanged_since=None,
+        )
+        return replace(self, stated_metadata=without)
+
     def unchanged_since_start(self, source_text: str) -> date | None:
         """The date since which the corpus proves the text, when it is a basis.
 
@@ -822,16 +839,7 @@ class StartDateEvidence:
         stated = self.stated_metadata
         if stated is None or stated.unchanged_since is None:
             return None
-        without = replace(
-            stated,
-            unreadable_fields=tuple(
-                name
-                for name in stated.unreadable_fields
-                if name != UNCHANGED_SINCE_FIELD
-            ),
-            unchanged_since=None,
-        )
-        if not replace(self, stated_metadata=without).snapshot_permitted(source_text):
+        if not self.without_unchanged_since().snapshot_permitted(source_text):
             return None
         return stated.unchanged_since
 
@@ -3318,6 +3326,11 @@ def replacement_carry_refusal(
     states that the rule was in force on it, except in the modules of
     :data:`IN_FORCE_DECIDED_MODULES`.
 
+    The date since which the corpus proves the text unchanged
+    (``unchanged_since``) is not a date that the source states: an earlier start
+    is judged as on a row without the field. A later one is refused, because the
+    text was already in force before it.
+
     One barrier of (2) can be lifted, by a second decision of the same day:
     a date that the unit text prints, when a reviewed record says of every
     printed date that it is no start of this rule
@@ -3356,6 +3369,15 @@ def replacement_carry_refusal(
         )
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
+    proved = (evidence.stated_metadata or MetadataStartDates()).unchanged_since
+    if proved is not None and start > proved:
+        return (
+            f"the corpus proves this text unchanged since `{proved}`, which is "
+            "before this start"
+        )
+    # The proved date is no start that the source states: the text was in force
+    # at least since then, so an earlier start does not contradict it.
+    evidence = evidence.without_unchanged_since()
     barriers = list(evidence.snapshot_barriers(source_text))
     text = scanned_source_text(source_text)
     places = carry_date_spans(text)

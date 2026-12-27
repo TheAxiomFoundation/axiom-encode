@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import start_date_evidence as sde
@@ -748,3 +750,66 @@ def test_the_check_texts_that_reach_the_model_do_not_name_the_new_basis():
         sde.CHECK_SNAPSHOT_START_WITH_STATED_DATE,
     ):
         assert "unchanged_since" not in check.requires + check.fix
+
+
+# A reviewed replacement beside a proved date: the module on main has the start.
+
+
+def _carried(ev, start, text=SILENT):
+    payload = module(start, cite=UNIT)
+    raw = yaml.safe_dump(payload, sort_keys=False)
+    ev = replace(
+        ev, replaced_module=sde.ReplacedModule("us/regulation/7/273/9/d.yaml", raw)
+    )
+    record = sde.module_start_bases(payload, text, evidence=ev, raw_content=raw)[0]
+    return record.basis, record.carry_refusal or ""
+
+
+@pytest.mark.parametrize(
+    ("start", "without", "beside"),
+    [
+        # An earlier start does not contradict "in force at least since 2017".
+        ("2010-04-06", "carried", "carried"),
+        ("2016-12-31", "carried", "carried"),
+        (SINCE, "carried", "unchanged_since"),
+        # Known bad: the text was in force before these starts.
+        ("2017-01-02", "carried", None),
+        ("2025-07-04", "carried", None),
+        # Known bad with and without the field: a default date, the scaffold.
+        ("2024-01-01", None, None),
+        ("1990-01-01", None, None),
+        ("0001-01-01", None, None),
+    ],
+)
+def test_a_carried_start_is_not_after_the_proved_date(tmp_path, start, without, beside):
+    assert _carried(unit(tmp_path / "a", {}), start)[0] == without
+    basis, refusal = _carried(unit(tmp_path / "b", {FIELD: proof()}), start)
+    assert basis == beside
+    if without and not beside:
+        assert f"unchanged since `{SINCE}`, which is before this start" in refusal
+
+
+@pytest.mark.parametrize("value", list(BAD.values()), ids=list(BAD))
+def test_a_field_that_proves_nothing_bars_the_carry(tmp_path, value):
+    basis, refusal = _carried(unit(tmp_path, {FIELD: value}), "2010-04-06")
+    assert basis is None
+    assert "metadata states a date" in refusal
+
+
+def test_another_date_beside_the_proof_bars_the_carry(tmp_path):
+    metadata = {FIELD: proof(), "effective_date": "2015-03-01"}
+    basis, refusal = _carried(unit(tmp_path, metadata), "2010-04-06")
+    assert basis is None
+    assert "metadata states a date" in refusal
+
+
+def test_a_printed_date_needs_its_reviewed_reading_beside_the_proof(
+    tmp_path, monkeypatch
+):
+    text = SILENT + " Households of July 5, 1994 are included."
+    ev = unit(tmp_path, {FIELD: proof()}, body=text)
+    assert ev.unchanged_since_start(text) is None
+    assert _carried(ev, "2010-04-06", text)[0] is None
+    monkeypatch.setattr(sde, "_has_reviewed_reading", lambda *_args: True)
+    assert _carried(ev, "2010-04-06", text)[0] == "carried"
+    assert _carried(ev, "2025-07-04", text)[0] is None

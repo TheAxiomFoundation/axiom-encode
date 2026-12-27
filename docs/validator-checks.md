@@ -991,7 +991,11 @@ no start (`replacement_carry_refusal`). All of these hold:
   amendment or commencement documents, and no `effective_period` proof text of
   the rule prints a date, in the new or in the replaced module, whatever unit
   the text cites. The day on which the publisher last saved the page
-  (`sitemap_lastmod`) bars the carry only where it bars the snapshot.
+  (`sitemap_lastmod`) bars the carry only where it bars the snapshot. The date
+  since which the corpus proves the text unchanged (`text_unchanged_since`) is
+  no such date: a start before it is judged as on a row without the field, and a
+  start after it is refused, because the text was already in force. A field that
+  is no proof stays a barrier.
 
 For the unit text and the proof texts, a wider reader decides here
 (`carry_date_spans`). It also sees year ranges (`1994-95`, `2008/2009`), dates
