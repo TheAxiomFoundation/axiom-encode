@@ -1074,8 +1074,19 @@ def _check_matrix(job_id: str) -> dict:
         f"shard_{shard}": f"${{{{ steps.tests.outputs.shard_{shard} }}}}"
         for shard in shards
     }
+    # A stalled fetch gives up after two minutes, and checkout fetches again.
+    checkout = job["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["env"] == {
+        "GIT_HTTP_LOW_SPEED_LIMIT": 1000,
+        "GIT_HTTP_LOW_SPEED_TIME": 120,
+    }
     # No other step may see the variable: a pytest run there would be cut down too.
-    assert all("env" not in step for step in job["steps"] if step is not run_tests)
+    assert all(
+        "env" not in step
+        for step in job["steps"]
+        if step is not run_tests and step is not checkout
+    )
     assert "env" not in CI
     assert run_tests is job["steps"][-1]
     return run_tests

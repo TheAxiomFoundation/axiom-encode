@@ -115,6 +115,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          # A fetch that stalls waits about 13 minutes (runs 52157919397 and
+          # 52169855444). Give up after two minutes without data; checkout then
+          # fetches again, up to three times in all. A normal checkout took at
+          # most 47 seconds in 166 jobs, the server's quiet start included.
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 120
         with:
           fetch-depth: 0
 
@@ -278,6 +285,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          # A fetch that stalls waits about 13 minutes (runs 52157919397 and
+          # 52169855444). Give up after two minutes without data; checkout then
+          # fetches again, up to three times in all. A normal checkout took at
+          # most 47 seconds in 166 jobs, the server's quiet start included.
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 120
         with:
           fetch-depth: 0
 
