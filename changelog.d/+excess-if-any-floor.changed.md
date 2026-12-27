@@ -1,0 +1,1 @@
+"The excess (if any) of" and "the excess, if any, of" no longer need a pair of cases when a rule of that path holds `max(0, A - B)`, cases assert it at zero and above, and neither the rules of that path nor the rules they read subtract anything without such a floor.

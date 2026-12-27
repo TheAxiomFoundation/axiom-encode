@@ -34972,6 +34972,15 @@ def _companion_test_issues(
             payload=module_payload or {},
             cases=cases,
         )
+        from .excess_floor import excesses_left
+
+        missing_exception_branches = excesses_left(
+            missing_exception_branches,
+            notes=list_feedback,
+            payload=module_payload or {},
+            principal_rule_paths=principal_rule_paths,
+            asserted_by_rule=asserted_by_rule,
+        )
         if (
             missing_exception_branches
             and execution_evidence is not None

@@ -2087,6 +2087,26 @@ the check doesn't know whether the changed input belongs to the earned income. S
 pair shows less than one with a local input; the form of the formula is as strict as there.
 No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
 
+**An excess "(if any)".** In "the excess (if any) of A over B" the words "(if any)" say
+that the result is never below zero. No fact of its own switches them. For
+`complete-source-unit:tests/exception-pair-missing` such a place needs no pair of cases
+(`harness/excess_floor.py`) when all of this holds:
+
+- The words are "excess (if any) of" or "excess, if any, of", and their clause has no other
+  condition word. A clause with another one needs its pair as before.
+- A rule of that path holds `max(0, A - B)` in each of its versions. Two places need two
+  such floors. A sum in A or B stands in brackets: `max(0, a + b - c)` could be the sum of
+  `a` and an excess that has no floor.
+- Cases assert that rule once at zero and once above it.
+- The rules of that path, and the module's rules that they read, have no subtraction without
+  such a floor. So a floor on one amount can't stand in for an excess that has none.
+
+Any other form stays refused, also a right one, such as
+`if A > B: A - B else: 0`. The check doesn't know which amount exceeds which.
+`max(0, B - A)` passes too, so the reviewer compares the order of the two amounts with the
+words of the law. A subtraction further down that rightly has no floor keeps the place
+refused; nobody should add a floor there that the source doesn't state.
+
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
 counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
