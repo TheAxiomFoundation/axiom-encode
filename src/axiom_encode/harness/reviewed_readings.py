@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from . import proven_readings
+from . import decided_elsewhere, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
@@ -27,9 +27,12 @@ EXTRA = {
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
+    "decided_elsewhere": "decided_by",
     "joined_words": "pairs",
     "no_amount": "numbers",
 }
+# These settle one whole condition and hold a question for the reviewer.
+ASKS = {"decided_by": decided_elsewhere}
 
 
 def require(ok):
@@ -321,10 +324,16 @@ def parse(raw):
             else:
                 validate_numbers(row)
         else:
-            require(set(row) == fields)
+            asks = extra in ASKS
+            require(set(row) == fields - ({"operand_words"} if asks else set()))
             registry._literal(row["text"], "text")
             require(row["text"].strip())
-            words(row["operand_words"])
+            if asks:
+                require(ASKS[extra].valid(row))
+                questions = ASKS[extra].questions(row)
+                require(set(questions) <= set(row["reviewer_must_verify"]))
+            else:
+                words(row["operand_words"])
         for key in ("citation_path", "review_evidence"):
             registry._literal(row[key], key)
             require(row[key].strip())
@@ -931,6 +940,11 @@ def evaluate(
             if isinstance(i, dict) and i.get("name")
         }
         try:
+            if "decided_by" in row:
+                listed = [c for c in cases or [] if isinstance(c, dict)]
+                require(decided_elsewhere.shown(row, owners, payload, listed))
+                accepted.append(row)
+                continue
             covering = {n: rules[n] for n in owners}
             if "fixed_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
@@ -982,8 +996,10 @@ def explain(issues, failures):
     from . import source_completeness as sc
 
     for _cite, row in failures:
-        words = " or ".join(" ".join(g) for g in row["operand_words"])
-        if "fixed_by" in row:
+        words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
+        if "decided_by" in row:
+            hint = decided_elsewhere.steps(row)
+        elif "fixed_by" in row:
             law = row["fixed_by"]
             hint = (
                 f" For `{row['text']}`, a law fixes the fact, so no pair inside its"
@@ -1035,7 +1051,7 @@ def explain(issues, failures):
             for i, issue in enumerate(issues)
             if getattr(issue, "check", None) in checks
         ]
-        if "fixed_by" in row:
+        if "fixed_by" in row or "decided_by" in row:
             # Only for this clause.
             listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
             found = [i for i in found if f"]: `{listed}`" in issues[i]]
@@ -1063,12 +1079,13 @@ def needs_pair(branch, text, rows):
     if not rows:
         return True
     if any(
-        row["reading"] == "fixed_by_law"
+        row["reading"] in ("fixed_by_law", "decided_elsewhere")
         and (row["physical_start"], row["text"]) == (branch.start, branch.text)
         for row in rows
     ):
-        # The phrase is the whole clause, in the one form that holds no other condition
-        # and no other result that a pair could show.
+        # The phrase is the whole clause: in the one form that holds no other condition
+        # and no other result that a pair could show, or with a pair for each output
+        # that a reviewer named for it.
         return False
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(

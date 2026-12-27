@@ -187,6 +187,42 @@ Record a listed place absent from both counts in `not_counted` only if it stands
 beside another listed number. Include the reason under its evidence table and
 replace each open finding during review.
 
+## Conditions that other modules decide
+
+A case can't set another module's output, so the check can't see that a pair of cases
+switches one. A `decided_elsewhere` entry names the outputs that decide a condition. Its
+`text` is the whole condition, as the check cuts it, with its label and its full stop. In
+place of `operand_words`, `decided_by` maps the exact address of each output to its
+borders:
+
+```json
+{"us:statutes/7/9998#alien_status": [], "us:statutes/7/9998#income": [["$30,000", "lower"]]}
+```
+
+A yes or no has no border. An amount has at least one, as the text prints it, with the
+side to which the printed amount itself belongs: `lower` for "not over $30,000", `higher`
+for "at least $30,000". `reviewer_must_verify` holds one question for each address, such as
+"Is us:statutes/7/9998#income the right output for this condition?".
+
+The pair of cases that the check asks for at this place then comes from the listed outputs.
+For each address, one rule of the module hands the output on: its whole formula is this
+import, or for a yes or no the import after `not`. The cases show each address with a pair:
+
+* Both cases are in the same period, with the same facts of this module.
+* The rule for this address changes, and with it the asserted value of a result: a rule that
+  covers the condition and does more than repeat another rule.
+* The result reads other modules only through such rules. Both cases assert every one of
+  them that it reads, and no other one changes.
+* The rule for the address, the result and every rule between them have one version.
+* For a border, one case has exactly the printed amount, and the other one at most 1 more
+  (`lower`) or less (`higher`).
+
+Everything else is asked as before, and an entry for a part of a condition changes nothing.
+No name counts for anything. The check doesn't examine whether an address is the right one,
+or whether an asserted value is what the other module gives. Nor does it work out the
+result: two exchanged percentages pass when the cases state the same, and so does a step
+that is left out. State these under `not_examined`.
+
 ## Slashes that join words
 
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no

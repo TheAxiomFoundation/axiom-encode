@@ -1,0 +1,1 @@
+A reviewed entry can name the outputs of other modules that decide a condition (`decided_elsewhere`). For this condition the check then asks for a rule that only hands on each output, and for a pair of cases in which only this rule and a result change. An amount needs a case exactly at the printed border and one at most 1 beyond it.
