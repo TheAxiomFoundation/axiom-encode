@@ -16,7 +16,7 @@
    "complete-source-unit:t1170-evidence": 28,
    "complete-source-unit:tests": 123
   },
-  "advisory": 16
+  "advisory": 20
  },
  "allowed_regressions": {},
  "cases": {
@@ -720,6 +720,9 @@
    "findings": [
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (B) formula clause 3 at provision (1)(B) of us/statute/42/416/l. Exact source computation (characters 176:479): `(B) with respect to an individual who attains early retirement age after December 31, 1999 , and before January 1, 2005 , 65 years of age plus the number of months in the age increase factor (as determined under paragraph (3)) for the calendar year in which such individual attains early retirement age;`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2000-01-01, 2026-01-01. The best-effort unbound-formula diagnostic scan was capped at 32 rules and 8 cases per rule; additional matching principal formulas may exist beyond the reported names. The best-effort dependency-corroboration diagnostic scan was capped at 32 rules and 8 cases per rule; additional missing dependency assertions may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (D) formula clause 5 at provision (1)(D) of us/statute/42/416/l. Exact source computation (characters 619:922): `(D) with respect to an individual who attains early retirement age after December 31, 2016 , and before January 1, 2022 , 66 years of age plus the number of months in the age increase factor (as determined under paragraph (3)) for the calendar year in which such individual attains early retirement age;`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2000-01-01, 2026-01-01. The best-effort unbound-formula diagnostic scan was capped at 32 rules and 8 cases per rule; additional matching principal formulas may exist beyond the reported names. The best-effort dependency-corroboration diagnostic scan was capped at 32 rules and 8 cases per rule; additional missing dependency assertions may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number."
+   ],
+   "advisory_findings": [
+    "[complete-source-unit:tests] A question for the reviewer: `benefit_early_retirement_age_calendar_year` takes 60 for a yes of `is_widow_or_widower_benefit` and 62 for a no. Look in the source: which amount belongs to a yes, and which to a no?"
    ]
   },
   "37526146015": {
@@ -728,7 +731,10 @@
    "issues": 0,
    "rules": {},
    "error": null,
-   "findings": []
+   "findings": [],
+   "advisory_findings": [
+    "[complete-source-unit:tests] A question for the reviewer: `snap_asset_limit` takes 4,500 for a yes of `snap_household_has_elderly_or_disabled_member` and 3,000 for a no. Look in the source: which amount belongs to a yes, and which to a no?"
+   ]
   },
   "37717137328": {
    "citation": "us/statute/7/2012/j",
@@ -3570,7 +3576,8 @@
     "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: provision (2)(C)(iii) of us/statute/26/642/b [zero]: `(iii) Years when personal exemption amount is zero (I) In general In the case of any taxable year in which the exemption amount under section 1 ... y substituting “$4,150” for “the exemption amount under section 151(d)”.`. The evaluator recognized 18 directional formula-toggle witnesses from 9 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage. Rules here read values imported from another module: `exemption_amount`. A test case can't set such a value directly, so a pair of cases that depends on one may not be counted, which may be the reason here."
    ],
    "advisory_findings": [
-    "[complete-source-unit:source-explicit-conditions] Derived formula version(s) delegate multiple conjunctive factual gates stated in their exact authoritative source clause to too few terminal local inputs or canonical imports: `qualified_disability_trust` versions[0] (`all_year_end_beneficiaries_determined_disabled_for_some_part_of_year`, `disability_trust_described_in_section_1917_c_2_B_iv` for 2 source gates) [source clause \"(ii) Qualified disability trust For purposes of clause (i), the term “qualified disability trust” means any trust if— (I) such tru ... urity Act, 42 U.S.C. 1382c(a)(3) ) for some portion of such year.\" states 2 facts by their source words: fact 1 (act, described, disability, iv, section, security, social, subsection); fact 2 (act, beneficiarie, commissioner, determined, disabled, ii, meaning, portion). The least-supported formula path gives 2 of 2 facts its own input; the facts are matched, but the clause that owns them is ambiguous or its reviewed fact contract is not met]. Encode the source-stated facts as distinct local inputs or canonical imports, declare every local fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`), combine them in a source-proved derived Judgment, and test each gate. For each fact that a bracket names without an input, declare one input or canonical import whose name uses that fact's source words, and use it on every formula path that the quoted clause governs. Reserve aggregate boundary statuses for source-atomic or externally determined conditions."
+    "[complete-source-unit:source-explicit-conditions] Derived formula version(s) delegate multiple conjunctive factual gates stated in their exact authoritative source clause to too few terminal local inputs or canonical imports: `qualified_disability_trust` versions[0] (`all_year_end_beneficiaries_determined_disabled_for_some_part_of_year`, `disability_trust_described_in_section_1917_c_2_B_iv` for 2 source gates) [source clause \"(ii) Qualified disability trust For purposes of clause (i), the term “qualified disability trust” means any trust if— (I) such tru ... urity Act, 42 U.S.C. 1382c(a)(3) ) for some portion of such year.\" states 2 facts by their source words: fact 1 (act, described, disability, iv, section, security, social, subsection); fact 2 (act, beneficiarie, commissioner, determined, disabled, ii, meaning, portion). The least-supported formula path gives 2 of 2 facts its own input; the facts are matched, but the clause that owns them is ambiguous or its reviewed fact contract is not met]. Encode the source-stated facts as distinct local inputs or canonical imports, declare every local fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`), combine them in a source-proved derived Judgment, and test each gate. For each fact that a bracket names without an input, declare one input or canonical import whose name uses that fact's source words, and use it on every formula path that the quoted clause governs. Reserve aggregate boundary statuses for source-atomic or externally determined conditions.",
+    "[complete-source-unit:tests] A question for the reviewer: `estate_or_trust_personal_exemption_deduction` takes 300 for a yes of `governing_instrument_requires_current_distribution_of_all_income` and 100 for a no. Look in the source: which amount belongs to a yes, and which to a no?"
    ]
   },
   "local-usc-26-661-imported-gate-20261222": {
@@ -3767,7 +3774,10 @@
    "issues": 0,
    "rules": {},
    "error": null,
-   "findings": []
+   "findings": [],
+   "advisory_findings": [
+    "[complete-source-unit:tests] A question for the reviewer: `snap_asset_limit` takes 4,750 for a yes of `snap_household_has_elderly_or_disabled_member` and 3,000 for a no. Look in the source: which amount belongs to a yes, and which to a no?"
+   ]
   },
   "local-usda-snap-fy2027-cola-household-size-range-20261222": {
    "citation": "us/guidance/usda/fns/snap-fy2027-cola/page-5",

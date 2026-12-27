@@ -160,10 +160,11 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Four checks are advisory:
+- Five checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
-  `complete-source-unit:structure/paragraph-after-reference` (issue #3216)
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
+  `complete-source-unit:tests/limit-for-each-group`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -2086,6 +2087,29 @@ the other. In the other case it may tie with the adjusted gross income or be gre
 the check doesn't know whether the changed input belongs to the earned income. So such a
 pair shows less than one with a local input; the form of the formula is as strict as there.
 No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
+
+**A yes/no between two printed amounts.** Some sources print one limit for each of two
+groups, such as households with and without a disabled member. Where a yes/no decides
+between two amounts that the source prints, the reviewer gets a question
+(`complete-source-unit:tests/limit-for-each-group`, `harness/two_group_limits.py`). It
+says which amount the rule takes for a yes and which for a no, and asks the reviewer to
+look in the source which amount belongs to which. It never refuses a module and changes
+no other finding.
+
+The question knows two forms:
+
+- `if <yes/no>: A else: B`, and `match` with `true` and `false`, also inside a longer
+  formula. Of several arms, only the last yes/no is read;
+- `(<yes/no> and x <= A) or (not <yes/no> and x <= B)`, where no `if` or `match` stands
+  beside it.
+
+The yes/no is a name, or names joined by `and`, `or` and `not` without brackets. `A` and
+`B` are numbers or limits of the same file, also inside a comparison or a calculation.
+The question comes only if the rule takes one single amount for a yes and one other for
+a no, apart from 0 and 1. Only the newest version of each rule and limit is read, and a
+module gets at most five questions. Other forms aren't asked about. Any two printed
+numbers count, so a question about the number of a band or a case can be answered with
+"no limit".
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that

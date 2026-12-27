@@ -60,6 +60,8 @@ from axiom_encode.bound_schedule_structure import (
     recognize_bound_schedule_structure,
 )
 from axiom_encode.checks import (
+    BLOCKING,
+    Enforcement,
     IssueSubject,
     ValidationIssue,
     declare_check,
@@ -32539,6 +32541,7 @@ def _declare_companion_test_check(
     requires: str,
     fix: str,
     site: str = _SITE_COMPANION_TESTS,
+    enforcement: Enforcement = BLOCKING,
 ):
     return declare_check(
         f"complete-source-unit:tests/{name}",
@@ -32549,6 +32552,7 @@ def _declare_companion_test_check(
         cause="encoder_output",
         gate="ci",
         site=site,
+        enforcement=enforcement,
     )
 
 
@@ -32636,6 +32640,19 @@ CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
         "For each listed condition, add two same-period cases that differ only "
         "in its controlling input: one where it applies and one where it blocks."
     ),
+)
+CHECK_TESTS_LIMIT_FOR_EACH_GROUP = _declare_companion_test_check(
+    "limit-for-each-group",
+    title="A yes/no decides between two printed limits",
+    requires=(
+        "A reviewer looks in the source which of the two amounts belongs to a yes "
+        "and which to a no."
+    ),
+    fix=(
+        "Look in the source which amount belongs to a yes and which to a no, and "
+        "compare it with what the rule takes."
+    ),
+    enforcement="advisory",
 )
 CHECK_TESTS_NONAPPLICABILITY_UNWITNESSED = _declare_companion_test_check(
     "nonapplicability-unwitnessed",
@@ -34427,6 +34444,20 @@ def _companion_test_issues(
             source_text=source_text,
         )
     )
+    # A question for the reviewer is advisory, so no error of it may stop the check.
+    with contextlib.suppress(Exception):
+        from .two_group_limits import limit_questions
+
+        issues += [
+            ValidationIssue(
+                question,
+                check=CHECK_TESTS_LIMIT_FOR_EACH_GROUP,
+                subject=IssueSubject(citation=corpus_citation_path, rule=condition),
+            )
+            for condition, question in limit_questions(
+                module_payload or {}, source_text, extract_numeric_occurrences
+            )
+        ]
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
         narrative_formula_branches=formula_branches,
