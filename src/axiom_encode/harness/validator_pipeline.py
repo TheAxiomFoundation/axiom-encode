@@ -40875,7 +40875,7 @@ class ValidatorPipeline:
                     <= {item.citation_path for item in self.amendment_documents}
                     and amend_other_provisions_only(
                         self.amendment_documents,
-                        (corpus_citation_path,),
+                        corpus_citation_path,
                         self.local_corpus_release,
                     )
                 ),

@@ -27,6 +27,7 @@ OTHER = f"{TITLE}/2015/f"
 ACT = "us/statute/public-law/119-21-section-10108"
 APPROVAL = "us/statute/public-law/119-21-approval"
 SILENT = "The value of the allotment is reduced by 30 percent of the income."
+ACT_BODY = "Section 6(f) of the Act (7 U.S.C. 2015(f)) is amended to read as follows."
 MODULE = """format: rulespec/v1
 rules:
   - name: allotment_reduction_rate
@@ -41,7 +42,9 @@ CARRY_BARRIER = "the unit has amendment or commencement documents"
 
 
 def _row(path: str, body: str = SILENT, source: str = "title-7", **metadata) -> dict:
+    # The corpus gives each act a scope of its own.
     return {
+        "version": f"2026-07-22-{source}",
         "citation_path": path,
         "source_path": f"sources/us/statute/{source}.xml",
         "body": body,
@@ -51,7 +54,7 @@ def _row(path: str, body: str = SILENT, source: str = "title-7", **metadata) -> 
     }
 
 
-def _act(path: str = ACT, **metadata) -> dict:
+def _act(path: str = ACT, body: str = ACT_BODY, **metadata) -> dict:
     """One section of the act, with the fields of the real corpus row."""
     fields = {
         "document_type": "amendment_act",
@@ -60,7 +63,7 @@ def _act(path: str = ACT, **metadata) -> dict:
         "title": "Public Law 119-21",
         **metadata,
     }
-    return _row(path, "Section 6(f) is amended to read as follows.", "act", **fields)
+    return _row(path, body, "act", **fields)
 
 
 def _targets(*paths: str) -> dict:
@@ -72,6 +75,7 @@ def _release(tmp_path, *acts: dict):
     return _write_test_corpus_release(
         tmp_path,
         [
+            _row(TITLE, "Title 7."),
             _row(f"{TITLE}/2017", "Value of allotment."),
             _row(UNIT),
             _row(f"{TITLE}/2017/b", "Allotments are no income."),
@@ -85,7 +89,7 @@ def _release(tmp_path, *acts: dict):
 
 def _elsewhere(source, release) -> bool:
     return amend_other_provisions_only(
-        source.amendment_documents, (source.requested,), release
+        source.amendment_documents, source.requested, release
     )
 
 
@@ -166,7 +170,23 @@ REACHING = [
     pytest.param(
         {"amendment_target": OTHER, "amendment": {"amends": [UNIT]}}, id="nested"
     ),
+    pytest.param(
+        {"amendment_target": OTHER, "amendment": [{"amends": UNIT}]}, id="in-a-list"
+    ),
+    pytest.param(
+        {"amendment_target": OTHER, "amends": [f"{UNIT}/2"]}, id="amends-below"
+    ),
+    pytest.param({"amendment_targets": [OTHER, None]}, id="empty-target"),
+    pytest.param({"amendment_target": OTHER, "repeals": UNIT}, id="another-field"),
+    pytest.param(
+        {"amendment_target": OTHER, "amended_section": f"{TITLE}/2017"},
+        id="another-field-above",
+    ),
     pytest.param({"amends": [OTHER]}, id="no-provision-target"),
+    pytest.param(_targets(OTHER, f"{TITLE}/2017/a-f"), id="range-of-subsections"),
+    pytest.param(_targets(OTHER, f"{TITLE}/2017/a,b"), id="two-subsections"),
+    pytest.param(_targets(OTHER, f"{TITLE}/2017/a.1"), id="misspelled-subsection"),
+    pytest.param(_targets(OTHER, f"{TITLE}/2017/g"), id="new-subsection"),
     pytest.param(_targets(OTHER, f"{TITLE}/2107/a"), id="misspelled-section"),
     pytest.param(_targets(OTHER, "us/statute/20"), id="another-title"),
     pytest.param(_targets(OTHER, f"{TITLE.upper()}/2017/A"), id="capitals"),
@@ -202,11 +222,103 @@ def test_a_target_in_another_title_is_another_provision(tmp_path):
     assert _elsewhere(source, release)
 
 
-def test_a_new_provision_below_a_known_one_is_another_provision(tmp_path):
-    """The act adds subsection (g); the release has only its section."""
-    release = _release(tmp_path, _act(**_targets(f"{TITLE}/2017/g")))
+def test_a_new_provision_of_another_section_is_another_provision(tmp_path):
+    """The act adds 2015(z); the release has only a row above it."""
+    release = _release(
+        tmp_path, _act(**_targets(f"{TITLE}/2015/z")), _row(f"{TITLE}/2015", "Rules.")
+    )
     source = evals.resolve_corpus_source_unit(UNIT, release)
     assert _elsewhere(source, release)
+
+
+@pytest.mark.parametrize(
+    ("body", "elsewhere"),
+    [
+        (ACT_BODY, True),
+        # The section of the unit, explained by a declared target below it.
+        ("Section 8 (7 U.S.C. 2017) is amended by striking subsection (b).", True),
+        ("Section 8(b) (7 U.S.C. 2017(b)(1)) is repealed.", True),
+        # The unit, a place in it, or an undeclared place of its section.
+        ("Section 8(a) (7 U.S.C. 2017(a)) is amended.", False),
+        ("7 U.S.C. 2015(f) and 2017 (A)(2) are amended.", False),
+        ("Section 8 (7 U.S.C. 2017(c)) is amended.", False),
+        ("Sections 6 to 9 (7 U.S.C. 2015 through 2018) are amended.", False),
+        ("The Act (7 U.S.C. 2011 et seq.) is amended.", False),
+        ("7 U.S.C. 2015(f)\u20132018(b) are amended.", False),
+        # Another section with the same digits.
+        ("Section 9 (42 U.S.C. 12017(a)) applies.", True),
+        # The act moves provisions in the section of the unit.
+        ("(1) by redesignating subsection (b) as subsection (a);", False),
+        ("Subsection (b) is renumbered.", False),
+    ],
+)
+def test_the_text_of_the_act_can_reach_the_unit(tmp_path, body, elsewhere):
+    release = _release(tmp_path, _act(body=body, **_targets(f"{TITLE}/2017/b")))
+    source = evals.resolve_corpus_source_unit(UNIT, release)
+    assert _elsewhere(source, release) is elsewhere
+
+
+@pytest.mark.parametrize(
+    ("body", "elsewhere"),
+    [
+        ("It ends on December 31, 2017, and in fiscal year 2017.", True),
+        ("It ends on December 31, 2017(a).", False),
+        ("It applies in 2017.", False),
+        ("It applies in fiscal years 2016 and 2017.", False),
+    ],
+)
+def test_a_year_is_no_section_only_in_the_form_of_a_date(tmp_path, body, elsewhere):
+    release = _release(tmp_path, _act(body=body, **_targets(OTHER)))
+    source = evals.resolve_corpus_source_unit(UNIT, release)
+    assert _elsewhere(source, release) is elsewhere
+
+
+def test_the_section_of_a_declared_target_can_hold_the_unit(tmp_path):
+    """The real rows of the act name the section of their target too."""
+    targets = {**_targets(f"{TITLE}/2017/b"), "amended_section": f"{TITLE}/2017"}
+    body = "Section 8(b) (7 U.S.C. 2017(b)) is amended."
+    release = _release(tmp_path, _act(body=body, **targets))
+    source = evals.resolve_corpus_source_unit(UNIT, release)
+    assert _elsewhere(source, release)
+
+
+def test_a_move_in_another_section_does_not_reach_the_unit(tmp_path):
+    body = "Paragraph (7) is redesignated as paragraph (8)."
+    release = _release(tmp_path, _act(body=body, **_targets(OTHER)))
+    source = evals.resolve_corpus_source_unit(UNIT, release)
+    assert _elsewhere(source, release)
+
+
+def test_the_commencement_section_can_name_the_unit(tmp_path):
+    release = _release(tmp_path, _act(**_targets(OTHER)))
+    source = evals.resolve_corpus_source_unit(UNIT, release)
+    body = "The amendments to 7 U.S.C. 2015(f) and 2017(a) take effect on October 1."
+    documents = [
+        dataclasses.replace(item, body=body) if item.citation_path == APPROVAL else item
+        for item in source.amendment_documents
+    ]
+    assert not amend_other_provisions_only(documents, UNIT, release)
+
+
+@pytest.mark.parametrize("acts", [1, 2])
+@pytest.mark.parametrize("same_file", [False, True])
+def test_an_act_that_discovery_leaves_out_bars_the_carry(tmp_path, acts, same_file):
+    """An act that names the Act in words is dropped beside two other acts."""
+    named = "us/statute/public-law/110-1/section-4"
+    rows = [_act(f"{ACT}-{n}", **_targets(OTHER)) for n in range(acts)]
+    for n, row in enumerate(rows):
+        row["source_path"] = f"sources/us/statute/act-{n}.xml"
+        row["metadata"].pop("commencement_citation_path")
+    hidden = _act(named, body="Section 8 is amended.", amends="Nutrition Act of 2008")
+    hidden["version"] = "2026-07-22-title-7"
+    hidden["source_path"] = (
+        rows[0]["source_path"] if same_file else "sources/us/statute/named.xml"
+    )
+    hidden["metadata"].pop("commencement_citation_path")
+    release = _release(tmp_path, *rows, hidden)
+    source = evals.resolve_corpus_source_unit(UNIT, release)
+    assert named not in {item.citation_path for item in source.amendment_documents}
+    assert not _elsewhere(source, release)
 
 
 @pytest.mark.parametrize(
@@ -232,18 +344,18 @@ def test_each_document_must_show_that_it_amends_elsewhere(tmp_path, path, change
     assert documents != list(source.amendment_documents)
     if path == ACT and "citation_path" in change:
         return  # The path of the act itself says nothing about its targets.
-    assert not amend_other_provisions_only(documents, (UNIT,), release)
+    assert not amend_other_provisions_only(documents, UNIT, release)
 
 
 def test_nothing_is_shown_without_documents_paths_or_a_release(tmp_path):
     release = _release(tmp_path, _act(**_targets(OTHER)))
     documents = evals.resolve_corpus_source_unit(UNIT, release).amendment_documents
-    assert amend_other_provisions_only(documents, (UNIT,), release)
-    assert not amend_other_provisions_only((), (UNIT,), release)
-    assert not amend_other_provisions_only(documents, (), release)
-    assert not amend_other_provisions_only(documents, ("",), release)
-    assert not amend_other_provisions_only(documents, (UNIT,), None)
-    assert not amend_other_provisions_only((*documents, object()), (UNIT,), release)
+    assert amend_other_provisions_only(documents, UNIT, release)
+    assert not amend_other_provisions_only((), UNIT, release)
+    assert not amend_other_provisions_only(documents, "", release)
+    assert not amend_other_provisions_only(documents, "us/regulation/7/273/9", release)
+    assert not amend_other_provisions_only(documents, UNIT, None)
+    assert not amend_other_provisions_only((*documents, object()), UNIT, release)
 
 
 def test_a_bound_text_without_its_document_bars_the_carry(tmp_path):

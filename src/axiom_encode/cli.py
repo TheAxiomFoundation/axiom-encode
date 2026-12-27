@@ -14303,7 +14303,7 @@ def _add_promotion_start_basis(
         amendments_elsewhere=(
             replaced_module is not None
             and amend_other_provisions_only(
-                amendment_documents, (corpus_citation_path,), local_corpus_release
+                amendment_documents, corpus_citation_path, local_corpus_release
             )
         ),
         replaced_module=replaced_module,
