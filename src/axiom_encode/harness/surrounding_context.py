@@ -914,26 +914,33 @@ def reviewer_guidance(
 ) -> str:
     """The reviewer's context section; empty when there is nothing to give.
 
-    ``marked`` puts the text into a block that carries its digest. The heading
-    needs no such block: it is one quoted line.
+    ``marked`` puts the text and the heading each into a block that carries its
+    digest. Without it, the heading is one quoted line.
     """
 
     if context is None:
         return ""
     return _reviewer_text_guidance(context, marked=marked) + _reviewer_heading_guidance(
-        context
+        context, marked=marked
     )
 
 
-def _reviewer_heading_guidance(context: SurroundingContext) -> str:
+def _reviewer_heading_guidance(context: SurroundingContext, *, marked: bool) -> str:
     if not context.unit_heading:
         return ""
+    heading = json.dumps(context.unit_heading, ensure_ascii=False)
+    block = ""
+    if marked:
+        heading = "the text of the PUBLISHER HEADING block below"
+        block = "\n" + quoted_block(
+            "PUBLISHER HEADING", context.unit_heading.rstrip()
+        ).rstrip("\n")
     return f"""
 
-Publisher heading of the source slice: {json.dumps(context.unit_heading, ensure_ascii=False)}. It stands over the slice, or over the section that holds it, in the source document. It is not part of the slice text. Use it for one question only: does the heading state a condition or a scope that the RuleSpec lacks? For this question the rules that ask you to judge the slice text alone do not apply. Where the slice text or the surrounding context states its own coverage, that text decides.
+Publisher heading of the source slice: {heading}. It stands over the slice, or over the section that holds it, in the source document. It is not part of the slice text. Use it for one question only: does the heading state a condition or a scope that the RuleSpec lacks? For this question the rules that ask you to judge the slice text alone do not apply. Where the slice text or the surrounding context states its own coverage, that text decides.
 - A scope says for whom, where, when or under which program the slice applies: a program, a group of people, a State or an area, a kind of case, a stage of a case, an old or a new process. A subject says what the slice is about: a fact, an item, a document, an action, or a term that the slice defines. When you can read the heading both ways, treat it as a subject and give at most a non-blocking note. A word such as "Application" is a stage only when the page has a heading for another stage.
 - BLOCKING only when your issue gives all three: (1) a quote of the words of the heading that state the condition or the scope; (2) one concrete case outside it to which the RuleSpec gives the slice's effect and no other shown text gives the same effect; (3) that nothing in the RuleSpec carries the condition or the scope: no condition, import or input, and no name, label or entity. Example: the heading "Self-employed applicants" over a deduction that the RuleSpec gives to an employee.
-- NOT blocking: the heading names the subject of the slice ("Vehicles", "Proof of age"), its position in the document or its type of text ("Exceptions", "Procedures", "Part 3"). A case about another fact, item or document is no concrete case for (2). What the citation of the source already says (its State, a manual for one program) needs no other carrier. Do not ask that a name, a label or the summary repeats a word of the heading. An effective date, a revision date or a section number in the heading is by itself no condition (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading."""
+- NOT blocking: the heading names the subject of the slice ("Vehicles", "Proof of age"), its position in the document or its type of text ("Exceptions", "Procedures", "Part 3"). A case about another fact, item or document is no concrete case for (2). What the citation of the source already says (its State, a manual for one program) needs no other carrier. Do not ask that a name, a label or the summary repeats a word of the heading. An effective date, a revision date or a section number in the heading is by itself no condition (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading.{block}"""
 
 
 def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:
