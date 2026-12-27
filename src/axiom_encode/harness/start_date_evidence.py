@@ -1981,6 +1981,38 @@ def _names_a_position(heading: str, row: RecordedHeadingRow) -> bool:
     return False
 
 
+def _words_after_section_label(heading: str, row: RecordedHeadingRow) -> str | None:
+    """The words after the unit's printed section number, or ``None``.
+
+    A reader that cuts a document at its numbered headings records the number
+    it read as ``section_label``, makes it the last segment of the citation
+    path, and stores the heading line as printed: the number, then the words
+    ("7520 Income Averaged Forward"). ``None`` for any other heading, also for
+    a label with nothing after it ("30-701.1"), for a made-up label with the
+    number at its end ("Section 12", "Page 4"), and for a label that is a name
+    of the corpus and no printed number ("section-12", "appendix-a").
+    """
+
+    label = row.metadata.get("section_label")
+    if not isinstance(label, str) or not label.strip():
+        return None
+    label = label.strip()
+    if (
+        _heading_key(label) != _heading_key(row.citation_path.rpartition("/")[2])
+        or not re.search(r"\d", label)
+        or re.search(r"[^\W\d_]{3}", label)
+    ):
+        return None
+    match = re.match(
+        rf"{re.escape(label)}(?![0-9A-Za-z])[\s.:\-\u2013\u2014]*(?P<words>.*)",
+        heading,
+        re.IGNORECASE,
+    )
+    if match is None or not re.search(r"[^\W\d_]", match["words"]):
+        return None
+    return match["words"]
+
+
 def recorded_publisher_heading(
     row: RecordedHeadingRow,
     *,
@@ -1996,11 +2028,15 @@ def recorded_publisher_heading(
        citation path less its last segment) is in the same version and records
        the same, non-empty ``source_path``. A document-level row has no such
        parent: its heading is the manifest's title, not text cut from inside
-       the document.
+       the document. A printed section (:func:`_words_after_section_label`)
+       may have a parent from another file, as when two editions stand under
+       one manual; then a sibling must be cut from the unit's own file.
     3. The heading is not a label of the document or the unit: it differs
        from the parent's heading and from every text field of the unit's and
        the parent's metadata (a ``title``, a ``sheet_name``).
     4. The heading does not print the unit's position (:func:`_names_a_position`).
+       The number that opens the heading of a printed section is the
+       publisher's own; there the words after it are held to rules 3 and 4.
     5. No sibling (another row under the same parent, in the same version)
        records the same heading: a shared heading is not shown to be this
        unit's own.
@@ -2018,7 +2054,19 @@ def recorded_publisher_heading(
         or parent.citation_path != parent_path
         or parent.version != row.version
         or not row.source_path
-        or parent.source_path != row.source_path
+    ):
+        return None
+    others = [
+        sibling
+        for sibling in siblings
+        if sibling.citation_path != row.citation_path
+        and sibling.citation_path.rpartition("/")[0] == parent_path
+        and sibling.version == row.version
+    ]
+    words = _words_after_section_label(heading, row)
+    if parent.source_path != row.source_path and (
+        words is None
+        or all(sibling.source_path != row.source_path for sibling in others)
     ):
         return None
     key = heading.casefold()
@@ -2028,16 +2076,11 @@ def recorded_publisher_heading(
         for value in metadata.values()
         if isinstance(value, str)
     }
-    if key in labels or _names_a_position(heading, row):
+    own = heading if words is None else words
+    if key in labels or _heading_key(own) in labels or _names_a_position(own, row):
         return None
-    for sibling in siblings:
-        if (
-            sibling.citation_path != row.citation_path
-            and sibling.citation_path.rpartition("/")[0] == parent_path
-            and sibling.version == row.version
-            and _heading_key(sibling.heading) == key
-        ):
-            return None
+    if any(_heading_key(sibling.heading) == key for sibling in others):
+        return None
     return heading
 
 

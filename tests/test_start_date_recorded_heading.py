@@ -198,6 +198,106 @@ def test_position_label_is_not_a_publisher_heading(citation_segment, heading, un
     assert recorded_publisher_heading(unit_row, parent=PARENT, siblings=()) is None
 
 
+MANUAL = "us-zz/manual/dhs/snap/policy-manual"
+MANUAL_TITLE = "SNAP Certification Manual"
+NEW_EDITION = "sources/us-zz/manual/v1/new-edition/manual.pdf"
+
+
+def section(label: str, heading: str, *, path: str | None = None, **changes):
+    changes = {"source_path": NEW_EDITION, "section_label": label} | changes
+    return row(f"{MANUAL}/{path or label}", heading, title=MANUAL_TITLE, **changes)
+
+
+def section_witness(unit: RecordedHeadingRow, *siblings, same_file: bool = False):
+    parent = row(
+        MANUAL, MANUAL_TITLE, source_path=NEW_EDITION if same_file else SOURCE_PATH
+    )
+    return recorded_publisher_heading(
+        unit, parent=parent, siblings=siblings or (section("7510", "7510 Terms"),)
+    )
+
+
+@pytest.mark.parametrize("same_file", [True, False])
+@pytest.mark.parametrize(
+    ("label", "heading"),
+    [
+        ("7520", "7520 Income Averaged Forward"),
+        ("5701.1", "5701.1 Diversion Assistance"),
+        ("2.12", "2.12. Application Copies."),
+        ("27-3-810", "27-3-810 - Extended benefits."),
+        ("R6-5-4917", "R6-5-4917 Waiting List for Child Care Assistance"),
+        # The words can hold another number.
+        ("981", "981 Decision under 7 CFR 273.16"),
+    ],
+)
+def test_a_printed_section_heading_is_shown_whole(label, heading, same_file):
+    # Known bad: 0 of 890 sections of one State manual showed their heading.
+    assert section_witness(section(label, heading), same_file=same_file) == heading
+
+
+@pytest.mark.parametrize("same_file", [True, False])
+@pytest.mark.parametrize(
+    ("label", "heading", "changes"),
+    [
+        # A position label, with and without a recorded section number.
+        ("12", "Section 12", {}),
+        ("12", "Section 12 Income", {}),
+        ("4", "Page 4", {"path": "page-4", "page_number": 4}),
+        ("4", "Page 4", {}),
+        ("30-701.1", "30-701.1", {}),
+        ("12", "12 -", {}),
+        ("12", "12 Page 12", {}),
+        ("12", "12 Page 7", {"page_number": 7}),
+        # A heading that the corpus tool made from its own names.
+        ("section-12", "section-12 Income", {}),
+        ("appendix-a", "appendix-a Income", {}),
+        ("schedule-2026", "schedule-2026 Effective January 1, 2026", {}),
+        ("12", f"12 {MANUAL_TITLE}", {}),
+        ("12", "12 Income table", {"sheet_name": "Income table"}),
+        ("12", "12 Income table", {"sheet_name": "12 Income table"}),
+        ("A", "A Income", {}),
+        # No recorded number.
+        ("7520", "7520 Income", {"section_label": None}),
+        ("7520", "7520 Income", {"section_label": 7520}),
+    ],
+)
+def test_a_position_or_made_up_section_heading_stays_out(
+    label, heading, changes, same_file
+):
+    unit = section(label, heading, **changes)
+    assert section_witness(unit, same_file=same_file) is None
+
+
+@pytest.mark.parametrize(
+    ("heading", "path"),
+    [("12 Income", "13"), ("121 Income", "12"), ("12a Income", "12")],
+)
+def test_the_number_must_be_the_units_own_and_open_the_heading(heading, path):
+    # Under a parent from the same file these headings were shown before.
+    assert section_witness(section("12", heading, path=path)) is None
+
+
+def test_a_section_from_another_file_needs_a_sibling_from_its_own_file():
+    unit = section("7520", "7520 Income Averaged Forward")
+    of_the_parent = section("7510", "7510 Terms", source_path=SOURCE_PATH)
+    elsewhere = dataclasses.replace(
+        section("7510", "7510 Terms"), citation_path="us-zz/manual/dhs/other/7510"
+    )
+    old = dataclasses.replace(section("7510", "7510 Terms"), version="v0")
+    assert section_witness(unit, section("7510", "7510 Terms")) == unit.heading
+    for siblings in ((unit,), (unit, of_the_parent), (unit, elsewhere), (unit, old)):
+        assert section_witness(unit, *siblings) is None
+    # A heading with no printed number keeps the rule of one file.
+    plain = section("7520", "Income Averaged Forward", section_label=None)
+    assert section_witness(plain) is None
+    assert section_witness(plain, same_file=True) == plain.heading
+
+
+def test_two_sections_with_one_heading_show_none():
+    unit = section("7520", "7520 Income")
+    assert section_witness(unit, section("7520-2", "7520 INCOME")) is None
+
+
 def test_heading_shared_with_a_sibling_is_not_the_units_own():
     shared = (*SIBLINGS, row(block(9), HEADINGS[1].upper()))
     assert witness(HEADINGS[1], siblings=shared) is None
@@ -759,6 +859,38 @@ def test_encoder_sees_the_heading_and_source_txt_keeps_its_bytes(tmp_path):
     assert f"recorded publisher heading {json.dumps(HEADINGS[1])}" in prompt
     assert "`heading`: the start date `" in prompt
     assert "Prefer a printed date, then the heading's date" in prompt
+
+
+def test_encoder_sees_the_heading_of_a_section_from_a_second_edition(tmp_path):
+    headings = {"7510": "7510 Terms", "7520": "7520 Income Averaged Forward"}
+    fields = {"source_as_of": SNAPSHOT, "expression_date": SNAPSHOT}
+    rows = [
+        {
+            "citation_path": MANUAL,
+            "heading": MANUAL_TITLE,
+            "source_path": SOURCE_PATH,
+            "metadata": {"title": MANUAL_TITLE},
+            **fields,
+        }
+    ] + [
+        {
+            "citation_path": f"{MANUAL}/{label}",
+            "heading": heading,
+            "body": BODY,
+            "source_path": NEW_EDITION,
+            "metadata": {"title": MANUAL_TITLE, "section_label": label},
+            **fields,
+        }
+        for label, heading in headings.items()
+    ]
+    release = _write_test_corpus_release(tmp_path, rows)
+    unit = resolve_corpus_source_unit(f"{MANUAL}/7520", release)
+    assert unit.body == BODY
+    assert unit.publisher_heading == headings["7520"]
+    workspace, prompt = _workspace_and_prompt(tmp_path, unit)
+    metadata = json.loads(Path(workspace.provision_metadata_file).read_text())
+    assert metadata["heading"] == headings["7520"]
+    assert headings["7520"] in prompt
 
 
 def test_start_rule_is_unchanged_without_a_witnessed_heading(tmp_path):
