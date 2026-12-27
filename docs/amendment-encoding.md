@@ -65,10 +65,16 @@ only to the units of the sections that hold its declared targets
 because an act can renumber or move a paragraph that it does not declare. The row
 keeps the document match when it declares no `amendment_target`, when it has no text
 of its own, when a declared target is in words, above a section or in a section that
-the release does not have, and when its text cites the unit's section or a range
-without an end ("7 U.S.C. 2011 et seq."). So ingest must declare each amended
-provision of the Code: an undeclared one that the text names only by a section of the
-amended act ("section 8 of such Act") is not attached.
+the release does not have, and when its text, heading or title can speak about the
+unit's section: it prints the number of the section (not in a date), a range around
+it, or a part of the Code or a whole act without a section number ("7 U.S.C. 2011 et
+seq.") (`harness/us_code_sections.py`).
+
+So ingest must declare each amended provision of the Code. Limits: a provision that the
+act names only by a section of the amended act ("section 8 of such Act"), or that it
+renumbers or moves without its number in the Code, is not seen. A module that cites
+an act row as proof without that row among its documents gets no check of the start
+against the commencement date of the act.
 
 Rows sharing a `source_path` form one amendment document; discovery selects
 the shallowest matching row and retains its metadata. For a marked bodyless

@@ -112,6 +112,7 @@ ENCODE_INPUT_PATHS = (
     "src/axiom_encode/harness/text_number_forms.py",
     "src/axiom_encode/harness/text_unchanged_since.py",
     "src/axiom_encode/harness/publisher_history_notes.py",
+    "src/axiom_encode/harness/us_code_sections.py",
 )
 _PULL_REQUEST = re.compile(r"^Merge pull request #(\d+) from \S+?/(\S+)$")
 # A "Contributor floor" key, after headings, list markers, quotes and

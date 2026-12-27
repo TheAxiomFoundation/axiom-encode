@@ -47,7 +47,9 @@ def _row(path, body, source, **metadata):
     }
 
 
-def _act(path=ACT, body=ACT_TEXT, targets=(f"{TITLE}/2015/f",), **metadata):
+def _act(
+    path=ACT, body=ACT_TEXT, targets=(f"{TITLE}/2015/f",), heading=None, **metadata
+):
     fields = {
         "document_type": "amendment_act",
         "commencement_date": "2025-07-04",
@@ -56,7 +58,8 @@ def _act(path=ACT, body=ACT_TEXT, targets=(f"{TITLE}/2015/f",), **metadata):
     }
     if targets:
         fields |= {"amendment_targets": list(targets), "amends": list(targets)}
-    return _row(path, body, "act", **{**fields, **metadata})
+    row = _row(path, body, "act", **{**fields, **metadata})
+    return row if heading is None else {**row, "heading": heading}
 
 
 def _release(tmp_path, *acts):
@@ -121,10 +124,25 @@ def test_the_unit_object_of_another_section_does_not_change(tmp_path):
         {"amended_act": "Food and Nutrition Act of 2008"},
         {"targets": (f"{TITLE}/2051/f",)},
         {"targets": (f"{TITLE}/2012-2036",)},
+        {"targets": (f"{TITLE}/chapter-51",)},
         {"body": "Section 8 (7 U.S.C. 2015(f) and 2017(a)) is amended."},
+        {"body": "Section 2017(a) of title 7, United States Code, is amended."},
         {
-            "body": "The Food and Nutrition Act of 2008 (7 U.S.C. 2011 et seq.) is amended."
+            "body": "Section 643(a) is amended. Section 2017(a) is amended by striking 30."
         },
+        {"body": "7 U.S.C. sec. 2017(a) is amended."},
+        {"body": "7 U.S.C.A. § 2017(a) is amended."},
+        {"body": "Food stamp is struck in 7 U.S.C. 2011-2036d."},
+        {"body": "7 U.S.C. 2011 through 2036d are amended."},
+        {"body": "See 7 U.S.C. 2014(e)(6). See also 2017(a)."},
+        {"body": f"(7 U.S.C. {'2012(a), ' * 30}2017(a)) is amended."},
+        {"body": "The Act (7 U.S.C. 2011 et seq.) applies."},
+        {
+            "body": "The Food and Nutrition Act of 2008 is amended by striking food stamp."
+        },
+        {"body": "Chapter 51 of title 7, United States Code, is amended."},
+        {"heading": "Amendment of section 2017"},
+        {"title": "An act to amend section 2017"},
     ],
 )
 def test_an_unclear_declaration_keeps_the_document_match(tmp_path, monkeypatch, fields):
@@ -146,9 +164,47 @@ def test_an_act_without_a_text_keeps_the_document_match(tmp_path, body):
         _documents(release, f"{TITLE}/2017/a")
 
 
-def test_a_number_of_another_kind_is_no_citation(tmp_path):
-    body = f"{ACT_TEXT} The Thrifty Food Plan, 2017, applies. 42 U.S.C. 2017 stays."
+def test_a_date_is_no_section_number(tmp_path):
+    body = "Section 6(f) is amended on December 31, 2017, for fiscal year 2017."
     assert _documents(_release(tmp_path, _act(body=body)), f"{TITLE}/2017/a") == {}
+
+
+def test_the_declared_section_counts_without_a_citation_in_the_text(tmp_path):
+    release = _release(tmp_path, _act(body="Section 6(f) is amended to read: ..."))
+    assert _documents(release, f"{TITLE}/2015/f")[ACT]
+    # A sibling paragraph of the section, which the act does not declare.
+    assert _documents(release, f"{TITLE}/2015/o/8") == {ACT: False, APPROVAL: False}
+    assert _documents(release, f"{TITLE}/2017/a") == {}
+
+
+@pytest.mark.parametrize(
+    ("target", "unit", "attached"),
+    [
+        ("us/statute/42/1396r-8/a", "us/statute/42/1396r-8/k", True),
+        ("us/statute/42/1396r-8/a", "us/statute/42/1396r/a", False),
+        ("us/statute/42/1396r/a", "us/statute/42/1396r-8/a", False),
+        ("us/statute/26/45r/a", "us/statute/26/45R/b", True),
+        ("us/statute/26/45R/a", "us/statute/26/45S/a", False),
+        ("us/statute/7/2036a/c", "us/statute/7/2036/a", False),
+    ],
+)
+def test_a_section_is_its_whole_number(tmp_path, target, unit, attached):
+    rows = [_row(f"us/statute/{t}", f"Title {t}.", f"title-{t}") for t in (7, 26, 42)]
+    for path in (
+        "us/statute/42/1396r-8/a",
+        "us/statute/42/1396r-8/k",
+        "us/statute/42/1396r/a",
+        "us/statute/26/45R/a",
+        "us/statute/26/45R/b",
+        "us/statute/26/45S/a",
+        "us/statute/7/2036/a",
+        "us/statute/7/2036a/c",
+    ):
+        rows.append(_row(path, "A rule.", f"title-{path.split('/')[2]}"))
+    act = _act(body="The provision is amended to read: ...", targets=(target,))
+    rows += [act, _row(APPROVAL, "Approved July 4, 2025.", "act")]
+    release = _write_test_corpus_release(tmp_path, rows)
+    assert (ACT in _documents(release, unit)) is attached
 
 
 def test_a_title_of_the_code_and_another_country_keep_the_document_match(tmp_path):

@@ -97,6 +97,11 @@ from axiom_encode.harness.same_case_execution import (
     bind_execution_overlay_origin,
     capture_execution_git_origin,
 )
+from axiom_encode.harness.us_code_sections import (
+    SECTION_DEPTH,
+    text_names_section,
+    us_code_section,
+)
 from axiom_encode.legacy_replacement import LegacyReplacementContract
 from axiom_encode.legacy_replacement_overlay import (
     LegacyReplacementOverlayError,
@@ -2831,37 +2836,6 @@ def _amendment_targets_provision(
     )
 
 
-_US_CODE_TITLE = re.compile(r"\d+[a-z]?")
-# "us", "statute", title, section.
-_US_CODE_SECTION_DEPTH = 4
-
-
-def _us_code_section(segments: tuple[str, ...]) -> tuple[str, ...] | None:
-    """The section that a path of the U.S. Code stands in, or None for any other path."""
-
-    if (
-        len(segments) >= _US_CODE_SECTION_DEPTH
-        and segments[:2] == ("us", "statute")
-        and _US_CODE_TITLE.fullmatch(segments[2])
-    ):
-        return segments[:_US_CODE_SECTION_DEPTH]
-    return None
-
-
-def _cites_us_code_section(text: str, section: tuple[str, ...]) -> bool:
-    """Whether ``text`` cites the section ("7 U.S.C. 2015, 2022") or an open range."""
-
-    title, number = section[2], re.escape(section[3]).replace(r"\ ", "[^0-9A-Za-z]")
-    return bool(
-        re.search(
-            rf"\b{title}\s+U\.?\s*S\.?\s*C\.?[^;.]{{0,120}}?"
-            rf"(?:(?<![0-9A-Za-z]){number}(?![0-9A-Za-z])|\bet\.?\s+seq)",
-            text,
-            re.IGNORECASE,
-        )
-    )
-
-
 def _amendment_names_other_us_code_sections(
     row: _corpus_resolver.ActiveCorpusBodyRow,
     target_citation_path: str,
@@ -2877,21 +2851,26 @@ def _amendment_names_other_us_code_sections(
 
     * a row without a provision target or without a text of its own;
     * a target in words, above a section, or in a section that the release does not have;
-    * a text that cites the unit's section, or a range without an end ("et seq.").
+    * a text, a heading or a title that prints the number of the unit's section, a range
+      around it, or a part of the Code or a whole act without a section number.
     """
 
-    unit_section = _us_code_section(
+    unit_section = us_code_section(
         _normalized_citation_path_segments(target_citation_path)
     )
     if (
         unit_section is None
         or not any(_amendment_provision_targets(row.metadata))
         or not (row.body or "").strip()
-        or _cites_us_code_section(row.body or "", unit_section)
+        or any(
+            text_names_section(str(text), unit_section[-1].replace(" ", "-"))
+            for text in (row.body, row.heading, row.metadata.get("title"))
+            if text
+        )
     ):
         return False
     return all(
-        (section := _us_code_section(_normalized_citation_path_segments(value)))
+        (section := us_code_section(_normalized_citation_path_segments(value)))
         is not None
         and section != unit_section
         and section in release_sections()
@@ -3042,14 +3021,15 @@ def _discover_amendment_documents(
 
     @functools.cache
     def release_sections() -> frozenset[tuple[str, ...]]:
+        # Cut each path first: a title has thousands of rows and few sections.
+        paths = {
+            "/".join(item.row.citation_path.split("/", SECTION_DEPTH)[:SECTION_DEPTH])
+            for item in rows
+        }
         return frozenset(
             section
-            for item in rows
-            if (
-                section := _us_code_section(
-                    _normalized_citation_path_segments(item.row.citation_path)
-                )
-            )
+            for path in paths
+            if (section := us_code_section(_normalized_citation_path_segments(path)))
         )
 
     for row in rows:
