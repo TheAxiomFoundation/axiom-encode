@@ -169,6 +169,7 @@ def _assert_kept(switched_off, source, citation, kept) -> None:
 
 def test_every_rule_is_registered():
     assert set(labels.STRUCTURAL_LABEL_RULES) == {
+        labels.RULE_NO_AMOUNT,
         labels.RULE_LIST_ORDINAL,
         labels.RULE_INLINE_LIST_ORDINAL,
         labels.RULE_WHOLE_LIST_ORDINAL,
@@ -206,6 +207,8 @@ def test_every_rule_is_registered():
         "address/state-zip",
         "form-code/omb-control-number",
         "citation/public-act-number",
+        "citation/state-rule-number",
+        "citation/cfr-title-before-sign",
         "date/year-before-amount",
         "heading/own-section-number",
         "reference/own-section-number",

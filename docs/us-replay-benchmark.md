@@ -262,7 +262,7 @@ two units with a made-up law and one Arizona control whose candidate passed vali
 guard refused the run.
 
 The snapshot pins 30 clean fixtures and 54 refused fixtures, with 2,799
-blocking findings, 15 advisory findings, no replay errors and no regression
+blocking findings, 16 advisory findings, no replay errors and no regression
 allowances.
 
 At merge `0ec934377`, all 62 snapshot rows from

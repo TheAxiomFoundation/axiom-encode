@@ -144,6 +144,15 @@ A finding of an advisory check is computed as before. It does not refuse the
 candidate by itself, and it does not start a feedback retry by itself. It is
 recorded, and the reviewer gets it as a warning to examine.
 
+The findings of the checks in `checks.PEOPLE_ONLY_CHECKS` are for a person. They stand
+in the log and in the records, but no model reviewer gets them: its prompt is the same as
+if such a finding weren't there. The CI step's list of advisory findings stays out of the
+retry feedback. The CI step decides once what blocks: a finding that blocked stays in the
+feedback, also if its check is declared advisory later in the same process.
+At most 200 advisory findings of a run are recorded, the same message once among those for
+people and once among the others. Those for people get the places that the others leave.
+With 200 others they are only in the log and in the CI step's result.
+
 Rules (each has a test in `tests/test_check_enforcement.py`):
 
 - Only the exact value `"advisory"` is advisory. `declare_check` refuses any
@@ -160,9 +169,14 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Three checks are advisory:
+- Only an advisory check can be in `PEOPLE_ONLY_CHECKS`. The committed registry says
+  `"people_only": true` for each of them. There is one:
+  `complete-source-unit:structure/paragraph-after-reference`. Its list proves nothing, and
+  a reviewer that takes a wrong place for a defect fails the review.
+- Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216)
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -183,7 +197,7 @@ Where an advisory finding goes:
 | CI result | `ValidationResult.advisory_issues` | the typed issues, staging paths removed as for `issues` |
 | Eval result JSON (`metrics`) | `advisory_issues` | `validation-issue/v2` records with `"enforcement": "advisory"` and the whole message; the key is absent when there is none |
 | Operator log | `WARNING` record of `axiom_encode.harness.validator_pipeline` | one line per finding from the CI step: `ADVISORY validator finding (recorded, does not refuse) [<check id>] <unit>, rule <rule>: <start of the message>`. The encoder configures no log handler, so the line goes to stderr. It appears in `validate`, `encode` and the overlay validation of an apply |
-| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged |
+| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged. A finding for people only is not in it |
 | `validate` session events | `validation_ci_end.advisory_issues` | the same records |
 | `run_log.v1` export | `gate.ci` | findings with the check id as `code`, severity `info`, message prefix `[advisory]`; `attrs.advisory_finding_count`, `attrs.advisory_checks` |
 | Replay benchmark | report `advisory`, snapshot `advisory_findings` | messages; they do not decide clean or refused |
@@ -1700,6 +1714,57 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
 
+## Paragraphs after a finished sentence on the same line
+
+In U.S. units the outline can leave out a paragraph that begins inside a line, when
+words of a reference stand shortly before it: in `(a) Rent under this section. (b) Fees.`
+it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` lists such
+places if it can't tell whether a rule covers them. It is advisory and for people only:
+the log and the records hold the list, a person looks, and nothing is refused. No model
+reviewer gets it. It is a step of its own beside the outline. The
+outline and every other finding stay as they are, also if the step fails.
+
+The list proves nothing. A rule can cover a place by a citation that this step doesn't
+read, such as `7 CFR § 273.4(b)`, or by an excerpt that is longer than the paragraph. A
+quoted sample can have the form of a paragraph.
+
+**What is listed.** Only this form: a full stop that ends a sentence, one space, a
+label in brackets, one space and a capital letter. The label is the next one after
+exactly one open paragraph, which the outline or this list has. The outline has no
+paragraph there and none with the same address. A listed paragraph goes from its
+label to the next paragraph of the outline or of the list.
+
+**What takes a place off the list.** One of these is enough:
+
+- a rule's `source:` that names this address in this unit. The part around it or a part
+  below it doesn't count;
+- a proof excerpt of a rule that the unit prints once, inside the paragraph, with a
+  word beside the label;
+- an entry of `module.deferred_outputs` for a part that holds the paragraph, with a
+  `reason` that cites this address in the form that the deferral check reads;
+- the paragraph says only "Omitted" or "Reserved". A repealed one is listed.
+
+For every other place the finding names the nearest citation: a `source:` that prints
+the label, or else the deferral around the place. There is one finding for the unit. It
+prints at most 20 places and counts the rest.
+
+Above its last label an address can differ from the law's, since the outline can have
+a level too many or too few there: 42 U.S.C. 1437f(o)(15) stands as (o)(O)(15). A rule
+that cites the law's own address leaves such a place on the list.
+
+**Not listed**, since it isn't clear:
+
+- a paragraph after a shortened word: `col. (2)`, `Pt. (b)`, `5 p.m. (c)`. A word in
+  capitals counts as shortened too, except for a short list of agencies and programs;
+- a paragraph after a semicolon, a colon, a page header such as "(Cont.)", or a
+  sentence with a closing quotation mark;
+- a paragraph that begins with a small letter, a quotation mark or two labels, as in
+  `(b)(1)`;
+- a paragraph inside double quotation marks, and every paragraph of a unit in which a
+  quotation never ends;
+- a first label, such as (1) or (i), and everything after a gap in its series;
+- (i) after (h) if (ii) comes before (j), and a label that fits two open series.
+
 ## Numbered subsections from the publisher's marks in New Zealand
 
 New Zealand rows print a subsection's number alone on its line. The text alone
@@ -2044,8 +2109,9 @@ is a rule of its own needs its asserted value in the same case either way. A rev
 also looks at whether one household in the cases has both kinds of person, and how often
 a share is applied, also in a rule that the formula reads.
 
-**The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
-that an amount is met by "adjusted gross income (or, if greater, earned income)". For
+**The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
+section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
+"adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
 (`harness/printed_phaseout_definitions.py`) only in one form, for joint returns and for all
 other filing statuses:
@@ -2053,20 +2119,29 @@ other filing statuses:
 - `eitc_printed_phaseout_begun_joint` and `..._other`, `eitc_printed_phaseout_complete_joint`
   and `..._other` are exactly `max(adjusted_gross_income, earned_income)` compared with
   their own amount, `>` for "above" and `>=` for "at or above";
-- the amount is the table's cell for `min(qualifying_child_count, 3)`, and the table holds
-  the four amounts of its printed row;
+- the amount is the table's cell for `min(qualifying_child_count, 3)`. The table has this one
+  index and the four amounts of its printed row, written as whole numbers;
 - no income and no number of children is a rule of the module, and only earned income may
-  be imported, from section 32(c)(2) of the Code;
-- two cases differ in one input, and the adjusted gross income never meets the amount. In
-  one case the earned income is the greater one and meets the amount. In the other it
-  doesn't, and a local input for it is below the adjusted gross income.
+  be imported, from section 32(c)(2) of the Code. Then the two cases below give it no value;
+- each rule has one version with the dates of the section's own year;
+- two cases for that whole tax year differ in one input, and the adjusted gross income
+  never meets the amount. In one case the earned income is the greater one and meets the
+  amount. In the other it doesn't, and a local input for it is below the adjusted gross
+  income. Every other input is written alike in both: `"holds"` isn't `"true"`, `false` isn't
+  `0`, and a date isn't its text in quotes;
+- the period of both cases is a mapping with `period_kind: tax_year`, `start` and `end`, the
+  dates written as YYYY-MM-DD. It may have a `name` and no other field, and it is written
+  alike in both: `name: null` isn't a missing name.
 
-Any other form is refused, also a right one. An imported earned income has no value in this
-check. There the two results prove only that it meets the amount in one case and not in
-the other. In the other case it may tie with the adjusted gross income or be greater, and
-the check doesn't know whether the changed input belongs to the earned income. So such a
-pair shows less than one with a local input; the form of the formula is as strict as there.
-No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
+Any other form is refused, also a right one. With an imported earned income the changed
+input belongs to another module, named by its plain address without `.yaml`, and neither of
+its two values is a date without quotes. The form of the formula is as strict as with a local
+input. A reviewer should check whether the changed input is part of the earned income, and
+whether the earned income is below the adjusted gross income in the case that doesn't meet
+the amount.
+No other section can use this route, and neither can these two after a change of their
+text: the module names each by its address and by the SHA-256 of the whole stored text,
+blanks at its ends included. Page 14 of Rev. Proc. 2025-32 keeps a route of its own.
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
@@ -2095,6 +2170,10 @@ only once. A year, month, day or digit cue on the next nonblank line, or a refer
 precedence. Other explanations in prose can still escape these checks.
 
 ## Numbers that only name something
+
+An exact [reviewed reading](reviewed-readings.md#numbers-that-only-name-something)
+can exempt a printed number from the two counts of numbers. Formula and threshold
+checks and every other occurrence stay as they are.
 
 On US paths, both numeric recall checks ignore the later references in
 `106 CMR 364.950 and 364.970;` by position. The recall text stays intact.
@@ -2125,6 +2204,8 @@ printed forms
 |---|---|---|
 | `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
 | `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label |
+| `rule 5101:4-3-11.1 of the Administrative Code`, a chapter or a division so too, in an Ohio unit | the whole number, and each number of a list | the word before the list, and `of the Administrative Code` behind it, as the State's own pages print it |
+| `Title 7 of the Code of Federal Regulations (7 § C.F.R. 273.4)` in an Oklahoma unit | the second 7 | the same title, named in these words before the bracket |
 | `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, and none of the three signs below that the date decides who gets the amount |
 | `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title follows that names no rate, factor or size and opens with no amount, and no other section's number stands before a title |
 | `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |
@@ -2176,6 +2257,33 @@ meaning, so a module isn't asked for the value in made-up texts like these:
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
 
+## Numbers on a heading line
+
+A line that begins with "Part", "Chapter", "Schedule" or "Regulation" is a heading only as
+far as it has one of these printed forms. The number readers leave out what the second
+column names. Every other number on the line counts, also in a title: numeric recall asks
+for it, and a rule may use it.
+
+| Text | Left out | What has to be there |
+|---|---|---|
+| `PART 273`, `Chapter 182-513 Institutional care`, `Schedule 5 or 5A`, `PART He-W 702`, `Schedule K-1`, `Regulation .07N`, `CHAPTER SEVEN: INCOME` | the word and its label | a number, a list of numbers, a letter, a Roman numeral or a rule code. A number before a unit or an age word is no label: `Part 6 hours`, `Part 2, 18 and over` |
+| `Chapter: 3300 Sample Groups Program: QX 6` | everything up to the page number, and section numbers such as `3310.0105` on the same line | the chapter's four digits, a title, `Program:` or `Definitions:`, and codes in capitals |
+| `Chapter: 3600 Samples`, `Chapter \| 704` | the word and its number | four digits and a title, or three digits alone in the next cell |
+| `Chapter 660-2-4 Human Resources Supp. 3/31/95 4-56` | the line | the date of the supplement, and the page at the end |
+| `Part 1 (Chapters 100 through 900)`, `(CATEGORIES 006, 017)` | the numbers in the brackets | nothing else in the brackets |
+| `Part IV Special rules for 2027`, `Schedule 3 Scheme 2026/27` | the year | a title without a sentence end and without another number; "for", "in" or "your" before one year, or two years in a row |
+| `SCHEDULE C (Form 1040) 2025 ...` | the year, and a page number behind it | the form's name in brackets |
+| `Chapter 7 Eligibility Factors 7 . 1 RESIDENCY` | the 7 and the 1 | the section number starts with the chapter's own number and stands right behind the title, whose last word has a capital |
+| `CHAPTER 7 Capital 63.— Calculation of capital` | the 63 | the full stop and the dash, right behind the title |
+
+On such a line, also behind a heading, a number that only names something stays out: grouped
+digits behind `Form`, `Schedule`, `No.`, `Stat.` or `page` (`Part B pays the fee in Form
+1,040`), and a code such as `abcUSD 45`. A number with a unit counts, and so does an amount
+that goes on a page or a form ("enter on this page 3,500").
+
+A page number at the end of a contents line (`Chapter 5. Overpayments 18`) counts, since
+nothing on the line tells it from an amount.
+
 ## Numbers that a formula clause asks for
 
 The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) asks a formula
@@ -2204,6 +2312,25 @@ words around it. It names no number if
 - a formula or a table of values anywhere in the module prints the number, or
 - a formula fits, but the evidence is assigned to other clauses
   ("Evidence that another clause needs").
+
+## Printed last days in poverty tables
+
+`complete-source-unit:tests/formula-branch-unwitnessed` takes a rate in a
+caption, such as "130% of the Federal Poverty Level", as a label if the rules
+hold exactly the rows of the table under it. The rules may state the last day
+that a row prints. For a row marked `1/1/25 - 12/31/25`:
+
+- the size table and the additional amount both state
+  `effective_to: 2025-12-31`, or neither does;
+- the lookup rule and its aliases may run over rows that follow each other
+  without a gap, and then end with the last of them;
+- a test case on the last day counts. A case after it doesn't, if the rules
+  state an end.
+
+Refused: any other end, an end on the largest size or the rate, and an end for a
+row that prints none. If the rules state an end, the check also refuses a table
+with overlapping or repeated rows, or with a printed end that isn't one
+readable date, such as `12/31/26*` or `9/31/26`.
 
 ## A dated share of the poverty level
 
@@ -2251,8 +2378,8 @@ also be the name of a table that the formula looks up. Only `current`, `federal`
 `az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
 
 The check trusts names and quotations. A line break, dash or bullet alone does not
-separate a list opening from the first entry in the same clause. A second rule can
-quote that opening, alone or with a shared date, and mask a wrong first formula.
+separate a list opening from the first entry in the same clause. A reviewer looks at
+whether each rule that quotes that opening has the right formula.
 A correct rule can still be refused if it compares, limits or rounds the product in place, or
 builds the level from a first amount and an addition for each person; put the product,
 or the level, in a rule of its own. A clause with another percentage or a yearly amount,
@@ -2532,6 +2659,81 @@ record nor the field is required. Values on `sets`, `cites`, `defines` and
 rule belongs to each amount. A computation can read another local parameter
 while the record names a correct copy. Swapped limits can pass if their
 records also swap targets. A later upstream change triggers no recheck.
+
+## Requirement marks
+
+A page can state a requirement: "A household must live in the State in which it
+files an application." The rule says who passes. The mark says that nobody gets
+the benefit without passing, so that a tool that joins rules into a program can
+tell a requirement from a definition:
+
+```yaml
+rules:
+  - name: household_lives_in_state
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "A household must live in the State in which it files an application."
+```
+
+- `benefit` is one of a closed list, today only `snap`.
+- `puts_out` is `household` or `person`: whom a failed test puts out.
+- `quote` is the page's sentence.
+
+The encoder's prompt asks for the mark if the page's corpus path is one of these
+or lies below it (`_SNAP_PAGE` in
+[`encoder.py`](../src/axiom_encode/prompts/encoder.py)):
+
+- `us/statute/7/` with a section from `2011` to `2036`; `2016a` counts, `2036a` doesn't;
+- `us/regulation/7/273`;
+- `us-<state>/manual/<agency>/<manual>`, if the manual's name there is `snap` or
+  begins with `snap-`;
+- `us-nc/manual/dhhs/fns`, `us-nh/manual/dhhs/fsm`, `us-vt/manual/dcf/3squaresvt`
+  and `us-wi/manual/dhs/foodshare`.
+
+Only the path decides, not the program that the corpus names for the page. So the
+list is not the same as the pages on SNAP:
+
+- **Missing:** manuals on several programs with another name, such as Texas's and
+  Michigan's, and every State regulation. The prompt for such a page has no
+  instruction, and nothing says so.
+- **On it without being on SNAP:** 7 U.S.C. 2028 and 2034, and what Indiana's and
+  Wyoming's manuals say about their other program. The instruction itself says that a
+  page on anything else gets no mark.
+
+`rulespec:requirement-mark/invalid`
+([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) refuses a
+finished file in the CI step if a mark
+
+- isn't one mapping with exactly the three keys, each a text, or has a `puts_out`
+  other than the two;
+- names a benefit that isn't on the list;
+- stands on anything but a `derived` rule of dtype `Judgment` about the entity that it
+  puts out (`Household` or `Person`);
+- quotes words that don't stand word for word on the page that
+  `corpus_citation_path` names in the bound law release, white space aside. A text
+  that a caller hands in doesn't count.
+
+What the check can't tell, and a reader has to look at on the page:
+
+- Does the quoted sentence state a requirement for SNAP, or only a definition or an
+  option of the State?
+- Is it the whole sentence that this rule encodes? Any words of the page pass, even
+  one.
+- Does the quote leave out a "No", an "Only" or an exception beside it on the page?
+- Does the rule hold for whoever passes, and not for whoever is barred?
+- Does the sentence put out the one that the mark names, and does no other mark say
+  the opposite?
+- Does the page state a requirement that has no mark? No check asks for one.
+
+`requirement: null` is no mark. A repair that sends a rule again without its mark
+loses the mark, as it loses anything else that it leaves out of a rule. The rules
+engine reads over a rule's `metadata`. The review digest and `replacement-check` see a
+mark as they see other `metadata` of a rule.
 
 ## Publish the registry
 
