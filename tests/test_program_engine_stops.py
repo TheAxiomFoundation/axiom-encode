@@ -78,7 +78,7 @@ def ask(program, tmp_path: Path, real_program_tools, real_assembled_composer):
             timeout=HANG_TIMEOUT_SECONDS,
         )
 
-    def answer(output: str, facts: dict, lists: dict[str, tuple[str, ...]]) -> str:
+    def answer(output: str, facts: dict, lists: dict, next_door: dict | None = None):
         if not artifact.exists():
             assembly = _assemble(program, composer, engine)
             assert assembly.refusals == []
@@ -108,10 +108,11 @@ def ask(program, tmp_path: Path, real_program_tools, real_assembled_composer):
         relations = [
             {
                 "name": f"{MANUAL}/{file}#{LIST}",
-                "tuple": [who, "home"],
+                "tuple": [who, home],
                 "interval": MONTH,
             }
-            for file, people in lists.items()
+            for home, given in (("home", lists), ("next door", next_door or {}))
+            for file, people in given.items()
             for who in people
         ]
         query = {
@@ -174,7 +175,8 @@ def test_an_import_that_isnt_there_gives_no_program(
         _assemble(program, *tools)
 
 
-def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
+@pytest.fixture
+def sizes(program: Program, ask):
     """One file says who takes part; the other adds up the pay on a list of its own."""
 
     part = _yes("takes_part", "not barred", entity="Person")
@@ -193,12 +195,29 @@ def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
         "part#input.barred": {"ann": False, "bo": True, "cy": False},
         "root#input.pay": {"ann": "100", "bo": "20", "cy": "3"},
     }
-    everybody = ("ann", "bo", "cy")
-    for order in (everybody, ("cy", "bo", "ann"), ("bo", "cy", "ann")):
-        assert ask("out", given, {"part": everybody, "root": order}) == "103"
-    for part_of_them in (everybody[:2], ()):
-        for lists in (
-            {"part": everybody, "root": part_of_them},
-            {"part": part_of_them, "root": everybody},
-        ):
-            assert ask("out", given, lists).startswith("stopped: ")
+
+    def answer(part: str, root: str, next_door: tuple[str, str] = ("", "")) -> str:
+        lists = {"part": tuple(part.split()), "root": tuple(root.split())}
+        others = dict(zip(lists, map(str.split, next_door), strict=True))
+        return ask("out", given, lists, others)
+
+    return answer
+
+
+def test_a_person_is_the_same_on_the_lists_of_two_files(sizes) -> None:
+    # Everybody but bo: 100 + 3.
+    for order in ("ann bo cy", "cy bo ann", "bo cy ann"):
+        assert sizes("ann bo cy", order) == "103"
+        # Bo lives in two homes, and each counts bo once.
+        assert sizes("ann bo cy", order, ("bo", "bo")) == "103"
+
+
+def test_two_lists_have_to_hold_the_same_people(sizes) -> None:
+    same = "state_the_same_people_in_every_relation_of_member_of_home"
+    for part, root in (("ann bo", "ann bo cy"), ("ann bo", "ann cy"), ("ann", "bo")):
+        assert same in sizes(part, root)
+        assert same in sizes(root, part)
+        # What the list of another home says doesn't count.
+        assert same in sizes(part, root, (root, part))
+    assert sizes("ann bo", "").startswith("stopped: ")
+    assert sizes("", "ann bo").startswith("stopped: ")

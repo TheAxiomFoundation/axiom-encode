@@ -20,6 +20,7 @@ from axiom_encode.program_amounts import _is_a_stop
 from axiom_encode.program_assemble import Assembly
 from axiom_encode.program_compiled import (
     DERIVED,
+    RELATION,
     CompileError,
     Program,
     Tools,
@@ -61,23 +62,30 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
     people whom nobody stated.
     """
 
-    entries = {
-        entry["name"]: entry
-        for entry in assembly.spec["transformations"]
-        if entry["pattern"] == "derived_formula"
+    entries = {entry["name"]: entry for entry in assembly.spec["transformations"]}
+    kinds = {
+        name: RELATION if entry["pattern"] == "derived_relation" else DERIVED
+        for name, entry in entries.items()
     }
     for name, entry in entries.items():
-        item = DERIVED, name
-        days = [(one.begins, one.ends) for one in program.versions(item)]
-        as_written = days == [(entry["effective_from"], entry["effective_to"])]
-        if as_written and entry["effective_from"] == _NEVER:
-            as_written = _is_a_stop(program, item)
-        elif as_written:
-            # An answer reads its checks, and each check its stops.
-            own = {(DERIVED, read) for read in formula_names(entry["formula"]) or ()}
-            own &= {(DERIVED, other) for other in entries}
-            as_written = own <= set(program.versions(item)[0].reads)
-        if not as_written:
+        item = kinds[name], name
+        versions = program.versions(item)
+        reads = {read for version in versions for read in version.reads}
+        if item[0] == RELATION:
+            formula = entry["predicate"]
+            as_written = (RELATION, entry["source_relation"]) in reads
+        else:
+            formula = entry["formula"]
+            days = [(one.begins, one.ends) for one in versions]
+            as_written = days == [(entry["effective_from"], entry["effective_to"])]
+            if as_written and entry["effective_from"] == _NEVER:
+                as_written = _is_a_stop(program, item)
+        # An answer reads its checks, each check its stops and its lists, and a list
+        # the question who is on it.
+        own = {
+            (kinds[one], one) for one in formula_names(formula) or () if one in kinds
+        }
+        if not as_written or not own <= reads:
             raise CompileError(
                 f"{name}, a rule that the assembler writes, is another one in the "
                 "compiled program, so the program might answer where it has to stop. "

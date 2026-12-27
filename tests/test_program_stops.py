@@ -406,8 +406,13 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
     entries = {entry["name"]: entry for entry in program_entries([answer])}
     assert entries["stated_in_people_1"]["source_relation"] == "x:one#relation.a"
     assert entries["stated_in_people_2"]["source_relation"] == "x:two#relation.b"
+    # Whoever is in the first relation is asked whether the second one has them too.
+    both = entries["stated_in_people_1_and_2"]
+    assert both["source_relation"] == "x:one#relation.a"
+    assert both["predicate"] == "stated_in_people_2"
     assert entries["people_is_one_list"]["formula"] == (
-        "if len(stated_in_people_1) == len(stated_in_people_2): 1 "
+        "if len(stated_in_people_1) == len(stated_in_people_2) "
+        "and len(stated_in_people_1) == len(stated_in_people_1_and_2): 1 "
         "else: state_the_same_people_in_every_relation_of_people"
     )
     assert entries["answer_out"]["formula"] == (

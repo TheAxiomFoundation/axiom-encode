@@ -92,6 +92,16 @@ def _anywhere(rule: dict, **change) -> None:
         ("member_of_home_is_stated", lambda rule: _anywhere(rule, expr=_is(1))),
         ("answer_help", lambda rule: _anywhere(rule, expr=_is(1000))),
         ("answer_help", lambda rule: rule["versions"][0].pop("effective_to")),
+        # A list doesn't ask who is stated, or another relation stands behind it.
+        (
+            "stated_in_member_of_home",
+            lambda rule: rule["derivation"].update(predicate=_is(True)),
+        ),
+        (
+            "stated_in_member_of_home",
+            lambda rule: rule["derivation"].update(source_relation=rule["name"]),
+        ),
+        ("stated_in_member_of_home", lambda rule: rule.pop("derivation")),
     ],
 )
 def test_no_tool_may_change_the_scripts_own_rules(
@@ -100,9 +110,8 @@ def test_no_tool_may_change_the_scripts_own_rules(
     assert program.check() == []
 
     def another(compiled: dict) -> Compiled:
-        [rule] = [
-            one for one in compiled["program"]["derived"] if one["name"].endswith(name)
-        ]
+        tables = compiled["program"]["derived"], compiled["program"]["relations"]
+        [rule] = [one for table in tables for one in table if one["name"] == name]
         change(rule)
         return Compiled(compiled)
 

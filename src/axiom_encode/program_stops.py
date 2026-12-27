@@ -23,7 +23,10 @@ stop without its day is 0 at any time. For a list ``people`` they are
   somebody is stated and the fact is yes. The engine itself stops when the fact is
   missing;
 * ``people_is_one_list``: only if the list fills several relations of the program:
-  1, or a stop when they don't hold the same number of people;
+  1, or a stop when they don't hold the same people;
+* ``stated_in_people_1_and_2``: who is in the first relation and in the second one of
+  the same household. If these are as many people as each of the two holds, both hold
+  the same ones;
 * ``answer_<output>``: the page's answer, once every list is stated. It has the
   program's first and last day. Other months get no answer: the amounts behind it
   may be those of another year.
@@ -125,21 +128,32 @@ def _stops(people: People, answer: Answer) -> list[dict]:
         f"stated_in_{people.name}{f'_{index}' if several else ''}"
         for index, _ in enumerate(people.relations, 1)
     ]
-    entries = [
-        {
+    in_both = {
+        f"{stated[0]}_and_{index}": name for index, name in enumerate(stated[1:], 2)
+    }
+
+    def those(name: str, relation: str, predicate: str) -> dict:
+        return {
             "pattern": "derived_relation",
             "name": name,
             "arity": 2,
             "source_relation": relation,
             "entity": people.holder,
             "member_relation": f"people_{name}",
-            "predicate": _STATED,
+            "predicate": predicate,
             "slot_entities": [PERSON, people.holder],
             "effective_from": answer.start,
             "source": _A_STOP,
         }
+
+    entries = [
+        those(name, relation, _STATED)
         for name, relation in zip(stated, people.relations, strict=True)
     ]
+    # In a filter, the engine takes another relation's name for the question whether
+    # this person and this household stand in that one.
+    first = people.relations[0]
+    entries += [those(both, first, name) for both, name in in_both.items()]
 
     def number(name: str, condition: str, then: str, otherwise: str) -> dict:
         formula = f"if {condition}: {then} else: {otherwise}"
@@ -166,7 +180,10 @@ def _stops(people: People, answer: Answer) -> list[dict]:
         ]
     if several:
         stop = f"state_the_same_people_in_every_relation_of_{people.name}"
-        same = " and ".join(f"len({stated[0]}) == len({name})" for name in stated[1:])
+        same = " and ".join(
+            f"len({stated[0]}) == len({name}) and len({stated[0]}) == len({both})"
+            for both, name in in_both.items()
+        )
         one = f"{people.name}_is_one_list"
         entries += [_never(stop, answer), number(one, same, "1", stop)]
     return entries
