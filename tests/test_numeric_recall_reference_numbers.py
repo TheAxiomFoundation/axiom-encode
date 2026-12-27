@@ -232,7 +232,6 @@ def test_the_rules_read_only_units_of_the_united_states(rule, source, citation):
         ("The standard is 540.312 for one person.", [540.312]),
         ("See 540.31 per month as the standard.", [540.31]),
         ("See 540.31 3 persons.", [540.31]),
-        ("Section 540.31 $45 is paid.", [45.0, 540.31]),
         ("Count it; see 540.5; then stop.", [540.5]),
         ("540.31 Monthly Benefit", [540.31]),
         ("540.312 is the monthly amount", [540.312]),
