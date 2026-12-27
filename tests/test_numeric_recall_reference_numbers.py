@@ -65,6 +65,7 @@ MICHIGAN = "us-mi/manual/agency/handbook/page-3"
 FLORIDA = "us-fl/manual/agency/handbook/page-3"
 MONTANA = "us-mt/manual/dphhs/medicaid/cma404-1/page-2"
 PERCENT = "us-zz/manual/agency/130-percent-gross-income/block-1"
+SOUTH_CAROLINA = "us-sc/manual/dss/snap-policy-manual/page-60"
 ILLINOIS = "us-il/manual/agency/handbook/page-3"
 ARKANSAS = "us-ar/manual/dco/medicaid/policy-manual/page-7"
 POINTS = [
@@ -104,7 +105,7 @@ POINTS = [
     (forms.RULE_APPENDIX_NUMBER, "Refer to Appendix A-9 for the amounts.", UNIT),
     (forms.RULE_APPENDIX_NUMBER, "Use Chapter M11, Appendix 2.", UNIT),
     (forms.RULE_FORM_POSITION, "See Table 2 for the limits.", UNIT),
-    (forms.RULE_FORM_POSITION, "The worker reads Table 2 below.", UNIT),
+    (forms.RULE_FORM_POSITION, "See Table 2 below.", UNIT),
     (forms.RULE_NAMED_FORM, "Send the checklist (IL444-0267) to the client.", ILLINOIS),
     (forms.RULE_REASON_CODE, "Reason code 556 or 583 is entered.", UNIT),
     (forms.RULE_REASON_CODE, "Use reason codes 556, 583 and 590.", UNIT),
@@ -183,7 +184,7 @@ POINTS = [
     (
         forms.RULE_SPACED_HEADING,
         "All criteria are met.\n8. 1 2 D E F I N I T I O N\nA member is a person.",
-        UNIT,
+        SOUTH_CAROLINA,
     ),
     (
         forms.RULE_OWN_PAGE_NUMBER,
@@ -337,6 +338,16 @@ def test_the_rules_read_only_units_of_the_united_states(rule, source, citation):
         ("Rate.\n2 . 5 R A T E S apply.", [2.0, 5.0]),
         ("Read it.\n8 . 1 3 A B A W D S apply to all.", [8.0]),
         ("Read it.\n2 . 5 R A T E A month is due.", [2.0, 5.0]),
+        # A unit in a bracket or behind a dash.
+        ("Option 12 (month) or Option 24 (month).", [12.0, 24.0]),
+        ("The household may choose Option 36 \u2013 month certification.", [36.0]),
+        ("Reason code 30 (days).", [30.0]),
+        ("Enter action code 100 or 130 of the poverty level.", [100.0, 130.0]),
+        # The title of a pay grid before the label, in any print.
+        ("Income Limits: Table 1 in household 1,580", [1.0]),
+        ("Income Limits\u00a0Table 1 in household 1,580", [1.0]),
+        ("Gross income Table 1 in household 1,580", [1.0]),
+        ("Standard Deduction by size: Table 4 \u2013 persons $223", [4.0]),
         # A section number of the chapter with a count behind it, or alone.
         ("See 540.34\u00a03 persons.", [540.34]),
         ("See 540.34 three persons.", [540.34]),
@@ -455,6 +466,41 @@ def test_only_the_name_of_a_manual_above_a_blank_line_opens_a_page(source):
     assert _demanded(source, page) == [18.0]
     header = "S N A P M A N U A L\n\n18 to low income individuals"
     assert _demanded(header, page) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "values"),
+    [
+        ("4 . 3 3 F O R W E E K L Y P A Y", [3.0, 3.0, 4.0]),
+        ("Multiply\n4 . 3 F A C T O R", [3.0, 4.0]),
+        ("1 . 5 A C R E S O F L A N D", [1.0, 5.0]),
+    ],
+)
+def test_a_spaced_quantity_is_no_heading(source, values):
+    assert sorted(_demanded(source, SOUTH_CAROLINA)) == values
+
+
+def test_only_the_manual_that_is_printed_so_has_spaced_headings():
+    source = "It applies.\n8 . 1 2 D E F I N I T I O N\nA person applies."
+    assert _demanded(source, SOUTH_CAROLINA) == []
+    assert sorted(_demanded(source, UNIT)) == [1.0, 2.0, 8.0]
+
+
+@pytest.mark.parametrize(
+    ("source", "citation", "value"),
+    [
+        ("Allow 150 - 200 - 3000 in turn.", "OREGON", 3000.0),
+        (
+            "Medical Services Policy Manual, Section B\nPart B- 185 a month",
+            "ARKANSAS",
+            185.0,
+        ),
+        ("The limit is IL 139-213 FPL.", "ILLINOIS", 213.0),
+        ("Operations Memoranda 070104, 100000 and 200000", "UNIT", 200000.0),
+    ],
+)
+def test_a_quantity_in_the_shape_of_a_code_keeps_its_demand(source, citation, value):
+    assert value in _demanded(source, globals()[citation])
 
 
 def test_citations_in_a_row_are_each_read():

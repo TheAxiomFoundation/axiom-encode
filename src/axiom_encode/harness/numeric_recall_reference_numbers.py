@@ -79,7 +79,8 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     nonimmigrants, that section or a visa status.
 ``heading/letter-spaced-number``
     The section number of a heading that the extraction printed letter by letter
-    (``8 . 1 2 D E F I N I T I O N``), where a line or a sentence opens. A word in
+    (``8 . 1 2 D E F I N I T I O N``), in South Carolina's SNAP manual only, whose
+    pages are printed so, and where a line or a sentence opens. A word in
     small letters behind the spaced ones makes it a sentence (``2 . 5 R A T E S
     apply``), so a heading that runs into its text is not read.
 ``running-header/own-page-number``
@@ -140,6 +141,15 @@ REFERENCE_NUMBER_RULES = {
     RULE_TELEPHONE: "a complete telephone number",
 }
 
+_BARE_LABEL_RULES = frozenset(
+    {
+        RULE_FORM_POSITION,
+        RULE_APPENDIX_NUMBER,
+        RULE_QUESTION_NUMBER,
+        RULE_REASON_CODE,
+    }
+)
+
 _Span = tuple[int, int]
 
 # Refusals only: words that make the number before them a value, beside the units
@@ -150,6 +160,11 @@ _VALUE_AFTER = re.compile(
     r"|additional|more|or[ \t]+(?:more|less|fewer|older|younger|over|under|above|below)"
     r"|and[ \t]+(?:over|under|older|younger|above|below)"
     r"|an?[ \t]+(?:day|week|month|year|hour))\b|%)"
+)
+# Behind a bare label word also in a bracket or behind a dash: `Option 12 (month)`.
+_UNIT_BESIDE = re.compile(
+    r"\s*[(\[–—-]\s*(?i:calendar|business|working|days?|weeks?|months?|years?|hours?"
+    r"|minutes?|persons?|people|percent|dollars?|cents?|times|members?|adults?)\b"
 )
 
 # A number that stands free: no digit, letter, separator or sign touches it.
@@ -173,11 +188,12 @@ _LABEL_ENDS = (
     rf"|and|or|to|through)\b{_NO_NUMBER})"
 )
 # A title that ends in the label word makes the number a row of its table
-# (`Income Limits Table 1 in household 1,580`). So a capitalized word directly
-# before the label must be one of these.
-_BEFORE_LABEL = re.compile(r"(?P<word>[A-Za-z0-9][\w'’/&-]*)[ \t]+\Z")
+# (`Income Limits Table 1 in household 1,580`, `Gross income: Table 1 in household`).
+# So a word directly before the label on its line must be one of these.
+_BEFORE_LABEL = re.compile(r"(?P<word>[A-Za-z0-9][\w'’/&-]*)(?P<mark>[:,]?)[^\S\n]+\Z")
 _LABEL_MAY_FOLLOW = frozenset(
-    "See In Use Under From To The On At Of For Complete Enter Select Mark And Or".split()
+    "see in use using under from to the on at of for complete enter select mark and or"
+    " by with this per is as go through choose check that if".split()
 )
 _LIST = r"(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|through)[ \t]+)"
 
@@ -214,7 +230,8 @@ _FLORIDA_SECTION = r"[1-9][0-9]{1,3}\.[0-9]{2,4}(?:\([A-Za-z0-9]{1,3}\))*"
 #: The rule-number shapes of a State's own code, by jurisdiction.
 _STATE_RULE_NUMBERS = {
     "us-or": re.compile(
-        r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}[ \t]?-\s?[0-9]{3}[ \t]?-\s?[0-9]{4})(?![\w%-])"
+        r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}(?:[ \t]?-|-\s)[0-9]{3}(?:[ \t]?-|-\s)[0-9]{4})"
+        r"(?![\w%-])"
     ),
     "us-wa": re.compile(
         r"(?<![\w.,/$-])(?P<whole>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?-[0-9]{3,5})(?=[ \t]+WAC\b)"
@@ -266,7 +283,7 @@ _CODE = r"[\"“‘']?[0-9]{2,4}(?![0-9])[\"”’']?"
 _REASON_CODE = re.compile(
     r"(?<![A-Za-z])(?:[Rr]eason|[Cc]losing|[Dd]enial|[Aa]ction)[ \t]+code"
     rf"(?:[ \t]+(?P<one>{_CODE}(?:(?<=[0-9]{{3}})[ \t]+or[ \t]+{_CODE}|,?[ \t]+option[ \t]+[1-9])?)"
-    rf"|s[ \t]+(?P<many>{_listed(_CODE)})){_END}{_LABEL_ENDS}"
+    rf"|s[ \t]+(?P<many>{_listed(_CODE)})){_END}(?![ \t]+of\b){_LABEL_ENDS}"
 )
 _NOTICE_OPTION = re.compile(
     r"(?<![A-Za-z])[Nn]otice[ \t]+(?P<number>[0-9]{3}[ \t]+option[ \t]+[1-9])"
@@ -300,7 +317,7 @@ _APPENDIX_NUMBER = re.compile(
 )
 _OPERATIONS_MEMO = re.compile(
     r"(?<![A-Za-z])Operations[ \t]+Memorand(?:um[ \t]+(?:No\.?[ \t]+|#[ \t]?)?(?P<one>[0-9]{6})"
-    rf"|a[ \t]+(?:Nos?\.?[ \t]+)?(?P<many>{_listed(r'[0-9]{6}(?![0-9])')})){_END}"
+    rf"|a[ \t]+(?:Nos?\.?[ \t]+)?(?P<many>{_listed(r'0[0-9]{5}(?![0-9])')})){_END}"
 )
 _NUMBERED_GUIDE = re.compile(
     r"(?<![A-Za-z])[A-Z][A-Za-z]+[ \t]+Provider[ \t]+Guide[ \t]+\((?P<number>[1-9][0-9]{3})\)"
@@ -320,7 +337,7 @@ _NAMED_FORMS = (
     ),
 )
 _ILLINOIS_FORM = re.compile(
-    r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%])"
+    r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%]|[ \t]+FPL\b)"
 )
 # 8 U.S.C. 1101(a)(15): the letter of the class and its highest printed number.
 _NONIMMIGRANT_CLASS = re.compile(
@@ -334,10 +351,12 @@ _NONIMMIGRANT_TEXT = re.compile(
     r"|\bderivative\b[^.\n]{0,20}\bvisas?\b)|(?<![A-Za-z])(?:[B-Z]|[A-Z]-[1-9])[ \t]+visas?\b"
     r"|101\(a\)\(15\)"
 )
+#: The one manual whose extraction prints headings letter by letter.
+_SPACED_MANUAL = "us-sc/manual/dss/snap-policy-manual"
 _SPACED_HEADING = re.compile(
     r"(?<!\S)(?P<number>[1-9](?: [0-9])? ?\. ?[1-9](?: [0-9])?)"
     r"(?! (?:P E R|P E O P L E|A D U L T|T I M E S|D O L L A R|D A Y|M O N T H|Y E A R"
-    r"|W E E K|H O U R|M E M B E R))"
+    r"|W E E K|H O U R|M E M B E R|F O R |F A C T O R|A C R E|C E N T|M I N U T E))"
     r"(?= [A-Z](?: [A-Z&/,'’-]){4,}(?![A-Za-z]))"
 )
 # The letters of the heading, up to the first word that is not spelled out.
@@ -355,13 +374,15 @@ _TELEPHONE = re.compile(
 def _label_may_stand(text: str, start: int) -> bool:
     """No word of a title and no number stands directly before the label word."""
 
-    if text[max(0, start - 40) : start].rstrip(" \t").endswith(")"):
+    if text[max(0, start - 40) : start].rstrip(" \t\u00a0").endswith(")"):
         return False  # `Income Limits (Monthly) Table 1 in household`
     before = _BEFORE_LABEL.search(text, max(0, start - 40), start)
     if before is None:
         return True
     word = before["word"]
-    return word[0].islower() or word in _LABEL_MAY_FOLLOW
+    if before["mark"] and not text.startswith("Table", start):
+        return True  # Only a table has rows: `M0710, Appendix 5`, `as follows: Step 1`.
+    return word.lower() in _LABEL_MAY_FOLLOW
 
 
 def _is_spaced_sentence(text: str, end: int) -> bool:
@@ -424,7 +445,7 @@ def _own_manual_patterns(
         if len(letters) == 1:
             patterns.append(
                 re.compile(
-                    rf"(?<![\w-]){letters.pop()}-[ \t]?(?P<number>[1-9][0-9]{{2,3}})(?![\w%-])"
+                    rf"(?<![\w-])(?<!Part )(?<!Class ){letters.pop()}-[ \t]?(?P<number>[1-9][0-9]{{2,3}})(?![\w%-])"
                 )
             )
     return tuple(patterns)
@@ -489,7 +510,12 @@ def reference_number_spans(
         (RULE_NAMED_FORM, _ILLINOIS_FORM if state == "us-il" else None),
         (RULE_FORM_POSITION, _FORM_POSITION),
         (RULE_APPENDIX_NUMBER, _APPENDIX_NUMBER),
-        (RULE_SPACED_HEADING, _SPACED_HEADING),
+        (
+            RULE_SPACED_HEADING,
+            _SPACED_HEADING
+            if corpus_citation_path.startswith(_SPACED_MANUAL)
+            else None,
+        ),
         (RULE_OPERATIONS_MEMO, _OPERATIONS_MEMO),
         (RULE_QUESTION_NUMBER, _QUESTION_NUMBER),
         (RULE_REASON_CODE, _REASON_CODE),
@@ -499,9 +525,14 @@ def reference_number_spans(
                 text, max(0, match.start() - 12), match.start()
             ):
                 continue
-            if rule in (RULE_FORM_POSITION, RULE_APPENDIX_NUMBER) and not (
-                _label_may_stand(text, match.start())
+            # `code in field 5 of the screen`: `in` and `of` hold that label.
+            if (
+                rule in (RULE_FORM_POSITION, RULE_APPENDIX_NUMBER)
+                and match.lastgroup != "field"
+                and not _label_may_stand(text, match.start())
             ):
+                continue
+            if rule in _BARE_LABEL_RULES and _UNIT_BESIDE.match(text, match.end()):
                 continue
             # `2 . 5 P E O P L E` in a sentence is a value, no heading.
             if rule == RULE_SPACED_HEADING and not _us_locator_opens_line_or_sentence(

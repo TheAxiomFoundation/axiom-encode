@@ -434,7 +434,7 @@ def _passed_by(page):
     """Why a listed number under "not_counted" is not asked for, from the entries' words."""
     text, spans, released = "", [], []
     for words, (a, _, items) in zip(_words(page), page["entries"], strict=True):
-        text = text.ljust(a) + words
+        text = text.ljust(a, "x") + words  # The words between are not held.
         released += [
             (a + c, a + d)
             for c, d in _form_spans(words + " Example", page["citation_path"])

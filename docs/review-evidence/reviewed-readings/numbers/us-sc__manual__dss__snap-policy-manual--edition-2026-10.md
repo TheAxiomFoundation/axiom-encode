@@ -78,7 +78,7 @@ Finding: YES. 3, 6: §3.6 Authorized Representatives.
 |---|---|---|---|
 | 40 | 21–23 | page_number | page 40 of this manual, the number of the page itself |
 
-Not asked for by the two number checks: 40 (21–23), stands beside another listed number.
+Not asked for by the two number checks: 40 (21–23), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-40, 2026-12-26-snap-fy2027-state-documents): fingerprint `dd7b301ede65`, clause 0–23, 40 at 21: agrees.
 
@@ -93,7 +93,7 @@ Finding: YES. 40: Page 40.
 | 3 | 1319–1320 | section_number | section 3.9 of this manual, “Household Cooperation With SNAP Quality Control (QC) Reviewer”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 9 | 1323–1324 | section_number | section 3.9 of this manual, “Household Cooperation With SNAP Quality Control (QC) Reviewer”, which begins here; the number is printed with blanks and this is the second of its two digits |
 
-Not asked for by the two number checks: 3 (1319–1320), stands beside another listed number.
+Not asked for by the two number checks: 3 (1319–1320), a closed form of references releases it.
 
 Not asked for by the two number checks: 9 (1323–1324), a closed form of references releases it.
 
@@ -362,7 +362,7 @@ Finding: YES. 88: Page 88, continuing a sentence from an unavailable page. Compa
 |---|---|---|---|
 | 89 | 21–23 | page_number | page 89 of this manual, the number of the page itself |
 
-Not asked for by the two number checks: 89 (21–23), stands beside another listed number.
+Not asked for by the two number checks: 89 (21–23), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-89, 2026-12-26-snap-fy2027-state-documents): fingerprint `92b8b73f2b87`, clause 0–23, 89 at 21: agrees.
 
@@ -377,7 +377,7 @@ Finding: YES. 89: Page break before “the entire household is ineligible”.
 | 7 | 304–305 | section_number | section 7.4 of this manual, “Students”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 4 | 308–309 | section_number | section 7.4 of this manual, “Students”, which begins here; the number is printed with blanks and this is the second of its two digits |
 
-Not asked for by the two number checks: 7 (304–305), stands beside another listed number.
+Not asked for by the two number checks: 7 (304–305), a closed form of references releases it.
 
 Not asked for by the two number checks: 4 (308–309), a closed form of references releases it.
 
@@ -481,7 +481,7 @@ Finding: YES. 96: Page break within “more than one child”.
 |---|---|---|---|
 | 97 | 21–23 | page_number | page 97 of this manual, the number of the page itself |
 
-Not asked for by the two number checks: 97 (21–23), stands beside another listed number.
+Not asked for by the two number checks: 97 (21–23), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-97, 2026-12-26-snap-fy2027-state-documents): fingerprint `777ec44b8875`, clause 0–23, 97 at 21: agrees.
 
@@ -1330,7 +1330,7 @@ Finding: YES. 200: Page header before TANF budgeting provision.
 |---|---|---|---|
 | 202 | 21–24 | page_number | page 202 of this manual, the number of the page itself |
 
-Not asked for by the two number checks: 202 (21–24), stands beside another listed number.
+Not asked for by the two number checks: 202 (21–24), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-202, 2026-12-26-snap-fy2027-state-documents): fingerprint `19994293261e`, clause 0–24, 202 at 21: agrees.
 
