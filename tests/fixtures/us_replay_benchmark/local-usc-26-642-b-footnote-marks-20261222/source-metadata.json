@@ -1,0 +1,33 @@
+{
+  "source_attestation": {
+    "component_rows": [],
+    "corpus_release": "us-rulespec-2026-12-19-trust-income-tax",
+    "corpus_release_content_sha256": "44a672d345f22a286188f48c3bfa58c77c38b5c3852a514a8b84c2ff48b4e930",
+    "corpus_release_selector_sha256": "ee4bbe89fd65355ea5ddd356d28815e5e87c3bcb729cdc51ae21d478c6c9c99c",
+    "corpus_source": "local",
+    "expression_date": "2026-12-17",
+    "generation_input_sha256": "a22d5c9ca86d6126b9c4e69fe2128bc8013415c7a3b50becee4187b5ec32281a",
+    "provision_file": "data/corpus/provisions/us/statute/2026-12-19-trust-income-tax-title-26.jsonl",
+    "provision_file_sha256": "f67a33c11e34e6972b498d6fd24ff102b71f5b3ed7d10778d210d0bf24ce391e",
+    "requested_corpus_citation_path": "us/statute/26/642/b",
+    "resolved_corpus_citation_path": "us/statute/26/642/b",
+    "resolved_text_sha256": "a22d5c9ca86d6126b9c4e69fe2128bc8013415c7a3b50becee4187b5ec32281a",
+    "row": {
+      "body_sha256": "a22d5c9ca86d6126b9c4e69fe2128bc8013415c7a3b50becee4187b5ec32281a",
+      "citation_path": "us/statute/26/642/b",
+      "document_class": "statute",
+      "expression_date": "2026-12-17",
+      "jurisdiction": "us",
+      "line_number": 31,
+      "provision_file": "data/corpus/provisions/us/statute/2026-12-19-trust-income-tax-title-26.jsonl",
+      "provision_file_sha256": "f67a33c11e34e6972b498d6fd24ff102b71f5b3ed7d10778d210d0bf24ce391e",
+      "record_id": "57a87b69-810c-543f-bfd5-fbbc53405427",
+      "source_as_of": "2026-12-17",
+      "source_path": "sources/us/statute/2026-12-19-trust-income-tax-title-26/olrc/xml_usc26@119-162not155.zip",
+      "version": "2026-12-19-trust-income-tax-title-26"
+    },
+    "rulespec_root": "<local-run-root>/rulespec-us/us",
+    "source_as_of": "2026-12-17",
+    "source_sha256": "a22d5c9ca86d6126b9c4e69fe2128bc8013415c7a3b50becee4187b5ec32281a"
+  }
+}

@@ -11,6 +11,7 @@ when they account for the expensive work, including scans inside C functions.
 from __future__ import annotations
 
 import ctypes
+import gc
 import os
 import sys
 import time
@@ -108,6 +109,7 @@ def lowest_work(
     """Lowest work of several calls, with setup and every output check untimed.
 
     Clear caches in ``setup`` on every sample, so later samples do real work.
+    The garbage collector is off during each timed call and restored after it.
     A counter failing after selection raises rather than mixing units mid-run.
     The returned sample's ``measure`` repeats all of this.
     """
@@ -119,9 +121,19 @@ def lowest_work(
         for _ in range(runs):
             if setup is not None:
                 setup()
-            started = _CLOCK.read()
-            result = call()
-            work = _CLOCK.read() - started
+            # The collector is off for the timed call, as timeit does. A call
+            # that allocates many tracked objects can start a full collection,
+            # which walks every object of the test process, not only the
+            # call's own: 0.85 CPU seconds in CI for a scan of under 0.01.
+            collecting = gc.isenabled()
+            gc.disable()
+            try:
+                started = _CLOCK.read()
+                result = call()
+                work = _CLOCK.read() - started
+            finally:
+                if collecting:
+                    gc.enable()
             assert work > 0, (_CLOCK.unit, work)
             lowest = min(lowest, work)
             check(result)

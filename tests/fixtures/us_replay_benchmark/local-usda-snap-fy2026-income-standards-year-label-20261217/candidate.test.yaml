@@ -1,0 +1,110 @@
+- name: one_member
+  period: 2025-10
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 1
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 1305
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 1630
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 1500
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 1696
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 2118
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 1949
+- name: two_members
+  period: 2025-10
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 2
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 1763
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 2203
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 2027
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 2292
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 2864
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 2635
+- name: three_members
+  period: 2025-10
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 3
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 2221
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 2776
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 2555
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 2888
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 3609
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 3321
+- name: four_members
+  period: 2025-10
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 4
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 2680
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 3350
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 3082
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 3483
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 4354
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 4007
+- name: five_members
+  period: 2025-10
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 5
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 3138
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 3923
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 3610
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 4079
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 5100
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 4692
+- name: six_members
+  period: 2025-10
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 6
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 3596
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 4496
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 4137
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 4675
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 5845
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 5378
+- name: seven_members
+  period: 2025-10
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 7
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 4055
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 5070
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 4665
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 5271
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 6590
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 6064
+- name: eight_members
+  period: 2026-09
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 8
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 4513
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 5643
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 5192
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 5867
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 7336
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 6750
+- name: one_additional_member
+  period: 2026-09
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 9
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 4972
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 6217
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 5720
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 6463
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 8082
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 7436
+- name: two_additional_members
+  period: 2026-09
+  input:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#input.household_size: 10
+  output:
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_contiguous_and_territories: 5431
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_alaska: 6791
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#net_monthly_income_limit_hawaii: 6248
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_contiguous_and_territories: 7059
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_alaska: 8828
+    us:policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1#gross_monthly_income_limit_hawaii: 8122

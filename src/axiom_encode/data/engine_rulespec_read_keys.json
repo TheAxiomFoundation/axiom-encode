@@ -1,0 +1,44 @@
+{
+  "engine_ref": "363c6a6c56f7ad130996b63f7a09cfd4c3d9b021",
+  "engine_schema_path": "schemas/rulespec-module.v1.schema.json",
+  "engine_schema_sha256": "93cc3c99ffa1d72b595118ec7075d810ca7825f58e26973ecb4a0c83caff7dfe",
+  "levels": {
+    "rule": [
+      "arity",
+      "data_relation",
+      "default",
+      "derived_relation",
+      "description",
+      "dtype",
+      "effective_from",
+      "effective_to",
+      "entity",
+      "formula",
+      "from",
+      "indexed_by",
+      "kind",
+      "label",
+      "name",
+      "period",
+      "rounding",
+      "source",
+      "source_relation",
+      "source_url",
+      "sources",
+      "status",
+      "to",
+      "unit",
+      "verification",
+      "versions"
+    ],
+    "version": [
+      "effective_from",
+      "effective_to",
+      "formula",
+      "from",
+      "to",
+      "values"
+    ]
+  },
+  "schema": "axiom-encode/engine-rulespec-read-keys/v1"
+}

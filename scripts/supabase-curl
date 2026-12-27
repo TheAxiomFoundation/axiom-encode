@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The first argument names the environment variable holding the project key.
+set -euo pipefail
+key=${!1}
+shift
+headers=(--header "apikey: $key")
+if [[ $key != sb_* ]]; then
+  headers+=(--header "Authorization: Bearer $key")
+fi
+exec curl "${headers[@]}" "$@"

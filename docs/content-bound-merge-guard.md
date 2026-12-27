@@ -135,7 +135,8 @@ reason code and evidence.
      *guarded*: every jurisdiction directory at every depth and root name,
      `programs/`, all of `.axiom/`, all of `.github/`, the root ledgers
      (`known-*.yaml`, `oracle-coverage-pending.yaml`,
-     `household-choices.yaml`), `tools/`, `bulk/`, `tests/`, `.gitattributes`
+     `household-choices.yaml`), `tools/`, `bulk/`, `tests/`,
+     `unit-classification/`, `.gitattributes`
      (it changes checked-out bytes and review diffs, so CI and the guard would
      no longer judge the same bytes), `CLAUDE.md` and `.claude/` (they steer
      the agent sessions that author, dispatch and approve), and any new
@@ -381,7 +382,7 @@ that they cover that whole set.
 |---|---|---|
 | unguarded | Allowlisted root files other than `.gitignore`: `README.md`, `LICENSE`, `LICENSE-CODE`, `NOTICE` | A delta containing only these files gets `not_applicable` |
 | content | Every path at or under a jurisdiction directory that exists on the base or has jurisdiction shape; every path under an atomic root at the repository root; every apply-manifest directory | The v5 or v6 lane must claim the whole delta; the v6 lane requires a content-bound approval |
-| control plane | `.gitignore`; `.github/`, `.claude/`, `programs/`, `tests/`, `tools/`, `bulk/`; `.axiom/` files outside the apply-manifest directories; every root file off the allowlist, including new root files | One content-bound approval covers the whole delta: `pass`, `control_plane_content_bound_approval` |
+| control plane | `.gitignore`; `.github/`, `.claude/`, `programs/`, `tests/`, `tools/`, `bulk/`, `unit-classification/`; `.axiom/` files outside the apply-manifest directories; every root file off the allowlist (`known-*.yaml`, `oracle-coverage-pending.yaml`, `household-choices.yaml`, `.gitattributes`, `CLAUDE.md`), including new root files | One content-bound approval covers the whole delta: `pass`, `control_plane_content_bound_approval` |
 | infrastructure (stand aside) | Exactly `INFRASTRUCTURE_PATHS`, an empty set | An infrastructure-only delta would get `not_applicable`, `infrastructure_as_today`; no path currently belongs to this class |
 | unknown | Other top-level directories and paths that fail the canonical-path check | No control-plane or stand-aside lane; content lanes still apply their own rules below |
 
@@ -540,7 +541,8 @@ exactly `True`.
   evaluator has its own effective-review code and binds by numeric id.
 - Admission requires `pr.base.sha` to equal the `main` tip. The evaluator uses
   the live `main` tip as `B` and does not rely on `pr.base.sha`.
-- Admission reads files through the contents API. The evaluator reads
+- Admission reads files through the contents API, and files over 1 MB as
+  `git/blobs/<id>` with the hash checked. The evaluator always reads
   `git/blobs/<id>` and recomputes the object id from the bytes.
 - The evaluator also excludes the index and every commit author, binds the
   candidate and base that the manifest names, requires an enrolled dispatcher

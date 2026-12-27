@@ -23,6 +23,7 @@ from axiom_encode.corpus_materialize import (
     lock_path_for,
 )
 from axiom_encode.corpus_release import verify_release_object
+from axiom_encode.dispatched_source_bundle import read_dispatched_source_bundle
 from axiom_encode.prepare_signed_backfill import (
     resolve_atomic_repair_mode,
     split_atomic_source_input,
@@ -361,7 +362,7 @@ def main() -> None:
     parser.add_argument("--artifact-metadata", type=Path)
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
-    raw = os.environ.get("ATOMIC_SOURCE_JSON") or "[]"
+    raw = read_dispatched_source_bundle() or "[]"
     if args.mode == "provision-run-ids":
         for run_id in provision_run_ids(raw):
             print(run_id)

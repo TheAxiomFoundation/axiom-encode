@@ -1,0 +1,219 @@
+# EncodeBench reference set v1 (suite manifest).
+#
+# Frozen 2026-12-19. Units, pins and expectations: encodebench_reference_v1.expect.yaml
+# (same order). Runner: scripts/encodebench_reference/run_reference.py; design:
+# docs/encodebench-reference-set.md. Every case runs repo-augmented (the production
+# default) with the complete-source-unit contract, one attempt. Rate gates are 0.0:
+# this suite measures, it gates nothing. Do not edit cases: an edit is a new suite version.
+name: encodebench-reference-v1
+runners:
+  - sol=codex:gpt-6.1-sol
+mode: repo-augmented
+gates:
+  min_cases: 40
+  min_success_rate: 0.0
+  min_compile_pass_rate: 0.0
+  min_ci_pass_rate: 0.0
+  min_zero_ungrounded_rate: 0.0
+  min_generalist_review_pass_rate: 0.0
+cases:
+  # snap/parameter_table/passes
+  - kind: source
+    name: "us_regulation_7_273_9_a_1"
+    corpus_citation_path: "us/regulation/7/273/9/a/1"
+    require_complete_source_unit: true
+  # snap/parameter_table/passes
+  - kind: source
+    name: "us_regulation_7_273_9_a_2"
+    corpus_citation_path: "us/regulation/7/273/9/a/2"
+    require_complete_source_unit: true
+  # snap/computed_rule/known_cause
+  - kind: source
+    name: "us_regulation_7_273_9_a_3_i"
+    corpus_citation_path: "us/regulation/7/273/9/a/3/i"
+    require_complete_source_unit: true
+  # snap/computed_rule/known_cause
+  - kind: source
+    name: "us_regulation_7_273_9_a_3_ii"
+    corpus_citation_path: "us/regulation/7/273/9/a/3/ii"
+    require_complete_source_unit: true
+  # snap/count_threshold/settled
+  - kind: source
+    name: "us_regulation_7_273_24_a_1"
+    corpus_citation_path: "us/regulation/7/273/24/a/1"
+    require_complete_source_unit: true
+  # snap/count_threshold/passes
+  - kind: source
+    name: "us_regulation_7_273_24_a_1_i"
+    corpus_citation_path: "us/regulation/7/273/24/a/1/i"
+    require_complete_source_unit: true
+  # snap/count_threshold/passes
+  - kind: source
+    name: "us_regulation_7_273_24_c_1"
+    corpus_citation_path: "us/regulation/7/273/24/c/1"
+    require_complete_source_unit: true
+  # snap/count_threshold/known_cause
+  - kind: source
+    name: "us_regulation_7_273_24_d"
+    corpus_citation_path: "us/regulation/7/273/24/d"
+    require_complete_source_unit: true
+  # snap/computed_rule/known_cause
+  - kind: source
+    name: "us_regulation_7_273_10_e_2_ii"
+    corpus_citation_path: "us/regulation/7/273/10/e/2/ii"
+    require_complete_source_unit: true
+  # snap/computed_rule/known_cause
+  - kind: source
+    name: "us_regulation_7_273_11_c_2_ii"
+    corpus_citation_path: "us/regulation/7/273/11/c/2/ii"
+    require_complete_source_unit: true
+  # snap/computed_rule/passes
+  - kind: source
+    name: "us_regulation_7_273_11_c_2_iii"
+    corpus_citation_path: "us/regulation/7/273/11/c/2/iii"
+    require_complete_source_unit: true
+  # snap/count_threshold/passes
+  - kind: source
+    name: "us_regulation_7_273_5_b_8"
+    corpus_citation_path: "us/regulation/7/273/5/b/8"
+    require_complete_source_unit: true
+  # snap/count_threshold/passes
+  - kind: source
+    name: "us_regulation_7_273_7_b_1_iv"
+    corpus_citation_path: "us/regulation/7/273/7/b/1/iv"
+    require_complete_source_unit: true
+  # snap/computed_rule/known_cause
+  - kind: source
+    name: "us_regulation_7_273_7_a_1"
+    corpus_citation_path: "us/regulation/7/273/7/a/1"
+    require_complete_source_unit: true
+  # snap/computed_rule/settled
+  - kind: source
+    name: "us_regulation_7_273_11_a_2_ii"
+    corpus_citation_path: "us/regulation/7/273/11/a/2/ii"
+    require_complete_source_unit: true
+  # snap/duty_control/settled
+  - kind: source
+    name: "us_regulation_7_273_2_f_1_iv"
+    corpus_citation_path: "us/regulation/7/273/2/f/1/iv"
+    require_complete_source_unit: true
+  # snap/computed_rule/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_4"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4"
+    require_complete_source_unit: true
+  # snap/count_threshold/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_18"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-18"
+    require_complete_source_unit: true
+  # snap/duty_control/settled
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_20"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20"
+    require_complete_source_unit: true
+  # snap/count_threshold/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa5_shelter_expenses_and_deduction_block_4"
+    corpus_citation_path: "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4"
+    require_complete_source_unit: true
+  # snap/count_threshold/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_6"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6"
+    require_complete_source_unit: true
+  # snap/computed_rule/settled
+  - kind: source
+    name: "us_az_manual_des_faa5_na_medical_expenses_and_deduction_block_13"
+    corpus_citation_path: "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13"
+    require_complete_source_unit: true
+  # snap/parameter_table/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa6_na_gross_monthly_income_standard_block_1"
+    corpus_citation_path: "us-az/manual/des/faa6/na-gross-monthly-income-standard/block-1"
+    require_complete_source_unit: true
+  # snap/parameter_table/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa6_na_net_monthly_income_standard_block_1"
+    corpus_citation_path: "us-az/manual/des/faa6/na-net-monthly-income-standard/block-1"
+    require_complete_source_unit: true
+  # snap/parameter_table/settled
+  - kind: source
+    name: "us_az_manual_des_faa6_na_elderly_disability_standard_block_1"
+    corpus_citation_path: "us-az/manual/des/faa6/na-elderly-disability-standard/block-1"
+    require_complete_source_unit: true
+  # snap/count_threshold/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa6_maximum_na_resource_limit_block_1"
+    corpus_citation_path: "us-az/manual/des/faa6/maximum-na-resource-limit/block-1"
+    require_complete_source_unit: true
+  # snap/parameter_table/settled
+  - kind: source
+    name: "us_az_manual_des_faa6_utility_allowance_current_amount_ffy_2027_block_1"
+    corpus_citation_path: "us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1"
+    require_complete_source_unit: true
+  # snap/computed_rule/passes
+  - kind: source
+    name: "us_az_manual_des_faa6_self_employment_expense_deduction_current_block_1"
+    corpus_citation_path: "us-az/manual/des/faa6/self-employment-expense-deduction-current/block-1"
+    require_complete_source_unit: true
+  # snap/computed_rule/passes
+  - kind: source
+    name: "us_az_manual_des_faa4_income_eligibility_requirements_block_3"
+    corpus_citation_path: "us-az/manual/des/faa4/income-eligibility-requirements/block-3"
+    require_complete_source_unit: true
+  # snap/example_control/settled
+  - kind: source
+    name: "us_az_manual_des_faa5_na_utility_expenses_and_allowances_block_21"
+    corpus_citation_path: "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21"
+    require_complete_source_unit: true
+  # ssi/count_threshold/settled
+  - kind: source
+    name: "us_statute_42_1382b_a_11"
+    corpus_citation_path: "us/statute/42/1382b/a/11"
+    require_complete_source_unit: true
+  # ssi/count_threshold/settled
+  - kind: source
+    name: "us_statute_42_1382b_a_13"
+    corpus_citation_path: "us/statute/42/1382b/a/13"
+    require_complete_source_unit: true
+  # ssi/computed_rule/settled
+  - kind: source
+    name: "us_statute_42_1382b_a_12"
+    corpus_citation_path: "us/statute/42/1382b/a/12"
+    require_complete_source_unit: true
+  # tanf/computed_rule/known_cause
+  - kind: source
+    name: "us_az_manual_des_faa5_ca_benefit_determination_block_16"
+    corpus_citation_path: "us-az/manual/des/faa5/ca-benefit-determination/block-16"
+    require_complete_source_unit: true
+  # tanf/computed_rule/settled
+  - kind: source
+    name: "us_tx_manual_hhs_texas_works_handbook_a_220_tanf_block_17"
+    corpus_citation_path: "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17"
+    require_complete_source_unit: true
+  # tanf/duty_control/settled
+  - kind: source
+    name: "us_ga_manual_dfcs_tanf_1615_block_7"
+    corpus_citation_path: "us-ga/manual/dfcs/tanf/1615/block-7"
+    require_complete_source_unit: true
+  # tanf/duty_control/settled
+  - kind: source
+    name: "us_ga_manual_dfcs_tanf_1525_block_12"
+    corpus_citation_path: "us-ga/manual/dfcs/tanf/1525/block-12"
+    require_complete_source_unit: true
+  # tanf/duty_control/settled
+  - kind: source
+    name: "us_ga_manual_dfcs_tanf_1525_block_13"
+    corpus_citation_path: "us-ga/manual/dfcs/tanf/1525/block-13"
+    require_complete_source_unit: true
+  # medicaid/example_control/settled
+  - kind: source
+    name: "us_guidance_cms_mac_learning_collaborative_magi_household_composition_and_income_training_page_83"
+    corpus_citation_path: "us/guidance/cms/mac-learning-collaborative/magi-household-composition-and-income-training/page-83"
+    require_complete_source_unit: true
+  # medicaid/example_control/settled
+  - kind: source
+    name: "us_guidance_cms_mac_learning_collaborative_magi_household_composition_and_income_training_page_118"
+    corpus_citation_path: "us/guidance/cms/mac-learning-collaborative/magi-household-composition-and-income-training/page-118"
+    require_complete_source_unit: true

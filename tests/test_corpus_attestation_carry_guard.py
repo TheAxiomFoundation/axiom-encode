@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, repin_allowance
 from axiom_encode import corpus_attestation_carry as carry_module
 from axiom_encode.corpus_attestation_carry import (
     GUARD_SWITCH_ON,
@@ -33,11 +33,14 @@ from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.toolchain import local_corpus_release_verification
 from axiom_encode.validation_waivers import DEFAULT_WAIVER_PATH
-from tests.environment_assertions import Names
+from tests.environment_assertions import Names, raising
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     write_test_release_object,
 )
+from tests.test_repin_allowance import file as allowance_file
+from tests.test_repin_allowance import record as allowance_record
+from tests.test_repin_allowance import toolchain as allowance_toolchain
 
 UNIT = ("us", "statute", "2026-01-01-unit")
 SIBLING = ("us", "statute", "2026-01-02-sibling")
@@ -1046,6 +1049,162 @@ def test_wrapper_ignores_a_switch_set_only_at_head(tmp_path, monkeypatch):
     assert seen == [None] and report == {}
 
 
+def _switch_on_repository(tmp_path):
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / ".axiom").mkdir()
+    (repo / WORKFLOW).write_text(SWITCH)
+    _git(repo, "add", "-A")
+    _git(
+        repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "base"
+    )
+    return repo, _git(repo, "rev-parse", "HEAD")
+
+
+def _guard_runs(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        cli,
+        "_guard_generated_change_issues",
+        lambda repo_path, **kwargs: (
+            seen.append(carry_module._ACTIVE_GUARD_CARRY.get()) or []
+        ),
+    )
+    return seen
+
+
+def test_a_switch_that_cannot_be_read_fails_the_guard(tmp_path, monkeypatch):
+    # A refused Git read of the switch (the trusted git wrapper refuses a
+    # read shape) must look neither like an absent switch nor like an off one.
+    repo, base = _switch_on_repository(tmp_path)
+
+    real_git_bytes = cli._rulespec_migration_git_bytes
+
+    def refuse_ls_tree(repo_path, *arguments):
+        if "ls-tree" in arguments:
+            raise RuntimeError("Cannot inspect RuleSpec Git identity: refused")
+        return real_git_bytes(repo_path, *arguments)
+
+    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", refuse_ls_tree)
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert len(issues) == 1
+    assert issues[0].startswith("Attestation carry cannot inspect the checkout:")
+    assert "cannot read the switch at the protected base" in issues[0]
+    assert seen == []
+    assert report["active"] is False and report["switch"] == "unreadable"
+    assert report["cannot_inspect"] is True
+    assert "inactive" in guard_carry_report_text(report)
+
+
+def test_a_refused_read_under_an_enabled_switch_fails_the_guard(tmp_path, monkeypatch):
+    # The switch reads as on; a later Git read of the change is refused.
+    # Before, the carry reported "inactive" and the guard ran without it.
+    repo, base = _switch_on_repository(tmp_path)
+    real_git_bytes = cli._rulespec_migration_git_bytes
+
+    def refuse_diff_tree(repo_path, *arguments):
+        if "diff-tree" in arguments:
+            raise RuntimeError("trusted git wrapper refused command: diff-tree")
+        return real_git_bytes(repo_path, *arguments)
+
+    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", refuse_diff_tree)
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert len(issues) == 1
+    assert "cannot inspect the change" in issues[0]
+    assert "diff-tree" in issues[0]
+    assert seen == []
+    assert report["switch"] == carry_module.GUARD_SWITCH_ON
+    assert report["active"] is False and report["cannot_inspect"] is True
+
+
+def test_git_that_cannot_start_under_an_enabled_switch_fails_the_guard(
+    tmp_path, monkeypatch
+):
+    repo, base = _switch_on_repository(tmp_path)
+    real_git_bytes = cli._rulespec_migration_git_bytes
+
+    def no_git_after_the_switch(repo_path, *arguments):
+        if "diff-tree" in arguments:
+            raise FileNotFoundError("git")
+        return real_git_bytes(repo_path, *arguments)
+
+    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", no_git_after_the_switch)
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert len(issues) == 1 and "FileNotFoundError" in issues[0]
+    assert seen == [] and report["cannot_inspect"] is True
+
+
+def test_an_error_that_is_not_from_git_leaves_the_carry_inactive(tmp_path, monkeypatch):
+    # A RuntimeError subclass from parsing (RecursionError) is no Git
+    # refusal: the carry stays inactive and the stricter guard runs.
+    repo, base = _switch_on_repository(tmp_path)
+
+    monkeypatch.setattr(
+        cli,
+        "_carry_change_paths",
+        raising(RecursionError("maximum recursion depth exceeded")),
+    )
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    assert (
+        _carry_guard(
+            repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+        )
+        == []
+    )
+    assert seen == [None]
+    assert report["active"] is False and "cannot_inspect" not in report
+
+
+def test_a_repository_config_work_tree_redirect_fails_the_guard(tmp_path):
+    # The trusted git wrapper accepts no work-tree option, and -c core.worktree
+    # does not override the repository's own value. The defense is the
+    # guard's own work-tree check, which refuses before the carry opens; the
+    # carry's --show-toplevel check is a second one.
+    repo, base = _switch_on_repository(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    _git(repo, "worktree", "add", "-q", "--detach", str(elsewhere), "HEAD")
+    _git(repo, "config", "core.worktree", str(elsewhere))
+    report: dict = {}
+    issues = _carry_guard(
+        repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+    )
+    assert any("Guard requires a Git working tree" in issue for issue in issues)
+    assert report == {}
+
+
+def test_a_checkout_that_does_not_qualify_still_leaves_the_carry_inactive(
+    tmp_path, monkeypatch
+):
+    # Not a refusal: the checkout differs from the head commit. The carry
+    # stays inactive and the guard runs without it, as before.
+    repo, base = _switch_on_repository(tmp_path)
+    (repo / "untracked.yaml").write_text("x: 1\n")
+    seen = _guard_runs(monkeypatch)
+    report: dict = {}
+    assert (
+        _carry_guard(
+            repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
+        )
+        == []
+    )
+    assert seen == [None]
+    assert report["active"] is False and "cannot_inspect" not in report
+
+
 def test_wrapper_with_base_switch_activates_the_carry(world, monkeypatch):
     corpus, old, new, repo, holder = world
     seen = []
@@ -1275,6 +1434,12 @@ class TestGuardEndToEnd:
             if "corpus_release" in issue and "does not match" in issue
         ]
 
+    # What `--all` says about the file of a manifest that it refuses.
+    UNVERIFIED = (
+        ".axiom/encoding-manifests/us/statutes/26/1.json could not be verified, "
+        "so us/statutes/26/1.yaml has no verified manifest"
+    )
+
     def test_switch_off_keeps_the_five_identity_issues(self, tmp_path):
         repo, corpus, base = self._build(tmp_path, switch=False)
         report: dict = {}
@@ -1295,7 +1460,10 @@ class TestGuardEndToEnd:
         )
         assert len(self._identity(unwrapped)) == 5
         assert self._identity(issues) == []
-        assert [i for i in unwrapped if i not in issues] == self._identity(unwrapped)
+        assert [i for i in unwrapped if i not in issues] == [
+            *self._identity(unwrapped),
+            self.UNVERIFIED,
+        ]
         assert report["active"] is True
         assert report["carried"] == [".axiom/encoding-manifests/us/statutes/26/1.json"]
 
@@ -1308,6 +1476,92 @@ class TestGuardEndToEnd:
         assert issues == cli._guard_generated_change_issues(
             repo, corpus_path=corpus, base_ref=base, all_files=True
         )
+
+    @pytest.mark.parametrize(
+        "second",
+        [
+            None,
+            "{}",
+            '{"applied_files": [{"path": "us/statutes/26/2.yaml"}]}',
+            "signed-old-schema",
+        ],
+        ids=[
+            "one-file",
+            "empty-second-manifest",
+            "claiming-second-manifest",
+            "signed-old-schema-second-manifest",
+        ],
+    )
+    def test_a_staged_re_pin_allowance_can_name_every_issue(self, tmp_path, second):
+        """`--all` names the files of the stale manifest; a record can list them.
+
+        With ``second`` the manifest covers a second file, and a broken
+        manifest stands at the position of that file.
+        """
+
+        from tests.test_cli import (
+            TEST_APPLY_SIGNING_BROKER,
+            _signed_manifest_payload,
+        )
+
+        path = ".axiom/encoding-manifests/us/statutes/26/1.json"
+
+        def cover_second(repo):
+            if second is None:
+                return
+            rule = repo / "us/statutes/26/2.yaml"
+            rule.write_bytes((repo / "us/statutes/26/1.yaml").read_bytes())
+            payload = json.loads((repo / path).read_bytes())
+            del payload["signature"]
+            payload["applied_files"].append(
+                {
+                    "path": "us/statutes/26/2.yaml",
+                    "sha256": hashlib.sha256(rule.read_bytes()).hexdigest(),
+                }
+            )
+            (repo / path).write_text(json.dumps(_signed_manifest_payload(payload)))
+            broken = repo / path.replace("1.json", "2.json")
+            text = second
+            if second == "signed-old-schema":
+                old = {"schema_version": "axiom-encode/applied-rulespec/v1"}
+                old["applied_files"] = [
+                    {"path": "us/statutes/26/2.yaml", "sha256": "0" * 64}
+                ]
+                cli._sign_applied_encoding_manifest(old, TEST_APPLY_SIGNING_BROKER)
+                text = json.dumps(old)
+            broken.write_text(text)
+            broken.chmod(0o644)
+
+        repo, corpus, base = self._build(
+            tmp_path, switch=False, new_body="changed", before_base=cover_second
+        )
+        issues = [str(issue) for issue in self._guard(repo, corpus, base)]
+        # The broken manifest stands at the base too: its issue is not new.
+        issues = [i for i in issues if "2.json is not an encoder apply" not in i]
+        assert self.UNVERIFIED in issues
+        raw = (repo / path).read_bytes()
+        records = allowance_file(
+            allowance_record(
+                module="us/statutes/26/1.yaml",
+                manifest=path,
+                manifest_sha256=hashlib.sha256(raw).hexdigest(),
+                issue_fingerprints=[
+                    repin_allowance.guard_issue_fingerprint(i) for i in issues
+                ],
+            )
+        )
+        admission = repin_allowance.admit(
+            base_allowances=records,
+            head_allowances=records,
+            base_toolchain=allowance_toolchain(("release-a", "a" * 64)),
+            head_toolchain=allowance_toolchain(("release-b", "b" * 64)),
+            changed_files=sorted(repin_allowance.REPIN_PATHS),
+            added_issues=issues,
+            today=date(2026, 12, 11),
+            head_manifests={path: raw},
+            allowed_record_sha256s=[hashlib.sha256(records).hexdigest()],
+        )
+        assert admission.refused == () and set(admission.admitted) == set(issues)
 
     def test_change_beyond_the_pin_keeps_today_s_refusal(self, tmp_path):
         repo, corpus, base = self._build(tmp_path, switch=True)
@@ -1334,8 +1588,8 @@ class TestGuardEndToEnd:
         # Without the carry only release identity refuses: the guard's re-pin
         # branch accepts the transition, and the manifest carries the
         # protected-base ledger digest it was signed under.
-        assert len(unwrapped) == 5
-        assert unwrapped == self._identity(unwrapped)
+        assert len(self._identity(unwrapped)) == 5
+        assert unwrapped == [*self._identity(unwrapped), self.UNVERIFIED]
         assert issues == []
         assert report["active"] is True and report["guard_passed"] is True
         assert report["ledger_transition"] == "admitted"
@@ -1820,6 +2074,19 @@ class TestReviewR2(TestGuardEndToEnd):
         assert report["active"] is False
         assert wrapped == unwrapped
 
+    def test_p1_b_ignored_nested_repository_refuses_the_carry(self, tmp_path):
+        # Git lists a nested repository as "vendor/" and none of its files.
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        nested = repo / "vendor"
+        nested.mkdir()
+        _git(nested, "init", "-q")
+        (nested / "2.json").write_text("{}\n")
+        (repo / ".gitignore").write_text("vendor/\n.gitignore\n")
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert "vendor/" in report["reason"]
+        assert wrapped == unwrapped
+
     def test_p1_b_core_worktree_redirect_refuses_the_carry(self, tmp_path):
         repo, corpus, base, _h2, old = self._world(tmp_path)
         clean = tmp_path / "clean"
@@ -2089,6 +2356,7 @@ class TestSkipWorktree(TestReviewR2):
     test_p1_b_ignored_untracked_manifest_refuses_the_carry = None
     test_p1_b_gitignored_manifest_refuses_the_carry = None
     test_p1_b_core_worktree_redirect_refuses_the_carry = None
+    test_p1_b_ignored_nested_repository_refuses_the_carry = None
     test_p1_b_replace_ref_does_not_hide_a_change = None
     test_include_if_config_cannot_weaken_the_reader = None
     test_head_tree_binding_refuses_a_manifest_that_is_not_the_head_blob = None

@@ -89,6 +89,7 @@ from encodebench_verifier.sources.synthetic import build_synthetic_suite  # noqa
 from axiom_encode.judges import JudgeCall, TokenCounts, statutory_fidelity  # noqa: E402
 from axiom_encode.judges.client import (  # noqa: E402
     DEFAULT_MAX_TOKENS,
+    VALID_EFFORTS,
     truncate_provision,
 )
 
@@ -2930,6 +2931,79 @@ def test_referee_effort_is_pinned_and_recorded(monkeypatch):
     assert low._default_client().effort == "low"
     assert low.identity()["effort"] == "low"
     assert runner_identity_sha256(low) != runner_identity_sha256(default)
+
+
+def test_referee_refuses_an_unknown_effort():
+    # JudgeClient reports a bad effort as a configuration error on every case,
+    # so the runner refuses it before there is a run to spoil.
+    with pytest.raises(ValueError, match="bogus") as excinfo:
+        RefereeRunner("claude-haiku-4-5-20251001", effort="bogus")
+    for allowed in VALID_EFFORTS:
+        assert allowed in str(excinfo.value)
+    with pytest.raises(ValueError, match="bogus"):
+        make_runner("referee:claude-haiku-4-5-20251001", effort="bogus")
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_referee_blank_effort_is_the_model_default(blank):
+    runner = RefereeRunner("claude-haiku-4-5-20251001", effort=blank)
+    assert runner.effort is None
+    assert "effort" not in runner.identity()
+    assert runner.identity() == RefereeRunner("claude-haiku-4-5-20251001").identity()
+
+
+def test_referee_accepts_every_effort_the_client_accepts():
+    assert RefereeRunner("claude-haiku-4-5-20251001", effort=" Low ").effort == "low"
+    for effort in sorted(VALID_EFFORTS):
+        runner = RefereeRunner("claude-haiku-4-5-20251001", effort=effort)
+        assert runner.effort == effort
+        assert runner.identity()["effort"] == effort
+        assert runner._default_client().config_problem() is None
+
+
+def _run_with_effort(tmp_path, monkeypatch, effort):
+    """Run the CLI with one ``--effort`` and return the efforts runners got."""
+
+    built = []
+
+    def fake_make_runner(spec, **options):
+        built.append(options["effort"])
+        raise ValueError("stop here")
+
+    _suite_for_board().write(tmp_path / "suite")
+    monkeypatch.setattr(verifier_cli, "make_runner", fake_make_runner)
+    argv = ["run", "--suite", str(tmp_path / "suite"), "--out", str(tmp_path / "o")]
+    argv += ["--judge", "referee:claude-haiku-4-5-20251001", "--effort", effort]
+    return built, lambda: verifier_cli.main(argv)
+
+
+def test_cli_run_refuses_an_unknown_effort_before_it_starts(
+    tmp_path, monkeypatch, capsys
+):
+    built, run = _run_with_effort(tmp_path, monkeypatch, "bogus")
+
+    def no_load(path):
+        raise AssertionError("the suite was loaded")
+
+    monkeypatch.setattr(verifier_cli.CaseSuite, "load", no_load)
+    with pytest.raises(SystemExit) as excinfo:
+        run()
+    assert excinfo.value.code == 2
+    message = capsys.readouterr().err.split("error:")[-1]
+    assert "--effort" in message and "bogus" in message
+    for allowed in VALID_EFFORTS:
+        assert allowed in message
+    assert built == []
+    assert not (tmp_path / "o").exists()
+
+
+@pytest.mark.parametrize(
+    ("given", "passed"), [(" Low ", "low"), ("max", "max"), ("", None), ("  ", None)]
+)
+def test_cli_run_normalizes_effort(tmp_path, monkeypatch, given, passed):
+    built, run = _run_with_effort(tmp_path, monkeypatch, given)
+    assert run() == 2  # the fake runner factory stops the run
+    assert built == [passed]
 
 
 def test_breakdown_buckets_paired_detection_and_refuses_other_suites(tmp_path):

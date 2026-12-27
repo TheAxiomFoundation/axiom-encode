@@ -1,0 +1,479 @@
+format: rulespec/v1
+module:
+  summary: |-
+    The following tables provide the monthly income eligibility standards for FY 2026 (effective October 1, 2025, through September 30, 2026).
+  source_verification:
+    corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+    source_sha256: 7a76e7b742f49ed3aa6afc4c45a713bcd986adc53f9c26f52926cab25fb8adb0
+  proof_validation:
+    required: true
+inputs:
+  - name: household_size
+    entity: Household
+    dtype: Count
+    period: Month
+rules:
+  - name: net_monthly_income_limits_contiguous_and_territories
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    indexed_by: household_size
+    source: "Table 1, 48 States, District of Columbia, Guam, Virgin Islands"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].values
+            kind: parameter_table
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Table 1: Net Monthly Income Limit (100% of Federal Poverty Level) Household Size 48 States, District of Columbia, Guam, Virgin Islands Alaska Hawaii 1 $1,305 $1,630 $1,500 2 $1,763 $2,203 $2,027 3 $2,221 $2,776 $2,555 4 $2,680 $3,350 $3,082 5 $3,138 $3,923 $3,610 6 $3,596 $4,496 $4,137 7 $4,055 $5,070 $4,665 8 $4,513 $5,643 $5,192"
+              table:
+                header: "Table 1: Net Monthly Income Limit (100% of Federal Poverty Level)"
+                row_key: Household Size
+                column_key: "48 States, District of Columbia, Guam, Virgin Islands"
+    versions:
+      - effective_from: '2025-10-01'
+        values:
+          1: 1305
+          2: 1763
+          3: 2221
+          4: 2680
+          5: 3138
+          6: 3596
+          7: 4055
+          8: 4513
+  - name: net_monthly_income_limits_alaska
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    indexed_by: household_size
+    source: "Table 1, Alaska"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].values
+            kind: parameter_table
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "1 $1,305 $1,630 $1,500 2 $1,763 $2,203 $2,027 3 $2,221 $2,776 $2,555 4 $2,680 $3,350 $3,082 5 $3,138 $3,923 $3,610 6 $3,596 $4,496 $4,137 7 $4,055 $5,070 $4,665 8 $4,513 $5,643 $5,192"
+              table:
+                header: "Table 1: Net Monthly Income Limit (100% of Federal Poverty Level)"
+                row_key: Household Size
+                column_key: Alaska
+    versions:
+      - effective_from: '2025-10-01'
+        values:
+          1: 1630
+          2: 2203
+          3: 2776
+          4: 3350
+          5: 3923
+          6: 4496
+          7: 5070
+          8: 5643
+  - name: net_monthly_income_limits_hawaii
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    indexed_by: household_size
+    source: "Table 1, Hawaii"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].values
+            kind: parameter_table
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "1 $1,305 $1,630 $1,500 2 $1,763 $2,203 $2,027 3 $2,221 $2,776 $2,555 4 $2,680 $3,350 $3,082 5 $3,138 $3,923 $3,610 6 $3,596 $4,496 $4,137 7 $4,055 $5,070 $4,665 8 $4,513 $5,643 $5,192"
+              table:
+                header: "Table 1: Net Monthly Income Limit (100% of Federal Poverty Level)"
+                row_key: Household Size
+                column_key: Hawaii
+    versions:
+      - effective_from: '2025-10-01'
+        values:
+          1: 1500
+          2: 2027
+          3: 2555
+          4: 3082
+          5: 3610
+          6: 4137
+          7: 4665
+          8: 5192
+  - name: gross_monthly_income_limits_contiguous_and_territories
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    indexed_by: household_size
+    source: "Table 2, 48 States, District of Columbia, Guam, Virgin Islands"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].values
+            kind: parameter_table
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Table 2: Gross Monthly Income Limit (130% of Federal Poverty Level) Household Size 48 States, District of Columbia, Guam, Virgin Islands Alaska Hawaii 1 $1,696 $2,118 $1,949 2 $2,292 $2,864 $2,635 3 $2,888 $3,609 $3,321 4 $3,483 $4,354 $4,007 5 $4,079 $5,100 $4,692 6 $4,675 $5,845 $5,378 7 $5,271 $6,590 $6,064 8 $5,867 $7,336 $6,750"
+              table:
+                header: "Table 2: Gross Monthly Income Limit (130% of Federal Poverty Level)"
+                row_key: Household Size
+                column_key: "48 States, District of Columbia, Guam, Virgin Islands"
+    versions:
+      - effective_from: '2025-10-01'
+        values:
+          1: 1696
+          2: 2292
+          3: 2888
+          4: 3483
+          5: 4079
+          6: 4675
+          7: 5271
+          8: 5867
+  - name: gross_monthly_income_limits_alaska
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    indexed_by: household_size
+    source: "Table 2, Alaska"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].values
+            kind: parameter_table
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "1 $1,696 $2,118 $1,949 2 $2,292 $2,864 $2,635 3 $2,888 $3,609 $3,321 4 $3,483 $4,354 $4,007 5 $4,079 $5,100 $4,692 6 $4,675 $5,845 $5,378 7 $5,271 $6,590 $6,064 8 $5,867 $7,336 $6,750"
+              table:
+                header: "Table 2: Gross Monthly Income Limit (130% of Federal Poverty Level)"
+                row_key: Household Size
+                column_key: Alaska
+    versions:
+      - effective_from: '2025-10-01'
+        values:
+          1: 2118
+          2: 2864
+          3: 3609
+          4: 4354
+          5: 5100
+          6: 5845
+          7: 6590
+          8: 7336
+  - name: gross_monthly_income_limits_hawaii
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    indexed_by: household_size
+    source: "Table 2, Hawaii"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].values
+            kind: parameter_table
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "1 $1,696 $2,118 $1,949 2 $2,292 $2,864 $2,635 3 $2,888 $3,609 $3,321 4 $3,483 $4,354 $4,007 5 $4,079 $5,100 $4,692 6 $4,675 $5,845 $5,378 7 $5,271 $6,590 $6,064 8 $5,867 $7,336 $6,750"
+              table:
+                header: "Table 2: Gross Monthly Income Limit (130% of Federal Poverty Level)"
+                row_key: Household Size
+                column_key: Hawaii
+    versions:
+      - effective_from: '2025-10-01'
+        values:
+          1: 1949
+          2: 2635
+          3: 3321
+          4: 4007
+          5: 4692
+          6: 5378
+          7: 6064
+          8: 6750
+  - name: net_additional_member_amount_contiguous_and_territories
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "Table 1, Each Additional Member, 48 States, District of Columbia, Guam, Virgin Islands"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Each Additional Member $459 $574 $528"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          459
+  - name: net_additional_member_amount_alaska
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "Table 1, Each Additional Member, Alaska"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Each Additional Member $459 $574 $528"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          574
+  - name: net_additional_member_amount_hawaii
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "Table 1, Each Additional Member, Hawaii"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Each Additional Member $459 $574 $528"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          528
+  - name: gross_additional_member_amount_contiguous_and_territories
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "Table 2, Each Additional Member, 48 States, District of Columbia, Guam, Virgin Islands"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Each Additional Member $596 $746 $686"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          596
+  - name: gross_additional_member_amount_alaska
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "Table 2, Each Additional Member, Alaska"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Each Additional Member $596 $746 $686"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          746
+  - name: gross_additional_member_amount_hawaii
+    kind: parameter
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "Table 2, Each Additional Member, Hawaii"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Each Additional Member $596 $746 $686"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          686
+  - name: net_federal_poverty_level_ratio
+    kind: parameter
+    dtype: Rate
+    source: "Table 1 heading"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Table 1: Net Monthly Income Limit (100% of Federal Poverty Level)"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          1.00
+  - name: gross_federal_poverty_level_ratio
+    kind: parameter
+    dtype: Rate
+    source: "Table 2 heading"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: parameter
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "Table 2: Gross Monthly Income Limit (130% of Federal Poverty Level)"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          1.30
+  - name: net_monthly_income_limit_contiguous_and_territories
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "FY 2026 effective-period introduction; Table 1, 48 States, District of Columbia, Guam, Virgin Islands"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "The following tables provide the monthly income eligibility standards for FY 2026 (effective October 1, 2025, through September 30, 2026)."
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "8 $4,513 $5,643 $5,192 Each Additional Member $459 $574 $528"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          if household_size <= 8: net_monthly_income_limits_contiguous_and_territories[household_size] else: net_monthly_income_limits_contiguous_and_territories[8] + (household_size - 8) * net_additional_member_amount_contiguous_and_territories
+  - name: net_monthly_income_limit_alaska
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "FY 2026 effective-period introduction; Table 1, Alaska"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "The following tables provide the monthly income eligibility standards for FY 2026 (effective October 1, 2025, through September 30, 2026)."
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "8 $4,513 $5,643 $5,192 Each Additional Member $459 $574 $528"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          if household_size <= 8: net_monthly_income_limits_alaska[household_size] else: net_monthly_income_limits_alaska[8] + (household_size - 8) * net_additional_member_amount_alaska
+  - name: net_monthly_income_limit_hawaii
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "FY 2026 effective-period introduction; Table 1, Hawaii"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "The following tables provide the monthly income eligibility standards for FY 2026 (effective October 1, 2025, through September 30, 2026)."
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "8 $4,513 $5,643 $5,192 Each Additional Member $459 $574 $528"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          if household_size <= 8: net_monthly_income_limits_hawaii[household_size] else: net_monthly_income_limits_hawaii[8] + (household_size - 8) * net_additional_member_amount_hawaii
+  - name: gross_monthly_income_limit_contiguous_and_territories
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "FY 2026 effective-period introduction; Table 2, 48 States, District of Columbia, Guam, Virgin Islands"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "The following tables provide the monthly income eligibility standards for FY 2026 (effective October 1, 2025, through September 30, 2026)."
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "8 $5,867 $7,336 $6,750 Each Additional Member $596 $746 $686"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          if household_size <= 8: gross_monthly_income_limits_contiguous_and_territories[household_size] else: gross_monthly_income_limits_contiguous_and_territories[8] + (household_size - 8) * gross_additional_member_amount_contiguous_and_territories
+  - name: gross_monthly_income_limit_alaska
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "FY 2026 effective-period introduction; Table 2, Alaska"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "The following tables provide the monthly income eligibility standards for FY 2026 (effective October 1, 2025, through September 30, 2026)."
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "8 $5,867 $7,336 $6,750 Each Additional Member $596 $746 $686"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          if household_size <= 8: gross_monthly_income_limits_alaska[household_size] else: gross_monthly_income_limits_alaska[8] + (household_size - 8) * gross_additional_member_amount_alaska
+  - name: gross_monthly_income_limit_hawaii
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    source: "FY 2026 effective-period introduction; Table 2, Hawaii"
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: effective_period
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "The following tables provide the monthly income eligibility standards for FY 2026 (effective October 1, 2025, through September 30, 2026)."
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1
+              excerpt: "8 $5,867 $7,336 $6,750 Each Additional Member $596 $746 $686"
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          if household_size <= 8: gross_monthly_income_limits_hawaii[household_size] else: gross_monthly_income_limits_hawaii[8] + (household_size - 8) * gross_additional_member_amount_hawaii

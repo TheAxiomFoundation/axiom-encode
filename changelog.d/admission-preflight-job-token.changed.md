@@ -1,0 +1,1 @@
+The preflight admission and the review-record read of a signing job now read GitHub with the job's own read-only workflow token instead of the anonymous budget of the runner address, which other users of that address spend too. The root provisioner, the revalidations and the publication recheck still read anonymously. Without the token the reads are anonymous, as before.

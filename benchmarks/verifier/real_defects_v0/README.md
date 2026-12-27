@@ -18,12 +18,12 @@ The readers were models, not people; see "Provision review" under Method.
 
 ## Why this corpus exists
 
-The 2026-09-17 judge pilot (`_axiom-runs/jev-judge-pilot-2026-09-17`) showed
-that the calibration harness's labels are validation-gate outcomes a reader
-cannot see, so they cannot score a fidelity judge, and that planted mutations
-separate cleanly but are synthetic. `encodings.db` keeps no per-attempt
-artifact versions, so the only real, localizable defects available today are
-corrections that landed in Git after an encoding was produced.
+The labels of the calibration harness (`src/axiom_encode/judges/calibration.py`)
+are validation-gate outcomes a reader cannot see, so they cannot score a
+fidelity judge. Planted changes can, but they are synthetic. `encodings.db`
+keeps no per-attempt artifact versions, so the only real, localizable defects
+available today are corrections that landed in Git after an encoding was
+produced.
 
 ## Counts
 

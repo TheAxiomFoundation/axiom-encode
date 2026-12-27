@@ -1,0 +1,25 @@
+{
+  "id": "local-usda-snap-fy2026-income-standards-year-label-20261217",
+  "run_id": "local-usda-snap-fy2026-income-standards-year-label-20261217",
+  "citation": "us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1",
+  "module": "policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2026 has no named scalar representation. `module.summary` is not consulted. First source location of 2026: character (code point) offsets 220:224 in source.txt, us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1 [source unit]: `... Supplemental Nutrition Assistance Program (SNAP) Fiscal Year (FY) 2026 Income Eligibility Standards The following tables provide the ...`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 3 at us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1 [source unit]. Exact source computation (characters 393:1136): `Table 1: Net Monthly Income Limit (100% of Federal Poverty Level) Household Size 48 States, District of Columbia, Guam, Virgin Islands Alaska Hawaii 1 $1,305 $1,630 $1,500 2 $1,763 $2,203 $2,027 3 $2,221 $2,776 $2,555 4 $2,680 $3,350 $3 ... 5,100 $4,692 6 $4,675 $5,845 $5,378 7 $5,271 $6,590 $6,064 8 $5,867 $7,336 $6,750 Each Additional Member $596 $746 $686`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2025-10-01, 2026-09-01. The best-effort dependency-corroboration diagnostic scan was capped at 32 rules and 8 cases per rule; additional missing dependency assertions may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:numeric-recall": 1,
+    "complete-source-unit:tests": 1
+  },
+  "error": null,
+  "seconds": 0.638
+}

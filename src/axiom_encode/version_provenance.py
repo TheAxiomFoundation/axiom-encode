@@ -1,7 +1,9 @@
 """Encoder version provenance at any git ref, with no third-party imports.
 
 The encoder version must name exactly one encoder state: an encoder-affecting
-file may not change after the latest commit that increased the version. The
+file may not change after the latest commit that increased the version, or
+after the merge that landed that commit on the published ``main`` when the
+merge is exactly a version bump (``counted_from``). The
 ``--apply`` guard in ``cli.py`` and the provisioner enforce this at ``HEAD``.
 This module checks the same rule at any ref, so that
 
@@ -22,11 +24,14 @@ bare ``python3`` before any dependency is installed.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -80,6 +85,12 @@ SIGNING_LANE_FILES = frozenset(
         "src/axiom_encode/version_provenance.py",
         "src/axiom_encode/reviewed_pr_admission.py",
         "src/axiom_encode/prepare_signed_backfill.py",
+        # Holds the part of the module above that decides a cascade publication.
+        "src/axiom_encode/reviewed_replacement_pin_cascade.py",
+        # The receipt readers, the admission and the run binding of the lane.
+        "src/axiom_encode/reviewed_replacement_receipt.py",
+        "src/axiom_encode/reviewed_replacement_admission.py",
+        "src/axiom_encode/reviewed_replacement_run.py",
         "src/axiom_encode/signing_broker.py",
         "src/axiom_encode/_trusted_signing_bootstrap.py",
     }
@@ -122,7 +133,12 @@ def _git_binary() -> str:
     return shutil.which("git") or "git"
 
 
-def _git(repo: Path, *args: str, environment: dict[str, str] | None = None) -> str:
+def _git(
+    repo: Path,
+    *args: str,
+    environment: dict[str, str] | None = None,
+    timeout: float | None = None,
+) -> str:
     """Run git at ``repo`` under ``environment`` (default: ``_git_environment``).
 
     A caller with a stricter environment, such as the ``--apply`` guard's
@@ -134,6 +150,7 @@ def _git(repo: Path, *args: str, environment: dict[str, str] | None = None) -> s
         check=True,
         text=True,
         env=environment if environment is not None else _git_environment(),
+        timeout=timeout,
     ).stdout
 
 
@@ -240,11 +257,30 @@ def _pyproject_versions(
         env=environment if environment is not None else _git_environment(),
     )
     data, offset, versions = completed.stdout, 0, []
-    for _ in commits:
+    for commit in commits:
         end = data.index(b"\n", offset)
         header = data[offset:end].decode().split()
         offset = end + 1
         if len(header) != 3:  # "<object> missing": no content follows
+            # git says "missing" for a path that the tree does not list and
+            # for a listed blob that the repository lacks. Only the first is
+            # "declares no version"; reading the second one raises.
+            if _git(
+                repo,
+                "ls-tree",
+                "--full-tree",
+                commit,
+                "--",
+                "pyproject.toml",
+                environment=environment,
+            ):
+                _git(
+                    repo,
+                    "cat-file",
+                    "-e",
+                    f"{commit}:pyproject.toml",
+                    environment=environment,
+                )
             versions.append(None)
             continue
         size = int(header[2])
@@ -308,7 +344,8 @@ def is_versioned_path(path: str) -> bool:
 
 
 def unversioned_changes(repo: Path, ref: str = "HEAD") -> list[str]:
-    """Encoder-affecting paths that changed at ``ref`` after its latest bump.
+    """Encoder-affecting paths that changed at ``ref`` after its latest bump
+    (after the merge that landed it, see ``counted_from``).
 
     Deletions and both sides of a move count, and ``-z`` keeps non-ASCII names
     unquoted, as in cli and the provisioner. Raises ``ValueError`` when the
@@ -327,8 +364,9 @@ def unversioned_changes(repo: Path, ref: str = "HEAD") -> list[str]:
     bump = latest_version_commit(repo, ref)
     if bump is None:
         raise ValueError(f"no committed encoder version bump is reachable from {ref}")
-    changed = set(_changed_since(repo, bump, ref))
-    changed.update(main_history_changes(repo, ref, bump, versions["pyproject"]))
+    start = counted_from(repo, ref, bump, versions["pyproject"])
+    changed = set(_changed_since(repo, start, ref))
+    changed.update(main_history_changes(repo, ref, start, versions["pyproject"]))
     return sorted(changed)
 
 
@@ -498,6 +536,218 @@ def _blob(repo: Path, commit: str, path: str) -> str | None:
         return None
 
 
+def counted_from(
+    repo: Path,
+    ref: str,
+    bump: str,
+    version: str,
+    *,
+    environment: dict[str, str] | None = None,
+) -> str:
+    """The commit after which an encoder change needs a new version: ``bump``,
+    or the merge that brought it to main when that merge is exactly a bump.
+
+    The bump workflow writes its commit on the main head it sees. A pull request
+    that is ahead of the bump in the merge queue lands between that head and
+    the bump's merge. On main's first-parent line the version starts at the
+    merge, so it still names one encoder state there: the merge's own, which
+    holds that pull request. Changes after the merge need a new bump, as before.
+
+    Only ``ref``'s first-parent arrival at ``version`` can count, only when
+    that merge is on the first-parent line of GitHub's main (``_is_published``),
+    GitHub made it for the bump App's pull request (``_is_the_apps_landing``),
+    and ``_bump_landing_refusal`` finds nothing. Any other merge, such as one of a
+    pull request with a hand bump, counts from ``bump`` as before. So does a
+    merge of the bump's commit into a private branch, whose own changes no
+    published version names: GitHub signs no commit of a person with the App
+    as its author, also when the origin is a private clone or a fork.
+    The ``--apply`` guard calls this function; the provisioner keeps its own
+    copy.
+    """
+    arrival = _first_parent_arrival(
+        first_parent_versions(repo, ref, environment), version
+    )
+    if arrival is None or arrival == bump:
+        return bump
+    if _parents(repo, arrival, environment)[1:] != [bump]:
+        return bump
+    if not _changed_since(repo, bump, arrival, environment):
+        return bump  # Nothing landed ahead of it: both starts give one verdict.
+    if not _is_the_apps_landing(repo, arrival, environment):
+        return bump
+    if _bump_landing_refusal(repo, arrival, environment) is not None:
+        return bump
+    if not _is_published(arrival, environment):
+        return bump
+    return arrival
+
+
+# The encoder's own repository, which is public: reading it needs no login.
+PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/axiom-encode"
+
+
+def _is_published(commit: str, environment: dict[str, str] | None = None) -> bool:
+    """Whether ``commit`` is on the first-parent line of GitHub's main.
+
+    Asks GitHub, because the checkout's ``origin/main`` can name another commit:
+    someone moved it, the checkout is a clone of a fork, or, on a file system
+    that ignores letter case, a fetch wrote a branch named ``Main`` over it.
+    main's commits, without their files, are fetched by its full name into a new
+    empty repository. Nothing of the checkout is read.
+
+    False when GitHub cannot be read: the rule then counts from the bump's
+    commit, as it did before it knew landings. Any other git failure raises.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        empty = Path(directory)
+        _git(empty, "init", "--quiet", "--bare", "--template=", environment=environment)
+        try:
+            _git(
+                empty,
+                *_FETCH_PUBLISHED_MAIN,
+                PUBLISHED_REPOSITORY,
+                "+refs/heads/main:refs/axiom/checked-main",
+                environment=environment,
+                timeout=PUBLISHED_READ_SECONDS,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            print(
+                f"could not read main from {PUBLISHED_REPOSITORY}, so the encoder "
+                f"version counts from its bump's own commit: {exc} {exc.stderr or ''}",
+                file=sys.stderr,
+            )
+            return False
+        line = _git(
+            empty,
+            "rev-list",
+            "--first-parent",
+            "refs/axiom/checked-main",
+            environment=environment,
+        )
+    return commit in line.split()
+
+
+PUBLISHED_READ_SECONDS = 60
+_FETCH_PUBLISHED_MAIN = (
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--no-auto-maintenance",
+    "--filter=tree:0",
+)
+
+
+# The merge queue names the pull request's author as the merge's author, and
+# GitHub as the committer: each once, in this order.
+_BUMP_MERGE_IDENTITIES = [
+    b"author axiom-encoder-version-bump[bot] "
+    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>",
+    b"committer GitHub <noreply@github.com>",
+]
+# The key that signs GitHub's own commits (https://github.com/web-flow.gpg), as
+# its RSA modulus; the exponent is 65537. Fingerprint
+# 968479A1AFF927E37D1A566BB5690EEEBB952194. After a key change no merge verifies
+# and the rule is the old one, until a reviewed change pins the new key. Keep
+# this one then: the landings that it signed stay on main.
+_GITHUB_KEY_MODULUS = int(
+    "b237ee2f88540ce904282abd00d96d2b19d3286d3270399b28d903e97b06f206cb8bdeb356e4e987"
+    "ad6c170213ca36a508c8ecddabc3284b1a134eea8b92ca1a862c442ff5f69f284e07147d1a4633fe"
+    "823d4779d870b45a150a1226855f3adeb5a2990b5336d601e8696e04fc10a967f09b0436ad3ed270"
+    "e55908b487643da069aa960573b24c26559f0b7b2bf8320ee137ab30c99ee6a197e49290f9f94ed9"
+    "d9756eac2ce44927e0e336f694c44b268b3678201cef8f440ac5f4b7b3817ed17e62a8232178b15e"
+    "c9b646b52abd4e3b3a43ad65e021bc061e9db0b7a6bf4585ae4dc6805411afb5d4c2bd5ba39c461c"
+    "2fc55094acc511e854d26720bffd5a574d3b6b4653aaa54e7018c6cfdf3a67f607aa3970a5f2b17b"
+    "fb58003c6fe8f901504c1b1512bbb08b8256a20890b90c8ec0022515effb76f6b15991a9bffc96db"
+    "e2f782e2fbc5a1ca1551ac6b28658ad410e576be3f589280a4970f245e09b5a8b5fa807a6a4fc922"
+    "36e4b1e1dd271723a3607474ab481685a23c007e0c5b3d3110e9a748b0a1c24287eb9cbacd6b750e"
+    "7860c688e38ad1a615de38840c6028b9ab6435fdaaf39128b23d5ff65682a801f760b243edd7129d"
+    "ed620a12b9a914c1c8cbc8c9e483d0d6cd9d5305386a57c92c96b4a6f695da6ef00581409b09b3d1"
+    "66601716006040da9a7e2316829faac120722c51515137c39564ab04b01916cb",
+    16,
+)
+_SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
+
+
+def _is_the_apps_landing(
+    repo: Path, commit: str, environment: dict[str, str] | None = None
+) -> bool:
+    """Whether GitHub made this merge for the bump App's pull request.
+
+    The author is plain text, which a local commit can carry too. GitHub's
+    signature covers it, with the parents and the tree, and only GitHub can make
+    one. GitHub also signs a person's commits, for example in a Codespace, but
+    then the author is that person. So both must hold, and a commit with two
+    author lines never counts. The committer is GitHub on every landing.
+    """
+    raw = _object_bytes(repo, "commit", commit, environment)
+    identities = [
+        line.rsplit(b" ", 2)[0]
+        for line in raw.split(b"\n\n", 1)[0].split(b"\n")
+        if line.startswith((b"author ", b"committer "))
+    ]
+    return identities == _BUMP_MERGE_IDENTITIES and _signed_by_github(raw)
+
+
+def _signed_by_github(commit: bytes) -> bool:
+    """Whether GitHub's pinned key signed this raw commit object.
+
+    Reads only the form that GitHub writes: one ``gpgsig`` header with one
+    OpenPGP version 4 packet, RSA with SHA-256 over the commit without that
+    header. The RSA result must equal the complete expected padding and digest.
+    Anything else, readable or not, is not GitHub's signature.
+    """
+    header, separator, message = commit.partition(b"\n\n")
+    kept: list[bytes] = []
+    armor: list[bytes] = []
+    signatures = 0
+    target = kept
+    for line in header.split(b"\n"):
+        if not line.startswith(b" "):
+            signed = line.startswith(b"gpgsig ")
+            signatures += signed
+            target = armor if signed else kept
+        target.append(line)
+    if signatures != 1 or b" " not in armor:
+        return False
+    encoded = []
+    for line in armor[armor.index(b" ") + 1 :]:
+        if line.startswith((b" =", b" -")):
+            break
+        encoded.append(line[1:])
+    try:
+        packet = base64.b64decode(b"".join(encoded), validate=True)
+    except ValueError:
+        return False
+    body = packet[3:]
+    if (
+        len(body) < 6
+        or packet[0] != 0xC2  # a signature packet with a two-byte length
+        or not 192 <= packet[1] < 224
+        or ((packet[1] - 192) << 8) + packet[2] + 192 != len(body)
+        or body[:4] != b"\x04\x00\x01\x08"  # version 4, a document, RSA, SHA-256
+    ):
+        return False
+    hashed_end = 6 + int.from_bytes(body[4:6], "big")
+    unhashed = int.from_bytes(body[hashed_end : hashed_end + 2], "big")
+    # Two bytes of the digest and the bit count precede the RSA value.
+    value = int.from_bytes(body[hashed_end + 2 + unhashed + 4 :], "big")
+    if value >= _GITHUB_KEY_MODULUS:
+        return False
+    digest = hashlib.sha256(
+        b"\n".join(kept)
+        + separator
+        + message
+        + body[:hashed_end]
+        + b"\x04\xff"
+        + hashed_end.to_bytes(4, "big")
+    ).digest()
+    suffix = b"\x00" + _SHA256_DIGEST_INFO + digest
+    size = (_GITHUB_KEY_MODULUS.bit_length() + 7) // 8
+    expected = b"\x00\x01" + b"\xff" * (size - 2 - len(suffix)) + suffix
+    return pow(value, 65537, _GITHUB_KEY_MODULUS) == int.from_bytes(expected, "big")
+
+
 def main_history_changes(
     repo: Path,
     ref: str,
@@ -511,7 +761,8 @@ def main_history_changes(
     One version must name one encoder state on main as well (axiom-encode#2051
     review). Two cases need a bump beyond the latest-bump rule, both from
     hand-picked versions. The ``--apply`` guard and the provisioner apply the
-    same two rules.
+    same two rules. ``bump`` is the commit that the rule counts from
+    (``counted_from``).
 
     1. The head declares a version below the highest numeric declaration on
        main's first-parent line, for example a merge that kept a pull request's
@@ -643,11 +894,14 @@ def _changelog_entry(repo: Path, ref: str, bump_commit: str | None) -> str:
     return "\n".join(lines)
 
 
-def bump(repo: Path, ref: str = "HEAD") -> str:
+def bump(repo: Path, ref: str = "HEAD", *, files: Path | None = None) -> str:
     """Write the next version into the version files and a changelog header.
 
     Changes the working tree only; the caller commits it. Returns the version.
+    ``files`` is the directory that holds the four files (default: ``repo``);
+    ``bump_pull_request_refusal`` points it at a copy to regenerate a bump.
     """
+    tree = repo if files is None else files
     current = versions_at(repo, ref)["pyproject"]
     if not current:
         raise ValueError(f"pyproject.toml declares no version at {ref}")
@@ -655,14 +909,282 @@ def bump(repo: Path, ref: str = "HEAD") -> str:
     # so a merge that lowered the version never makes us reissue a used number.
     highest = _highest([current, *(v for _, v in first_parent_versions(repo, ref))])
     version = next_version(highest or current)
-    _replace_once(repo / "pyproject.toml", _PYPROJECT_VERSION, version)
-    _replace_once(repo / "src/axiom_encode/__init__.py", _PACKAGE_VERSION, version)
-    _replace_once(repo / "uv.lock", _LOCK_VERSION, version)
+    _replace_once(tree / "pyproject.toml", _PYPROJECT_VERSION, version)
+    _replace_once(tree / "src/axiom_encode/__init__.py", _PACKAGE_VERSION, version)
+    _replace_once(tree / "uv.lock", _LOCK_VERSION, version)
     entry = _changelog_entry(repo, ref, latest_version_commit(repo, ref))
-    changelog = repo / CHANGELOG
+    changelog = tree / CHANGELOG
     previous = changelog.read_text() if changelog.exists() else ""
     changelog.write_text(f"## {version}\n\n{entry}\n\n{previous}")
     return version
+
+
+# The files a bump pull request changes: exactly what the bump workflow commits.
+BUMP_FILES = (*VERSION_FILES, CHANGELOG)
+_VERSION_PATTERNS = {
+    "pyproject.toml": _PYPROJECT_VERSION,
+    "src/axiom_encode/__init__.py": _PACKAGE_VERSION,
+    "uv.lock": _LOCK_VERSION,
+}
+_REGULAR_FILE = "100644"
+
+
+def _raw_diff(
+    repo: Path, old: str, new: str, environment: dict[str, str] | None = None
+) -> list[tuple[str, str, str, str, str, str]]:
+    """``(old mode, new mode, old blob, new blob, status, path)`` per changed
+    path: every path, no rename pairing, no hidden submodule."""
+    # A path that is not UTF-8 is still a path: a strict decode would turn it
+    # into an error, and an error can read as an unversioned commit.
+    out = subprocess.run(
+        [
+            _git_binary(),
+            "-C",
+            str(repo),
+            "diff",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--no-relative",
+            "--no-ext-diff",
+            "--no-textconv",
+            old,
+            new,
+        ],
+        capture_output=True,
+        check=True,
+        env=environment if environment is not None else _git_environment(),
+    ).stdout.decode("utf-8", "surrogateescape")
+    fields = out.split("\0")
+    entries = []
+    for index in range(0, len(fields) - 1, 2):
+        meta, path = fields[index], fields[index + 1]
+        parts = meta.lstrip(":").split()
+        if len(parts) != 5:
+            raise ValueError(f"unreadable diff entry {meta!r}")
+        entries.append((*parts, path))
+    return entries
+
+
+def _object_bytes(
+    repo: Path, kind: str, oid: str, environment: dict[str, str] | None = None
+) -> bytes:
+    return subprocess.run(
+        [_git_binary(), "-C", str(repo), "cat-file", kind, oid],
+        capture_output=True,
+        check=True,
+        env=environment if environment is not None else _git_environment(),
+    ).stdout
+
+
+def _parents(
+    repo: Path, commit: str, environment: dict[str, str] | None = None
+) -> list[str]:
+    return _git(
+        repo, "rev-list", "--parents", "-n", "1", commit, environment=environment
+    ).split()[1:]
+
+
+def _bump_landing_refusal(
+    repo: Path, merge: str, environment: dict[str, str] | None = None
+) -> str | None:
+    """Why the merge commit ``merge`` does not land exactly a version bump, or
+    None when it does. Read from the commits, never from a name or a title:
+
+    1. ``merge`` has two parents, the base and the bump commit. The bump commit
+       has one parent, and that parent is on the base's first-parent line, so it
+       was a main head.
+    2. The bump commit changes exactly ``BUMP_FILES``, each a regular file
+       before and after (mode 100644, status M).
+    3. The merge changes its base by the same files, from the same blobs to the
+       same blobs: the landed tree is the base plus the bump and nothing else.
+    4. In each version file only the encoder version differs, so the bump
+       carries no dependency, hash or source change.
+
+    Conditions 1 to 4 of ``bump_pull_request_refusal``, which CI applies before
+    the merge, with a stricter condition 1. That proof also regenerates the
+    changelog text, which is no encoder state.
+    """
+    parents = _parents(repo, merge, environment)
+    if len(parents) != 2:
+        return f"{merge[:12]} is not a two-parent merge"
+    base, head = parents
+    head_parents = _parents(repo, head, environment)
+    if len(head_parents) != 1:
+        return "the merged head is not one commit on a single parent"
+    (start,) = head_parents
+    main_line = _git(
+        repo, "rev-list", "--first-parent", base, environment=environment
+    ).split()
+    if start not in main_line:
+        return "the merged head's parent is not on the base's first-parent line"
+    bumped = sorted(_raw_diff(repo, start, head, environment), key=lambda e: e[5])
+    if [entry[5] for entry in bumped] != sorted(BUMP_FILES):
+        return f"the merged head does not change exactly {', '.join(BUMP_FILES)}"
+    if any(
+        entry[:2] + entry[4:5] != (_REGULAR_FILE, _REGULAR_FILE, "M")
+        for entry in bumped
+    ):
+        return "the merged head changes a bump file's type or mode"
+    if sorted(_raw_diff(repo, base, merge, environment), key=lambda e: e[5]) != bumped:
+        return "the merge changes the base by more or less than the bump"
+    blobs = {entry[5]: (entry[2], entry[3]) for entry in bumped}
+    declared = _first(
+        _PYPROJECT_VERSION,
+        _object_bytes(repo, "blob", blobs["pyproject.toml"][1], environment).decode(
+            "utf-8", "replace"
+        ),
+    )
+    if not declared:
+        return "pyproject.toml declares no version in the merged head"
+    for path, pattern in _VERSION_PATTERNS.items():
+        old, new = (
+            _object_bytes(repo, "blob", oid, environment) for oid in blobs[path]
+        )
+        if _with_version(old, pattern, declared) != new:
+            return f"{path} changes more than the encoder version"
+    return None
+
+
+def _with_version(
+    content: bytes, pattern: re.Pattern[str], version: str
+) -> bytes | None:
+    """``content`` with its declared version replaced, or None without one."""
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    match = pattern.search(text)
+    if match is None:
+        return None
+    return (text[: match.start(1)] + version + text[match.end(1) :]).encode("utf-8")
+
+
+def bump_pull_request_refusal(repo: Path, ref: str = "HEAD") -> str | None:
+    """Why the pull request merge commit ``ref`` is not exactly a version bump,
+    or None when it is.
+
+    CI takes a short path for a bump pull request (no second full suite before
+    the merge queue, which runs the full suite on the tree that lands) only when
+    this returns None. Every condition is read from the commits, never from the
+    author, branch or title:
+
+    1. ``ref`` merges the pull request head (second parent) into its base (first
+       parent), and the head is one commit on top of P, an ancestor of the base.
+    2. P to head changes exactly ``BUMP_FILES``, each a regular file before and
+       after (mode 100644, status M): no other path, no new, deleted, moved,
+       executable or symlinked file, no submodule.
+    3. The base to ``ref`` changes exactly the same files to the same blobs, so
+       the tree under test is the base plus the bump and nothing else; for that,
+       the base still has P's ``BUMP_FILES``.
+    4. In each version file the head differs from P only in the version value
+       itself; in ``uv.lock`` only the version of the ``axiom-encode`` package
+       entry, so no dependency, hash or source changes.
+    5. ``bump`` run on P's files and history writes the head's four files byte
+       for byte.
+    6. The version files agree at ``ref``, and the base has no encoder change
+       that is newer than the bump. ``counted_from`` accepts such a merge once
+       it is on main; here it means that the pull request is behind its base,
+       and the full suite runs.
+    """
+    if _git(repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+        return f"{repo} is a shallow clone; the proof needs full history"
+    try:
+        merge = _git(
+            repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+        ).strip()
+    except subprocess.CalledProcessError:
+        return f"{ref} does not name a commit"
+    parents = _parents(repo, merge)
+    if len(parents) != 2:
+        return f"{ref} is not a two-parent pull request merge commit"
+    base, head = parents
+    head_parents = _parents(repo, head)
+    if len(head_parents) != 1:
+        return "the pull request head is not one commit on a single parent"
+    (start,) = head_parents
+    ancestor = subprocess.run(
+        [_git_binary(), "-C", str(repo), "merge-base", "--is-ancestor", start, base],
+        capture_output=True,
+        env=_git_environment(),
+    )
+    if ancestor.returncode != 0:
+        return "the pull request head's parent is not an ancestor of its base"
+
+    expected = set(BUMP_FILES)
+    head_diff = _raw_diff(repo, start, head)
+    paths = [entry[5] for entry in head_diff]
+    if sorted(paths) != sorted(expected):
+        shown = ", ".join(sorted(set(paths) ^ expected)[:8])
+        return f"the pull request does not change exactly {', '.join(BUMP_FILES)} ({shown})"
+    blobs: dict[str, tuple[str, str]] = {}
+    for old_mode, new_mode, old_blob, new_blob, status, path in head_diff:
+        if (old_mode, new_mode, status) != (_REGULAR_FILE, _REGULAR_FILE, "M"):
+            return (
+                f"{path} is not a modified regular file "
+                f"({old_mode} -> {new_mode}, status {status})"
+            )
+        blobs[path] = (old_blob, new_blob)
+    if any(entry[5] in expected for entry in _raw_diff(repo, start, base)):
+        return "the base changed a bump file after the pull request's parent"
+    merge_diff = sorted(_raw_diff(repo, base, merge), key=lambda entry: entry[5])
+    if merge_diff != sorted(
+        (
+            (_REGULAR_FILE, _REGULAR_FILE, old_blob, new_blob, "M", path)
+            for path, (old_blob, new_blob) in blobs.items()
+        ),
+        key=lambda entry: entry[5],
+    ):
+        return "the merge commit changes the base by more than the bump's files"
+
+    old = {path: _object_bytes(repo, "blob", pair[0]) for path, pair in blobs.items()}
+    new = {path: _object_bytes(repo, "blob", pair[1]) for path, pair in blobs.items()}
+    version = _first(
+        _PYPROJECT_VERSION, new["pyproject.toml"].decode("utf-8", "replace")
+    )
+    if not version:
+        return "pyproject.toml declares no version in the pull request"
+    for path, pattern in _VERSION_PATTERNS.items():
+        try:
+            text = old[path].decode("utf-8")
+        except UnicodeDecodeError:
+            return f"{path} is not UTF-8 at the pull request's parent"
+        match = pattern.search(text)
+        if match is None:
+            return f"{path} declares no encoder version at the pull request's parent"
+        spliced = text[: match.start(1)] + version + text[match.end(1) :]
+        if spliced.encode("utf-8") != new[path]:
+            return f"{path} changes more than the encoder version"
+
+    with tempfile.TemporaryDirectory(prefix="bump-proof-") as scratch:
+        files = Path(scratch)
+        for path, content in old.items():
+            (files / path).parent.mkdir(parents=True, exist_ok=True)
+            (files / path).write_bytes(content)
+        try:
+            regenerated = bump(repo, start, files=files)
+        except ValueError as exc:
+            return f"the bump tool refuses the pull request's parent: {exc}"
+        if regenerated != version:
+            return f"the bump tool assigns {regenerated}, the pull request {version}"
+        for path in BUMP_FILES:
+            if (files / path).read_bytes() != new[path]:
+                return f"{path} is not byte for byte the bump tool's output"
+
+    versions = versions_at(repo, merge)
+    if set(versions.values()) != {version}:
+        return f"the version files disagree at {ref}: {versions}"
+    try:
+        pending = sorted(
+            {*unversioned_changes(repo, merge), *_changed_since(repo, head, merge)}
+        )
+    except ValueError as exc:
+        return str(exc)
+    if pending:
+        return f"encoder changes at {ref} stay unversioned: {', '.join(pending[:8])}"
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -689,6 +1211,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="refuse unless --ref itself is versioned",
     )
+    proof = sub.add_parser(
+        "bump-pull-request",
+        help="report whether the pull request merge commit --ref is exactly a "
+        "version bump (short=true) or not (short=false)",
+    )
+    proof.add_argument("--repo", type=Path, default=Path("."))
+    proof.add_argument("--ref", default="HEAD")
+    proof.add_argument(
+        "--github-output",
+        type=Path,
+        required=True,
+        help="write short=true|false here; every refusal or error writes false",
+    )
     do_bump = sub.add_parser(
         "bump", help="write the next version and a changelog header"
     )
@@ -709,6 +1244,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "bump":
         print(bump(args.repo, args.ref))
+        return 0
+    if args.command == "bump-pull-request":
+        # Only a completed proof may write true; a refusal, an exception or a
+        # git failure writes false, and CI then runs the full suite.
+        try:
+            reason = bump_pull_request_refusal(args.repo, args.ref)
+        except Exception as exc:  # any failure is "not proven", never a pass
+            reason = f"the proof failed ({type(exc).__name__}: {exc})"
+        with args.github_output.open("a") as output:
+            output.write(f"short={'false' if reason else 'true'}\n")
+        if reason:
+            # The reason can quote path names from the pull request; repr()
+            # keeps a newline in one from starting a workflow command line.
+            print(
+                f"encoder version provenance: not a bump pull request: {reason!r}; "
+                "the full suite runs",
+                file=sys.stderr,
+            )
+        else:
+            print("encoder version provenance: exactly the bump tool's output")
         return 0
     if args.command == "signing-commit":
         try:

@@ -498,6 +498,18 @@ def require_program_tools() -> RealProgramTools:
 
 
 @pytest.fixture(scope="session")
+def real_composer(real_engine: RealEngine) -> Path:
+    """The pinned composer alone; requests ``real_engine`` to carry the marker."""
+    composer, why = _composer()
+    if composer is not None:
+        return composer
+    reason = f"{UNAVAILABLE}: composer: {why}"
+    if required():
+        pytest.fail(f"{reason} ({REQUIRE_ENV}=1)", pytrace=False)
+    pytest.skip(reason)
+
+
+@pytest.fixture(scope="session")
 def real_program_tools(real_engine: RealEngine) -> RealProgramTools:
     """Requests ``real_engine`` too, so the test carries the real_engine marker."""
     return require_program_tools()

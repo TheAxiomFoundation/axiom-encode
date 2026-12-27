@@ -425,10 +425,12 @@ def test_stage_runtime_tree_purges_stdlib_zip_slot_in_any_form(
 def test_stage_runtime_tree_purges_path_configuration_markers(
     tmp_path: Path, root_marker: str, library_marker: str
 ) -> None:
-    """macOS builds such as CPython 3.13.13 take the prefix root as the
-    interpreter's directory and read Modules/Setup.local there as a build
-    tree; 3.14.0 starts its prefix search in lib/, where lib/lib moves
-    sys.prefix. The real Setup.local under config-*/ stays."""
+    """macOS builds such as the uv / python-build-standalone 3.13.13 build
+    take the prefix root as the interpreter's directory and read
+    Modules/Setup.local there as a build tree. The CPython 3.14.0 macOS
+    build used for the #2370 checks starts its prefix search in lib/,
+    where lib/lib moves sys.prefix. The real Setup.local under config-*/
+    stays."""
     version = f"python{sys.version_info.major}.{sys.version_info.minor}"
     source = _fake_source_prefix(tmp_path)
     for relative in (
@@ -636,9 +638,8 @@ def _provision_from_fake_source(
 def test_provision_keeps_only_regular_files_beside_interpreter(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Path configuration searches for the stdlib from the interpreter's own
-    directory, so bin/lib moves sys.prefix to bin/ and bin/Modules/Setup.local
-    marks a build tree, under -I -S as well."""
+    """On builds that search from bin/, bin/lib can set sys.prefix to bin/
+    and bin/Modules/Setup.local can mark a build tree, under -I -S as well."""
     source = _fake_source_prefix(tmp_path)
     for relative in (
         "bin/Modules/Setup.local",

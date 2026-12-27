@@ -18,6 +18,7 @@ from typing import Mapping
 
 PLAN_SCHEMA = "axiom-encode/retired-source-metadata-migration-plan/v1"
 PLAN_SCHEMA_V2 = "axiom-encode/retired-source-metadata-migration-plan/v2"
+PLAN_SCHEMA_V3 = "axiom-encode/retired-source-metadata-migration-plan/v3"
 CHANGES_SCHEMA = "axiom-encode/retired-source-metadata-migration-changes/v1"
 RECEIPT_ROOT = Path(".axiom/retired-source-metadata-migrations")
 MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -69,6 +70,7 @@ def resolve_request(
     if not isinstance(payload, dict) or payload.get("schema_version") not in (
         PLAN_SCHEMA,
         PLAN_SCHEMA_V2,
+        PLAN_SCHEMA_V3,
     ):
         return None
     plan = load_plan_bytes(source_bundle_json.encode("utf-8"))
@@ -106,8 +108,10 @@ def _statuses(repo: Path, base_ref: str) -> dict[str, str]:
     result: dict[str, str] = {}
     for index in range(0, len(fields) - 1, 2):
         status, path = fields[index].decode("ascii"), fields[index + 1].decode("utf-8")
-        if status not in {"A", "M"}:
-            raise ValueError(f"migration may not delete or rename a file: {path}")
+        # ``--no-renames`` reports a rename as one deletion and one addition.
+        # A deletion is admitted later only when the receipt binds it.
+        if status not in {"A", "M", "D"}:
+            raise ValueError(f"migration may not rename or retype a file: {path}")
         result[path] = status
     for raw in _git(repo, "ls-files", "--others", "--exclude-standard", "-z").split(
         b"\0"
@@ -129,6 +133,30 @@ def _read(repo: Path, relative: str) -> bytes:
         label="receipt-bound migration publication file",
         max_bytes=MAX_JSON_BYTES,
     )
+
+
+def _base_blob(repo: Path, base_ref: str, relative: str) -> bytes:
+    """One regular (mode 100644) blob of the base commit, or refuse."""
+
+    listing = [
+        record
+        for record in _git(
+            repo, "ls-tree", "-z", "--full-tree", base_ref, "--", relative
+        ).split(b"\0")
+        if record
+    ]
+    if len(listing) != 1:
+        raise ValueError(f"migration base has no single entry at: {relative}")
+    meta, _, name = listing[0].partition(b"\t")
+    fields = meta.split(b" ")
+    if (
+        name.decode("utf-8") != relative
+        or len(fields) != 3
+        or fields[0] != b"100644"
+        or fields[1] != b"blob"
+    ):
+        raise ValueError(f"migration base entry is not a regular file: {relative}")
+    return _git(repo, "cat-file", "blob", fields[2].decode("ascii"))
 
 
 def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, object]:
@@ -162,14 +190,45 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
             f"unexpected={unexpected} missing={missing}"
         )
     file_digests = {item["path"]: item["after_sha256"] for item in evidence["files"]}
+    # The only deletions a migration may make: old-layout owner records that
+    # its receipt binds by path, content digest and size.
+    deleted_owners = {item["path"]: item for item in evidence["deleted_owners"]}
+    waiver_paths = set(evidence.get("waiver_paths", ()))
     changes = []
     for path in sorted(expected):
+        if path in deleted_owners:
+            bound = deleted_owners[path]
+            if statuses[path] != "D":
+                raise ValueError(
+                    f"migration must delete the owner record its receipt binds: {path}"
+                )
+            base_raw = _base_blob(repo, base_ref, path)
+            if (
+                hashlib.sha256(base_raw).hexdigest() != bound["sha256"]
+                or len(base_raw) != bound["size"]
+            ):
+                raise ValueError(
+                    f"migration deletes bytes that its receipt does not bind: {path}"
+                )
+            changes.append({"path": path, "status": "D", "sha256": bound["sha256"]})
+            continue
+        if statuses[path] == "D":
+            raise ValueError(
+                f"migration may not delete a file its receipt does not bind: {path}"
+            )
         raw = _read(repo, path)
         digest = hashlib.sha256(raw).hexdigest()
         if path in file_digests and digest != file_digests[path]:
             raise ValueError(f"migration file is not its receipt postimage: {path}")
         if path in file_digests and statuses[path] != "M":
             raise ValueError(f"migration postimage must modify a base file: {path}")
+        # The waiver ledger and its toolchain digest: the change set has
+        # already compared their bytes with the recomputed postimage; here
+        # each must be a modification of a base file, never an addition.
+        if path in waiver_paths and statuses[path] != "M":
+            raise ValueError(
+                f"migration waiver postimage must modify a base file: {path}"
+            )
         changes.append({"path": path, "status": statuses[path], "sha256": digest})
     return {
         "schema": CHANGES_SCHEMA,
@@ -245,6 +304,12 @@ def verify_committed_inventory(repo: Path, *, request: Path, inventory: Path) ->
     if committed != expected:
         raise ValueError("committed migration differs from packaged inventory")
     for item in verified["changes"]:
+        if item["status"] == "D":
+            if _git(repo, "ls-tree", "-z", "--full-tree", "HEAD", "--", item["path"]):
+                raise ValueError(
+                    f"committed migration kept a deleted owner record: {item['path']}"
+                )
+            continue
         blob = _git(repo, "show", f"HEAD:{item['path']}")
         if hashlib.sha256(blob).hexdigest() != item["sha256"]:
             raise ValueError(f"committed migration digest differs: {item['path']}")
@@ -254,7 +319,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     resolve = commands.add_parser("resolve-request")
-    resolve.add_argument("source_bundle_json")
+    source = resolve.add_mutually_exclusive_group(required=True)
+    source.add_argument("source_bundle_json", nargs="?")
+    # The expanded input file; an empty file means "[]", as the shell
+    # default ${ATOMIC_SOURCE_JSON:-[]} did.
+    source.add_argument("--input-file", type=Path)
+    resolve.add_argument("--input-sha256")
     resolve.add_argument("--base-ref", required=True)
     for command in ("changes", "verify", "stage", "verify-committed"):
         child = commands.add_parser(command)
@@ -267,8 +337,23 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "resolve-request":
+            if args.input_file is not None:
+                from axiom_encode.dispatched_source_bundle import (
+                    read_verified_source_bundle_file,
+                )
+
+                source_bundle_json = (
+                    read_verified_source_bundle_file(
+                        args.input_file, args.input_sha256 or ""
+                    )
+                    or "[]"
+                )
+            elif args.input_sha256 is not None:
+                raise ValueError("--input-sha256 needs --input-file")
+            else:
+                source_bundle_json = args.source_bundle_json
             payload = resolve_request(
-                args.source_bundle_json, base_ref=args.base_ref, environment=os.environ
+                source_bundle_json, base_ref=args.base_ref, environment=os.environ
             )
             if payload is not None:
                 print(json.dumps(payload, separators=(",", ":"), sort_keys=True))

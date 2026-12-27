@@ -25,6 +25,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import AbstractSet, Any, Literal, TypeVar
 
+from axiom_encode import validation_waiver_read_trace as _waiver_read_trace
 from axiom_encode.bare_structure import bare_outline, slice_bare_path
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
@@ -524,6 +525,9 @@ class ActiveCorpusBodyRow:
     release_name: str
     release_content_sha256: str
     release_selector_sha256: str
+    # The row's ``source_url``: read for the start-date basis only. It is
+    # never part of the row identity, so no attestation carries it.
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -598,6 +602,7 @@ class _StoredRecord:
     source_history: tuple[str, ...]
     metadata: Mapping[str, Any] = field(default_factory=dict)
     citation_label: str | None = None
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1255,6 +1260,7 @@ def iter_active_local_corpus_rows(
                         release_name=release.name,
                         release_content_sha256=release.content_sha256,
                         release_selector_sha256=release.selector_sha256,
+                        source_url=_optional_string(record.get("source_url")),
                     )
                 )
 
@@ -1639,6 +1645,7 @@ def _resolved_source(
             release_name=release.name,
             release_content_sha256=release.content_sha256,
             release_selector_sha256=release.selector_sha256,
+            source_url=selected.source_url,
         ),
     )
 
@@ -1993,6 +2000,7 @@ def _read_matching_records(
                     else {}
                 ),
                 citation_label=_optional_string(record.get("citation_label")),
+                source_url=_optional_string(record.get("source_url")),
             )
         )
     return records
@@ -2389,7 +2397,7 @@ def _citation_lookup_groups(
         (_LookupCandidate(citation_path, citation_path, False),)
     ]
     seen = {citation_path}
-    parent_paths = ((citation_path, _parent_citation_paths(citation_path)),)
+    parent_paths = ((citation_path, parent_citation_paths(citation_path)),)
     max_parent_depth = max((len(paths) for _, paths in parent_paths), default=0)
     for parent_index in range(max_parent_depth):
         group: list[_LookupCandidate] = []
@@ -2406,7 +2414,9 @@ def _citation_lookup_groups(
     return tuple(groups)
 
 
-def _parent_citation_paths(citation_path: str) -> tuple[str, ...]:
+def parent_citation_paths(citation_path: str) -> tuple[str, ...]:
+    """The legal ancestor paths of a unit, nearest first; none by class else."""
+
     parts = citation_path.split("/")
     if len(parts) < 4 or parts[1] not in {"statute", "regulation", "legislation"}:
         return ()
@@ -4963,20 +4973,23 @@ def read_bounded_regular_file(
     descriptors: list[int] = []
     file_descriptor: int | None = None
     try:
-        parent_descriptor = os.open(raw_root, base_flags | directory)
-        descriptors.append(parent_descriptor)
-        for part in relative.parts[:-1]:
-            parent_descriptor = os.open(
-                part,
-                base_flags | directory,
+        # Each open below names one component only. A waiver audit's read
+        # trace records the whole path instead, and not the components.
+        with _waiver_read_trace.descriptor_read(raw_candidate):
+            parent_descriptor = os.open(raw_root, base_flags | directory)
+            descriptors.append(parent_descriptor)
+            for part in relative.parts[:-1]:
+                parent_descriptor = os.open(
+                    part,
+                    base_flags | directory,
+                    dir_fd=parent_descriptor,
+                )
+                descriptors.append(parent_descriptor)
+            file_descriptor = os.open(
+                relative.parts[-1],
+                base_flags | nonblocking,
                 dir_fd=parent_descriptor,
             )
-            descriptors.append(parent_descriptor)
-        file_descriptor = os.open(
-            relative.parts[-1],
-            base_flags | nonblocking,
-            dir_fd=parent_descriptor,
-        )
         file_stat = os.fstat(file_descriptor)
         if not stat.S_ISREG(file_stat.st_mode):
             raise UnsafeCorpusPathError(f"{label} is not a regular file: {candidate}")

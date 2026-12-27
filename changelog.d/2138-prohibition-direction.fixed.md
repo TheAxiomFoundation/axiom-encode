@@ -1,0 +1,1 @@
+The exception-pair check now accepts either direction when a bare “Except as provided” citation is the only reason an “if” or “when” clause would require exclusion. The pair must still show a change. Qualified references and additional exceptions keep their existing requirements.

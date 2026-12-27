@@ -1,0 +1,1 @@
+The year-label initialism scaling test times each input the way `timeit` does, with the garbage collector off and the best of five runs. Late in a long CI shard, a full collection set off by the 40,000 match objects took 0.85 s and failed the test although the scan takes under 0.01 s. The bound it checks is unchanged.

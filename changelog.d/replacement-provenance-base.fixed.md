@@ -1,0 +1,1 @@
+Give the post-signing step "Verify generated provenance" of the signing workflow the reviewed base commit for a reviewed replacement (lane inactive). It passed the candidate head, where the new bytes are already in place, so the receipt check refused every valid replacement. The base comes from the root-owned runtime attestation; every other run keeps the dispatched ref.

@@ -1,0 +1,35 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usc-42-1437g-prohibition-2138",
+  "citation": "us/statute/42/1437g/z",
+  "module_path": "statutes/probe/z.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "22f654bd59cb53c8ac086483142a32ffdace7f13",
+  "encoder_tree": "dd85bb054811a299b7de696689c2d34210b5f72c",
+  "encoder_version": "0.2.2447",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out replay.json",
+  "source_url": "https://github.com/TheAxiomFoundation/axiom-encode/issues/2138",
+  "retrieved_on": "2026-12-15",
+  "derivation": "First faithful construction case from the public issue probe. The quoted statute is embedded in a synthetic source unit. The companion is the probe's cases list serialized using yaml.safe_dump with sort_keys=False.",
+  "input_origins": {
+    "candidate.test.yaml": "tests/fixtures/usc-42-1437g-prohibition/candidate.test.yaml",
+    "candidate.yaml": "tests/fixtures/usc-42-1437g-prohibition/candidate.yaml",
+    "source.txt": "tests/fixtures/usc-42-1437g-prohibition/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "files": {
+    "candidate.test.yaml": "b6635cbdf89c5a8ce124c8ac52bb731d1b4d2de7cac8d30f19b16925ed1464a7",
+    "candidate.yaml": "1c538e4d796e77c2e9c454607a2d07c6aad6ec895668fa79e2742eb388375274",
+    "issues.json": "0a35d8621351301a54df5c139da7840ce5510975e5fc3b9257bc1be3a3a99056",
+    "source.txt": "63054ce3dc6cd84d5f58185dd0a2352cde2ec9edc1ebc679b5765c3f311587f8"
+  },
+  "recorded_rules": [
+    "complete-source-unit:structure",
+    "complete-source-unit:tests"
+  ]
+}

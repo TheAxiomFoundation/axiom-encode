@@ -1,6 +1,6 @@
 """State machine and document schemas of the central encode queue.
 
-Pure functions, no I/O. Three kinds of document hold the queue:
+Pure functions, no I/O. Four kinds of document hold the queue:
 
 ``packages.json``
     The priority list people maintain: one entry per (program, jurisdiction)
@@ -12,12 +12,23 @@ Pure functions, no I/O. Three kinds of document hold the queue:
     lease, the owner and the outcome. One shard per package, so a write
     carries only the shard it changed.
 
+``lists/<name>.json``
+    A list that a person publishes as a whole (replace, never edit). The
+    first is ``lists/holds.json``: units that must not be claimed, encoded
+    or published now (:func:`validate_holds`, :class:`HoldIndex`). The
+    second is ``lists/attempts.json``: the attempts of the owner's own
+    encode chain (machine 1), so that one attempt per unit holds across
+    machine 1 and the queue (:func:`validate_attempts`,
+    :class:`AttemptIndex`).
+
 A unit with no ledger entry is ``ready``. The state of a unit is always read
 through :func:`effective_state`, so an expired lease returns the unit to
 ``ready`` with no sweeper process.
 
 Every document is validated when it is read (:func:`validate_packages`,
-:func:`validate_units`, :func:`validate_ledger`). The queue branch can be
+:func:`validate_units`, :func:`validate_ledger`, :func:`validate_holds`,
+:func:`validate_attempts`).
+The queue branch can be
 edited by anyone with write access, so no stored value is trusted: unknown
 fields are refused, citations must match the citation grammar, and the
 RuleSpec target path is never stored. :func:`target_path` recomputes it from
@@ -26,6 +37,7 @@ the citation each time.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -33,8 +45,12 @@ from typing import Any
 PACKAGES_SCHEMA = "axiom-encode/central-queue/packages/v1"
 UNITS_SCHEMA = "axiom-encode/central-queue/units/v2"
 LEDGER_SCHEMA = "axiom-encode/central-queue/ledger/v2"
+HOLDS_SCHEMA = "axiom-encode/central-queue/holds/v1"
+ATTEMPTS_SCHEMA = "axiom-encode/central-queue/attempts/v1"
 
 PACKAGES_DOC = "packages.json"
+HOLDS_LIST = "holds"
+ATTEMPTS_LIST = "attempts"
 
 READY = "ready"
 RESERVED = "reserved"
@@ -91,6 +107,67 @@ MAX_CLAIM_COUNT = 40
 MAX_TEXT = 500
 MAX_CITATION = 300
 
+# A hold says that a unit must not be claimed, encoded or published now.
+# ``queue``: the owner's queue holds (for example lost corpus text).
+# ``signing``: the owner's holds from signing (for example a start date with
+# no basis). The central queue treats both kinds the same; the kind says
+# which list of the owner the hold came from.
+HOLD_QUEUE = "queue"
+HOLD_SIGNING = "signing"
+HOLD_KINDS = (HOLD_QUEUE, HOLD_SIGNING)
+# ``unit``: the hold names one unit. (A unit row that names no member of the
+# queue but has members below it is published as one hold per such member,
+# fail closed.) ``tree``: the hold names a corpus row;
+# it holds that row, every unit below it (its text comes from the row) and
+# every unit above it (a parent takes the text of its children). This is the
+# rule of the owner's corpus hold file.
+HOLD_MATCH_UNIT = "unit"
+HOLD_MATCH_TREE = "tree"
+HOLD_MATCHES = (HOLD_MATCH_UNIT, HOLD_MATCH_TREE)
+# The category of a unit that a hold blocked after its claim. Not an attempt:
+# the unit is ready again when the hold is removed (``publish_holds``).
+HOLD_CATEGORY = "queue-hold"
+MAX_HOLDS = 20000
+MAX_HOLD_CLASS = 120
+# An attempt of machine 1 (the owner's own encode chain), as the attempt
+# list publishes it. ``candidate``: the unit is encoded there. ``refused``:
+# a gate verdict that is not a candidate. ``blocked``: machine 1 stopped the
+# unit before the model (for example a module on main cites it).
+# ``unknown``: the attempt may have reached the model and its result is not
+# known (a timeout, a crash, a limit); it blocks like a candidate (fail
+# closed).
+ATTEMPT_CANDIDATE = "candidate"
+ATTEMPT_REFUSED = "refused"
+ATTEMPT_BLOCKED = "blocked"
+ATTEMPT_UNKNOWN = "unknown"
+ATTEMPT_OUTCOMES = (
+    ATTEMPT_CANDIDATE,
+    ATTEMPT_REFUSED,
+    ATTEMPT_BLOCKED,
+    ATTEMPT_UNKNOWN,
+)
+# Outcomes that block a unit for every encoder version, also without
+# ``one_attempt``: the unit is encoded, or may be.
+ATTEMPT_EVERY_VERSION = (ATTEMPT_CANDIDATE, ATTEMPT_UNKNOWN)
+# The list keeps one attempt per (citation, encoder version): the most
+# blocking outcome of all rows, first here.
+ATTEMPT_BLOCKING_ORDER = (
+    ATTEMPT_CANDIDATE,
+    ATTEMPT_UNKNOWN,
+    ATTEMPT_REFUSED,
+    ATTEMPT_BLOCKED,
+)
+# The kind of an attempt source. One kind today: the results of the owner's
+# local runner.
+ATTEMPT_KIND_LOCAL = "local-runner"
+ATTEMPT_KINDS = (ATTEMPT_KIND_LOCAL,)
+# One entry per (citation, encoder version). About 14,000 after the first
+# month of machine 1; a publish over the cap is refused, which would leave
+# new attempts unpublished, so the cap has a wide margin.
+MAX_ATTEMPT_ENTRIES = 200_000
+_SOURCE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
 _OWNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _CATEGORY_RE = re.compile(r"[a-z0-9][a-z0-9_.:/-]{0,119}")
@@ -106,6 +183,32 @@ _SEGMENT_RE = re.compile(r"[A-Za-z0-9(][A-Za-z0-9 ._:()–-]*")
 
 class QueueError(Exception):
     """A queue request that is refused. The queue is unchanged."""
+
+
+class HoldListError(QueueError):
+    """A claim that waits for the next publish of the hold list."""
+
+
+class StaleHoldsError(HoldListError):
+    """A claim on a package whose members changed since the hold list was
+    published. The claim waits for the next publish."""
+
+
+class DamagedHoldsError(HoldListError):
+    """The stored hold list fails its check. Nothing is claimed until the
+    next publish repairs it."""
+
+
+class StaleAttemptsError(StaleHoldsError):
+    """As :class:`StaleHoldsError`, for the attempt list of machine 1."""
+
+    list_name = "attempts"
+
+
+class DamagedAttemptsError(DamagedHoldsError):
+    """As :class:`DamagedHoldsError`, for the attempt list of machine 1."""
+
+    list_name = "attempts"
 
 
 def utc_now() -> datetime:
@@ -146,6 +249,12 @@ def units_doc(package: str) -> str:
 
 def ledger_doc(package: str) -> str:
     return f"ledger/{check_package_id(package)}.json"
+
+
+def list_doc(name: str) -> str:
+    """The document of a published list, for example ``lists/holds.json``."""
+
+    return f"lists/{check_package_id(name)}.json"
 
 
 def new_lease_id(package: str, token: str) -> str:
@@ -308,9 +417,37 @@ def empty_ledger(package: str) -> dict[str, Any]:
     return {"schema": LEDGER_SCHEMA, "package": package, "units": {}}
 
 
+# ``packages.json`` field ``holds``: set by the first hold publish. From then
+# on a hold list must exist; a missing one counts as damaged. Code older than
+# the hold list refuses this unknown field, so an older kit stops at the whole
+# queue instead of claiming units it cannot check.
+PACKAGES_HOLDS_FIELD = "holds"
+HOLDS_REQUIRED = "required"
+# ``packages.json`` field ``attempts``: the same marker for the attempt list,
+# set by its first publish. A field of its own, not a second value of
+# ``holds``: each list is required, repaired and cleared on its own, and code
+# older than the attempt list refuses this unknown field, so an older kit
+# stops at the whole queue instead of claiming units that machine 1 attempted.
+PACKAGES_ATTEMPTS_FIELD = "attempts"
+LIST_REQUIRED = HOLDS_REQUIRED
+# Published list -> its marker field in ``packages.json``.
+LIST_MARKERS = {
+    HOLDS_LIST: PACKAGES_HOLDS_FIELD,
+    ATTEMPTS_LIST: PACKAGES_ATTEMPTS_FIELD,
+}
+
+
 def validate_packages(document: Any) -> dict[str, Any]:
     where = PACKAGES_DOC
-    _keys(document, where, {"schema": str, "packages": list}, {"moved_to": str})
+    _keys(
+        document,
+        where,
+        {"schema": str, "packages": list},
+        {"moved_to": str, **dict.fromkeys(LIST_MARKERS.values(), str)},
+    )
+    for field_name in LIST_MARKERS.values():
+        if document.get(field_name, LIST_REQUIRED) != LIST_REQUIRED:
+            raise QueueError(f"{where}.{field_name} must be {LIST_REQUIRED!r}")
     if document["schema"] != PACKAGES_SCHEMA:
         raise QueueError(f"{where} does not have schema {PACKAGES_SCHEMA}")
     if "moved_to" in document and not _REF_RE.fullmatch(document["moved_to"]):
@@ -561,6 +698,436 @@ def validate_ledger(document: Any, package: str, now: datetime) -> dict[str, Any
         if entry["state"] == BLOCKED and not entry.get("unblock"):
             raise QueueError(f"{item} is blocked without what unblocks it")
     return document
+
+
+# ------------------------------------------------------------------------ holds
+
+
+def check_hold_source(label: Any) -> str:
+    """A source label: a file name without its folder, never a machine path."""
+
+    if not isinstance(label, str) or not _SOURCE_RE.fullmatch(label):
+        raise QueueError(
+            f"invalid hold source label {label!r:.80}: 1-80 letters, digits, "
+            "'.', '_' or '-'"
+        )
+    return label
+
+
+def check_hold_class(value: Any, where: str) -> str:
+    text = check_text(value, where, required=True)
+    if len(text) > MAX_HOLD_CLASS:
+        raise QueueError(f"{where} is longer than {MAX_HOLD_CLASS} characters")
+    return text
+
+
+def join_hold_classes(classes: list[str]) -> str:
+    """The classes of rows that name the same citation, in one class."""
+
+    unique = list(dict.fromkeys(c for c in classes if c))
+    joined = "+".join(unique)
+    if len(joined) <= MAX_HOLD_CLASS:
+        return joined
+    kept: list[str] = []
+    for item in unique:
+        left = len(unique) - len(kept) - 1
+        if len("+".join([*kept, item]) + f"+{left} more") > MAX_HOLD_CLASS:
+            break
+        kept.append(item)
+    if not kept:
+        return unique[0][: MAX_HOLD_CLASS - 3] + "..."
+    return "+".join(kept) + f"+{len(unique) - len(kept)} more"
+
+
+def units_digest(units: dict[str, Any] | None) -> str:
+    """SHA-256 of the sorted unit citations of a units document.
+
+    The hold list records it per package (``checked``): a claim knows from
+    it whether the list was filtered against the current members.
+    """
+
+    citations = sorted(u["citation"] for u in (units or {}).get("units", []))
+    return hashlib.sha256("\n".join(citations).encode()).hexdigest()
+
+
+def empty_holds() -> dict[str, Any]:
+    return {
+        "schema": HOLDS_SCHEMA,
+        "published_at": "",
+        "published_by": "",
+        "sources": {},
+        "checked": {},
+        "holds": [],
+    }
+
+
+def validate_holds(document: Any) -> dict[str, Any]:
+    """``lists/holds.json``: the hold list, replaced as a whole by a publish."""
+
+    where = list_doc(HOLDS_LIST)
+    _keys(
+        document,
+        where,
+        {
+            "schema": str,
+            "published_at": str,
+            "published_by": str,
+            "sources": dict,
+            "checked": dict,
+            "holds": list,
+        },
+    )
+    if document["schema"] != HOLDS_SCHEMA:
+        raise QueueError(f"{where} does not have schema {HOLDS_SCHEMA}")
+    parse_time(document["published_at"])
+    check_person(document["published_by"])
+    for label, source in document["sources"].items():
+        check_hold_source(label)
+        _keys(source, f"{where}.sources.{label}", {"kind": str, "match": str})
+        if source["kind"] not in HOLD_KINDS:
+            raise QueueError(f"{where}.sources.{label}.kind is unknown")
+        if source["match"] not in HOLD_MATCHES:
+            raise QueueError(f"{where}.sources.{label}.match is unknown")
+    for package, digest in document["checked"].items():
+        check_package_id(package)
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise QueueError(f"{where}.checked.{package} is not a SHA-256")
+    if len(document["holds"]) > MAX_HOLDS:
+        raise QueueError(f"{where} has more than {MAX_HOLDS} holds")
+    seen: set[tuple[str, str]] = set()
+    for index, entry in enumerate(document["holds"]):
+        item = f"{where}.holds[{index}]"
+        _keys(
+            entry,
+            item,
+            {
+                "citation": str,
+                "class": str,
+                "source": str,
+                "added_at": str,
+                "added_by": str,
+            },
+        )
+        check_citation(entry["citation"])
+        check_hold_class(entry["class"], f"{item}.class")
+        if entry["source"] not in document["sources"]:
+            raise QueueError(f"{item}.source is not a listed source")
+        parse_time(entry["added_at"])
+        check_person(entry["added_by"])
+        key = (entry["citation"], entry["source"])
+        if key in seen:
+            raise QueueError(f"{item} repeats a citation of its source")
+        seen.add(key)
+    return document
+
+
+def citation_ancestors(citation: str) -> list[str]:
+    """``a/b/c/d`` -> ``a/b/c``, ``a/b``, ``a`` (nearest first)."""
+
+    parts = citation.split("/")
+    return ["/".join(parts[:end]) for end in range(len(parts) - 1, 0, -1)]
+
+
+class HoldIndex:
+    """The holds that apply to a citation, from a validated hold document.
+
+    ``None`` (no list published) holds nothing and checks nothing.
+    """
+
+    def __init__(self, document: dict[str, Any] | None):
+        self.published = document is not None
+        self.document = document or empty_holds()
+        sources = self.document["sources"]
+        self._exact: dict[str, list[dict[str, Any]]] = {}
+        self._tree: dict[str, list[dict[str, Any]]] = {}
+        self._tree_below: dict[str, list[dict[str, Any]]] = {}
+        for entry in self.document["holds"]:
+            source = sources[entry["source"]]
+            hold = {**entry, "kind": source["kind"], "match": source["match"]}
+            if source["match"] == HOLD_MATCH_TREE:
+                self._tree.setdefault(entry["citation"], []).append(hold)
+                for ancestor in citation_ancestors(entry["citation"]):
+                    self._tree_below.setdefault(ancestor, []).append(hold)
+            else:
+                self._exact.setdefault(entry["citation"], []).append(hold)
+
+    def holds_for(self, citation: str) -> list[dict[str, Any]]:
+        """Every hold on ``citation``, in a stable order."""
+
+        found = list(self._exact.get(citation, []))
+        found += self._tree.get(citation, [])
+        for ancestor in citation_ancestors(citation):
+            found += self._tree.get(ancestor, [])  # the unit is below a row
+        found += self._tree_below.get(citation, [])  # the unit is above a row
+        unique = {(h["citation"], h["source"]): h for h in found}
+        return [unique[key] for key in sorted(unique)]
+
+    def checked(self, package: str) -> str | None:
+        return self.document["checked"].get(package)
+
+    def stale(self, package: str, units: dict[str, Any] | None) -> bool:
+        """The list was published, but not for the current units of ``package``.
+
+        A unit added by a later seed or build may be held by a row that the
+        publish left out as outside the queue. Its claim waits for the next
+        publish (fail closed).
+        """
+
+        return list_stale(self.published, self.document, package, units)
+
+
+def list_stale(
+    published: bool,
+    document: dict[str, Any],
+    package: str,
+    units: dict[str, Any] | None,
+) -> bool:
+    """A published list that was filtered against other members of ``package``."""
+
+    if not published or units is None:
+        return False
+    return document["checked"].get(package) != units_digest(units)
+
+
+def hold_summary(holds: list[dict[str, Any]]) -> list[dict[str, str]]:
+    return [
+        {
+            "citation": h["citation"],
+            "kind": h["kind"],
+            "class": h["class"],
+            "source": h["source"],
+        }
+        for h in holds
+    ]
+
+
+def hold_unblock(holds: list[dict[str, Any]]) -> str:
+    """What unblocks a unit that a hold blocked: it names the holds."""
+
+    named = "; ".join(
+        f"{h['kind']} hold {h['class']} from {h['source']}"
+        + ("" if h["match"] == HOLD_MATCH_UNIT else f" on {h['citation']}")
+        for h in holds[:3]
+    )
+    if len(holds) > 3:
+        named += f"; and {len(holds) - 3} more"
+    text = (
+        f"held ({named}); ready again when the queue owner removes the hold "
+        "and publishes the hold list"
+    )
+    if len(text) > MAX_TEXT:
+        text = text[: MAX_TEXT - 3] + "..."
+    return text
+
+
+# --------------------------------------------------------------------- attempts
+
+
+def empty_attempts() -> dict[str, Any]:
+    return {
+        "schema": ATTEMPTS_SCHEMA,
+        "published_at": "",
+        "published_by": "",
+        "sources": {},
+        "checked": {},
+        "attempts": [],
+    }
+
+
+def check_attempt_version(version: Any, where: str) -> str:
+    """An encoder version, or ``""`` when machine 1 recorded none."""
+
+    if version == "":
+        return version
+    try:
+        return check_version(version)
+    except QueueError:
+        raise QueueError(f"{where} is not an encoder version") from None
+
+
+def validate_attempts(document: Any) -> dict[str, Any]:
+    """``lists/attempts.json``: machine 1's attempts, replaced as a whole."""
+
+    where = list_doc(ATTEMPTS_LIST)
+    _keys(
+        document,
+        where,
+        {
+            "schema": str,
+            "published_at": str,
+            "published_by": str,
+            "sources": dict,
+            "checked": dict,
+            "attempts": list,
+        },
+    )
+    if document["schema"] != ATTEMPTS_SCHEMA:
+        raise QueueError(f"{where} does not have schema {ATTEMPTS_SCHEMA}")
+    parse_time(document["published_at"])
+    check_person(document["published_by"])
+    for label, source in document["sources"].items():
+        check_hold_source(label)
+        _keys(source, f"{where}.sources.{label}", {"kind": str}, {"named": int})
+        if source["kind"] not in ATTEMPT_KINDS:
+            raise QueueError(f"{where}.sources.{label}.kind is unknown")
+        if source.get("named", 0) < 0:
+            raise QueueError(f"{where}.sources.{label}.named is negative")
+    for package, digest in document["checked"].items():
+        check_package_id(package)
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise QueueError(f"{where}.checked.{package} is not a SHA-256")
+    if len(document["attempts"]) > MAX_ATTEMPT_ENTRIES:
+        raise QueueError(f"{where} has more than {MAX_ATTEMPT_ENTRIES} attempts")
+    seen: set[tuple[str, str]] = set()
+    for index, entry in enumerate(document["attempts"]):
+        item = f"{where}.attempts[{index}]"
+        _keys(
+            entry,
+            item,
+            {
+                "citation": str,
+                "encoder_version": str,
+                "outcome": str,
+                "at": str,
+                "sources": list,
+            },
+        )
+        check_citation(entry["citation"])
+        check_attempt_version(entry["encoder_version"], f"{item}.encoder_version")
+        if entry["outcome"] not in ATTEMPT_OUTCOMES:
+            raise QueueError(f"{item}.outcome is unknown")
+        parse_time(entry["at"])
+        named = entry["sources"]
+        if not all(isinstance(label, str) for label in named):
+            raise QueueError(f"{item}.sources has an element that is not a text")
+        if not named or named != sorted(set(named)):
+            raise QueueError(f"{item}.sources is not a sorted list of sources")
+        for label in named:
+            if label not in document["sources"]:
+                raise QueueError(
+                    f"{item}.sources names {label!r:.80}, not a listed source"
+                )
+        key = (entry["citation"], entry["encoder_version"])
+        if key in seen:
+            raise QueueError(f"{item} repeats a citation and version")
+        seen.add(key)
+    return document
+
+
+# How an attempt applies to a unit: the unit itself, or a unit above or below
+# the attempted citation (the tree rule of the corpus hold format).
+ATTEMPT_MATCH_UNIT = "unit"
+ATTEMPT_MATCH_TREE = "tree"
+
+
+class AttemptIndex:
+    """Machine 1's attempts that apply to a citation, from a validated document.
+
+    An attempt applies to its own unit and, by the tree rule of the corpus
+    hold format, to every unit above or below the attempted citation, for
+    every outcome: the text of the units overlaps, so an encode of one is
+    an encode of the other's text (fail closed). ``None`` (no list
+    published) blocks nothing and checks nothing.
+    """
+
+    def __init__(self, document: dict[str, Any] | None):
+        self.published = document is not None
+        self.document = document or empty_attempts()
+        self._by: dict[str, list[dict[str, Any]]] = {}
+        self._below: dict[str, list[dict[str, Any]]] = {}
+        for entry in self.document["attempts"]:
+            self._by.setdefault(entry["citation"], []).append(entry)
+            for ancestor in citation_ancestors(entry["citation"]):
+                self._below.setdefault(ancestor, []).append(entry)
+
+    def attempts_for(self, citation: str) -> list[dict[str, Any]]:
+        """Every attempt that applies to ``citation``, each a copy with
+        ``match``: ``unit`` (the unit itself) or ``tree`` (a unit above or
+        below it). The unit's own attempts come first."""
+
+        found = [{**e, "match": ATTEMPT_MATCH_UNIT} for e in self._by.get(citation, [])]
+        tree = []
+        for ancestor in citation_ancestors(citation):
+            tree += self._by.get(ancestor, [])  # the unit is below the attempt
+        tree += self._below.get(citation, [])  # the unit is above the attempt
+        tree.sort(key=lambda e: (e["citation"], e["encoder_version"]))
+        return found + [{**e, "match": ATTEMPT_MATCH_TREE} for e in tree]
+
+    def blocking(
+        self, citation: str, encoder_version: str | None, *, one_attempt: bool
+    ) -> list[dict[str, Any]]:
+        """The attempts that keep ``citation`` from a claim by ``encoder_version``.
+
+        The attempts of a unit above or below ``citation`` count the same
+        way as its own (:meth:`attempts_for`).
+
+        - ``one_attempt``: every attempt (the unit was attempted once).
+        - Otherwise: a ``candidate`` or ``unknown`` attempt for every version;
+          a ``refused`` or ``blocked`` one for its own version, and for every
+          version when machine 1 recorded no version. ``encoder_version``
+          ``None`` (a status with no version) counts every attempt, so the
+          status never shows a unit ready that a version cannot claim.
+        """
+
+        found = self.attempts_for(citation)
+        if one_attempt or encoder_version is None:
+            return found
+        return [
+            entry
+            for entry in found
+            if entry["outcome"] in ATTEMPT_EVERY_VERSION
+            or not entry["encoder_version"]
+            or entry["encoder_version"] == encoder_version
+        ]
+
+    def stale(self, package: str, units: dict[str, Any] | None) -> bool:
+        """As :meth:`HoldIndex.stale`: a unit added since the publish may
+        have an attempt that the publish left out as outside the queue."""
+
+        return list_stale(self.published, self.document, package, units)
+
+
+def attempt_summary(entries: list[dict[str, Any]]) -> list[dict[str, str]]:
+    keys = ("citation", "encoder_version", "outcome", "at", "sources", "match")
+    return [{key: entry[key] for key in keys if key in entry} for entry in entries]
+
+
+def attempt_sources_text(entry: dict[str, Any]) -> str:
+    """The sources of an attempt entry, short: the first and a count."""
+
+    named = entry["sources"]
+    return named[0] + (f" and {len(named) - 1} more" if len(named) > 1 else "")
+
+
+def attempt_by_tree(entries: list[dict[str, Any]]) -> bool:
+    """The unit is blocked only by attempts on a unit above or below it."""
+
+    return bool(entries) and all(e.get("match") == ATTEMPT_MATCH_TREE for e in entries)
+
+
+def attempt_unblock(entries: list[dict[str, Any]]) -> str:
+    """Why a unit attempted on machine 1 is not claimed: it names the attempts."""
+
+    named = "; ".join(
+        f"attempted on machine 1 at {e['encoder_version'] or 'an unknown version'} "
+        f"({e['outcome']}, {attempt_sources_text(e)}, {e['at']}"
+        + (
+            f", on the overlapping unit {e['citation']}"
+            if e.get("match") == ATTEMPT_MATCH_TREE
+            else ""
+        )
+        + ")"
+        for e in entries[:3]
+    )
+    if len(entries) > 3:
+        named += f"; and {len(entries) - 3} more"
+    text = (
+        f"{named}; one attempt per unit across machine 1 and the queue, so the "
+        "queue does not encode it again"
+    )
+    if len(text) > MAX_TEXT:
+        text = text[: MAX_TEXT - 3] + "..."
+    return text
 
 
 # ------------------------------------------------------------------------ state

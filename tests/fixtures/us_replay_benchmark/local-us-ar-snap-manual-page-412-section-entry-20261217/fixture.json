@@ -1,0 +1,31 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-us-ar-snap-manual-page-412-section-entry-20261217",
+  "citation": "us-ar/manual/dhs/snap-policy-manual/page-412",
+  "module_path": "policies/dhs/snap-policy-manual/page-412.yaml",
+  "policy_prefix": "us-ar",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "57cae9550e3875a21739c9d193091c26a53e24dd",
+  "encoder_tree": "a592181b6d4ce7f6dcf6e1a0fc20665d1402b7b6",
+  "encoder_version": "0.2.2453",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/us-ar-snap-manual-page-412-section-entry/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/us-ar-snap-manual-page-412-section-entry/candidate.test.yaml",
+    "source.txt": "tests/fixtures/us-ar-snap-manual-page-412-section-entry/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:numeric-recall"
+  ],
+  "files": {
+    "candidate.test.yaml": "ee545115235fb54c13f6861fa55951136a39cbbfcf8af09093663b96cfd15b24",
+    "candidate.yaml": "cdbd0c929dad9606d9bbf8fe127aebb835ca9a079adfbbbfdff1cbdf067f2c66",
+    "issues.json": "6ebdb5cfbf604375ba1740401128433403c46a748869afa9e6d7d946bf724d42",
+    "source.txt": "86a3b1db236bb71ffc0ffa8df9ff5511a4973356a7d447a9b28cbb494b88e5e4"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usda-snap-fy2026-income-standards-year-label-20261217",
+  "citation": "us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1",
+  "module_path": "policies/usda/fns/snap-fy2026-income-eligibility-standards/page-1.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "727d621fbdfb62b1e4302f75a39f415d2ee06302",
+  "encoder_tree": "e2f0430ed5cee3ad1a0c52a6ff1b178573d62f45",
+  "encoder_version": "0.2.2453",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/usda-snap-fy2026-income-standards-year-label/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/usda-snap-fy2026-income-standards-year-label/candidate.test.yaml",
+    "source.txt": "tests/fixtures/usda-snap-fy2026-income-standards-year-label/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "9229752c47dda01aaeb6ecccb3ccace3fb031fec102fd560d8f1f93be9573eae",
+    "candidate.yaml": "4fe90c8758d07fc9af958d80c3da11f36f6209eacf6ca91dbcf5ff75c5373379",
+    "issues.json": "dbfaa0eec26cbff82ae5337d64d1878d5c1ef061215c7e09ddaf16caeabd0c62",
+    "source.txt": "7a76e7b742f49ed3aa6afc4c45a713bcd986adc53f9c26f52926cab25fb8adb0"
+  }
+}

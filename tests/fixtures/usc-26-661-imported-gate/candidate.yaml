@@ -1,0 +1,375 @@
+format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: us/statute/26/661
+    source_sha256: ef5e7faaa9f026f9dd00b03dae25e62c51df2a5e14e2112b6ccc3e5acfd88a0a
+  proof_validation:
+    required: true
+  summary: '“but such deduction shall not exceed the distributable net income of the
+    estate or trust.”
+
+
+    The deduction and both shares hold only for an estate or a domestic trust with
+    no section 642(c) amounts and no section 1202 exclusion. Subsection (a) uses general
+    distributable net income, including net tax-exempt interest. Subsection (b) uses
+    class deductions already allocated in accordance with regulations prescribed by
+    the Secretary.'
+rules:
+- name: estate_or_trust_eligible_for_distribution_deduction
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: us/statute/26/661/a
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: In any taxable year there shall be allowed as a deduction in computing
+            the taxable income of an estate or trust (other than a trust to which
+            subpart B applies)
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/651#trust_is_subject_to_subpart_b
+          output: trust_is_subject_to_subpart_b
+          hash: sha256:cebb2fcd9ed5cf5d72b5f0ccd47b6ee1a65fbf0ddb6d7a63ee50540b8cb400fe
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'is_estate_or_trust
+
+      and not trust_is_subject_to_subpart_b'
+- name: current_income_required_to_be_distributed
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: us/statute/26/661/a/1
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: any amount of income for such taxable year required to be distributed
+            currently (including any amount required to be distributed which may be
+            paid out of income or corpus to the extent such amount is paid out of
+            income for such taxable year)
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: of an estate or trust (other than a trust to which subpart B applies)
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if estate_or_trust_eligible_for_distribution_deduction:\n  income_required_to_be_distributed_currently\n\
+      \  + required_distributions_payable_from_income_or_corpus_paid_from_current_income\n\
+      else: 0"
+- name: distributions_before_distributable_net_income_limit
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: us/statute/26/661/a/2
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: the sum of— (1) any amount of income for such taxable year required
+            to be distributed currently (including any amount required to be distributed
+            which may be paid out of income or corpus to the extent such amount is
+            paid out of income for such taxable year); and (2) any other amounts properly
+            paid or credited or required to be distributed for such taxable year
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: of an estate or trust (other than a trust to which subpart B applies)
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if estate_or_trust_eligible_for_distribution_deduction:\n  current_income_required_to_be_distributed\n\
+      \  + other_amounts_properly_paid_credited_or_required_to_be_distributed\nelse:\
+      \ 0"
+- name: distributions_exceed_distributable_net_income
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: us/statute/26/661/a
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: but such deduction shall not exceed the distributable net income
+            of the estate or trust.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          output: domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "estate_or_trust_eligible_for_distribution_deduction\nand distributions_before_distributable_net_income_limit\n\
+      \  > domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion"
+- name: section_661_amount_before_subsection_c
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: us/statute/26/661/a
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: but such deduction shall not exceed the distributable net income
+            of the estate or trust.
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: In any taxable year there shall be allowed as a deduction in computing
+            the taxable income of an estate or trust (other than a trust to which
+            subpart B applies)
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          output: domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if estate_or_trust_eligible_for_distribution_deduction:\n  if distributions_exceed_distributable_net_income:\n\
+      \    max(0, domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion)\n\
+      \  else:\n    max(0, distributions_before_distributable_net_income_limit)\n\
+      else: 0"
+- name: proportional_character_applies
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: us/statute/26/661/b
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: The amount determined under subsection (a) shall be treated as
+            consisting of the same proportion of each class of items entering into
+            the computation of distributable net income of the estate or trust as
+            the total of each class bears to the total distributable net income of
+            the estate or trust in the absence of the allocation of different classes
+            of income under the specific terms of the governing instrument.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'estate_or_trust_eligible_for_distribution_deduction
+
+      and not governing_instrument_allocates_classes_of_income'
+- name: qualified_dividend_income_treated_as_distributed_under_section_661_b
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  description: Qualified dividend income in the character of the subsection (a) amount,
+    net of allocated deductions. Section 661 does not determine the amount retained
+    for section 1(h).
+  source: us/statute/26/661/b
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: The amount determined under subsection (a) shall be treated as
+            consisting of the same proportion of each class of items entering into
+            the computation of distributable net income of the estate or trust as
+            the total of each class bears to the total distributable net income of
+            the estate or trust in the absence of the allocation of different classes
+            of income under the specific terms of the governing instrument.
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: In the application of the preceding sentence, the items of deduction
+            entering into the computation of distributable net income (including the
+            deduction allowed under section 642(c)) shall be allocated among the items
+            of distributable net income in accordance with regulations prescribed
+            by the Secretary.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          output: domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if estate_or_trust_eligible_for_distribution_deduction:\n  match governing_instrument_allocates_classes_of_income:\n\
+      \    false => if section_661_amount_before_subsection_c > 0:\n      section_661_amount_before_subsection_c\n\
+      \      * min(1, max(0, qualified_dividend_income_in_distributable_net_income\n\
+      \        - deductions_allocated_to_qualified_dividend_income)\n        / domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion)\n\
+      \    else: 0\nelse: 0"
+- name: net_capital_gain_treated_as_distributed_under_section_661_b
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  description: Net capital gain in the character of the subsection (a) amount, net
+    of allocated deductions. Section 661 does not determine the amount retained for
+    section 1(h).
+  source: us/statute/26/661/b
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: The amount determined under subsection (a) shall be treated as
+            consisting of the same proportion of each class of items entering into
+            the computation of distributable net income of the estate or trust as
+            the total of each class bears to the total distributable net income of
+            the estate or trust in the absence of the allocation of different classes
+            of income under the specific terms of the governing instrument.
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: In the application of the preceding sentence, the items of deduction
+            entering into the computation of distributable net income (including the
+            deduction allowed under section 642(c)) shall be allocated among the items
+            of distributable net income in accordance with regulations prescribed
+            by the Secretary.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          output: domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if estate_or_trust_eligible_for_distribution_deduction:\n  match governing_instrument_allocates_classes_of_income:\n\
+      \    false => if section_661_amount_before_subsection_c > 0:\n      section_661_amount_before_subsection_c\n\
+      \      * min(1, max(0, net_capital_gain_in_distributable_net_income\n      \
+      \  - deductions_allocated_to_net_capital_gain)\n        / domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion)\n\
+      \    else: 0\nelse: 0"
+- name: section_661_distribution_deduction
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: us/statute/26/661/c
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: No deduction shall be allowed under subsection (a) in respect of
+            any portion of the amount allowed as a deduction under that subsection
+            (without regard to this subsection) which is treated under subsection
+            (b) as consisting of any item of distributable net income which is not
+            included in the gross income of the estate or trust.
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/661
+          excerpt: in the absence of the allocation of different classes of income
+            under the specific terms of the governing instrument.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          output: domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#net_tax_exempt_interest
+          output: net_tax_exempt_interest
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if estate_or_trust_eligible_for_distribution_deduction:\n  match governing_instrument_allocates_classes_of_income:\n\
+      \    false => if section_661_amount_before_subsection_c > 0:\n      section_661_amount_before_subsection_c\n\
+      \      - section_661_amount_before_subsection_c\n        * min(1, max(0, net_tax_exempt_interest)\n\
+      \          / domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion)\n\
+      \    else: 0\nelse: 0"
+imports:
+- us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+- us:statutes/26/643/a#net_tax_exempt_interest
+- us:statutes/26/651#trust_is_subject_to_subpart_b
+inputs:
+- name: is_estate_or_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: income_required_to_be_distributed_currently
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  description: Income for the taxable year required to be distributed currently, excluding
+    the separate amount that may be paid out of income or corpus. Income has the meaning
+    determined under section 643(b).
+- name: required_distributions_payable_from_income_or_corpus_paid_from_current_income
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  description: The portion of required distributions payable from income or corpus
+    that is paid out of income for the taxable year.
+- name: other_amounts_properly_paid_credited_or_required_to_be_distributed
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  description: Other amounts properly paid, credited, or required to be distributed
+    for the taxable year, excluding amounts counted under paragraph (1).
+- name: governing_instrument_allocates_classes_of_income
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+  description: The specific terms of the governing instrument allocate different classes
+    of income.
+- name: qualified_dividend_income_in_distributable_net_income
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: deductions_allocated_to_qualified_dividend_income
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  description: Deductions allocated to the qualified dividend class in accordance
+    with regulations prescribed by the Secretary, including the section 642(c) deduction
+    allocated to that class.
+- name: net_capital_gain_in_distributable_net_income
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: deductions_allocated_to_net_capital_gain
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  description: Deductions allocated to the net capital gain class in accordance with
+    regulations prescribed by the Secretary, including the section 642(c) deduction
+    allocated to that class.

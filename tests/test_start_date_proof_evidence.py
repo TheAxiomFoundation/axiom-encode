@@ -18,6 +18,7 @@ import yaml
 
 from axiom_encode.checks import ValidationIssue
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness.eval_prompt_surface import render_start_basis_guidance
 from axiom_encode.harness.proof_validator import (
     PROOF_ATOM_KINDS,
     PROOF_SOURCE_EVIDENCE_FIELDS,
@@ -31,7 +32,6 @@ from tests.test_start_date_evidence import (
     CITATION,
     EVIDENCE,
     SOURCE,
-    _guidance,
     _start_issues,
     issues,
     module,
@@ -251,7 +251,11 @@ def test_message_and_check_text_name_the_exact_proof_evidence():
 
 
 def test_prompt_names_the_exact_proof_evidence():
-    text = _guidance(EVIDENCE.source_as_of, EVIDENCE.expression_date)
+    text = render_start_basis_guidance(
+        source_as_of=EVIDENCE.source_as_of,
+        evidence_floor=EVIDENCE.evidence_floor,
+        preferred_start=EVIDENCE.evidence_floor,
+    )
     assert "`kind: effective_period`" in text
     assert "A date quoted by any other proof atom" in text
     assert "proof-atom excerpt" not in text

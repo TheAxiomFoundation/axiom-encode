@@ -39,12 +39,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
-import getpass
 import hashlib
 import json
-import os
 import re
-import socket
 import sqlite3
 import sys
 from collections import Counter
@@ -60,7 +57,29 @@ from .supabase_sync import (
     LOCAL_BATCH_DATA_SOURCE,
     encoding_run_payload,
     get_supabase_client,
+    publishable_run_row,
     upsert_encoding_run_payload,
+    withheld_fields,
+)
+
+# Keep the original imports available to local batch callers.
+from .telemetry_privacy import (  # noqa: F401
+    _AUTH_MATERIAL_RES,
+    _EMAIL_RE,
+    _HOME_ROOT_RE,
+    _HOME_TAIL,
+    _LOCAL_PATH_RE,
+    _MIN_SENSITIVE_TOKEN_LENGTH,
+    _PATH_ROOTS,
+    _PATH_TAIL,
+    EMAIL_PLACEHOLDER,
+    PATH_PLACEHOLDER,
+    _scrub_text,
+    auth_material_in,
+    auth_material_kinds,
+    machine_sensitive_tokens,
+    privacy_violations,
+    scrub,
 )
 
 ORIGIN_SCHEMA = "axiom-encode/local-batch-origin/v1"
@@ -80,79 +99,6 @@ _GIT_SHA_RE = re.compile(r"[0-9a-f]{7,64}")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 _MODULE_PATH_RE = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+")
 _ORIGIN_SHA_FIELDS = ("encoder_commit", "engine_ref", "corpus_ref", "policy_repo_head")
-
-# Machine-local paths, wherever they sit in a string. A path under a home
-# root runs to the end of its line or quote, because a user folder may hold
-# spaces; any other path stops at the first space or closing mark.
-_PATH_ROOTS = (
-    "users|home|root|opt|private|var|tmp|usr|etc|volumes|mnt|srv|library|"
-    "applications|system|nix|data|workspace|github|run|media|app|__w"
-)
-_PATH_TAIL = r"""[^\s"'`<>|,;)\]}]*"""
-_HOME_TAIL = r"""[^"'`<>|;\r\n]*"""
-_LOCAL_PATH_RE = re.compile(
-    "|".join(
-        (
-            # file: URLs and Windows drive or UNC paths
-            rf"(?<![A-Za-z0-9])file:/+{_HOME_TAIL}",
-            rf"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?=[^\\/\s\"']+[\\/]){_HOME_TAIL}",
-            rf"\\\\[A-Za-z0-9._$-]+\\{_HOME_TAIL}",
-            rf"(?<![A-Za-z0-9._-])\\(?:users|home)\\{_HOME_TAIL}",
-            # home folders; not a ``home`` segment inside a relative path or a URL
-            rf"(?<![A-Za-z0-9._-])/(?:users|home)/{_HOME_TAIL}",
-            rf"(?<![A-Za-z0-9._/-])~[A-Za-z0-9._-]*/(?=[A-Za-z0-9._-]+/){_HOME_TAIL}",
-            rf"\$\{{?HOME\b\}}?(?:/{_HOME_TAIL})?",
-            # other system roots
-            rf"(?<![A-Za-z0-9._~/-])/(?:{_PATH_ROOTS})/{_PATH_TAIL}",
-            # any other absolute path of three segments or more
-            rf"(?<![A-Za-z0-9._~/:§-])/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]{_PATH_TAIL}",
-        )
-    ),
-    re.IGNORECASE,
-)
-# The final check looks for these even where the scrub pattern found no path.
-_HOME_ROOT_RE = re.compile(
-    r"(?<![A-Za-z0-9._-])[\\/](?:users|home)[\\/]", re.IGNORECASE
-)
-_EMAIL_RE = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}(?:@|%40)"
-    r"(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}"
-    r"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@localhost\b"
-)
-_AUTH_MATERIAL_RES = (
-    ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
-    (
-        "api_key",
-        re.compile(
-            r"\b(?:sk|sbp|sb_secret|sb_publishable|sess|ghp|gho|ghu|ghs|ghr|github_pat)"
-            r"[-_][A-Za-z0-9_-]{20,}"
-            r"|\bAKIA[0-9A-Z]{16}\b"
-            r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"
-        ),
-    ),
-    (
-        "bearer",
-        # The token must hold a digit or "=": "Basic Responsibilities" is prose.
-        re.compile(
-            r"(?i)\b(?:bearer|basic)\s+(?=[A-Za-z._~+/-]{0,400}[0-9=])"
-            r"[A-Za-z0-9._~+/=-]{16,}"
-        ),
-    ),
-    ("token_field", re.compile(r"(?i)\b(?:access|refresh|id)_token\b")),
-    (
-        "credential_field",
-        re.compile(
-            r"(?i)(?:password|passwd|api[_-]?key|secret[_-]?key|client[_-]?secret)"
-            r"[A-Za-z0-9_]{0,40}[\"']?\s*[=:]\s*(?!(?:true|false|null|none)\b)\S"
-        ),
-    ),
-    ("url_credential", re.compile(r"://[^/\s:@]+:[^@/\s]+@")),
-    ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-)
-_MIN_SENSITIVE_TOKEN_LENGTH = 4
-
-PATH_PLACEHOLDER = "<local-path>"
-EMAIL_PLACEHOLDER = "<email>"
 
 
 class RunFolderError(ValueError):
@@ -175,7 +121,7 @@ class SyncPlan:
     skipped: Counter = dataclasses.field(default_factory=Counter)
     scrubbed: Counter = dataclasses.field(default_factory=Counter)
     runs: dict[str, dict[str, int]] = dataclasses.field(default_factory=dict)
-    refusals: list[dict] = dataclasses.field(default_factory=list)
+    withheld: list[dict] = dataclasses.field(default_factory=list)
 
     def summary(self) -> dict:
         return {
@@ -186,7 +132,7 @@ class SyncPlan:
             },
             "skipped": dict(sorted(self.skipped.items())),
             "scrubbed": dict(sorted(self.scrubbed.items())),
-            "privacy_refusals": self.refusals,
+            "withheld_text": self.withheld,
         }
 
 
@@ -397,91 +343,6 @@ def build_row(
     return row
 
 
-# -- privacy ------------------------------------------------------------------
-
-
-def machine_sensitive_tokens() -> frozenset[str]:
-    """This machine's user and host names, for the final check of each row."""
-    tokens: set[str] = set()
-    for name in ("USER", "LOGNAME", "USERNAME"):
-        tokens.add(os.environ.get(name, ""))
-    try:
-        tokens.add(getpass.getuser())
-    except (KeyError, OSError):
-        pass
-    try:
-        tokens.add(Path.home().name)
-    except (RuntimeError, OSError):
-        pass
-    try:
-        hostname = socket.gethostname()
-    except OSError:
-        hostname = ""
-    tokens.update({hostname, hostname.split(".")[0]})
-    return frozenset(
-        token for token in tokens if len(token) >= _MIN_SENSITIVE_TOKEN_LENGTH
-    )
-
-
-def _scrub_text(text: str, counts: Counter) -> str:
-    text, paths = _LOCAL_PATH_RE.subn(PATH_PLACEHOLDER, text)
-    text, emails = _EMAIL_RE.subn(EMAIL_PLACEHOLDER, text)
-    if paths:
-        counts["local_path"] += paths
-    if emails:
-        counts["email"] += emails
-    return text
-
-
-def scrub(value: Any, counts: Counter) -> Any:
-    """``value`` with machine-local paths and e-mail addresses replaced.
-
-    Walks every string, dictionary keys included. Counts the replacements in
-    ``counts``.
-    """
-    if isinstance(value, str):
-        return _scrub_text(value, counts)
-    if isinstance(value, dict):
-        return {
-            (_scrub_text(key, counts) if isinstance(key, str) else key): scrub(
-                item, counts
-            )
-            for key, item in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [scrub(item, counts) for item in value]
-    return value
-
-
-def privacy_violations(row: dict, sensitive_tokens: Iterable[str]) -> list[str]:
-    """Why a scrubbed row must still not be sent; empty when it may be.
-
-    Names the kind of each finding only, never the text that matched.
-    """
-    text = json.dumps(row, ensure_ascii=False, sort_keys=True)
-    found: list[str] = []
-    if _LOCAL_PATH_RE.search(text) or _HOME_ROOT_RE.search(text):
-        found.append("local_path")
-    if _EMAIL_RE.search(text):
-        found.append("email")
-    folded = text.casefold()
-    for token in sensitive_tokens:
-        if len(token) >= _MIN_SENSITIVE_TOKEN_LENGTH and token.casefold() in folded:
-            found.append("machine_identity")
-            break
-    found.extend(auth_material_kinds(text))
-    return found
-
-
-def auth_material_kinds(text: str) -> list[str]:
-    """The kinds of auth-shaped text in ``text``, as ``auth_material:<kind>``."""
-    return [
-        f"auth_material:{kind}"
-        for kind, pattern in _AUTH_MATERIAL_RES
-        if pattern.search(text)
-    ]
-
-
 # -- planning and writing -----------------------------------------------------
 
 
@@ -569,20 +430,12 @@ def plan_sync(
             if row["id"] in seen_ids:
                 plan.skipped["duplicate_attempt"] += 1
                 continue
-            # Before the scrub too: it can replace half of a credential (the
-            # ``password@host`` of a connection URL reads as an address).
-            raw_auth = auth_material_kinds(
-                json.dumps(row, ensure_ascii=False, sort_keys=True)
-            )
-            row = scrub(row, plan.scrubbed)
-            violations = [*raw_auth, *privacy_violations(row, tokens)]
-            if violations:
-                plan.skipped["refused_privacy"] += 1
-                plan.refusals.append(
-                    {"id": row["id"], "kinds": sorted(set(violations))}
-                )
-                continue
             seen_ids.add(row["id"])
+            row, withheld = publishable_run_row(row, tokens, plan.scrubbed)
+            if withheld:
+                plan.withheld.append(
+                    {"id": row["id"], "fields": withheld_fields(withheld)}
+                )
             plan.rows.append(row)
             counts["rows"] += 1
     return plan
@@ -655,11 +508,11 @@ def main(argv: Optional[list[str]] = None, *, stdout: Optional[TextIO] = None) -
             for row in plan.rows:
                 print(json.dumps(row, ensure_ascii=False, sort_keys=True), file=out)
         print(json.dumps({"summary": summary}, sort_keys=True), file=out)
-        return 1 if plan.refusals else 0
+        return 0
 
     summary.update(write_rows(plan, client))
     print(json.dumps({"summary": summary}, sort_keys=True), file=out)
-    return 1 if plan.refusals or summary["failed"] else 0
+    return 1 if summary["failed"] else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

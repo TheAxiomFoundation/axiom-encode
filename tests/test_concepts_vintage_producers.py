@@ -6,6 +6,13 @@ producer anchor, `fy-2026-cola/maximum-allotments`, so an FY2027 producer was
 refused with `canonical_conflict` and test auto-repair silently re-anchored
 FY2027 (and FY2024) output assertions to the FY2026 module.
 
+The two concepts do not have the same producers. Page 4 of the FY2027
+memorandum sets the maximum allotment and no plan cost, so the plan cost has
+the FY2024 and FY2026 producers only. An FY2027 consumer reads the minimum
+allotment that page 5 prints instead of computing it from a plan cost.
+`PRODUCERS` below states this by hand; the example tests compare the packaged
+registry, the validator, auto-repair, the audit and the prompt with it.
+
 Invariants exercised here (example tests first, then Hypothesis properties
 whose oracles read only what the strategy drew, never the `Concept`
 predicates under test):
@@ -92,13 +99,19 @@ FY2024 = "us:policies/usda/snap/fy-2024-cola/maximum-allotments"
 FY2026 = "us:policies/usda/snap/fy-2026-cola/maximum-allotments"
 FY2027 = "us:policies/usda/fns/snap-fy2027-cola/page-4"
 COLA_VINTAGES = (FY2024, FY2026, FY2027)
-COLA_NAMES = ("snap_maximum_allotment", "snap_one_person_thrifty_food_plan_cost")
+MAXIMUM = "snap_maximum_allotment"
+PLAN_COST = "snap_one_person_thrifty_food_plan_cost"
+COLA_NAMES = (MAXIMUM, PLAN_COST)
+# Which modules set each amount, written out rather than read from the registry.
+PRODUCERS = {MAXIMUM: (FY2024, FY2026, FY2027), PLAN_COST: (FY2024, FY2026)}
 FY2027_CITATION_PREFIX = "us/guidance/usda/fns/snap-fy2027-cola/page-"
+FY2027_PAGE_5 = "us:policies/usda/fns/snap-fy2027-cola/page-5"
+FY2027_MINIMUM = "snap_minimum_allotment_48_states_dc"
 CONSUMER = "us:statutes/7/2017/a"
 
 # Test fixture data only. The 48 states/DC column of the FY2027 memorandum,
 # page 4 (sizes 1-8); the registry checks names and anchors, not values.
-_FY2027_PAGE_4_MODULE = """\
+_ALLOTMENT_TABLE = """\
 format: rulespec/v1
 rules:
   - name: snap_maximum_allotment_table
@@ -116,29 +129,41 @@ rules:
           6: 1463
           7: 1616
           8: 1841
-  - name: snap_maximum_allotment
-    kind: derived
-    versions:
-      - effective_from: '2026-10-01'
-        formula: snap_maximum_allotment_table[household_size]
-  - name: snap_one_person_thrifty_food_plan_cost
-    kind: derived
-    versions:
-      - effective_from: '2026-10-01'
-        formula: snap_maximum_allotment_table[1]
 """
+_COLA_FORMULAS = {
+    MAXIMUM: "snap_maximum_allotment_table[household_size]",
+    PLAN_COST: "snap_maximum_allotment_table[1]",
+}
 
 
-def _vintage_test_yaml(anchor: str) -> str:
+def _cola_module(*names: str) -> str:
+    """A made-up cost-of-living module that defines exactly these concepts."""
+    return _ALLOTMENT_TABLE + "".join(
+        f"""\
+  - name: {name}
+    kind: derived
+    versions:
+      - effective_from: '2026-10-01'
+        formula: {_COLA_FORMULAS[name]}
+"""
+        for name in names
+    )
+
+
+def _cola_test_yaml(anchor: str, *names: str) -> str:
+    """A companion test that asserts exactly these concepts at ``anchor``."""
     return f"""\
 - name: one_person_household_gets_the_one_person_allotment
   period: 2026-10
   input:
     {anchor}#input.household_size: 1
   output:
-    {anchor}#snap_maximum_allotment: 306
-    {anchor}#snap_one_person_thrifty_food_plan_cost: 306
-"""
+""" + "".join(f"    {anchor}#{name}: 306\n" for name in names)
+
+
+def _names_set_by(anchor: str) -> tuple[str, ...]:
+    """The concepts that the module at ``anchor`` produces (page 4: the maximum)."""
+    return tuple(name for name in COLA_NAMES if anchor in PRODUCERS[name])
 
 
 def _write(path: Path, body: str) -> Path:
@@ -160,7 +185,7 @@ def _kinds_for(violations, name: str) -> set[str]:
 def test_packaged_cola_concepts_list_every_fiscal_year_producer(name):
     concept = load_concept_registry().lookup_canonical(name)
     assert concept is not None
-    assert concept.producer_anchors == COLA_VINTAGES
+    assert concept.producer_anchors == PRODUCERS[name]
     # Back-compat label only: the vintage the current consumer chain imports.
     assert concept.producer_anchor == FY2026
     assert concept.has_producer
@@ -171,18 +196,57 @@ def test_packaged_cola_concepts_list_every_fiscal_year_producer(name):
 def test_packaged_cola_concepts_label_each_vintage_with_its_fiscal_year(name):
     """Federal fiscal years; FY2027 is the memorandum's 2026-10-01..2027-09-30."""
     concept = load_concept_registry().lookup_canonical(name)
+    fiscal_years = {
+        FY2024: ("FY2024", date(2023, 10, 1), date(2024, 9, 30)),
+        FY2026: ("FY2026", date(2025, 10, 1), date(2026, 9, 30)),
+        FY2027: ("FY2027", date(2026, 10, 1), date(2027, 9, 30)),
+    }
     assert [
         (p.anchor, p.label, p.effective_from, p.effective_to)
         for p in concept.producer_periods
-    ] == [
-        (FY2024, "FY2024", date(2023, 10, 1), date(2024, 9, 30)),
-        (FY2026, "FY2026", date(2025, 10, 1), date(2026, 9, 30)),
-        (FY2027, "FY2027", date(2026, 10, 1), date(2027, 9, 30)),
-    ]
-    assert concept.producer_period(FY2027).describe() == (
-        "FY2027, 2026-10-01 to 2027-09-30"
+    ] == [(anchor, *fiscal_years[anchor]) for anchor in PRODUCERS[name]]
+    assert concept.producer_period(FY2026).describe() == (
+        "FY2026, 2025-10-01 to 2026-09-30"
     )
     assert concept.producer_period(CONSUMER) is None
+
+
+def test_no_plan_cost_producer_covers_a_fiscal_2027_date():
+    """Page 4 is the FY2027 vintage of the maximum, and of nothing else."""
+    registry = load_concept_registry()
+    maximum = registry.lookup_canonical(MAXIMUM)
+    plan_cost = registry.lookup_canonical(PLAN_COST)
+    assert maximum.producer_period(FY2027).describe() == (
+        "FY2027, 2026-10-01 to 2027-09-30"
+    )
+    assert plan_cost.producer_period(FY2027) is None
+
+    def producers_covering(concept, day):
+        return [
+            p.anchor
+            for p in concept.producer_periods
+            if p.effective_from <= day <= p.effective_to
+        ]
+
+    for day in (date(2026, 10, 1), date(2027, 9, 30)):
+        assert producers_covering(maximum, day) == [FY2027]
+        assert producers_covering(plan_cost, day) == []
+
+
+def test_plan_cost_description_names_what_a_fiscal_2027_consumer_reads():
+    description = load_concept_registry().lookup_canonical(PLAN_COST).description
+    words = {word.strip(",.;:") for word in description.split()}
+    assert FY2027_PAGE_5 in words
+    # One minimum per area, under the names that page 5 defines.
+    assert {word for word in words if word.startswith("snap_minimum_allotment")} == {
+        FY2027_MINIMUM,
+        "snap_minimum_allotment_alaska_urban",
+        "snap_minimum_allotment_alaska_rural_1",
+        "snap_minimum_allotment_alaska_rural_2",
+        "snap_minimum_allotment_hawaii",
+        "snap_minimum_allotment_guam",
+        "snap_minimum_allotment_virgin_islands",
+    }
 
 
 def test_fy2027_anchor_is_the_encoders_canonical_path_for_memo_page_4():
@@ -190,7 +254,8 @@ def test_fy2027_anchor_is_the_encoders_canonical_path_for_memo_page_4():
 
     Fresh encodes and reviewed-candidate promotions are fixed to
     `citation_rulespec_path(citation)` (cli.py promote path check), so the
-    registry must name exactly that module, and no other memo page.
+    registry must name exactly that module, and no other memo page, for the
+    maximum allotment. No memo page is a producer of the plan cost.
     """
     registry = load_concept_registry()
     for page in range(1, 8):
@@ -198,7 +263,7 @@ def test_fy2027_anchor_is_the_encoders_canonical_path_for_memo_page_4():
         anchor = _relative_output_to_anchor(relative)
         for name in COLA_NAMES:
             accepted = registry.lookup_canonical(name).accepts_producer_anchor(anchor)
-            assert accepted is (page == 4), (page, anchor)
+            assert accepted is (page == 4 and name == MAXIMUM), (page, name)
     page_4 = Path(citation_rulespec_path(f"{FY2027_CITATION_PREFIX}4"))
     assert page_4 == Path("us/policies/usda/fns/snap-fy2027-cola/page-4.yaml")
     assert _relative_output_to_anchor(page_4) == FY2027
@@ -494,12 +559,92 @@ def test_loader_rejects_periods_without_producers(tmp_path: Path):
 
 @pytest.mark.parametrize("anchor", COLA_VINTAGES)
 def test_validator_accepts_every_registered_cola_vintage(tmp_path: Path, anchor):
-    module = _write(tmp_path / "module.yaml", _FY2027_PAGE_4_MODULE)
-    test_file = _write(tmp_path / "module.test.yaml", _vintage_test_yaml(anchor))
+    names = _names_set_by(anchor)
+    module = _write(tmp_path / "module.yaml", _cola_module(*names))
+    test_file = _write(tmp_path / "module.test.yaml", _cola_test_yaml(anchor, *names))
     violations = validate_generated_against_registry(
         [module, test_file], load_concept_registry(), apply_anchor=anchor
     )
     assert violations == []
+
+
+def test_validator_refuses_a_page_4_module_that_defines_the_plan_cost(
+    tmp_path: Path,
+):
+    """Page 4 may define the maximum; the plan cost beside it is refused."""
+    module = _write(tmp_path / "module.yaml", _cola_module(*COLA_NAMES))
+    violations = validate_generated_against_registry(
+        [module], load_concept_registry(), apply_anchor=FY2027
+    )
+    assert [(v.kind, v.name, v.detail) for v in violations] == [
+        (
+            "canonical_conflict",
+            PLAN_COST,
+            f"accepted producer anchors are {FY2024}, {FY2026}; "
+            f"applying under {FY2027}",
+        )
+    ]
+
+
+def _minimum_benefit_consumer(target: str, effective_from: str, formula: str) -> str:
+    """A made-up module that imports ``target`` to get one year's minimum benefit."""
+    return f"""\
+format: rulespec/v1
+imports:
+  - {target}
+rules:
+  - name: example_minimum_benefit
+    kind: derived
+    versions:
+      - effective_from: '{effective_from}'
+        formula: {formula}
+"""
+
+
+_EIGHT_PERCENT_OF_PLAN_COST = f"floor(({PLAN_COST} * 0.08) + 0.5)"
+
+
+@pytest.mark.parametrize(
+    ("target", "effective_from", "formula"),
+    [
+        (f"{FY2024}#{PLAN_COST}", "2023-10-01", _EIGHT_PERCENT_OF_PLAN_COST),
+        (f"{FY2026}#{PLAN_COST}", "2025-10-01", _EIGHT_PERCENT_OF_PLAN_COST),
+        (f"{FY2027_PAGE_5}#{FY2027_MINIMUM}", "2026-10-01", FY2027_MINIMUM),
+    ],
+)
+def test_validator_accepts_where_each_years_consumer_gets_the_minimum(
+    tmp_path: Path, target, effective_from, formula
+):
+    """FY2024 and FY2026 compute it from the plan cost; FY2027 reads page 5."""
+    module = _write(
+        tmp_path / "module.yaml",
+        _minimum_benefit_consumer(target, effective_from, formula),
+    )
+    assert (
+        validate_generated_against_registry(
+            [module], load_concept_registry(), apply_anchor=CONSUMER
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize("anchor", [FY2027, FY2027_PAGE_5])
+def test_validator_refuses_a_consumer_that_imports_a_fiscal_2027_plan_cost(
+    tmp_path: Path, anchor
+):
+    module = _write(
+        tmp_path / "module.yaml",
+        _minimum_benefit_consumer(
+            f"{anchor}#{PLAN_COST}", "2026-10-01", _EIGHT_PERCENT_OF_PLAN_COST
+        ),
+    )
+    violations = validate_generated_against_registry(
+        [module], load_concept_registry(), apply_anchor=CONSUMER
+    )
+    assert [(v.kind, v.name) for v in violations] == [("anchored_ref_miss", PLAN_COST)]
+    assert f"has 2 accepted producers ({FY2024}, {FY2026}), and {anchor} is not" in (
+        violations[0].detail
+    )
 
 
 @pytest.mark.parametrize(
@@ -514,7 +659,7 @@ def test_validator_accepts_every_registered_cola_vintage(tmp_path: Path, anchor)
 def test_validator_rejects_unlisted_producer_and_names_all_vintages(
     tmp_path: Path, anchor
 ):
-    module = _write(tmp_path / "module.yaml", _FY2027_PAGE_4_MODULE)
+    module = _write(tmp_path / "module.yaml", _cola_module(*COLA_NAMES))
     violations = validate_generated_against_registry(
         [module], load_concept_registry(), apply_anchor=anchor
     )
@@ -522,12 +667,14 @@ def test_validator_rejects_unlisted_producer_and_names_all_vintages(
     assert {v.name for v in conflicts} == set(COLA_NAMES)
     for violation in conflicts:
         for vintage in COLA_VINTAGES:
-            assert vintage in violation.detail
+            listed = vintage in PRODUCERS[violation.name]
+            assert (vintage in violation.detail) is listed, (violation.name, vintage)
         assert f"applying under {anchor}" in violation.detail
 
 
+@pytest.mark.parametrize("name", COLA_NAMES)
 def test_validator_flags_output_ref_at_non_producer_and_names_all_vintages(
-    tmp_path: Path,
+    tmp_path: Path, name
 ):
     test_file = _write(
         tmp_path / "a.test.yaml",
@@ -535,15 +682,15 @@ def test_validator_flags_output_ref_at_non_producer_and_names_all_vintages(
 - name: consumer_asserts_imported_output
   period: 2026-10
   output:
-    {CONSUMER}#snap_maximum_allotment: 306
+    {CONSUMER}#{name}: 306
 """,
     )
     violations = validate_generated_against_registry(
         [test_file], load_concept_registry(), apply_anchor=CONSUMER
     )
-    assert [v.kind for v in violations] == ["anchored_ref_miss"]
+    assert [(v.kind, v.name) for v in violations] == [("anchored_ref_miss", name)]
     for vintage in COLA_VINTAGES:
-        assert vintage in violations[0].detail
+        assert (vintage in violations[0].detail) is (vintage in PRODUCERS[name])
     assert "never chooses a vintage" in violations[0].detail
 
 
@@ -592,7 +739,9 @@ def test_validator_allows_blocked_synonym_input_slot_on_any_vintage(tmp_path: Pa
 @pytest.mark.parametrize("anchor", COLA_VINTAGES)
 def test_repair_keeps_output_refs_on_their_own_vintage(tmp_path: Path, anchor):
     """The #1394 trap: FY2027 outputs were silently rewritten to FY2026."""
-    test_file = _write(tmp_path / "x.test.yaml", _vintage_test_yaml(anchor))
+    test_file = _write(
+        tmp_path / "x.test.yaml", _cola_test_yaml(anchor, *_names_set_by(anchor))
+    )
     before = test_file.read_text()
     changed = auto_repair_test_yaml_canonical_violations(
         [test_file], load_concept_registry(), apply_anchor=anchor
@@ -616,6 +765,28 @@ def test_repair_leaves_ambiguous_vintage_ref_for_validation(tmp_path: Path):
     assert _kinds_for(violations, "snap_one_person_thrifty_food_plan_cost") == {
         "anchored_ref_miss"
     }
+
+
+@pytest.mark.parametrize(
+    "written_name", [PLAN_COST, "snap_maximum_allotment_for_one_person_household"]
+)
+def test_repair_never_moves_a_fiscal_2027_plan_cost_to_an_older_year(
+    tmp_path: Path, written_name
+):
+    """Page 4 has no plan cost, and FY2026's amount is not the FY2027 one."""
+    test_file = _write(
+        tmp_path / "a.test.yaml", _cola_test_yaml(FY2027, MAXIMUM, written_name)
+    )
+    registry = load_concept_registry()
+    auto_repair_test_yaml_canonical_violations(
+        [test_file], registry, apply_anchor=CONSUMER
+    )
+    # At most the blocked synonym is renamed; both references stay on page 4.
+    assert test_file.read_text() == _cola_test_yaml(FY2027, MAXIMUM, PLAN_COST)
+    violations = validate_generated_against_registry(
+        [test_file], registry, apply_anchor=CONSUMER
+    )
+    assert [(v.kind, v.name) for v in violations] == [("anchored_ref_miss", PLAN_COST)]
 
 
 def test_repair_renames_blocked_synonym_without_changing_its_vintage(
@@ -661,8 +832,11 @@ def test_repair_renames_blocked_synonym_without_changing_its_vintage(
 def test_apply_hook_admits_each_vintage_producer_unchanged(
     tmp_path: Path, anchor, relative_output
 ):
-    module = _write(tmp_path / "out" / "m.yaml", _FY2027_PAGE_4_MODULE)
-    test_file = _write(tmp_path / "out" / "m.test.yaml", _vintage_test_yaml(anchor))
+    names = _names_set_by(anchor)
+    module = _write(tmp_path / "out" / "m.yaml", _cola_module(*names))
+    test_file = _write(
+        tmp_path / "out" / "m.test.yaml", _cola_test_yaml(anchor, *names)
+    )
     before = test_file.read_bytes()
     repaired = _enforce_canonical_concept_registry(
         candidate_files=[module, test_file],
@@ -676,9 +850,9 @@ def test_apply_hook_uses_content_root_anchor_for_manifest_refresh(tmp_path: Path
     """refresh-applied-manifest passes the jurisdiction content root."""
     content_root = tmp_path / "rulespec-us" / "us"
     content_root.mkdir(parents=True)
-    module = _write(tmp_path / "out" / "page-4.yaml", _FY2027_PAGE_4_MODULE)
+    module = _write(tmp_path / "out" / "page-4.yaml", _cola_module(MAXIMUM))
     test_file = _write(
-        tmp_path / "out" / "page-4.test.yaml", _vintage_test_yaml(FY2027)
+        tmp_path / "out" / "page-4.test.yaml", _cola_test_yaml(FY2027, MAXIMUM)
     )
     assert (
         _enforce_canonical_concept_registry(
@@ -690,13 +864,34 @@ def test_apply_hook_uses_content_root_anchor_for_manifest_refresh(tmp_path: Path
     )
 
 
+def test_apply_hook_refuses_page_4_with_a_plan_cost_without_rewriting_its_tests(
+    tmp_path: Path,
+):
+    module = _write(tmp_path / "out" / "page-4.yaml", _cola_module(*COLA_NAMES))
+    test_file = _write(
+        tmp_path / "out" / "page-4.test.yaml", _cola_test_yaml(FY2027, *COLA_NAMES)
+    )
+    before = test_file.read_bytes()
+    with pytest.raises(RuntimeError) as excinfo:
+        _enforce_canonical_concept_registry(
+            candidate_files=[module, test_file],
+            relative_output=Path("us/policies/usda/fns/snap-fy2027-cola/page-4.yaml"),
+        )
+    message = str(excinfo.value)
+    assert f"[canonical_conflict] {PLAN_COST}" in message
+    assert f"[anchored_ref_miss] {PLAN_COST}" in message
+    # The maximum on the same page is not what is wrong.
+    assert f"] {MAXIMUM} at" not in message
+    assert test_file.read_bytes() == before
+
+
 def test_apply_hook_refuses_unlisted_page_without_rewriting_its_tests(
     tmp_path: Path,
 ):
-    page_5 = "us:policies/usda/fns/snap-fy2027-cola/page-5"
-    module = _write(tmp_path / "out" / "page-5.yaml", _FY2027_PAGE_4_MODULE)
+    module = _write(tmp_path / "out" / "page-5.yaml", _cola_module(*COLA_NAMES))
     test_file = _write(
-        tmp_path / "out" / "page-5.test.yaml", _vintage_test_yaml(page_5)
+        tmp_path / "out" / "page-5.test.yaml",
+        _cola_test_yaml(FY2027_PAGE_5, *COLA_NAMES),
     )
     before = test_file.read_bytes()
     with pytest.raises(RuntimeError) as excinfo:
@@ -705,8 +900,9 @@ def test_apply_hook_refuses_unlisted_page_without_rewriting_its_tests(
             relative_output=Path("us/policies/usda/fns/snap-fy2027-cola/page-5.yaml"),
         )
     message = str(excinfo.value)
-    assert "[canonical_conflict] snap_maximum_allotment" in message
-    assert "[anchored_ref_miss] snap_maximum_allotment" in message
+    for name in COLA_NAMES:
+        assert f"[canonical_conflict] {name} at" in message
+        assert f"[anchored_ref_miss] {name} at" in message
     for vintage in COLA_VINTAGES:
         assert vintage in message
     assert test_file.read_bytes() == before
@@ -717,17 +913,24 @@ def test_apply_hook_refuses_unlisted_page_without_rewriting_its_tests(
 # ---------------------------------------------------------------------------
 
 
-def _producer_corpus(tmp_path: Path, anchors: list[str]) -> Path:
+def _corpus(tmp_path: Path, modules: dict[str, str]) -> Path:
+    """A made-up rulespec-us checkout with one module per anchor."""
     root = tmp_path / "rulespec-us"
-    for anchor in anchors:
+    for anchor, body in modules.items():
         jurisdiction, rel = anchor.split(":", 1)
-        _write(root / jurisdiction / f"{rel}.yaml", _FY2027_PAGE_4_MODULE)
+        _write(root / jurisdiction / f"{rel}.yaml", body)
     return root
 
 
+def _vintage_modules() -> dict[str, str]:
+    """Each fiscal year's module, defining what that year's source sets."""
+    return {a: _cola_module(*_names_set_by(a)) for a in COLA_VINTAGES}
+
+
 def test_audit_accepts_every_vintage_and_reports_all_producers(tmp_path: Path):
-    page_5 = "us:policies/usda/fns/snap-fy2027-cola/page-5"
-    root = _producer_corpus(tmp_path, [*COLA_VINTAGES, page_5])
+    root = _corpus(
+        tmp_path, {**_vintage_modules(), FY2027_PAGE_5: _cola_module(*COLA_NAMES)}
+    )
     findings = [
         f
         for f in audit_corpus([root], load_concept_registry())
@@ -738,20 +941,58 @@ def test_audit_accepts_every_vintage_and_reports_all_producers(tmp_path: Path):
         assert finding.site_paths == (
             root / "us/policies/usda/fns/snap-fy2027-cola/page-5.yaml",
         )
-        assert finding.accepted_producers == COLA_VINTAGES
-        assert finding.detail.endswith("expects one of " + ", ".join(COLA_VINTAGES))
+        producers = PRODUCERS[finding.name]
+        assert finding.accepted_producers == producers
+        assert finding.detail.endswith("expects one of " + ", ".join(producers))
 
 
 def test_audit_has_no_conflict_when_only_listed_vintages_produce(tmp_path: Path):
-    root = _producer_corpus(tmp_path, list(COLA_VINTAGES))
+    root = _corpus(tmp_path, _vintage_modules())
     findings = audit_corpus([root], load_concept_registry(), name_prefixes=("snap_",))
     assert not [f for f in findings if f.kind == "canonical_conflict"]
 
 
-def test_concepts_audit_cli_reports_accepted_producers(tmp_path: Path):
-    root = _producer_corpus(
-        tmp_path, [FY2026, "us:policies/usda/fns/snap-fy2027-cola/page-5"]
+def test_audit_reports_a_page_4_that_defines_the_plan_cost(tmp_path: Path):
+    root = _corpus(tmp_path, {**_vintage_modules(), FY2027: _cola_module(*COLA_NAMES)})
+    findings = [
+        f
+        for f in audit_corpus([root], load_concept_registry())
+        if f.kind == "canonical_conflict"
+    ]
+    assert [(f.name, f.site_paths) for f in findings] == [
+        (PLAN_COST, (root / "us/policies/usda/fns/snap-fy2027-cola/page-4.yaml",))
+    ]
+
+
+def test_audit_reports_a_consumer_that_reads_the_plan_cost_from_page_4(
+    tmp_path: Path,
+):
+    """A listed producer that lacks the rule counts as not encoded yet and is
+    not reported, so page 4 must not be listed for an amount it does not set."""
+    consumer = _minimum_benefit_consumer(
+        f"{FY2027}#{PLAN_COST}", "2026-10-01", _EIGHT_PERCENT_OF_PLAN_COST
     )
+    root = _corpus(tmp_path, {**_vintage_modules(), CONSUMER: consumer})
+    findings = [
+        f
+        for f in audit_corpus([root], load_concept_registry())
+        if f.kind == "anchored_ref_miss"
+    ]
+    assert [
+        (f.name, f.anchor, f.site_paths, f.accepted_producers) for f in findings
+    ] == [
+        (
+            PLAN_COST,
+            FY2027,
+            (root / "us/statutes/7/2017/a.yaml",),
+            PRODUCERS[PLAN_COST],
+        )
+    ]
+
+
+def test_concepts_audit_cli_reports_accepted_producers(tmp_path: Path):
+    both = _cola_module(*COLA_NAMES)
+    root = _corpus(tmp_path, {FY2026: both, FY2027_PAGE_5: both})
     command = [
         sys.executable,
         "-m",
@@ -770,10 +1011,14 @@ def test_concepts_audit_cli_reports_accepted_producers(tmp_path: Path):
     conflicts = [f for f in payload["findings"] if f["kind"] == "canonical_conflict"]
     assert {f["name"] for f in conflicts} == set(COLA_NAMES)
     for finding in conflicts:
-        assert finding["accepted_producers"] == list(COLA_VINTAGES)
+        assert finding["accepted_producers"] == list(PRODUCERS[finding["name"]])
         assert finding["anchor"] == FY2026  # legacy field, unchanged meaning
     text = subprocess.run(command, capture_output=True, text=True, check=True).stdout
-    assert "snap_maximum_allotment @ one of " + ", ".join(COLA_VINTAGES) in text
+    for name in COLA_NAMES:
+        marker = f"- {name} @ one of "
+        line = next(line for line in text.splitlines() if marker in line)
+        assert ", ".join(PRODUCERS[name]) in line
+        assert (FY2027 in line) is (FY2027 in PRODUCERS[name])
 
 
 # ---------------------------------------------------------------------------
@@ -802,11 +1047,19 @@ def _line_for(section: str, name: str) -> str:
     return next(line for line in section.splitlines() if line.startswith(f"- `{name}`"))
 
 
-def test_prompt_guidance_lists_every_vintage_producer(tmp_path: Path):
-    section = _guidance(tmp_path, "snap_maximum_allotment and snap_total_gross_income")
-    allotment_line = _line_for(section, "snap_maximum_allotment")
+def _assert_line_names_exactly(line: str, vintages: tuple[str, ...]) -> None:
+    """``line`` gives each of ``vintages`` with its period, and no other one."""
     for vintage in COLA_VINTAGES:
-        assert f"`{vintage}` ({_COLA_PERIOD_TEXT[vintage]})" in allotment_line
+        labelled = f"`{vintage}` ({_COLA_PERIOD_TEXT[vintage]})"
+        assert (labelled in line) is (vintage in vintages), vintage
+        assert (vintage in line) is (vintage in vintages), vintage
+
+
+@pytest.mark.parametrize("name", COLA_NAMES)
+def test_prompt_guidance_lists_every_vintage_producer(tmp_path: Path, name):
+    section = _guidance(tmp_path, f"{name} and snap_total_gross_income")
+    allotment_line = _line_for(section, name)
+    _assert_line_names_exactly(allotment_line, PRODUCERS[name])
     assert "one producer per vintage" in allotment_line
     assert "period covers the dates you encode" in allotment_line
     assert f"producer `{FY2026}`" not in allotment_line
@@ -825,38 +1078,40 @@ def test_prompt_guidance_tells_the_fy2027_page_4_encode_it_is_the_producer(
 ):
     section = _guidance(
         tmp_path,
-        "snap_maximum_allotment snap_one_person_thrifty_food_plan_cost",
+        f"{MAXIMUM} {PLAN_COST}",
         target_anchor=FY2027,
     )
-    for name in COLA_NAMES:
-        line = _line_for(section, name)
-        assert (
-            f"this module, `{FY2027}`, is the FY2027 producer "
-            "(2026-10-01 to 2027-09-30): when this source sets it, define it "
-            "here under this exact name"
-        ) in line
-        other_vintages = line.split("other vintages: ", 1)[1]
-        assert f"`{FY2027}`" not in other_vintages
-        for vintage in (FY2024, FY2026):
-            assert f"`{vintage}` ({_COLA_PERIOD_TEXT[vintage]})" in other_vintages
-        assert "do not define" not in line
+    line = _line_for(section, MAXIMUM)
+    assert (
+        f"this module, `{FY2027}`, is the FY2027 producer "
+        "(2026-10-01 to 2027-09-30): when this source sets it, define it "
+        "here under this exact name"
+    ) in line
+    _assert_line_names_exactly(line.split("other vintages: ", 1)[1], (FY2024, FY2026))
+    assert "do not define" not in line
 
 
 @pytest.mark.parametrize(
-    "target",
-    ["us:policies/usda/fns/snap-fy2027-cola/page-5", "us:regulations/7-cfr/273/10"],
+    ("name", "target"),
+    [
+        *(
+            (name, target)
+            for name in COLA_NAMES
+            for target in (FY2027_PAGE_5, CONSUMER, "us:regulations/7-cfr/273/10")
+        ),
+        (PLAN_COST, FY2027),
+    ],
 )
 def test_prompt_guidance_tells_other_modules_not_to_define_the_name(
-    tmp_path: Path, target
+    tmp_path: Path, name, target
 ):
-    line = _line_for(
-        _guidance(tmp_path, "snap_maximum_allotment", target_anchor=target),
-        "snap_maximum_allotment",
-    )
+    """For the plan cost, page 4 is itself one of the other modules, and the
+    line that a consumer gets does not name page 4."""
+    section = _guidance(tmp_path, f"{MAXIMUM} {PLAN_COST}", target_anchor=target)
+    line = _line_for(section, name)
     assert "this module is not one of them, so do not define a rule" in line
     assert "this module, `" not in line
-    for vintage in COLA_VINTAGES:
-        assert f"`{vintage}` ({_COLA_PERIOD_TEXT[vintage]})" in line
+    _assert_line_names_exactly(line, PRODUCERS[name])
 
 
 def test_prompt_target_for_the_page_4_citation_is_the_registered_fy2027_anchor():

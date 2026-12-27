@@ -225,6 +225,45 @@ def test_parallel_results_are_merged_and_sorted(monkeypatch):
             (),
             _RELEASE_IDENTITY,
             "/composer",
+            False,
+        )
+
+
+@pytest.mark.parametrize("report", [False, True])
+def test_parallel_tasks_carry_the_crash_report_request(monkeypatch, report):
+    paths = [f"us/{index:03d}.yaml" for index in range(3)]
+    for path in paths:
+        _FakePool.chunk_results[path] = [
+            {"path": path, "passed": False, "fingerprint": f"fp-{path}"}
+        ]
+    _FakePool.submitted = []
+    with (
+        patch.object(
+            cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
+        ),
+        patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _FakePool),
+    ):
+        cli._fingerprint_validation_waiver_modules_parallel(
+            [Path(p) for p in paths],
+            root=Path("/repo"),
+            corpus_path=Path("/corpus"),
+            axiom_rules_path=Path("/engine"),
+            report_crashed_validators=report,
+            workers=2,
+        )
+    assert _FakePool.max_workers == 2
+    assert [args[-1] for _fn, _chunk, args in _FakePool.submitted] == [report] * 3
+
+
+@pytest.mark.parametrize("workers", [0, -1, True, 1.0, "2"])
+def test_parallel_refuses_a_worker_count_that_is_not_a_positive_integer(workers):
+    with pytest.raises(ValueError, match="positive integer"):
+        cli._fingerprint_validation_waiver_modules_parallel(
+            [Path("us/a.yaml")],
+            root=Path("/repo"),
+            corpus_path=Path("/corpus"),
+            axiom_rules_path=Path("/engine"),
+            workers=workers,
         )
 
 

@@ -21,9 +21,17 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import cli
+from axiom_encode import validation_waiver_read_trace as read_trace
+from axiom_encode import validation_waiver_scope as scope
 from axiom_encode.harness.validator_pipeline import _rulespec_resolution_cache_scope
 from axiom_encode.repo_routing import _rulespec_routing_cache_scope
-from axiom_encode.validation_waiver_scope import _ReadSets
+from axiom_encode.validation_waiver_scope import (
+    AUDIT_UNREAD_ROOT_FILES,
+    AUDIT_UNREAD_TREES,
+    _changed_path_kind,
+    _ReadSets,
+    audit_unread_paths_read,
+)
 from tests import test_validation_waiver_incremental_invariant as invariant
 
 # The one repository-wide walk the model accounts for: checkout admission
@@ -113,6 +121,15 @@ _DECOYS = (
     "README.md",
 )
 
+# One file of every path class that the incremental scope claims no audit
+# reads, built from the scope's own constants, so a class added there is
+# traced here with no change of this test.
+_UNREAD_DECOYS = (
+    *sorted(AUDIT_UNREAD_ROOT_FILES),
+    *(f"{tree}/decoy.yaml" for tree in sorted(AUDIT_UNREAD_TREES)),
+    *(f"{tree}/deep/decoy.py" for tree in sorted(AUDIT_UNREAD_TREES)),
+)
+
 
 @pytest.fixture(scope="module")
 def traced_repository(real_engine, tmp_path_factory):
@@ -137,6 +154,10 @@ def traced_repository(real_engine, tmp_path_factory):
             invariant._write_yaml(path, invariant._module_payload(decoy_case, 0))
         else:
             path.write_text("{}\n", encoding="utf-8")
+    for decoy in _UNREAD_DECOYS:
+        path = root / decoy
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}\n", encoding="utf-8")
     invariant._write_yaml(
         root / "known-validation-gaps.yaml", {"validate_failures": {}}
     )
@@ -217,6 +238,11 @@ def test_validation_opens_only_files_of_the_read_set(traced_repository, index: i
     assert not unread_files, sorted(unread_files)
     assert not unexplained_directories, sorted(unexplained_directories)
     assert not opened & set(_DECOYS)
+    # The scope's unread classes: the real reader opens none of their files
+    # and lists none of their directories outside checkout admission.
+    assert all(_changed_path_kind(decoy) == "unread" for decoy in _UNREAD_DECOYS)
+    assert audit_unread_paths_read(opened | listed) == []
+    assert not opened & set(_UNREAD_DECOYS)
 
 
 @pytest.mark.parametrize("route", ["open", "list"])
@@ -249,3 +275,70 @@ def test_a_new_read_route_is_reported(traced_repository, monkeypatch, route: str
     else:
         assert not unread_files
         assert unexplained_directories == {"us-tx/statutes", "us-tx/statutes/1"}
+
+
+def _product_trace(repository, module: str) -> frozenset[str]:
+    """Fingerprint one module under the audit's own read trace."""
+
+    root, corpus, release, engine = repository
+    invariant._rulespec_executable_index_for_roots.cache_clear()
+    read_trace.start(root)
+    try:
+        cli._fingerprint_validation_waiver_modules(
+            [Path(module)],
+            root=root,
+            corpus_path=corpus,
+            axiom_rules_path=engine,
+            corpus_release=release,
+        )
+    finally:
+        opened = read_trace.stop()
+    return opened
+
+
+@pytest.mark.parametrize("index", range(len(_CASE.values)))
+def test_the_audit_trace_sees_real_reads_and_no_unread_class(
+    traced_repository, index: int
+):
+    module = _CASE.module_path(index)
+
+    opened = _product_trace(traced_repository, module)
+
+    # The audit's own tracer records what the real reader opens.
+    assert module in opened
+    assert _CASE.companion_path(index) in opened
+    assert {_CASE.module_path(other) for other in _CASE.imports[index]} <= opened
+    assert audit_unread_paths_read(opened) == []
+
+
+def test_a_class_that_the_reader_does_open_is_reported(traced_repository, monkeypatch):
+    """Known-bad: claim a class the real reader reads; the check names it."""
+
+    module = _CASE.module_path(2)
+    jurisdiction = _CASE.jurisdictions[2]
+    opened = _product_trace(traced_repository, module)
+    assert audit_unread_paths_read(opened) == []
+
+    monkeypatch.setattr(
+        scope, "AUDIT_UNREAD_TREES", scope.AUDIT_UNREAD_TREES | {jurisdiction}
+    )
+
+    assert module in audit_unread_paths_read(opened)
+
+
+def test_a_reader_that_opens_an_unread_file_is_reported(traced_repository, monkeypatch):
+    """Known-bad: a validator change reads a file of an unread class."""
+
+    root = traced_repository[0]
+    module = _CASE.module_path(2)
+    original = cli.ValidatorPipeline.validate
+
+    def validate(self, rulespec_file, skip_reviewers=False):
+        (root / "oracle-coverage-pending.yaml").read_text(encoding="utf-8")
+        return original(self, rulespec_file, skip_reviewers=skip_reviewers)
+
+    monkeypatch.setattr(cli.ValidatorPipeline, "validate", validate)
+
+    opened = _product_trace(traced_repository, module)
+
+    assert audit_unread_paths_read(opened) == ["oracle-coverage-pending.yaml"]

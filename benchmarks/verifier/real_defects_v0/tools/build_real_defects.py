@@ -60,7 +60,6 @@ import shutil
 import subprocess
 import sys
 import tomllib
-import urllib.request
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -110,16 +109,7 @@ def list_registry_releases(prefix: str, cache_dir: Path) -> list[dict[str, Any]]
             f"{url_base.rstrip('/')}/rest/v1/release_objects"
             "?select=release_name,content_sha256,created_at&order=release_name.asc&limit=1000"
         )
-        request = urllib.request.Request(
-            url,
-            headers={
-                "apikey": key,
-                "Authorization": f"Bearer {key}",
-                "Accept-Profile": "corpus",
-            },
-        )
-        with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
-            rows = json.loads(response.read())
+        rows = lib.registry_rows(url, key)
         cache_dir.mkdir(parents=True, exist_ok=True)
         listing.write_text(json.dumps(rows, indent=1), encoding="utf-8")
     releases = []

@@ -1343,14 +1343,17 @@ def apply_reviewed_repair(args) -> None:
             require_complete_source_unit=True,
             deferred_output_review_contract=review_contract,
             # The same amendment context an encode of this unit binds, so the
-            # complete-source checks that depend on it (the date-silent
-            # start-date check leaves a unit with amendment context alone)
-            # read the unit as the encode did.
+            # complete-source checks that depend on it (the start-date check
+            # reads the bound documents) read the unit as the encode did.
             amendment_documents=source_unit.amendment_documents,
             amendment_source_texts={
                 document.citation_path: document.body
                 for document in source_unit.amendment_documents
             },
+            # A repair is not a new encode: a start byte-equal to the signed
+            # predecessor's start of the same rule and version is carried.
+            # Every changed, added or moved start gets the full start rule.
+            repair_predecessor_rulespec=before[target.as_posix()].decode("utf-8"),
         )
         if not valid:
             raise RuntimeError(
@@ -1559,6 +1562,8 @@ if __name__ == "__main__":
     import argparse
     import os
 
+    from axiom_encode.dispatched_source_bundle import read_dispatched_source_bundle
+
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["resolve-request"])
     parser.add_argument("--checkout", type=Path, required=True)
@@ -1566,7 +1571,7 @@ if __name__ == "__main__":
     print(
         json.dumps(
             resolve_request(
-                os.environ.get("ATOMIC_SOURCE_JSON", "[]"),
+                read_dispatched_source_bundle(default="[]"),
                 dict(os.environ),
                 arguments.checkout,
             ),

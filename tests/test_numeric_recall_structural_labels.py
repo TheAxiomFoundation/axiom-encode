@@ -12,6 +12,7 @@ import functools
 import pytest
 import yaml
 
+from axiom_encode.harness import numeric_recall_closed_forms as closed_forms
 from axiom_encode.harness import numeric_recall_structural_labels as labels
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
@@ -168,10 +169,53 @@ def _assert_kept(switched_off, source, citation, kept) -> None:
 
 def test_every_rule_is_registered():
     assert set(labels.STRUCTURAL_LABEL_RULES) == {
+        labels.RULE_NO_AMOUNT,
         labels.RULE_LIST_ORDINAL,
+        labels.RULE_INLINE_LIST_ORDINAL,
+        labels.RULE_WHOLE_LIST_ORDINAL,
+        labels.RULE_HISTORY_BLOCK,
+        labels.RULE_RUNNING_HEADER,
+        labels.RULE_SIBLING_PAGE_HEADER,
+        labels.RULE_DATE_LABEL_COUNTER,
         labels.RULE_REGISTER_HISTORY,
+        labels.RULE_US_NOTE,
+        labels.RULE_US_SECTION_LIST,
         labels.RULE_SECTION_LABEL,
         labels.RULE_DIGIT_JOINER,
+        labels.RULE_REQUIREMENT_REFERENCE,
+        labels.RULE_FOOTNOTE_MARKER,
+        labels.RULE_FOOTNOTE_DEFINITION,
+        labels.RULE_SENTENCE_ENUMERATION,
+        labels.RULE_CAPTION_LABEL,
+        labels.RULE_FORM_SPLIT_TOKEN,
+        labels.RULE_LABELLED_FORM_REPEAT,
+        labels.RULE_HEADED_PAIR,
+        *closed_forms.CLOSED_FORM_RULES,
+    }
+    assert set(closed_forms.CLOSED_FORM_RULES) == {
+        "unit-reading/english-article-an",
+        "list-ordinal/paragraph-run",
+        "citation/public-law-number",
+        "citation/us-code-hyphen-section",
+        "citation/us-code-title",
+        "citation/federal-guidance-number",
+        "citation/amendments-act-year",
+        "citation/lower-case-act-year",
+        "citation/revenue-code-sections",
+        "citation/cfr-part-list",
+        "form-code/virginia-full",
+        "address/state-zip",
+        "form-code/omb-control-number",
+        "citation/public-act-number",
+        "citation/state-rule-number",
+        "citation/cfr-title-before-sign",
+        "date/year-before-amount",
+        "heading/own-section-number",
+        "reference/own-section-number",
+        "heading/section-run",
+        "footnote/marked-note",
+        "list-count/written-twice",
+        "date/signature-time-zone",
     }
 
 

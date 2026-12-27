@@ -8,14 +8,17 @@ as replacing the binary itself.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+import threading
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +27,10 @@ from typing import Any
 from .corpus_resolver import UnsafeCorpusPathError, read_bounded_regular_file
 
 ENGINE_PIN_FIELD = "axiom_rules_engine_ref"
+TOOLCHAIN_FILE_NAME = "toolchain.toml"
+# The engine commit that a law checkout reviewed: its CI validates on it.
+WORKFLOW_TOOLCHAIN_FILE_NAME = "workflow-toolchain.toml"
+WORKFLOW_TOOLCHAIN_TABLE = "workflow_toolchain"
 RECEIPT_SUFFIX = ".provenance.json"
 # Set to "1" by a replacement trial (``replacement_trial.py``): bind an
 # already receipted binary only, never start a pinned build.
@@ -54,6 +61,34 @@ class EngineBindingError(ValueError):
     """The engine binary cannot be provably bound to the declared engine pin."""
 
 
+# How many callers of `engine_builds_refused` are at work.
+_build_refusals = 0
+_build_refusals_lock = threading.Lock()
+
+
+@contextmanager
+def engine_builds_refused(refused: bool) -> Iterator[None]:
+    """While ``refused``, a pinned engine binds by its receipt or not at all.
+
+    A validation binds the engine more than once. A caller that never builds
+    holds this for all of it, so that a receipt lost on the way starts no build.
+    The validation binds in worker threads too, so this holds for the process,
+    until the last holder is done.
+    """
+
+    global _build_refusals
+    if not refused:
+        yield
+        return
+    with _build_refusals_lock:
+        _build_refusals += 1
+    try:
+        yield
+    finally:
+        with _build_refusals_lock:
+            _build_refusals -= 1
+
+
 @dataclass(frozen=True, slots=True)
 class EnginePin:
     """One declared engine commit and the source that declared it."""
@@ -72,8 +107,10 @@ def require_engine_ref_sha(value: object, *, description: str) -> str:
     return value
 
 
-def _declared_toolchain_file(policy_repo_path: Path) -> Path | None:
-    """Locate one ancestor .axiom/toolchain.toml, bounded at the first git root."""
+def _declared_toolchain_file(
+    policy_repo_path: Path, name: str = TOOLCHAIN_FILE_NAME
+) -> Path | None:
+    """Locate one ancestor .axiom/<name>, bounded at the first git root."""
 
     raw = Path(os.path.abspath(Path(policy_repo_path).expanduser()))
     if raw.is_symlink():
@@ -109,23 +146,23 @@ def _declared_toolchain_file(policy_repo_path: Path) -> Path | None:
     configured_roots = [
         candidate
         for candidate in scoped_chain
-        if (candidate / ".axiom" / "toolchain.toml").exists()
-        or (candidate / ".axiom" / "toolchain.toml").is_symlink()
+        if (candidate / ".axiom" / name).exists()
+        or (candidate / ".axiom" / name).is_symlink()
     ]
     if not configured_roots:
         return None
     if repository_root is not None and configured_roots != [repository_root]:
         raise EngineBindingError(
-            "Policy repo must declare exactly one .axiom/toolchain.toml at its "
+            f"Policy repo must declare exactly one .axiom/{name} at its "
             f"repository root {repository_root}; found configuration under: "
             + ", ".join(str(path) for path in configured_roots)
         )
     if len(configured_roots) > 1:
         raise EngineBindingError(
-            "Policy repo path has multiple ancestor .axiom/toolchain.toml files: "
+            f"Policy repo path has multiple ancestor .axiom/{name} files: "
             + ", ".join(str(path) for path in configured_roots)
         )
-    config_path = configured_roots[0] / ".axiom" / "toolchain.toml"
+    config_path = configured_roots[0] / ".axiom" / name
     if config_path.is_symlink():
         raise EngineBindingError(
             f"RuleSpec toolchain file must not be a symlink: {config_path}"
@@ -145,7 +182,57 @@ def load_declared_engine_pin(policy_repo_path: Path) -> EnginePin | None:
     meanwhile.
     """
 
-    config_path = _declared_toolchain_file(policy_repo_path)
+    return _read_engine_pin(
+        _declared_toolchain_file(policy_repo_path), table="toolchain"
+    )
+
+
+def load_workflow_engine_pin(policy_repo_path: Path) -> EnginePin | None:
+    """Return the engine commit that the law checkout's workflows pin, or None.
+
+    This is ``workflow_toolchain.axiom_rules_engine_ref`` of
+    ``.axiom/workflow-toolchain.toml``, read from the working tree. A checkout
+    without that file, table or field pins nothing. A file that cannot be read
+    raises: it cannot show that nothing is pinned.
+    """
+
+    return _read_engine_pin(
+        _declared_toolchain_file(
+            Path(policy_repo_path).expanduser().resolve(), WORKFLOW_TOOLCHAIN_FILE_NAME
+        ),
+        table=WORKFLOW_TOOLCHAIN_TABLE,
+    )
+
+
+def unpinned_engine_ref_issue(engine_ref: str, policy_repo_path: Path) -> str | None:
+    """Say that a named engine commit is not the one the law checkout pins."""
+
+    pin = load_workflow_engine_pin(policy_repo_path)
+    if pin is None or pin.sha == engine_ref:
+        return None
+    return (
+        f"--axiom-rules-engine-ref names engine commit {engine_ref}, but the "
+        f"RuleSpec checkout pins {pin.sha} ({WORKFLOW_TOOLCHAIN_TABLE}."
+        f"{ENGINE_PIN_FIELD} in .axiom/{WORKFLOW_TOOLCHAIN_FILE_NAME})"
+    )
+
+
+def require_pinned_engine_ref(engine_ref: str | None, policy_repo_path: Path) -> None:
+    """Refuse a named engine commit that differs from the law checkout's pin.
+
+    Naming a commit approves nothing. Where the checkout pins an engine, the
+    verdict that a signature rests on is that engine's. The binding itself
+    checks that the name is a full commit id.
+    """
+
+    if engine_ref is None:
+        return
+    issue = unpinned_engine_ref_issue(engine_ref, policy_repo_path)
+    if issue is not None:
+        raise EngineBindingError(issue)
+
+
+def _read_engine_pin(config_path: Path | None, *, table: str) -> EnginePin | None:
     if config_path is None:
         return None
     configured_root = config_path.parent.parent
@@ -163,20 +250,41 @@ def load_declared_engine_pin(policy_repo_path: Path) -> EnginePin | None:
         raise EngineBindingError(
             f"RuleSpec toolchain is not valid UTF-8 TOML: {config_path}"
         ) from exc
-    toolchain = payload.get("toolchain")
+    toolchain = payload.get(table)
     if toolchain is None:
         return None
     if not isinstance(toolchain, dict):
-        raise EngineBindingError(f"[toolchain] must be a TOML table: {config_path}")
+        raise EngineBindingError(f"[{table}] must be a TOML table: {config_path}")
     if ENGINE_PIN_FIELD not in toolchain:
         return None
     declared = toolchain[ENGINE_PIN_FIELD]
     if not isinstance(declared, str) or _ENGINE_REF_RE.fullmatch(declared) is None:
         raise EngineBindingError(
-            f"[toolchain].{ENGINE_PIN_FIELD} must be a full lowercase 40-hex "
+            f"[{table}].{ENGINE_PIN_FIELD} must be a full lowercase 40-hex "
             f"commit SHA in {config_path}: {declared!r}"
         )
     return EnginePin(sha=declared, source=config_path)
+
+
+class NamedEngineRefAction(argparse.Action):
+    """The engine commit of a command that never builds; it can be named once."""
+
+    def __init__(self, option_strings, dest, **options):
+        options["help"] = (
+            "Full 40-hex commit of the engine checkout. The checkout must be at "
+            "this commit and its binary must have a receipt for it; nothing is "
+            "built. With the same binary the verdict stays the one without this "
+            "option: no check accepts the engine's record of a test case here. "
+            "Naming a commit does not approve it: where the RuleSpec checkout "
+            "pins an engine (workflow_toolchain.axiom_rules_engine_ref in "
+            ".axiom/workflow-toolchain.toml), any other commit is refused"
+        )
+        super().__init__(option_strings, dest, **options)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} can be given only once")
+        setattr(namespace, self.dest, values)
 
 
 def engine_binding_receipt_path(binary: Path) -> Path:
@@ -449,7 +557,11 @@ def resolve_pinned_engine_binary(
             "is unprovable"
             + _binding_context(pin, engine_checkout, head=head, statuses=statuses)
         )
-    if not allow_build or os.environ.get(_REFUSE_BUILD_ENV) == "1":
+    if (
+        not allow_build
+        or _build_refusals > 0
+        or os.environ.get(_REFUSE_BUILD_ENV) == "1"
+    ):
         raise EngineBindingError(
             "No candidate binary carries a verified receipt for the pinned "
             "commit and building is disabled"

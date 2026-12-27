@@ -1,0 +1,23 @@
+{
+  "id": "local-us-ar-snap-manual-page-412-section-entry-20261217",
+  "run_id": "local-us-ar-snap-manual-page-412-section-entry-20261217",
+  "citation": "us-ar/manual/dhs/snap-policy-manual/page-412",
+  "module": "policies/dhs/snap-policy-manual/page-412.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 10400 has no named scalar representation. `module.summary` is not consulted. First source location of 10400: character (code point) offsets 42:47 in source.txt, us-ar/manual/dhs/snap-policy-manual/page-412 [source unit]: `SNAP CERTIFICATION MANUAL \u2013 SECTION 10000 10400 Untimely Submission of an Application for Recertification`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:numeric-recall": 1
+  },
+  "error": null,
+  "seconds": 0.305
+}

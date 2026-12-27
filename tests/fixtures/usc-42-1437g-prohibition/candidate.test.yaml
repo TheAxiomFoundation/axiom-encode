@@ -1,0 +1,16 @@
+- name: first
+  period: &id001
+    period_kind: custom
+    name: day
+    start: '2024-01-15'
+    end: '2024-01-15'
+  input:
+    us:statutes/probe/z#input.construction_would_result_in_net_increase_in_units: true
+  output:
+    us:statutes/probe/z#new_construction_use_prohibited: holds
+- name: second
+  period: *id001
+  input:
+    us:statutes/probe/z#input.construction_would_result_in_net_increase_in_units: false
+  output:
+    us:statutes/probe/z#new_construction_use_prohibited: not_holds

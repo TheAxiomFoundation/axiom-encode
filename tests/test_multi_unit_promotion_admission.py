@@ -852,12 +852,24 @@ def test_a_single_unit_run_reads_38_times(approval_required):
     assert 2 * len(admit.paths) + 3 * len(again.paths) == 38
 
 
-def test_the_admission_sends_no_credential():
-    """The budget is the anonymous one because no token is sent."""
+def test_the_admission_sends_no_credential_by_default():
+    """The budget of the root provisioner and the revalidations is the
+    anonymous one: the default reader sends no token. Only a caller that
+    passes one (the preflight, the review-record reader) adds the header."""
+    import inspect
+
+    assert inspect.signature(admission.github_json).parameters["token"].default is None
+    parameters = inspect.signature(admission.verify_reviewed_pr).parameters
+    assert parameters["read_token"].default is None
+    assert set(inspect.signature(admission.revalidate_admission).parameters) == {
+        "expected",
+        "fetch",
+    }
     source = Path(admission.__file__).read_text()
-    assert "Authorization" not in source and "token" not in source.split(
-        "def github_json"
-    )[1].split("\n\n\n")[0].replace("no repository token", "")
+    header_lines = [
+        line.strip() for line in source.splitlines() if '"Authorization"' in line
+    ]
+    assert header_lines == ['return {"Authorization": f"Bearer {token}"}']
 
 
 def test_the_document_states_the_shipped_switch_and_limit():
