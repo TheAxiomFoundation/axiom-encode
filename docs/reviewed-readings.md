@@ -239,14 +239,15 @@ The text has one form, with an empty line between its lines and nothing else in 
 * `HCS`, `NHCS` and `OUS`, each with one amount;
 * two amounts without a name.
 
+Every amount is above zero and in whole dollars, and only the last may have cents.
+
 The parser refuses any other line, name, sign or order. The entry takes the slash and
 the plus sign out of the computation check, and the month and its year out of the two
 counts of printed numbers. Every other number still needs its name, also the 6, its
 amount and the number of the last column. A month in a sentence gets no entry of this
 kind.
 
-The entry doesn't show that an amount stands with its own size, or that the last one
-counts for every larger group. So the reader compares each amount with the page, and
+The reader compares each amount with its size and its column on the page.
 `reviewer_must_verify` asks for separate cases for the last printed size, for one more
 person and for a much larger group.
 

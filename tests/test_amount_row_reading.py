@@ -53,6 +53,30 @@ def test_the_row_loses_its_two_signs_and_the_month(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "changes,signs",
+    [
+        ([("10/26", "1/27"), ("$217", "$1,217")], ["1/27", "6+ AG"]),
+        ([("1-3 AG", "1 AG"), ("4 AG", "2-4 AG"), ("$205.66", "$9")], SIGNS),
+        ([("5 AG = $268\n\n", ""), ("6+ AG", "5+ AG")], ["10/26", "5+ AG"]),
+    ],
+)
+def test_another_row_of_the_form_loses_the_same(monkeypatch, changes, signs):
+    text = ROW
+    for old, new in changes:
+        assert old in text
+        text = text.replace(old, new, 1)
+    before = demands(text)
+    assert formulas(text)
+
+    install(monkeypatch, row_entry(text, signs))
+
+    positions = set()
+    assert formulas(text, positions=positions) == ()
+    assert positions == {text.index("/"), text.index("+")}
+    assert len(demands(text)[0]) == len(before[0]) - 3
+
+
+@pytest.mark.parametrize(
     "value",
     # The size of "6+ AG", its amount, the number of the last column, the rest.
     [6, 308, 7, 1, 2, 3, 4, 5, 217, 229, 268, 536, 342, 91, 769, 205.66],
@@ -97,6 +121,10 @@ def test_every_other_number_stays_asked_for(monkeypatch, value):
         ("4 AG = $229\n\n", ""),
         ("1-3 AG", "2-3 AG"),
         ("1-3 AG", "3-1 AG"),
+        ("4 AG", "4-4 AG"),
+        ("4 AG", "\uff14 AG"),
+        ("6+ AG", "\uff16+ AG"),
+        ("$229", "$22\uff19"),
         ("1-3 AG", "1-4 AG"),
         ("4 AG", "5 AG"),
         ("4 AG = $229", "4-3 AG = $229\n\n4 AG = $229"),
@@ -114,9 +142,26 @@ def test_every_other_number_stays_asked_for(monkeypatch, value):
         ("6+ AG", "6+ people"),
         ("= $308", "= 308"),
         ("= $308", "= $308.50"),
+        ("$217", "$0"),
+        ("$308", "$0"),
+        ("$536", "$0"),
+        ("$342", "$0"),
+        ("$91", "$0"),
+        ("$769", "$0"),
+        ("$205.66", "$0"),
+        ("$205.66", "$0.00"),
+        ("$205.66", "$205.6"),
+        ("$205.66", "$205.666"),
+        ("$769", "$769.00"),
+        ("$536", "$1,06"),
+        ("$536", "$1,0622"),
+        ("$536", "$1234,567"),
         # One month that exists, alone on its line.
         ("10/26", "13/26"),
         ("10/26", "0/26"),
+        ("10/26", "01/26"),
+        ("10/26", "10/2\uff16"),
+        ("10/26", "10 / 26"),
         ("10/26", "10/2026"),
         ("10/26", "10/26/27"),
         ("10/26", "10/26 of the amount"),

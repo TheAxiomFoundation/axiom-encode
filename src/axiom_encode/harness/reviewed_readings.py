@@ -224,7 +224,7 @@ _AMOUNT_ROW = re.compile(
     rf"(?P<sizes>(?:[1-9](?:-[1-9])? AG = {_WHOLE_DOLLARS}\n\n)+)"
     rf"(?P<last>[1-9]\+ AG) = {_WHOLE_DOLLARS}\n\n"
     rf"HCS = {_WHOLE_DOLLARS}\n\nNHCS = {_WHOLE_DOLLARS}\n\nOUS = {_WHOLE_DOLLARS}\n\n"
-    rf"{_DOLLARS}\n\n{_DOLLARS}"
+    rf"{_WHOLE_DOLLARS}\n\n{_WHOLE_DOLLARS}(?:\.[0-9]{{2}})?"
 )
 
 
@@ -236,7 +236,7 @@ def validate_amount_row(row):
     require(row["signs"] == [form["month"], form["last"]])
     size = 1
     for low, high in re.findall(r"([1-9])(?:-([1-9]))? AG", form["sizes"]):
-        require(int(low) == size <= int(high or low))
+        require(int(low) == size and (not high or size < int(high)))
         size = int(high or low) + 1
     require(form["last"] == f"{size}+ AG")
 
