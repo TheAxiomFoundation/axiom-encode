@@ -157,17 +157,20 @@ _JOINED = {
     "emergency/proposed",
     "nassau/suffolk",
 }
+# The labels that a row of a table can begin with, as the pages print them.
+_ROW_LABELS = ("Heat & Air Conditioning", "Basic Utility", "Phone")
 _DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?"
 _STATED = re.compile(rf"\bis\s+(?:\[{_DOLLARS}\]\s+)?{_DOLLARS}[;.](?=\s|$)", re.I)
 _LABEL_OR_DATE = re.compile(
     r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
     r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
 )
-# A table of amounts: a head line, and right below it rows of words and then two
-# or more dollar amounts.
+# A table of amounts: a head line, and right below it rows of a listed label and
+# then two or more dollar amounts.
 _TABLE = re.compile(
     r"^(?P<head>[^\n]+)\n"
-    rf"(?P<rows>(?:[^\W\d_](?:[^\W\d_]|[ \t&])*(?:[ \t]+{_DOLLARS}){{2,}}[ \t]*(?:\n|\Z))+)",
+    rf"(?P<rows>(?:(?:{'|'.join(map(re.escape, _ROW_LABELS))})"
+    rf"(?:[ \t]+{_DOLLARS}){{2,}}[ \t]*(?:\n|\Z))+)",
     re.M,
 )
 _FULL_DATE = re.compile(

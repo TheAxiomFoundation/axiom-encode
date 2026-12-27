@@ -198,10 +198,12 @@ a blank or a line break after the slash. Only `heating/cooling`, `elderly/disabl
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
 such as “is [$1,062] $1,100;”. A clause may also print one table of amounts, if its
-slashes stand in the head line right above the rows, each row is words and then two or
-more dollar amounts, only full dates have digits outside the rows, and no word such as
-“each”, “first” or “additional” stands in the clause. That list of words is short and
-can't be complete. Only the listed slashes disappear from the computation check, and
+slashes stand in the head line right above the rows. Each row begins with one of the
+listed labels, “Heat & Air Conditioning”, “Basic Utility” or “Phone”, and has two or
+more dollar amounts behind it and nothing else. Only full dates have digits outside the
+rows, and no word such as “each”, “first” or “additional” stands in the clause. That
+list of words is short and can't be complete, so the reader checks every sentence
+outside the table. Only the listed slashes disappear from the computation check, and
 only if no computation remains in that clause.
 Amounts still need names, conditions keep their tests and proven readings
 still apply at the same place.
