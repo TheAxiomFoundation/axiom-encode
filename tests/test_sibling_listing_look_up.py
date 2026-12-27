@@ -295,7 +295,6 @@ UNUSUAL = [
     _module_becomes_a_folder,
     _module_becomes_a_pipe,
     _origin_changes,
-    _git_goes,
 ]
 
 
@@ -307,6 +306,18 @@ def test_an_unusual_directory_gives_the_same_list(tmp_path, tries, change):
     assert tries == ["given up"]
     assert listed == _one_by_one(root)
     assert len(listed) >= 3
+
+
+@pytest.mark.parametrize("change", [_origin_goes, _git_goes])
+def test_a_checkout_without_an_origin_gives_the_same_list(tmp_path, tries, change):
+    """Its folder's name decides, so this is the plain case."""
+
+    root = _checkout(tmp_path)
+    change(root)
+    listed = evals._same_directory_sibling_rule_names(TARGET, root)
+    assert tries == ["plain"]
+    assert listed == _one_by_one(root)
+    assert len(listed) == 4
 
 
 def test_a_checkout_with_another_name_gives_the_same_list(tmp_path, tries):
