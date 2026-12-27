@@ -1042,11 +1042,33 @@ def test_r1_prompt_with_readers_differs_from_off_only_by_the_interface(
         PLAIN_BULLET.removesuffix(".\n")
         + " and the names listed in `importer-interface.txt` under "
         "`Importer interface`. Keep each of those names with its listed interface "
-        "when the source text states it; when the source text does not state one, "
-        "leave it out and do not invent a rule for it.\n",
+        "when the source text states it, except that its entity follows the source "
+        "text; when the source text does not state one, leave it out and do not "
+        "invent a rule for it.\n",
         PLAIN_BULLET,
     )
     assert restored == off
+
+
+def test_the_listed_entity_does_not_bind_against_the_source(tmp_path, monkeypatch):
+    """Known bad: a module on Person whose source states a household test.
+
+    The scope check refuses Person there. A text that asks to keep the listed
+    entity leaves the encoder no answer that passes.
+    """
+
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", "report")
+    workspace = _workspace(tmp_path, "us/guidance/agency/table")
+    prompt = " ".join(_prompt(workspace).split())
+    listed = (workspace.root / "importer-interface.txt").read_text()
+    # The interface file, the section around it and the compatibility bullet.
+    assert "let its entity follow the source text" in listed
+    assert "it follows the source text. When the source states the rule" in prompt
+    assert "except that its entity follows the source text" in prompt
+    # The rest of the contract stays.
+    for text in (listed, prompt):
+        assert "Keep each name with the same interface" in text
+    assert "keep the name and write the entity of the source" in prompt
 
 
 def test_r1_interface_file_takes_its_share_of_the_context_budget(tmp_path, monkeypatch):
