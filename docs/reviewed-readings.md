@@ -406,7 +406,8 @@ falls away where all of this holds:
   `sets`, and no rule, fact or import is named like a function, such as `floor` or `max`.
 
 Otherwise the check asks for the pair, with the same finding as without the entry. Every
-other condition of the clause still needs its pair of cases, and no other demand changes.
+other condition word that the check reads in the clause still needs its pair of cases, and
+no other demand changes. A condition in other words is for the reviewer.
 
 `reviewer_must_verify` holds the two questions of the form, word for word. The first asks
 about the page and the second about the file under review: the module's reviewer reads
