@@ -94,6 +94,12 @@ only when one of six bases holds, computed by code from
   the heading and the metadata state no date at all
   (:meth:`StartDateEvidence.snapshot_barriers`).
 
+A title above the unit that ends in the month of its amounts ("... for January
+2018") takes a ``metadata``, ``revision``, ``unchanged_since`` or ``snapshot``
+date away when that date is not in the 12 months from the month, or when a
+section beside it has the same title and a later month
+(:meth:`StartDateEvidence.title_refusal`).
+
 Nothing else is support: not the ``0001-01-01`` scaffold, not a date that
 equals a start of a context or imported module, not a date derived from a
 printed one. Every unproven case is no basis. ``validate`` of an existing
@@ -522,6 +528,29 @@ def metadata_start_dates(
 
 
 @dataclass(frozen=True)
+class TitleMonth:
+    """A title that ends in the month of its amounts ("... for January 2018").
+
+    ``replaced_by`` is the corpus path of the section with the same title and a
+    later month that has begun, if the release holds one.
+    """
+
+    title: str
+    month: date
+    replaced_by: str | None = None
+
+    def refusal(self, start: date) -> str | None:
+        """Why ``start`` is no start of these amounts, or ``None``."""
+
+        named = f"the title `{self.title}` names the month of the amounts"
+        if self.replaced_by is not None:
+            return f"{named}, and `{self.replaced_by}` replaces them"
+        if not self.month <= start < self.month.replace(year=self.month.year + 1):
+            return f"{named}, and `{start}` is not in the 12 months from it"
+        return None
+
+
+@dataclass(frozen=True)
 class StartDateEvidence:
     """The unit's corpus metadata dates, ``source_as_of`` and ``expression_date``.
 
@@ -578,10 +607,25 @@ class StartDateEvidence:
     # Where the text above the unit prints a start after the capture day
     # (:func:`_starts_above_after`); ``None`` when that text was not readable.
     starts_above: tuple[str, ...] | None = ()
+    # The titles at and above the unit that name the month of its amounts
+    # (:func:`_title_months`); ``None`` when the rows were not readable.
+    title_months: tuple[TitleMonth, ...] | None = ()
     # Not compared: it holds the reader of the bound release.
     amendment_starts: AmendmentStarts | None = dataclass_field(
         default=None, compare=False
     )
+
+    def title_refusal(self, start: date) -> str | None:
+        """Why a title above the unit refuses a date that no text prints.
+
+        A payment table is silent about its year; only the title of its section
+        names it. The date of the web page then says nothing about the amounts.
+        A start that the unit or its heading states is not judged here.
+        """
+
+        if self.title_months is None:
+            return "the titles above the unit were not read"
+        return next(filter(None, (t.refusal(start) for t in self.title_months)), None)
 
     @property
     def revision_dates(self) -> frozenset[date]:
@@ -636,7 +680,8 @@ class StartDateEvidence:
         date, readable or not, or an effective-date note
         (:data:`EFFECTIVE_DATE_NOTE_FIELDS`) prints one: the effective date
         then dates the text. So does an effective date in the unit text for a
-        revision date (:attr:`overridden_revision_dates`).
+        revision date (:attr:`overridden_revision_dates`). A date that the title
+        above the unit refuses (:meth:`title_refusal`) is no basis.
         """
 
         read = self.stated_metadata or MetadataStartDates()
@@ -652,14 +697,15 @@ class StartDateEvidence:
             for name, value in stated
             if not (effective and name in CURRENCY_DATE_FIELDS)
             and value not in self.overridden_revision_dates
+            and self.title_refusal(value) is None
         )
 
     @property
     def dated_expression(self) -> date | None:
         """The ``expression_date`` when it dates the text, else ``None``.
 
-        It then differs from ``source_as_of``, and it is no revision date that
-        the unit text overrides.
+        It then differs from ``source_as_of``, it is no revision date that the
+        unit text overrides, and no title above the unit refuses it.
         """
 
         if (
@@ -667,6 +713,7 @@ class StartDateEvidence:
             or self.source_as_of is None
             or self.expression_date == self.source_as_of
             or self.expression_date in self.overridden_revision_dates
+            or self.title_refusal(self.expression_date) is not None
         ):
             return None
         return self.expression_date
@@ -755,6 +802,10 @@ class StartDateEvidence:
                 + ", ".join(f"`{phrase}`" for phrase in self.starts_above[:3])
                 + ")"
             )
+        if self.source_as_of is not None:
+            title = self.title_refusal(self.source_as_of)
+            if title is not None:
+                barriers.append(title)
         return tuple(barriers)
 
     def snapshot_permitted(self, source_text: str) -> bool:
@@ -3354,6 +3405,91 @@ def _starts_above_after(
     )
 
 
+# The end of a title that names the month of its amounts: "... for January 2018",
+# "... - January 2002 Payment Levels". A closed form: "effective January 2018",
+# "after January 2018" and "January 2018 edition: ..." are not in it.
+_TITLE_MONTH = re.compile(
+    r"(?:\bfor|\s[\u2014\u2013-])\s+(?P<month>"
+    r"January|February|March|April|May|June|July|August|September|October"
+    r"|November|December)\s+(?P<year>(?:19|20)\d\d)(?:\s+Payment Levels)?\s*$",
+    re.ASCII,
+)
+_ENDS_IN_MONTH = re.compile(r"(?:19|20)\d\d\s*$", re.ASCII)
+
+
+def title_month(title: str | None) -> tuple[str, date] | None:
+    """The words before the month and the month, for a title in the closed form."""
+
+    match = _TITLE_MONTH.search(title or "")
+    if match is None or _ENDS_IN_MONTH.search(title[: match.start()]):
+        # "October 1981 - March 1982" names the end of a period, not its start.
+        return None
+    month = _MONTH_NUMBERS[match["month"][:3].lower()]
+    return title[: match.start()], date(int(match["year"]), month, 1)
+
+
+def _title_without_number(words: str, path: str) -> str:
+    """The title words without the section number that its path ends in."""
+
+    number = path.rpartition("/")[2]
+    if number in words:
+        words = words.partition(number)[2].lstrip(": ")
+    return " ".join(words.split())
+
+
+def _title_months(
+    corpus_citation_path: str, release: object, day: date
+) -> tuple[TitleMonth, ...] | None:
+    """The titles at and above a unit that name the month of its amounts.
+
+    A title is the heading of the unit's own stored row or of a stored row that
+    its path runs through. A section replaces it when it stands beside it, has the same
+    title without the section number, and names a later month that has begun on
+    ``day``. ``None`` when the rows cannot be read. Statutes and regulations
+    have no such titles and are not read.
+    """
+
+    from axiom_encode.corpus_resolver import iter_active_local_corpus_rows
+
+    parts = corpus_citation_path.split("/")
+    if parts[1:2] and parts[1] in {"statute", "regulation", "legislation"}:
+        return ()
+    above = {"/".join(parts[:end]) for end in range(3, len(parts) + 1)}
+    beside = {path.rpartition("/")[0] for path in above}
+    found: list[tuple[str, str, str, date]] = []
+    try:
+        for row in iter_active_local_corpus_rows(
+            release,
+            jurisdiction=parts[0],
+            document_class=parts[1],
+            include_bodyless=True,
+        ):
+            path = row.row.citation_path
+            read = (
+                title_month(row.heading) if path.rpartition("/")[0] in beside else None
+            )
+            if read is not None:
+                words, month = read
+                found.append(
+                    (path, row.heading, _title_without_number(words, path), month)
+                )
+    except Exception:  # noqa: BLE001 - an unread row is never a pass
+        return None
+    months = []
+    for path, title, words, month in sorted(found):
+        if path not in above:
+            continue
+        later = [
+            (other_month, other)
+            for other, _title, other_words, other_month in found
+            if other_words == words
+            and other.rpartition("/")[0] == path.rpartition("/")[0]
+            and month < other_month <= day
+        ]
+        months.append(TitleMonth(title, month, max(later)[1] if later else None))
+    return tuple(months)
+
+
 def corpus_unit_metadata(
     corpus_citation_path: str,
     release: object,
@@ -3476,6 +3612,11 @@ def candidate_start_date_evidence(
             ()
             if resolved is None
             else manual_prefixes(resolved.selected_record.metadata)
+        ),
+        title_months=(
+            ()
+            if resolved is None or evidence.source_as_of is None
+            else _title_months(corpus_citation_path, release, evidence.source_as_of)
         ),
     )
     if (
@@ -3666,6 +3807,14 @@ def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     return fields
 
 
+def _stated_metadata_values(evidence: StartDateEvidence) -> set[str]:
+    """Every date of the row metadata and the ``expression_date``, basis or not."""
+
+    stated = (evidence.stated_metadata or MetadataStartDates()).dates
+    values = {value for _name, value in stated} | {evidence.expression_date}
+    return {value.isoformat() for value in values if value is not None}
+
+
 def refused_revision_dates_text(dates: Sequence[date]) -> str:
     """The revision dates that are no basis, as the prompt and the issue say it."""
 
@@ -3821,8 +3970,16 @@ def start_basis_issues(
             printed_effective = start in {
                 value.isoformat() for value in evidence.overridden_revision_dates
             }
+            title = (
+                evidence.title_refusal(date.fromisoformat(start))
+                if start in _stated_metadata_values(evidence)
+                else None
+            )
             reason = (
-                f"{where}: the revision date of the corpus metadata, which is no "
+                f"{where}: a date of the corpus metadata, which is no basis for "
+                f"this unit: {title}"
+                if title is not None
+                else f"{where}: the revision date of the corpus metadata, which is no "
                 "basis while the unit text prints an effective date ("
                 + ", ".join(f"`{p}`" for p in evidence.effective_phrases[:5])
                 + "): that date dates the rule that it stands with"
