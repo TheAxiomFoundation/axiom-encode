@@ -1,7 +1,8 @@
 name: Trial, assembled programs with their composer
 
 # A trial on a branch of its own, never merged. It runs the real-engine job of ci.yml for
-# two test files of the branch claude/assembled-composer-tests, whose draft skips that job.
+# the program tests of the branch claude/programs-leave-out-older-amounts, whose draft
+# skips that job.
 
 on:
   push:
@@ -35,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: claude/assembled-composer-tests
+          ref: claude/programs-leave-out-older-amounts
           persist-credentials: false
 
       - name: Install uv, first try
@@ -165,7 +166,4 @@ jobs:
           AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
           AXIOM_ASSEMBLED_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-assembled-compose-launcher
           AXIOM_ASSEMBLED_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-assembled-compose
-        run: >-
-          .venv/bin/pytest -o addopts='' -m real_engine -rA
-          tests/test_program_stops.py tests/test_program_years.py
-
+        run: .venv/bin/pytest -o addopts='' -n 4 -rfEs tests/test_program_*.py
