@@ -4,6 +4,8 @@ The rows are public regulation text, shortened. Each expected span is the
 paragraph as the eCFR publishes it.
 """
 
+import time
+
 import pytest
 
 from axiom_encode import corpus_resolver
@@ -159,8 +161,34 @@ def test_a_parenthesis_that_closes_never_hid_the_next_paragraph():
             "7/999/1/a/1/ii",
             "no complete block reading",
         ),
+        (
+            "7/999/1/c",
+            "(c) Rule. The amount is set in paragraph\n\n(1) of this section applies "
+            "to all.",
+            "7/999/1/c/1",
+            "may be quoted, cross-reference",
+        ),
+        (
+            "7/999/1/h",
+            "(h) Rule.\n\n(1) Income counts.\n\n(2)-(4) [Reserved]",
+            "7/999/1/h/1",
+            r"opens with \(2\), which may end it",
+        ),
+        (
+            "7/999/1/b",
+            "(b) Rule.\n\n(1) One.\n\n(2)Two.",
+            "7/999/1/b/1",
+            r"opens with \(2\), which may end it",
+        ),
     ],
-    ids=["wrapped-reference", "absent-target", "no-reading"],
+    ids=[
+        "wrapped-reference",
+        "absent-target",
+        "no-reading",
+        "reference-read-as-the-target",
+        "reserved-range",
+        "no-space-after-the-label",
+    ],
 )
 def test_an_unproven_end_is_refused(row, body, path, reason):
     with pytest.raises(CorpusSourceSliceError, match=reason):
@@ -211,3 +239,13 @@ def test_a_cut_that_was_right_is_unchanged(row, body, path, expected):
 def test_the_first_block_must_open_the_row():
     with pytest.raises(CfrNoBlockReading, match="no complete block reading"):
         cfr_block_outline("(5) Five.\n\n(C) Third.", ("a", "5"))
+
+
+def test_a_repeated_path_is_refused_without_a_walk_per_repeat():
+    body = "(1) R.\n\n(i) a\n\n" + "(A) t\n\n(1) u\n\n(i) v\n\n" * 150 + "(ii) z."
+
+    started = time.process_time()
+    with pytest.raises(CorpusSourceSliceError):
+        _cut("7/999/1/c/1", body, "7/999/1/c/1/i")
+    # One walk per repeat took over a minute; one walk takes about a second.
+    assert time.process_time() - started < 20

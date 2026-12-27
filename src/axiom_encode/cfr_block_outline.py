@@ -1061,44 +1061,52 @@ def check_old_walk_slice(text: str, sliced: str) -> None:
         raise CfrBlockSliceRefusal(f"older-walk span {_NOTE_END_REFUSAL}")
 
 
-def _spans_in_every_reading(
-    outline: CfrBlockOutline, fragments: tuple[str, ...]
-) -> set[tuple[int, int]]:
-    """Every span that some complete reading gives ``fragments``.
+def _agreed_span(
+    text: str, outline: CfrBlockOutline, fragments: tuple[str, ...]
+) -> tuple[int, int] | None:
+    """The stripped span that every complete reading gives ``fragments``.
 
-    Unlike :func:`slice_cfr_block_path` it also counts an end at an uncertain
-    or an inline designation.
+    ``None`` when readings differ or none opens the path.  Unlike
+    :func:`slice_cfr_block_path` it also counts an end at an uncertain or an
+    inline designation, and it does not ask whether the span is proven.
     """
 
-    spans: set[tuple[int, int]] = set()
+    agreed: tuple[int, int] | None = None
     layers = outline.layers
+    seen: set[tuple[int, int, int]] = set()
     for layer_index, state, position in outline.creations.get(fragments, ()):
         edge = layers[layer_index][state][position]
         node = next(node for node in edge.nodes if node.path == fragments)
-        seen: set[tuple[int, int]] = set()
         pending = [(layer_index + 1, edge)]
         while pending:
             depth, taken = pending.pop()
-            spans |= {
-                (node.start, offset)
-                for offset, level in taken.inline
-                if level <= node.level
-            }
-            if (depth, taken.target) in seen:
-                continue
-            seen.add((depth, taken.target))
-            if depth == len(layers):
-                spans.add((node.start, outline.limit))
-                continue
-            for later in layers[depth][taken.target]:
-                boundary = next(
-                    (item for item in later.nodes if item.level <= node.level), None
-                )
-                if boundary is None:
-                    pending.append((depth + 1, later))
+            ends = [offset for offset, level in taken.inline if level <= node.level]
+            if (node.start, depth, taken.target) not in seen:
+                seen.add((node.start, depth, taken.target))
+                if depth == len(layers):
+                    ends.append(outline.limit)
                 else:
-                    spans.add((node.start, boundary.start))
-    return spans
+                    for later in layers[depth][taken.target]:
+                        boundary = next(
+                            (item for item in later.nodes if item.level <= node.level),
+                            None,
+                        )
+                        if boundary is None:
+                            pending.append((depth + 1, later))
+                        else:
+                            ends.append(boundary.start)
+            for end in ends:
+                span = _stripped(text, node.start, end)
+                if agreed is None:
+                    agreed = span
+                elif span != agreed:
+                    return None
+    return agreed
+
+
+def _stripped(text: str, start: int, end: int) -> tuple[int, int]:
+    body = text[start:end]
+    return start + len(body) - len(body.lstrip()), start + len(body.rstrip())
 
 
 def bound_paragraph_row_slice(
@@ -1110,34 +1118,52 @@ def bound_paragraph_row_slice(
     """Bound the older walk's ``span`` of ``fragments`` in the row of ``row``.
 
     The older walk can pass a designation that opens a block, and then holds
-    the next paragraphs.  The block readings of the row decide: a proven span
-    with the same start may shorten the walk's span, and a span that every
-    reading gives keeps it.  Everything else is refused, also a proven span
-    that is longer, so the result never holds more text than the walk's.
+    the next paragraphs.  The block readings of the row decide.  A span that
+    every reading gives stays, unless no reading is sure of its designation or a
+    later block of it opens with a designation that the readings take as text
+    (``(2)-(4) [Reserved]``, ``(2)Two``).  A proven span with the same start
+    may shorten the walk's span.  Everything else is refused, also a proven
+    span that is longer, so the result never holds more text than the walk's.
+
+    Known limit: closing words of a parent after its last child stay in that
+    child, as the readings cannot place unlabeled text.
     """
 
-    def stripped(start: int, end: int) -> tuple[int, int]:
-        body = text[start:end]
-        return (
-            start + len(body) - len(body.lstrip()),
-            start + len(body.rstrip()),
-        )
-
     label = "/".join(fragments)
-    start, end = stripped(*span)
+    start, end = _stripped(text, *span)
     outline = cfr_block_outline(text, row)
-    readings = {stripped(*item) for item in _spans_in_every_reading(outline, fragments)}
-    if readings == {(start, end)}:
-        return text[start:end]
-    # Raises unless one span is proven.
-    slice_cfr_block_path(text, fragments, outline=outline)
-    ((proven_start, proven_end),) = readings
-    if proven_start != start or proven_end > end:
+    agreed = _agreed_span(text, outline, fragments)
+    if agreed != (start, end):
+        # Raises unless one span is proven.
+        slice_cfr_block_path(text, fragments, outline=outline)
+        if agreed is None or agreed[0] != start or agreed[1] > end:
+            raise CfrBlockSliceRefusal(
+                f"the block reading places structural marker path {label!r} at "
+                "another span than the older walk"
+            )
+        end = agreed[1]
+    if all(
+        node.self_uncertain
+        for layer, state, position in outline.creations[fragments]
+        for node in outline.layers[layer][state][position].nodes
+        if node.path == fragments
+    ):
         raise CfrBlockSliceRefusal(
-            f"the block reading places structural marker path {label!r} at "
-            "another span than the older walk"
+            f"structural marker path {label!r} rests on a designation that may be "
+            "quoted, cross-reference or table text, or a misprinted repeat"
         )
-    return text[proven_start:proven_end]
+    for block_start, block_end in _raw_blocks(text[start:end])[1:]:
+        marker = _MARKER.match(text, start + block_start, start + block_end)
+        if (
+            marker is not None
+            and _is_designation(marker["token"])
+            and not _chain_at(text, marker.start())
+        ):
+            raise CfrBlockSliceRefusal(
+                f"structural marker path {label!r} holds a block that opens with "
+                f"({marker['token']}), which may end it"
+            )
+    return text[start:end]
 
 
 def slice_cfr_block_path(
