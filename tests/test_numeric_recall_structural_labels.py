@@ -175,6 +175,7 @@ def test_every_rule_is_registered():
         labels.RULE_HISTORY_BLOCK,
         labels.RULE_RUNNING_HEADER,
         labels.RULE_SIBLING_PAGE_HEADER,
+        labels.RULE_DATE_LABEL_COUNTER,
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_US_NOTE,
         labels.RULE_US_SECTION_LIST,
@@ -186,6 +187,8 @@ def test_every_rule_is_registered():
         labels.RULE_SENTENCE_ENUMERATION,
         labels.RULE_CAPTION_LABEL,
         labels.RULE_FORM_SPLIT_TOKEN,
+        labels.RULE_LABELLED_FORM_REPEAT,
+        labels.RULE_HEADED_PAIR,
         *closed_forms.CLOSED_FORM_RULES,
     }
     assert set(closed_forms.CLOSED_FORM_RULES) == {
@@ -201,6 +204,17 @@ def test_every_rule_is_registered():
         "citation/cfr-part-list",
         "form-code/virginia-full",
         "address/state-zip",
+        "form-code/omb-control-number",
+        "citation/public-act-number",
+        "citation/state-rule-number",
+        "citation/cfr-title-before-sign",
+        "date/year-before-amount",
+        "heading/own-section-number",
+        "reference/own-section-number",
+        "heading/section-run",
+        "footnote/marked-note",
+        "list-count/written-twice",
+        "date/signature-time-zone",
     }
 
 

@@ -9,8 +9,8 @@ MODULE = "us:statutes/7/9999/a"
 COMMON = {"entity": "Person", "period": "Year"}
 
 
-def _rule(name, versions, result, where, imports):
-    source = {"corpus_citation_path": CITATION}
+def _rule(name, versions, result, where, imports, citation):
+    source = {"corpus_citation_path": citation}
     atoms = [
         {"path": f"versions[{n}].formula", "source": {**source, "excerpt": quote}}
         for n, (_start, _formula, quote) in enumerate(versions)
@@ -26,7 +26,15 @@ def _rule(name, versions, result, where, imports):
 
 
 def pair_finding(
-    law, rules, cases, *, where=CITATION, imports=None, context=None, table=False
+    law,
+    rules,
+    cases,
+    *,
+    where=None,
+    imports=None,
+    context=None,
+    table=False,
+    citation=None,
 ):
     """The finding or ``None``.
 
@@ -35,6 +43,12 @@ def pair_finding(
     gives each rule's imported outputs. ``table`` writes the cases as rows.
     """
 
+    if citation is None:
+        citation, module_id = CITATION, MODULE
+        prefix, statute = "us", "7/9999/a"
+    else:
+        prefix, statute = citation.split("/statute/")
+        module_id = f"{prefix}:statutes/{statute}"
     facts = {
         name: value for _day, given, _out in cases for name, value in given.items()
     }
@@ -46,11 +60,18 @@ def pair_finding(
     for name, text in rules.items():
         versions = [("2020-01-01", text, law)] if isinstance(text, str) else text
         built.append(
-            _rule(name, versions, results.get(name), where, imports.get(name, ()))
+            _rule(
+                name,
+                versions,
+                results.get(name),
+                where or citation,
+                imports.get(name, ()),
+                citation,
+            )
         )
     module = {
         "format": "rulespec/v1",
-        "module": {"source_verification": {"corpus_citation_path": CITATION}},
+        "module": {"source_verification": {"corpus_citation_path": citation}},
         "imports": sorted({i["target"] for used in imports.values() for i in used}),
         "inputs": [
             {
@@ -65,9 +86,11 @@ def pair_finding(
     }
     tests = []
     for index, (day, given, out) in enumerate(cases):
-        inputs = {n if "#" in n else f"{MODULE}#input.{n}": v for n, v in given.items()}
+        inputs = {
+            n if "#" in n else f"{module_id}#input.{n}": v for n, v in given.items()
+        }
         outputs = {
-            f"{MODULE}#{n}": ("not_holds", "holds")[v] if isinstance(v, bool) else v
+            f"{module_id}#{n}": ("not_holds", "holds")[v] if isinstance(v, bool) else v
             for n, v in out.items()
         }
         case = {"name": f"case_{index}", "period": day}
@@ -80,10 +103,10 @@ def pair_finding(
         }
         tests = [{**tests[0], "input": {}, "tables": {"Person": rows}, "output": lists}]
     texts = [yaml.safe_dump(part, sort_keys=False) for part in (module, tests)]
-    path = "statutes/7/9999/a.yaml"
+    path = f"statutes/{statute}.yaml"
     report = replay_case(
         ReplayCase(
-            "made-up", "0", CITATION, path, *texts, law, None, "us", context or {}
+            "made-up", "0", citation, path, *texts, law, None, prefix, context or {}
         )
     )
     assert report["error"] is None
