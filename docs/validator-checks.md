@@ -2077,8 +2077,9 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
-**The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
-that an amount is met by "adjusted gross income (or, if greater, earned income)". For
+**The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
+section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
+"adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
 (`harness/printed_phaseout_definitions.py`) only in one form, for joint returns and for all
 other filing statuses:
@@ -2086,20 +2087,29 @@ other filing statuses:
 - `eitc_printed_phaseout_begun_joint` and `..._other`, `eitc_printed_phaseout_complete_joint`
   and `..._other` are exactly `max(adjusted_gross_income, earned_income)` compared with
   their own amount, `>` for "above" and `>=` for "at or above";
-- the amount is the table's cell for `min(qualifying_child_count, 3)`, and the table holds
-  the four amounts of its printed row;
+- the amount is the table's cell for `min(qualifying_child_count, 3)`. The table has this one
+  index and the four amounts of its printed row, written as whole numbers;
 - no income and no number of children is a rule of the module, and only earned income may
-  be imported, from section 32(c)(2) of the Code;
-- two cases differ in one input, and the adjusted gross income never meets the amount. In
-  one case the earned income is the greater one and meets the amount. In the other it
-  doesn't, and a local input for it is below the adjusted gross income.
+  be imported, from section 32(c)(2) of the Code. Then the two cases below give it no value;
+- each rule has one version with the dates of the section's own year;
+- two cases for that whole tax year differ in one input, and the adjusted gross income
+  never meets the amount. In one case the earned income is the greater one and meets the
+  amount. In the other it doesn't, and a local input for it is below the adjusted gross
+  income. Every other input is written alike in both: `"holds"` isn't `"true"`, `false` isn't
+  `0`, and a date isn't its text in quotes;
+- the period of both cases is a mapping with `period_kind: tax_year`, `start` and `end`, the
+  dates written as YYYY-MM-DD. It may have a `name` and no other field, and it is written
+  alike in both: `name: null` isn't a missing name.
 
-Any other form is refused, also a right one. An imported earned income has no value in this
-check. There the two results prove only that it meets the amount in one case and not in
-the other. In the other case it may tie with the adjusted gross income or be greater, and
-the check doesn't know whether the changed input belongs to the earned income. So such a
-pair shows less than one with a local input; the form of the formula is as strict as there.
-No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
+Any other form is refused, also a right one. With an imported earned income the changed
+input belongs to another module, named by its plain address without `.yaml`, and neither of
+its two values is a date without quotes. The form of the formula is as strict as with a local
+input. A reviewer should check whether the changed input is part of the earned income, and
+whether the earned income is below the adjusted gross income in the case that doesn't meet
+the amount.
+No other section can use this route, and neither can these two after a change of their
+text: the module names each by its address and by the SHA-256 of the whole stored text,
+blanks at its ends included. Page 14 of Rev. Proc. 2025-32 keeps a route of its own.
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
