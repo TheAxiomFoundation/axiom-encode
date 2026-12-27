@@ -82,7 +82,8 @@ only when one of six bases holds, computed by code from
 * ``heading``: the unit's witnessed publisher heading states it in the
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
-  or it is the ``expression_date`` and that differs from ``source_as_of``;
+  or it is the ``expression_date``, that differs from ``source_as_of``, and it
+  is not the day of a server date of the row (:data:`SERVER_DATE_FIELDS`);
 * ``revision``: it is the row's revision date and nothing states it as an
   effective date. It has no basis when the unit text prints "effective"
   directly before a full date;
@@ -247,6 +248,10 @@ CURRENCY_DATE_FIELDS = (
 STATED_DATE_FIELDS = EFFECTIVE_DATE_FIELDS + CURRENCY_DATE_FIELDS
 #: The one of them that says when the text was last revised.
 REVISION_DATE_FIELD = "manual_revision_date"
+# Where the corpus records the printed line that a section-level date comes from,
+# and the row that prints it.
+SECTION_DATE_TEXT_FIELD = "section_date_text"
+SECTION_DATE_CITATION_FIELD = "section_date_citation_path"
 # The effective-date fields that date the rule itself (#2782): two of them, and
 # only on a row that is one instrument, such as a memorandum, a notice or a plan
 # amendment. The corpus copies the metadata of a document to each of its rows. On
@@ -292,6 +297,16 @@ US_CODE_CAPTURE_DATE_FIELDS = ("created_date",)
 # saved again after the copy was made, on the same day too.
 SITEMAP_DATE_FIELD = "sitemap_lastmod"
 ARCHIVE_TIME_FIELD = "archive_timestamp"
+# The day on which the publisher's server or index last changed the file. The
+# ingest can write it as the ``expression_date`` too. That day dates neither the
+# rule nor the text, so it is then no ``metadata`` basis
+# (:func:`_server_dates`), and it bars the snapshot as before.
+SERVER_DATE_FIELDS = (
+    "source_last_modified",
+    "source_file_modified",
+    "original_last_modified",
+    "source_index_updated",
+)
 _SITEMAP_DATE = re.compile(
     r"(?P<day>\d{4}-\d{2}-\d{2})"
     r"(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?"
@@ -663,6 +678,12 @@ class StartDateEvidence:
     # The titles at and above the unit that name the month of its amounts
     # (:func:`_title_months`); ``None`` when the rows were not readable.
     title_months: tuple[TitleMonth, ...] | None = ()
+    # The ``expression_date`` of the unit's row or of a component row when it is
+    # the day of a server date of the same row (:func:`_server_dates`).
+    server_dates: frozenset[date] = frozenset()
+    # The corpus revision dates that no printed line proves
+    # (:func:`_unprinted_revision_dates`).
+    unprinted_revision_dates: frozenset[date] = frozenset()
     # The text above the unit (:func:`_texts_above`), read for a replacement
     # only; ``None`` when it was not read, and then no start is carried.
     texts_above: tuple[str, ...] | None = None
@@ -721,6 +742,21 @@ class StartDateEvidence:
         return self.revision_dates if self.effective_phrases else frozenset()
 
     @property
+    def unproved_revision_dates(self) -> frozenset[date]:
+        """The revision dates that are no basis because no printed line proves them.
+
+        The corpus can write one date for a whole volume, its newest revision. A
+        page with an older line, or without one, then has a date that is not its
+        own. A date that is no metadata basis for another reason (an effective
+        date, a title above the unit) is not in this set: that reason decides.
+        """
+
+        if not self.unprinted_revision_dates:
+            return frozenset()
+        without = replace(self, unprinted_revision_dates=frozenset()).metadata_dates
+        return self.revision_dates & self.unprinted_revision_dates & without
+
+    @property
     def refused_revision_dates(self) -> tuple[date, ...]:
         """The revision dates that an effective date overrides.
 
@@ -731,7 +767,7 @@ class StartDateEvidence:
         return tuple(
             sorted(
                 value
-                for value in self.revision_dates - self.metadata_dates
+                for value in self.revision_dates - self.metadata_dates_as_recorded
                 if self.title_refusal(value) is None
             )
         )
@@ -758,7 +794,9 @@ class StartDateEvidence:
         (:data:`EFFECTIVE_DATE_NOTE_FIELDS`) prints one: the effective date
         then dates the text. So does an effective date in the unit text for a
         revision date (:attr:`overridden_revision_dates`). A date that the title
-        above the unit refuses (:meth:`title_refusal`) is no basis.
+        above the unit refuses (:meth:`title_refusal`) is no basis, and neither
+        is a component ``expression_date`` that is a server date, nor a revision
+        date that nothing prints (:attr:`unproved_revision_dates`).
         """
 
         read = self.stated_metadata or MetadataStartDates()
@@ -774,7 +812,11 @@ class StartDateEvidence:
             for name, value in stated
             if not (effective and name in CURRENCY_DATE_FIELDS)
             and value not in self.overridden_revision_dates
+            and value not in self.unproved_revision_dates
             and self.title_refusal(value) is None
+            and not (
+                name == COMPONENT_EXPRESSION_DATE_FIELD and value in self.server_dates
+            )
         )
 
     @property
@@ -782,7 +824,8 @@ class StartDateEvidence:
         """The ``expression_date`` when it dates the text, else ``None``.
 
         It then differs from ``source_as_of``, it is no revision date that the
-        unit text overrides, and no title above the unit refuses it.
+        unit text overrides or that nothing prints, no title above the unit refuses it, and it is not
+        the day of a server date (:data:`SERVER_DATE_FIELDS`).
         """
 
         if (
@@ -790,10 +833,22 @@ class StartDateEvidence:
             or self.source_as_of is None
             or self.expression_date == self.source_as_of
             or self.expression_date in self.overridden_revision_dates
+            or self.expression_date in self.unproved_revision_dates
             or self.title_refusal(self.expression_date) is not None
+            or self.expression_date in self.server_dates
         ):
             return None
         return self.expression_date
+
+    @property
+    def unsupported_server_dates(self) -> tuple[date, ...]:
+        """The server dates that no named metadata field states too."""
+
+        return tuple(
+            sorted(
+                self.server_dates - self.metadata_dates - self.unproved_revision_dates
+            )
+        )
 
     @property
     def overridden_currency_dates(self) -> frozenset[date]:
@@ -817,6 +872,19 @@ class StartDateEvidence:
         if self.dated_expression is not None:
             dates.add(self.dated_expression)
         return frozenset(dates)
+
+    @property
+    def metadata_dates_as_recorded(self) -> frozenset[date]:
+        """:attr:`metadata_dates` without the two checks of what a field holds.
+
+        Such a date can still be a printed start when a server date or a missing
+        printed line takes the corpus field away. A date that is refused for
+        another reason cannot.
+        """
+
+        return replace(
+            self, server_dates=frozenset(), unprinted_revision_dates=frozenset()
+        ).metadata_dates
 
     @property
     def snapshot_dates(self) -> frozenset[date]:
@@ -4011,6 +4079,106 @@ def _merged_metadata_start_dates(
     return MetadataStartDates(tuple(dates), tuple(unreadable), yearly_edition)
 
 
+def _server_dates(records: Sequence[Any]) -> frozenset[date]:
+    """The ``expression_date`` values that a server date of the same row repeats.
+
+    A server date is a value of a top-level :data:`SERVER_DATE_FIELDS` that
+    begins with an ISO date. A row where only one of the two dates is known, or
+    where they differ, gives none, and neither does an ``expression_date`` that is
+    the capture day: that is the snapshot. In a composed unit the day of one row
+    counts for the unit.
+    """
+
+    found = set()
+    for record in records:
+        expression = _strict_iso_date(record.row.expression_date)
+        days = {
+            _strict_iso_date(str((record.metadata or {}).get(name) or "")[:10])
+            for name in SERVER_DATE_FIELDS
+        }
+        if (
+            expression is not None
+            and expression in days
+            and expression != _strict_iso_date(record.row.source_as_of)
+        ):
+            found.add(expression)
+    return frozenset(found)
+
+
+def _prints_start(
+    text: str, value: date, *, prefixes: tuple[str, ...], manual: bool
+) -> bool:
+    """Whether a unit text prints ``value`` as a day that can be a start.
+
+    Not as the number of a manual section or the date of a register issue, and in
+    a manual not only with words that deny a start (:func:`_words_deny_start`).
+    """
+
+    text = without_register_citation_dates(without_manual_numbers(text, prefixes))
+    places = list(_printed_date_starts(text, value))
+    return bool(places) and not (manual and _words_deny_start(text, places))
+
+
+def _unprinted_revision_dates(
+    unit_text: str, records: Sequence[Any], release: object
+) -> frozenset[date]:
+    """The :data:`REVISION_DATE_FIELD` dates of the rows that nothing prints.
+
+    A date is proved when the unit's own text prints the day
+    (:func:`_prints_start`), or when each row that states it also records the
+    printed line of its section, with the day, and the row that prints it
+    (:data:`SECTION_DATE_TEXT_FIELD`, :data:`SECTION_DATE_CITATION_FIELD`); that
+    row of the release must hold the line. That it belongs to the same section is
+    the statement of the corpus; it is not checked here.
+    """
+
+    unproved: list[tuple[date, tuple[str, str, str, str] | None]] = []
+    for record in records:
+        metadata = record.metadata or {}
+        value = _strict_iso_date(metadata.get(REVISION_DATE_FIELD))
+        reader = {
+            "prefixes": manual_prefixes(metadata),
+            "manual": is_manual_citation(record.row.citation_path),
+        }
+        if value is None or _prints_start(unit_text, value, **reader):
+            continue
+        line = metadata.get(SECTION_DATE_TEXT_FIELD)
+        path = metadata.get(SECTION_DATE_CITATION_FIELD)
+        cited = (
+            isinstance(line, str)
+            and isinstance(path, str)
+            and _prints_start(line, value, **reader)
+        )
+        scope = (record.row.jurisdiction, record.row.document_class)
+        unproved.append((value, (*scope, path, line) if cited else None))
+    held = _held_lines({cited for _value, cited in unproved if cited}, release)
+    return frozenset(value for value, cited in unproved if cited not in held)
+
+
+def _held_lines(
+    cited: set[tuple[str, str, str, str]], release: object
+) -> set[tuple[str, str, str, str]]:
+    """Those of the (jurisdiction, class, path, line) whose row holds the line."""
+
+    from axiom_encode.corpus_resolver import iter_active_local_corpus_rows
+
+    held = set()
+    for jurisdiction, document_class in sorted({item[:2] for item in cited}):
+        try:
+            for row in iter_active_local_corpus_rows(
+                release, jurisdiction=jurisdiction, document_class=document_class
+            ):
+                held |= {
+                    item
+                    for item in cited
+                    if item[:3] == (jurisdiction, document_class, row.row.citation_path)
+                    and _inside(item[3], row.body)
+                }
+        except Exception:  # noqa: BLE001 - an unread row is never a pass
+            return set()
+    return held
+
+
 _GUIDANCE_DAY = (
     r"(?:January|February|March|April|May|June|July|August|September|October"
     r"|November|December) [0-9]{1,2}, [0-9]{4}"
@@ -4500,6 +4668,20 @@ def candidate_start_date_evidence(
             if resolved is None or evidence.source_as_of is None
             else _title_months(corpus_citation_path, release, evidence.source_as_of)
         ),
+        server_dates=(
+            frozenset()
+            if resolved is None
+            else _server_dates((resolved.selected_record, *(components or ())))
+        ),
+        unprinted_revision_dates=(
+            frozenset()
+            if resolved is None
+            else _unprinted_revision_dates(
+                resolved.body,
+                (resolved.selected_record, *(components or ())),
+                release,
+            )
+        ),
         replaced_module=replaced_module,
         texts_above=(
             None
@@ -4543,7 +4725,7 @@ def start_basis(
     ``heading`` (the witnessed heading states it
     in the effective-label shape), ``metadata`` (a date the corpus row
     metadata states, or the ``expression_date`` when it differs from
-    ``source_as_of``), ``unchanged_since`` (exactly the date since which the
+    ``source_as_of`` and is no server date), ``unchanged_since`` (exactly the date since which the
     corpus proves the text unchanged, only while nothing else states a date),
     ``snapshot`` (``source_as_of`` or the evidence floor, only while nothing
     states a date). The scaffold never has a basis, and a
@@ -4554,15 +4736,13 @@ def start_basis(
         return None
     if start in evidence.revision_dates:
         # Also when the page prints it: that is the page's revision label.
-        return START_BASIS_REVISION if start in evidence.metadata_dates else None
+        if start in evidence.metadata_dates:
+            return START_BASIS_REVISION
+        if start not in evidence.metadata_dates_as_recorded:
+            return None
     prefixes = evidence.manual_prefixes
-    unit_text = without_register_citation_dates(
-        without_manual_numbers(source_text, prefixes)
-    )
-    places = list(_printed_date_starts(unit_text, start))
     manual = any(map(is_manual_citation, evidence.unit_citation_paths))
-    printed = places and not (manual and _words_deny_start(unit_text, places))
-    if printed or any(
+    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
         excerpt_prints_date(
             without_register_citation_dates(without_manual_numbers(text, prefixes)),
             start,
@@ -4735,6 +4915,18 @@ def _stated_metadata_values(evidence: StartDateEvidence) -> set[str]:
     return {value.isoformat() for value in values if value is not None}
 
 
+UNPRINTED_REVISION_REASON = (
+    "the unit text does not print this day as a date that can be a start or a "
+    "revision, and the corpus records no printed line of the section with it. It can be the newest revision of the whole "
+    "volume"
+)
+SERVER_DATE_REASON = (
+    "it is the day on which the publisher's server last changed the file. It counts "
+    "only where a printed line or a named date field states it too. The page can print the date of its section in another "
+    "corpus row, which this check does not read"
+)
+
+
 def refused_dates_text(evidence: StartDateEvidence) -> str | None:
     """The corpus dates that are no basis, as the issue says it."""
 
@@ -4745,6 +4937,18 @@ def refused_dates_text(evidence: StartDateEvidence) -> str | None:
         parts.append(
             "a date of the corpus metadata is not a basis: "
             + "; ".join(evidence.title_refusals)
+        )
+    if evidence.unproved_revision_dates:
+        parts.append(
+            "no basis by its corpus field: "
+            + ", ".join(f"`{d}`" for d in sorted(evidence.unproved_revision_dates))
+            + f" (corpus `{REVISION_DATE_FIELD}`), {UNPRINTED_REVISION_REASON}"
+        )
+    if evidence.unsupported_server_dates:
+        parts.append(
+            "no basis by its corpus field: "
+            + ", ".join(f"`{value}`" for value in evidence.unsupported_server_dates)
+            + f" (corpus `expression_date`), {SERVER_DATE_REASON}"
         )
     return "; ".join(parts) or None
 
@@ -4936,6 +5140,14 @@ def start_basis_issues(
                 f"{where}: a date of the corpus metadata, which is no basis for "
                 f"this unit: {title}"
                 if title is not None
+                else f"{where}: the corpus `{REVISION_DATE_FIELD}`, which is no basis "
+                f"for this unit: {UNPRINTED_REVISION_REASON}"
+                if start
+                in {value.isoformat() for value in evidence.unproved_revision_dates}
+                else f"{where}: the corpus `expression_date`, which is no basis for "
+                f"this unit: {SERVER_DATE_REASON}"
+                if start
+                in {value.isoformat() for value in evidence.unsupported_server_dates}
                 else f"{where}: the revision date of the corpus metadata, which is no "
                 "basis while the unit text prints an effective date ("
                 + ", ".join(f"`{p}`" for p in evidence.effective_phrases[:5])

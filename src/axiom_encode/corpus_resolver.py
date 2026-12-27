@@ -30,6 +30,7 @@ from axiom_encode.bare_structure import bare_outline, slice_bare_path
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
     CfrNoBlockReading,
+    bound_paragraph_row_slice,
     cfr_block_outline,
     cfr_section_note_start,
     check_old_walk_slice,
@@ -2554,6 +2555,19 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                 return _end_statute_slice_at_sibling(
                     text, successful_span, hierarchical_fragments
                 ).strip()
+            if ancestor_fragments:
+                try:
+                    return bound_paragraph_row_slice(
+                        text,
+                        ancestor_fragments,
+                        hierarchical_fragments,
+                        successful_span,
+                    )
+                except CfrBlockSliceRefusal as exc:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
             return successful_slice
         if errors:
             raise errors[0]
