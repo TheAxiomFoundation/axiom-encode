@@ -560,17 +560,19 @@ def _checkout_mutation_fingerprint(
 # The variable `worktree` where Git reads a name: at the start of a line or
 # after a section header. `extensions.worktreeConfig` is another variable.
 _GIT_WORKTREE_SETTING = re.compile(rb"(?im)(?:^|\])\s*worktree\s*(?:=|$)")
+# Variables that point Git at a repository or folder outside the fingerprint.
+_GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")
 
 
 def _has_only_plain_git_inputs(fingerprint: _CheckoutMutationFingerprint) -> bool:
     """Return whether the fingerprint sees every change of these Git inputs.
 
     It stamps a link by itself, not by the file behind it, and it doesn't stamp
-    the folder that ``core.worktree`` or ``GIT_WORK_TREE`` names. An inspection
-    of such a checkout is not kept.
+    what ``core.worktree`` or one of ``_GIT_LOCATION_VARIABLES`` names. An
+    inspection of such a checkout is not kept.
     """
 
-    if "GIT_WORK_TREE" in os.environ:
+    if any(name in os.environ for name in _GIT_LOCATION_VARIABLES):
         return False
     for path, stamp in fingerprint.git_input_stamps:
         if stamp is None or stat.S_ISDIR(stamp.mode):

@@ -2,9 +2,9 @@
 
 Two memories keep a passed look-up while its fingerprint stays the same: the
 routing cache of one operation and the identity memo of one scan. The
-fingerprint stamps a link by itself, not by the file behind it, and not the
-folder that ``core.worktree`` names. Such a checkout is asked for each time. So
-is one whose configuration listing can't be decoded.
+fingerprint stamps a link by itself, not by the file behind it, and not what
+``core.worktree`` or a variable such as ``GIT_DIR`` names. Such a checkout is
+asked for each time. So is one whose configuration listing can't be decoded.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ SCOPES = {
 @pytest.fixture
 def home(tmp_path, monkeypatch) -> Path:
     for name in [name for name in os.environ if name.startswith("GIT_")]:
-        monkeypatch.delenv(name)
+        monkeypatch.delenv(name, raising=False)
     directory = tmp_path / "home"
     directory.mkdir()
     monkeypatch.setenv("HOME", str(directory))
@@ -37,13 +37,16 @@ def home(tmp_path, monkeypatch) -> Path:
     return directory
 
 
-@pytest.fixture
-def checkout(tmp_path, home) -> Path:
-    path = tmp_path / "rulespec-us"
+def _repository(path: Path) -> Path:
     path.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
     subprocess.run(["git", "remote", "add", "origin", ORIGIN], cwd=path, check=True)
     return path
+
+
+@pytest.fixture
+def checkout(tmp_path, home) -> Path:
+    return _repository(tmp_path / "rulespec-us")
 
 
 @pytest.fixture(params=SCOPES.values(), ids=SCOPES)
@@ -133,15 +136,48 @@ def test_a_checkout_with_core_worktree_is_not_kept(checkout, memory, tmp_path, s
     assert _name(checkout) is None
 
 
-def test_a_checkout_with_a_work_tree_from_the_environment_is_not_kept(
-    checkout, memory, monkeypatch
+@pytest.mark.parametrize(
+    ("name", "folder"),
+    [("GIT_DIR", ".git"), ("GIT_COMMON_DIR", ".git"), ("GIT_WORK_TREE", ".")],
+)
+def test_a_place_from_the_environment_is_not_kept(
+    checkout, memory, monkeypatch, name, folder
 ):
-    monkeypatch.setenv("GIT_WORK_TREE", str(checkout))
+    monkeypatch.setenv(name, str(checkout / folder))
     assert _name(checkout) == "rulespec-us"
     assert memory() == 0
+
+
+def test_a_change_in_the_repository_that_git_dir_names_is_seen(
+    checkout, memory, monkeypatch, tmp_path
+):
+    other = _repository(tmp_path / "other")
+    # With these two settings the scan's memo reads only the checkout's own
+    # configuration files.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert _name(checkout) == "rulespec-us"
+    _add_to_config(other, REWRITE)
+    assert _name(checkout) is None
 
 
 def test_a_setting_that_cannot_be_decoded_is_no_error(checkout, memory):
     _add_to_config(checkout, b"[user]\n\tname = caf\xe9\n")
     assert _name(checkout) == "rulespec-us"
+    assert memory() == 0
+
+
+def test_a_setting_that_becomes_undecodable_meanwhile_is_no_error(
+    checkout, memory, monkeypatch
+):
+    original = repo_routing._git_origin_repo_name
+
+    def then_change(root: str) -> str | None:
+        name = original(root)
+        _add_to_config(checkout, b"[user]\n\tname = caf\xe9\n")
+        return name
+
+    monkeypatch.setattr(repo_routing, "_git_origin_repo_name", then_change)
+    assert inspect_canonical_rulespec_checkout(checkout).name == "rulespec-us"
     assert memory() == 0
