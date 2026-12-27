@@ -140,6 +140,9 @@ from axiom_encode.harness.text_number_forms import (
 from axiom_encode.harness.text_unchanged_since import (
     FIELD as UNCHANGED_SINCE_FIELD,
 )
+from axiom_encode.harness.text_unchanged_since import (
+    FIRST_SERVED as UNCHANGED_SINCE_FIRST_SERVED,
+)
 from axiom_encode.harness.text_unchanged_since import read_text_unchanged_since
 
 SCAFFOLD_START = date(1, 1, 1)
@@ -3327,9 +3330,11 @@ def replacement_carry_refusal(
     :data:`IN_FORCE_DECIDED_MODULES`.
 
     The date since which the corpus proves the text unchanged
-    (``unchanged_since``) is not a date that the source states: an earlier start
-    is judged as on a row without the field. A later one is refused, because the
-    text was already in force before it.
+    (``unchanged_since``) is not a date that the source states. A start on it is
+    judged as on a row without the field. So is an earlier start, but only when
+    the date is the publisher's first day, before which nothing can be compared;
+    else the publisher showed another text, or none, before it. A later start is
+    refused, because the text was already in force.
 
     One barrier of (2) can be lifted, by a second decision of the same day:
     a date that the unit text prints, when a reviewed record says of every
@@ -3375,8 +3380,13 @@ def replacement_carry_refusal(
             f"the corpus proves this text unchanged since `{proved}`, which is "
             "before this start"
         )
-    # The proved date is no start that the source states: the text was in force
-    # at least since then, so an earlier start does not contradict it.
+    if proved not in (None, start, UNCHANGED_SINCE_FIRST_SERVED):
+        return (
+            f"before `{proved}` the publisher's text was another one, or the unit "
+            "was not there"
+        )
+    # On the publisher's first day no earlier text can be compared, so the proof
+    # says nothing against an earlier start.
     evidence = evidence.without_unchanged_since()
     barriers = list(evidence.snapshot_barriers(source_text))
     text = scanned_source_text(source_text)

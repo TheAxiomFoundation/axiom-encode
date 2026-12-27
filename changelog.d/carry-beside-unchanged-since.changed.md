@@ -1,1 +1,1 @@
-A reviewed replacement can carry a start that is not after the date since which the corpus proves the text unchanged; before, the proof itself refused the start. A later start is still refused.
+A reviewed replacement can carry an earlier start when the corpus proves the text unchanged since 2017-01-01, the first day that eCFR serves; before, the proof itself refused the start. When the proved date is later, eCFR showed another text before it, and an earlier start is still refused. So is a start after the proved date.

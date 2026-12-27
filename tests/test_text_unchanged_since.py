@@ -755,6 +755,9 @@ def test_the_check_texts_that_reach_the_model_do_not_name_the_new_basis():
 # A reviewed replacement beside a proved date: the module on main has the start.
 
 
+LATER = "2019-06-14"  # eCFR compared an earlier version, and it differs.
+
+
 def _carried(ev, start, text=SILENT):
     payload = module(start, cite=UNIT)
     raw = yaml.safe_dump(payload, sort_keys=False)
@@ -787,6 +790,31 @@ def test_a_carried_start_is_not_after_the_proved_date(tmp_path, start, without, 
     assert basis == beside
     if without and not beside:
         assert f"unchanged since `{SINCE}`, which is before this start" in refusal
+
+
+@pytest.mark.parametrize("first", [False, True])
+@pytest.mark.parametrize(
+    ("start", "beside", "reason"),
+    [
+        # Known bad: today's text did not stand on these days.
+        ("2008-10-01", None, "the publisher's text was another one"),
+        ("2010-04-06", None, "the publisher's text was another one"),
+        (SINCE, None, "the publisher's text was another one"),
+        ("2019-06-13", None, "the publisher's text was another one"),
+        (LATER, "unchanged_since", ""),
+        ("2019-06-15", None, "before this start"),
+    ],
+)
+def test_no_start_before_a_change_of_the_text_is_carried(
+    tmp_path, start, beside, reason, first
+):
+    """Also when the section itself began then (its first version is `LATER`)."""
+
+    ev = unit(tmp_path, {FIELD: proof(LATER, start_of_history=first)})
+    assert ev.unchanged_since_start(SILENT) == date(2019, 6, 14)
+    basis, refusal = _carried(ev, start)
+    assert basis == beside
+    assert reason in refusal
 
 
 @pytest.mark.parametrize("value", list(BAD.values()), ids=list(BAD))

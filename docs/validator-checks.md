@@ -993,8 +993,12 @@ no start (`replacement_carry_refusal`). All of these hold:
   the text cites. The day on which the publisher last saved the page
   (`sitemap_lastmod`) bars the carry only where it bars the snapshot. The date
   since which the corpus proves the text unchanged (`text_unchanged_since`) is
-  no such date: a start before it is judged as on a row without the field, and a
-  start after it is refused, because the text was already in force. A field that
+  no such date. A start on it is judged as on a row without the field. So is an
+  earlier start, but only when the date is 2017-01-01, the first day that eCFR
+  serves: after that day, eCFR showed another text, or no such paragraph, before
+  the date. A start after the date is refused, because the text was already in
+  force; the check does not see the date when the text above the unit prints one
+  or when the unit is composed of more rows. A field that
   is no proof stays a barrier.
 
 For the unit text and the proof texts, a wider reader decides here
