@@ -101,6 +101,7 @@ def test_a_paragraph_gets_its_siblings_and_the_paragraph_that_names_it(tmp_path)
         ("as defined in paragraph (c) of the Food and Nutrition Act", False),
         ("as defined in paragraph (c) of that section", False),
         ("as defined in paragraph (c) of such section", False),
+        ("as defined in paragraph (c) of such subsection (b)", False),
         # Known bad: "under subsection (a) to such individual" was no reference.
         ("as paragraph (c) gives to such individual", True),
         ("as allowed under paragraph (c) to such individual", True),

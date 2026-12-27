@@ -100,7 +100,8 @@ _NEXT = re.compile(
 _ELSEWHERE = re.compile(
     # "of such section", but not "under subsection (a) to such individual".
     r"\s*,?\s*(?:§|of\s+(?:such|that|said|the\s+same)\s+"
-    r"(?:section|act|title|part|subpart|chapter|subchapter|law)\b"
+    r"(?:section|act|title|part|subpart|chapter|subchapter|law|subsection|paragraph"
+    r"|subparagraph|clause|subclause|subdivision)\b"
     r"|(?:of|in|under|to|from)\s+(?:"
     r"§|[0-9]+\s+(?:C\.?\s?F\.?\s?R|U\.?\s?S)"
     r"|sections?\b|parts?\b|subparts?\b|titles?\b|chapters?\b|subchapters?\b"
