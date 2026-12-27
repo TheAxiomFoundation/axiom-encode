@@ -2085,6 +2085,26 @@ The check doesn't see whether the import is the right one: a result can carry th
 condition's words and hand on something else. If a condition has several parts, the check
 doesn't ask for a pair for each part. The reviewer looks at both.
 
+**A number that a rule hands on from another module.** A case can't set another module's
+output, so a sum such as `interest + gain_taken_into_account` has no value in the pair check
+if `gain_taken_into_account := net_gain` is an import. For
+`complete-source-unit:tests/exception-pair-missing` the check works such rules out a second
+time with the values that the cases assert (`harness/pair_handed_on_number.py`). A pair of
+cases then counts only if:
+
+- a handed-on number is a rule whose whole formula is one imported output, and both cases
+  assert every handed-on number, and every handed-on yes or no, of the module;
+- the pair switches a fact of this module and none of these results differs, or it switches
+  a fact of the other module and exactly one differs. One import under two names is two;
+- the second calculation gives the asserted result in both cases; and
+- it gives the switched number in every case that states it. In one of those cases each
+  handed-on number in the sum isn't zero, since at zero a wrong sign shows nothing.
+
+Each pair of cases shows one condition here. These pairs too come last and only for open
+conditions. The check doesn't see whether the import is the right amount or the right year,
+or whether a step has the printed border and percentage if the cases state the same wrong
+result. The reviewer works that out by hand.
+
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown

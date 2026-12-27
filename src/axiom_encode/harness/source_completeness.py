@@ -34827,22 +34827,36 @@ def _companion_test_issues(
                 )
             ),
         )
-        late_pairs = None
-        if (
-            len(paired_exception_branches) > 1
-            and _has_imported_judgment(principal_rules)
-            and not bare_outline(source_text, corpus_citation_path=corpus_citation_path)
-        ):
+        late_pairs = []
+        if not bare_outline(source_text, corpus_citation_path=corpus_citation_path):
+            from .pair_handed_on_number import number_pairs
             from .pair_handed_on_result import pairs_beside_imports
 
-            late_pairs = functools.partial(
-                pairs_beside_imports,
-                principal_rules,
-                asserted_by_rule,
-                formula_environment=formula_environment,
-                local_module=local_module,
-                imported_input_reads=imported_input_reads,
+            handed_on = {
+                "formula_environment": formula_environment,
+                "local_module": local_module,
+            }
+            late_pairs.append(
+                functools.partial(
+                    number_pairs,
+                    principal_rules,
+                    asserted_by_rule,
+                    known=toggled_exception_selectors,
+                    **handed_on,
+                )
             )
+            if len(paired_exception_branches) > 1 and _has_imported_judgment(
+                principal_rules
+            ):
+                late_pairs.append(
+                    functools.partial(
+                        pairs_beside_imports,
+                        principal_rules,
+                        asserted_by_rule,
+                        imported_input_reads=imported_input_reads,
+                        **handed_on,
+                    )
+                )
         (
             exception_row_asserted_by_rule,
             exception_row_originals,
@@ -51401,7 +51415,7 @@ def _unwitnessed_exception_branches(
     certified_paths: Any = None,
     certified_operations: Any = None,
     row_allocation: _RowExceptionAllocation | None = None,
-    late_pairs: Callable[[], dict[str, set[_ExceptionWitness]]] | None = None,
+    late_pairs: Sequence[Callable[[], dict[str, set[_ExceptionWitness]]]] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     bare_branches = (
         recognize_source_structure(
@@ -51616,7 +51630,7 @@ def _unwitnessed_exception_branches(
     )
     if list_feedback is not None:
         list_feedback.update(reversed_branches)
-    if late_pairs is not None and missing:
+    if late_pairs and missing:
         from .pair_handed_on_result import still_open
 
         def late_witnesses(
@@ -51639,7 +51653,10 @@ def _unwitnessed_exception_branches(
             return still_shown(witnesses, branch, asserted_by_rule, notes=None)
 
         missing = still_open(
-            missing, late_pairs(), late_witnesses, principal_rules=principal_rules
+            missing,
+            {name: pairs for late in late_pairs for name, pairs in late().items()},
+            late_witnesses,
+            principal_rules=principal_rules,
         )
     return (*missing, *reversed_branches)
 
@@ -58145,6 +58162,11 @@ def _numeric_selector_pair_witnesses(
     formula_environment: dict[str, Any],
     allow_judgment_bridges: bool,
     local_module: str | None = None,
+    replay: Callable[
+        [dict[str, Any], dict[str, Any]],
+        tuple[dict[str, Any], dict[str, Any]] | None,
+    ]
+    | None = None,
 ) -> set[_ExceptionWitness]:
     witnesses: set[_ExceptionWitness] = set()
     for rule_name, rule in principal_rules.items():
@@ -58267,6 +58289,11 @@ def _numeric_selector_pair_witnesses(
                         formula_environment=formula_environment,
                         require_asserted_value=False,
                     )
+                    if replay is not None:
+                        replayed = replay(left_case, right_case)
+                        if replayed is None:
+                            continue
+                        left_replayed, right_replayed = replayed
                     for name in derived_names:
                         pair = (
                             left_dependencies.get(name),
