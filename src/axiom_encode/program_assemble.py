@@ -164,6 +164,7 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
+from axiom_encode.program_forms import FORMULA_WORDS, other_forms
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -206,6 +207,8 @@ FEDERAL_JURISDICTION = "us"
 GENERATOR_VERSION = 4
 GENERATOR_LINE = f"# Generator: programs-assemble/v{GENERATOR_VERSION}"
 
+#: Why a form that isn't on the list of ``program_forms`` is refused.
+_FORMS = "the assembler doesn't follow it, so no program loads the file"
 #: Why two homes of one name are refused, and what to do about two years.
 _ONE_HOME = f". A program holds one of them. {HOW_TO_DECLARE}"
 
@@ -217,33 +220,6 @@ _DECLARED = ("entity", "dtype", "period")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _SCALAR_ENTITIES = frozenset({None, "", "Scalar"})
 
-#: Words of the formula language that are not rule names.
-_FORMULA_WORDS = frozenset(
-    {
-        "and",
-        "or",
-        "not",
-        "if",
-        "elif",
-        "else",
-        "in",
-        "is",
-        "true",
-        "false",
-        "True",
-        "False",
-        "None",
-        "null",
-        "match",
-        "case",
-        "entity",
-        "amend",
-        "from",
-        "to",
-        "period_start",
-        "period_end",
-    }
-)
 _CALL = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 
 _SLOT_MAP_KEYS = frozenset(
@@ -334,6 +310,8 @@ class Module:
     format: str | None = None
     #: sha256 of the module file's bytes.
     sha256: str = ""
+    #: (rule, form) of each form that the assembler doesn't follow.
+    other_forms: tuple[tuple[str, str], ...] = ()
 
     @property
     def provision_backed(self) -> bool:
@@ -467,12 +445,12 @@ def formula_reads(text: str) -> set[str]:
 
     parsed = formula_names(text or "")
     if parsed is not None:
-        return {name for name in parsed if name not in _FORMULA_WORDS}
+        return {name for name in parsed if name not in FORMULA_WORDS}
     names = formula_identifiers(text or "")
     called = set(_CALL.findall(text or ""))
     reads: set[str] = set()
     for name in names:
-        if "/" in name or name in _FORMULA_WORDS or name in called:
+        if "/" in name or name in FORMULA_WORDS or name in called:
             continue
         reads.add(name)
     return reads
@@ -668,6 +646,7 @@ def _read_module(
         signed=digest in hashes.get(rel_path, set()),
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
+        other_forms=tuple(dict.fromkeys(other_forms(data, data_bytes))),
     )
 
 
@@ -684,6 +663,10 @@ def _rule_lines(data_bytes: bytes) -> dict[str, int]:
         at = match.start()
         lines.setdefault(match[1].decode(), line)
     return lines
+
+
+def _as_text(value: Any) -> str | None:
+    return None if value is None else str(value)
 
 
 def _module_rules(
@@ -703,10 +686,7 @@ def _module_rules(
             Rule(
                 name=raw["name"],
                 kind=str(raw.get("kind") or "derived"),
-                entity=raw.get("entity"),
-                dtype=raw.get("dtype"),
-                period=raw.get("period"),
-                unit=raw.get("unit"),
+                **{key: _as_text(raw.get(key)) for key in _DECLARED + ("unit",)},
                 reads=_rule_reads(raw),
                 module=target,
                 formulas=tuple(
@@ -2105,6 +2085,18 @@ def assemble(
         )
         for target in sorted(_import_closure(scope_targets, modules))
         if target in modules and modules[target].kind == "composition"
+    )
+    closure = sorted(_import_closure(scope_targets, modules))
+    refusals.extend(
+        Refusal(f"{target}#{rule}" if rule else target, "form", f"{form}: {_FORMS}")
+        for target in closure
+        if target in modules
+        for rule, form in modules[target].other_forms
+    )
+    refusals.extend(
+        Refusal(target, "form", f"an import outside the request's pool: {_FORMS}")
+        for target in closure
+        if target not in modules
     )
     refusals.extend(_name_bindings(modules, final))
     facts = facts or {}

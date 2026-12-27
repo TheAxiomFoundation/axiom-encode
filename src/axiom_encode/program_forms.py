@@ -8,8 +8,10 @@ an answer. Each form here is one that the files of a program on rulespec-us main
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
+
+import yaml
 
 from axiom_encode.program_formula_use import _tree
 
@@ -46,6 +48,8 @@ _TEXTS = ("entity", "dtype", "period", "unit", "indexed_by")
 _NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _NO_CODE = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|#[^\n]*")
+#: The formulas without quotes that PyYAML and the engine read alike.
+_BARE = re.compile(r"true|false|0|[1-9][0-9]*", re.ASCII)
 _PATH = re.compile(r"\b[A-Za-z_]\w*/+[A-Za-z_]\w*", re.ASCII)
 #: Words of the formula language that are not rule names.
 FORMULA_WORDS = frozenset(
@@ -54,7 +58,7 @@ FORMULA_WORDS = frozenset(
 )
 
 
-def other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
+def other_forms(data: Mapping[Any, Any], text: bytes) -> Iterator[tuple[str, str]]:
     """(rule, form) of each form of a file that isn't on the list; the file: no rule."""
 
     module, rules = data.get("module") or {}, data.get("rules") or []
@@ -70,6 +74,23 @@ def other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
             yield from ((str(rule.get("name")), form) for form in _of_a_rule(rule))
         else:
             yield "", "a rule that isn't a mapping"
+    yield from _bare_formulas(rules, text)
+
+
+def _bare_formulas(rules: Sequence[Any], text: bytes) -> Iterator[tuple[str, str]]:
+    found = [
+        (rule, place, one)
+        for rule, stated in enumerate(rules)
+        if isinstance(stated, Mapping) and isinstance(stated.get("versions"), list)
+        for place, one in enumerate(stated["versions"])
+        if isinstance(one, Mapping) and not isinstance(one.get("formula", ""), str)
+    ]
+    # Only the text says how a word is written.
+    written = yaml.load(text, Loader=yaml.BaseLoader)["rules"] if found else []
+    for rule, place, _ in found:
+        word = written[rule]["versions"][place]["formula"]
+        if not isinstance(word, str) or not _BARE.fullmatch(word):
+            yield str(rules[rule].get("name")), f"a formula that isn't text ({word})"
 
 
 def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
@@ -91,9 +112,10 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
     if not isinstance(body, Mapping) or not isinstance(versions, list):
         yield f"a {kind} or versions of another shape"
         return
-    yield from (f"the key {kind}.{key}" for key in body if key not in BODIES[kind])
-    if kind == "source_relation" and body.get("type") not in SOURCES:
-        yield f"a source_relation of the type {body.get('type')}"
+    keys, said = BODIES.get(kind, frozenset()), str(body.get("type"))
+    yield from (f"the key {kind}.{key}" for key in body if key not in keys)
+    if kind == "source_relation" and said not in SOURCES:
+        yield f"a source_relation of the type {said}"
     for version in versions:
         if isinstance(version, Mapping):
             yield from _of_a_version(version)
@@ -111,11 +133,8 @@ def _of_a_version(version: Mapping[Any, Any]) -> Iterator[str]:
         yield "a version with a formula and a table"
     if not isinstance(version.get("values", {}), Mapping):
         yield "values that aren't a table"
-    formula = version.get("formula", "")
-    if isinstance(formula, str):
-        yield from _of_a_formula(formula)
-    else:
-        yield "a formula that isn't text"
+    if isinstance(version.get("formula"), str):
+        yield from _of_a_formula(version["formula"])
 
 
 def _of_a_formula(formula: str) -> Iterator[str]:
