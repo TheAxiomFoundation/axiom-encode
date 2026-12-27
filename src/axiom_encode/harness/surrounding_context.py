@@ -973,8 +973,20 @@ def with_limiting_text(
         # A row of which only the own text is given is still missing.
         missing = [path for path, item in joined.items() if given.get(path) != item]
         left_out.append(LeftOutText(group.name, tuple(missing), used + size))
-    # A later group can give a row of an earlier one whole, or the row around it.
-    whole = [path for path, item in given.items() if item.body_sha256]
+    # Another group can give a row whole, or the row around it. The own text of a
+    # row is the whole row when no row with text stands below it.
+    whole = [
+        path
+        for path, item in given.items()
+        if item.body_sha256
+        or not (
+            item.partial
+            or any(
+                other.startswith(f"{path}/") and row.body.strip()
+                for other, row in rows.items()
+            )
+        )
+    ]
     left_out = [
         replace(item, citation_paths=missing)
         for item in left_out

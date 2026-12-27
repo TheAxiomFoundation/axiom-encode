@@ -347,6 +347,22 @@ def test_text_that_another_group_gives_whole_is_not_named_as_left_out(tmp_path):
     assert [item.citation_paths for item in context.left_out] == [(f"{SECTION}/d",)]
 
 
+def test_a_sibling_whose_own_text_is_all_its_text_is_not_named_as_left_out(tmp_path):
+    """Known bad: 415(a)(3) stood in the NOT SHOWN list and in the text."""
+
+    rows = _section(
+        SECTION,
+        PARAGRAPHS
+        | {
+            "a/3": "(3) Paragraph (a)(1) of this section ends in May.",
+            "a/4": "(4) " + "a" * sc.CONTEXT_TEXT_LIMIT,
+        },
+    )
+    context = _context(tmp_path, rows, UNIT_PATH)
+    assert f"{SECTION}/a/3" in _given(context)
+    assert [item.citation_paths for item in context.left_out] == [(f"{SECTION}/a/4",)]
+
+
 def test_a_left_out_group_is_named_when_there_is_no_other_text(tmp_path):
     rows = _section(SECTION, {"a": "(a) Unit.", "b": "(b) " + "a" * 50_000})
     context = _context(tmp_path, rows, f"{SECTION}/a")
