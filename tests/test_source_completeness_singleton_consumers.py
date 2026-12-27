@@ -93,6 +93,8 @@ EXPECTED_CONSUMERS = {
     ("source_completeness", "_formula_execution_is_source_branch_witness"): 2,
     ("source_completeness", "_unasserted_reached_formula_dependency_names"): 1,
     ("source_completeness", "_with_resolved_imported_judgments"): 1,
+    # Only whether a yes and a no stand there; compared with no replay.
+    ("source_completeness", "_row_conditions_shown_both_ways"): 1,
     ("source_completeness", "_case_dependency_environment"): 2,
     ("source_completeness", "_unconditional_nonapplicability_witnesses"): 1,
     ("source_completeness", "_source_owned_residence_text_intervention"): 2,

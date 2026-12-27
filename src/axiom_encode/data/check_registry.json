@@ -429,6 +429,7 @@
       "fix": "Look at each place. If a paragraph begins there that states a rule, and the module doesn't have the rule, encode it.",
       "gate": "ci",
       "id": "complete-source-unit:structure/paragraph-after-reference",
+      "people_only": true,
       "requires": "The module covers each place where a paragraph may begin inside a line after a finished sentence and that the unit's outline doesn't have.",
       "severity": "important",
       "site": "axiom_encode/harness/paragraph_after_reference.py:paragraph_after_reference_issues",
@@ -2403,6 +2404,18 @@
       "site": "axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
       "title": "Replacement drops the strict-proof requirement",
       "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
+    },
+    {
+      "category": "rulespec:requirement-mark",
+      "cause": "encoder_output",
+      "fix": "Correct what the message names. If the page states no requirement for the benefit, write `requirement: null`.",
+      "gate": "ci",
+      "id": "rulespec:requirement-mark/invalid",
+      "requires": "`metadata.requirement` is one mapping with exactly `benefit` (`snap`), `puts_out` (`household` or `person`) and `quote`. It stands on a rule of `kind: derived` and `dtype: Judgment` about the entity that it puts out (`Household` or `Person`). The quote stands word for word in the text of the module's own `corpus_citation_path`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
+      "title": "A requirement mark is wrong",
+      "why": "A program joins the marked rules and answers no when one of them fails. A wrong mark refuses a household or a person that the law lets in."
     },
     {
       "category": "rulespec:source-relation",

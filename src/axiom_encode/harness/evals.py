@@ -39,10 +39,14 @@ from axiom_oracles.bridges.registry import load_policyengine_registry
 from axiom_encode import __version__
 from axiom_encode import corpus_resolver as _corpus_resolver
 from axiom_encode.checks import (
+    _REVIEW_ADVISORY_HEADER,
+    REVIEW_MESSAGE_BEGIN,
+    REVIEW_MESSAGE_END,
     ValidationIssue,
     advisory_issue_records,
     advisory_review_context,
     issue_fix_feedback,
+    reviewer_advisory_records,
     typed_issue_document,
 )
 from axiom_encode.codex_cli import (
@@ -82,7 +86,7 @@ from axiom_encode.encode_timing import (
     mark_encode_phase,
     timed_phase,
 )
-from axiom_encode.generalist_review_chunks import ReviewSource
+from axiom_encode.generalist_review_chunks import ReviewSource, quoted_block
 from axiom_encode.generalist_review_record import review_content_issues
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -113,12 +117,14 @@ from axiom_encode.producer_review_guidance import (
 from axiom_encode.prompts.encoder import (
     INTERPRETATIONS_PROTOCOL,
     SOURCE_SCOPE_PROTOCOL,
+    requirement_mark_guidance,
 )
 from axiom_encode.repair_candidate_contract import (
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     VALIDATION_RETRY_CANDIDATE_MAX_TOTAL_BYTES,
 )
 from axiom_encode.repo_routing import (
+    _one_git_answer_per_checkout,
     canonical_rulespec_repo_name,
     canonical_rulespec_root_identity,
     find_policy_repo_root,
@@ -131,6 +137,7 @@ from axiom_encode.retry_feedback import (
     VALIDATION_RETRY_FEEDBACK_MAX_TOTAL_CHARS,
     bounded_validation_retry_feedback_item,
 )
+from axiom_encode.reviewed_replacement_review import CONTEXT_SCHEMA, with_marked_quotes
 
 # Re-exports. These path helpers lived in this module until
 # ``rulespec_citation_paths`` took them, so that the content-bound merge guard
@@ -187,6 +194,7 @@ from ..yaml_anchor_limit import (
     check_written_out_size,
 )
 from . import import_load_guard as _import_load_guard
+from . import reviewed_readings
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
@@ -344,6 +352,8 @@ from .validator_pipeline import (
     repair_source_table_open_ended_bound_sentinels,
     source_backed_half_up_increment_spans,
     source_backed_half_up_rounding_helper_count,
+    unit_citation_path,
+    unit_source_text,
 )
 from .week_counts import read_week_counts_as_printed
 
@@ -8979,28 +8989,31 @@ def _same_directory_sibling_rule_names(
     )
 
     inventory: list[SiblingModuleRuleNames] = []
-    for _position, sibling in by_distance:
-        if sibling.is_symlink() or not sibling.is_file():
-            continue
-        names = tuple(
-            sorted(
-                name
-                for name in _rulespec_rule_names_from_file(sibling)
-                if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+    with _one_git_answer_per_checkout():
+        for _position, sibling in by_distance:
+            if sibling.is_symlink() or not sibling.is_file():
+                continue
+            names = tuple(
+                sorted(
+                    name
+                    for name in _rulespec_rule_names_from_file(sibling)
+                    if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+                )
             )
-        )
-        if not names:
-            continue
-        try:
-            import_path = _context_import_target(
-                sibling,
-                _context_import_relative_target(sibling, policy_root),
+            if not names:
+                continue
+            try:
+                import_path = _context_import_target(
+                    sibling,
+                    _context_import_relative_target(sibling, policy_root),
+                )
+            except UnsafeRulespecContextPath:
+                continue
+            if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+                continue
+            inventory.append(
+                SiblingModuleRuleNames(import_path=import_path, names=names)
             )
-        except UnsafeRulespecContextPath:
-            continue
-        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
-            continue
-        inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
     return tuple(inventory)
 
 
@@ -11627,6 +11640,15 @@ def _evaluate_artifact_in_scope(
                 if reviewer_runs
                 else None
             ),
+            reviewed_unit=(
+                reviewed_unit_source(
+                    validation_file.read_text(),
+                    pipeline.source_citation_path,
+                    local_corpus_release,
+                )
+                if reviewer_runs
+                else None
+            ),
         )
         review_context = review_source.single_call_context()
         if not reviewer_runs:
@@ -11995,7 +12017,11 @@ def _evaluate_artifact_in_scope(
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
     if reviewer_runs:
         setattr(metrics, GENERALIST_REVIEW_RESULT_ATTR, generalist_review_result)
-        setattr(metrics, GENERALIST_REVIEW_ADVISORY_ATTR, len(ci_advisory_records))
+        setattr(
+            metrics,
+            GENERALIST_REVIEW_ADVISORY_ATTR,
+            len(reviewer_advisory_records(ci_advisory_records)),
+        )
     return metrics
 
 
@@ -12014,6 +12040,7 @@ def generalist_review_source(
     *,
     advisory_context: str = "",
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
+    reviewed_unit: tuple[str, str] | None = None,
 ) -> ReviewSource:
     """The source excerpt of a generalist review and the context around it.
 
@@ -12022,10 +12049,21 @@ def generalist_review_source(
     them. ``advisory_context`` is the text of advisory validator findings,
     empty when there are none. ``surrounding_context`` is the text
     around the slice, as the encoder got it; it stands outside the excerpt,
-    so it is no part of the reviewed source.
+    so it is no part of the reviewed source. ``reviewed_unit`` is what
+    :func:`reviewed_unit_source` gives. If entries apply to that text, the
+    review shows both, and none is made when ``source_text`` is another text.
     """
 
-    context_after = _surrounding_context.reviewer_guidance(surrounding_context)
+    reviewed_entries, shown = "", source_text
+    if reviewed_unit is not None:
+        reviewed_entries = reviewed_readings.for_the_reviewer(*reviewed_unit)
+    if reviewed_entries:
+        # The places count the characters of the stored text, line endings included.
+        shown = reviewed_unit[1]
+        advisory_context = _with_marked_quotes(advisory_context)
+    context_after = _surrounding_context.reviewer_guidance(
+        surrounding_context, marked=bool(reviewed_entries)
+    )
     if re.search(
         r"\bon the first day\b|\bnext benefit week\b|\bon or after the day\b",
         source_text,
@@ -12038,8 +12076,9 @@ def generalist_review_source(
         )
     if advisory_context:
         context_after += "\n\n" + advisory_context
+    other_text = _one_line_ending(shown) != _one_line_ending(source_text)
     return ReviewSource(
-        text=source_text.strip(),
+        text=shown.strip(),
         context_before=(
             "This review is running inside an eval-suite benchmark workspace. "
             "The artifact file path is generic benchmark output and is not itself the legal citation. "
@@ -12048,7 +12087,69 @@ def generalist_review_source(
             "Judge citation fidelity against the embedded source-text docstring and this authoritative source excerpt:\n\n"
         ),
         context_after=context_after,
+        reviewed_entries=reviewed_entries,
+        incomplete=(
+            "the reviewed entries of the unit are bound to another text than the "
+            "source excerpt"
+            if other_text
+            else ""
+        ),
     )
+
+
+#: In a warning, the message and the line of a check that the registry doesn't know.
+#: The line of a check that it knows is program text and goes on after the id.
+_VALIDATOR_MESSAGE = re.compile(
+    rf"(?<={re.escape(REVIEW_MESSAGE_BEGIN)}\n).*(?=\n{re.escape(REVIEW_MESSAGE_END)})"
+)
+_UNKNOWN_CHECK = re.compile(
+    rf"^- \[.*\](?=\n{re.escape(REVIEW_MESSAGE_BEGIN)}$)", re.MULTILINE
+)
+
+
+def _with_marked_quotes(advisory_context: str) -> str:
+    """What a caller's context quotes, in blocks that carry a digest.
+
+    That is a validator's message and the name of a check that the registry
+    doesn't know, or the module that the candidate replaces, its path and the
+    report on both. A context of another form is quoted whole.
+    """
+
+    if not advisory_context:
+        return ""
+    if advisory_context.startswith(f"REPLACEMENT REVIEW ({CONTEXT_SCHEMA})\n"):
+        return with_marked_quotes(advisory_context)
+    if not advisory_context.startswith(f"{_REVIEW_ADVISORY_HEADER}\n"):
+        return quoted_block("QUOTED CONTEXT", advisory_context).rstrip("\n")
+    named = _UNKNOWN_CHECK.sub(
+        lambda check: quoted_block("QUOTED CHECK", check[0]).rstrip("\n"),
+        advisory_context,
+    )
+    return _VALIDATOR_MESSAGE.sub(
+        lambda message: quoted_block("QUOTED MESSAGE", message[0]).rstrip("\n"), named
+    )
+
+
+def _one_line_ending(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def reviewed_unit_source(
+    content: str,
+    source_citation_path: str | None,
+    release: _corpus_resolver.LocalCorpusRelease,
+) -> tuple[str, str] | None:
+    """The path and text by which the complete-source check looks up entries.
+
+    None when the list has no entry for the path. ``content`` is the module; it
+    gives the path when no ``source_citation_path`` is bound.
+    """
+
+    path = unit_citation_path(content, source_citation_path)
+    if not reviewed_readings.on_path(path):
+        return None
+    with _authoritative_corpus_scope(release):
+        return path, unit_source_text(content, source_citation_path) or ""
 
 
 #: The record of every deterministic pipeline step that changed the model's
@@ -16480,7 +16581,7 @@ Primary legal authority:
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
 {INTERPRETATIONS_PROTOCOL}
-RuleSpec requirements:
+{requirement_mark_guidance(corpus_citation_path or citation)}RuleSpec requirements:
 - The RuleSpec file must begin with `format: rulespec/v1`.
 - Include `module.summary: |-` with a concise exact audit excerpt, not the full source text when the source is more than a short paragraph. Corpus-backed validation reads the authoritative source from `corpus.provisions`; use the summary only to orient reviewers to the encoded provisions.
 - Do not emit `source_url`; RuleSpec source verification reads `corpus.provisions`, not raw PDFs or web pages.

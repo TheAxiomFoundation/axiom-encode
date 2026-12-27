@@ -1,3 +1,38 @@
+## 0.2.2566
+
+- Take a sum or count over rows whose condition is a rule of the person (#3341)
+- Take the asserted value of an amount that is one sum over rows or one table cell (#3288)
+- Let a reviewed entry cover a row of SNAP amounts with a month and "or more" (#3342)
+
+## 0.2.2565
+
+- Add reviewed entries for 57 pages of South Carolina's SNAP manual (#3347)
+- Tell the encoder that a rule file's reasons rest on the law (#3299)
+- Let an entry for joined words cover New York's notice of its utility allowances (#3316)
+- Add three reviewed entries for 26 U.S.C. 24(b) and 151(d)(5) (#3345)
+- List every number that a program's answers read, and since when it holds (#3295)
+- Add three reviewed entries for 26 U.S.C. 32 (#3343)
+
+## 0.2.2564
+
+- Take the two phaseout definitions as shown for 2026 too (#3310)
+- Ask Git once for the checkout when listing sibling rule names (#3324)
+- Add reviewed entries for eight places of 26 U.S.C. 152 (#3331)
+- Add reviewed entries for twelve pages of South Carolina's SNAP manual (#3320)
+- Ask for requirement marks on New Hampshire's Food Stamp Manual (#3293)
+- Keep findings for people only out of the model prompts (#3319)
+
+## 0.2.2563
+
+- Compare the day of a review with the UTC day (#3322)
+- Let a reviewed entry say that a printed number is no amount (#3315)
+- Remember a checkout's identity only when every Git input can be watched (#3313)
+- Mark the rules that nobody gets SNAP without passing (#3236)
+
+## 0.2.2562
+
+- Count the numbers on lines that begin with a heading word (#3289)
+
 ## 0.2.2561
 
 - Program check: give each composer request one place (#3286)

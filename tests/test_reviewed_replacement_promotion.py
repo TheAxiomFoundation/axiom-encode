@@ -1829,6 +1829,7 @@ def _local_step(run, tmp_path, *, output, reads: bytes = b"") -> dict:
         cwd,
         advisory_context,
         surrounding_context,
+        reviewed_unit,
     ):
         seen.append(
             {
@@ -1836,6 +1837,7 @@ def _local_step(run, tmp_path, *, output, reads: bytes = b"") -> dict:
                 "companion": companion,
                 "advisory_context": advisory_context,
                 "surrounding_context": surrounding_context,
+                "reviewed_unit": reviewed_unit,
             }
         )
         return real_review(
@@ -1846,6 +1848,7 @@ def _local_step(run, tmp_path, *, output, reads: bytes = b"") -> dict:
             cwd=cwd,
             advisory_context=advisory_context,
             surrounding_context=surrounding_context,
+            reviewed_unit=reviewed_unit,
         )
 
     def prompted(prompt, **_kwargs):
