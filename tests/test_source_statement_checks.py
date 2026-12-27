@@ -1805,12 +1805,17 @@ def test_exact_text_is_exact_or_none():
 @pytest.mark.parametrize(
     "literal", ["1e-10000", "1e-100000", "1e10000000", "1e5000", "9" * 5000]
 )
-def test_huge_literals_are_fast_and_not_recognized(literal):
-    import time as _time
+def test_huge_literals_are_fast_and_not_recognized(literal, monkeypatch):
+    conversions = []
 
-    started = _time.monotonic()
+    class CountingFraction(fn.Fraction):
+        def __new__(cls, value):
+            conversions.append(value)
+            return super().__new__(cls, value)
+
+    monkeypatch.setattr(fn, "Fraction", CountingFraction)
     constructs = S.floor_constructs(S.formula_parts(f"min(x, {literal})"), {})
-    assert _time.monotonic() - started < 0.05 * _CLOCK_SLACK
+    assert literal not in conversions
     assert [c.kind for c in constructs] == [_FNR]
 
 
@@ -1909,16 +1914,16 @@ def test_a_literal_with_a_huge_exponent_is_bounded_by_its_text():
 
 
 def test_a_formula_beyond_the_input_limits_is_one_too_large_finding():
-    import time as _time
+    from unittest.mock import patch
 
     for formula in (
         "min(" + ", ".join(f"x{i}" for i in range(6000)) + ")",
         "y + " + " + ".join(f"x{i}" for i in range(5000)),
     ):
-        started = _time.monotonic()
         # The production path: the finder passes the formula text.
-        constructs = S.floor_constructs(formula, {})
-        assert _time.monotonic() - started < 0.1 * _CLOCK_SLACK
+        with patch.object(S, "formula_tree", wraps=S.formula_tree) as parse:
+            constructs = S.floor_constructs(formula, {})
+        parse.assert_not_called()
         assert [c.kind for c in constructs] == [_FNR]
         assert "formula too large" in constructs[0].text
 
@@ -1936,16 +1941,21 @@ def test_a_formula_beyond_the_input_limits_is_one_too_large_finding():
         "(if a < b: a else: b)" + " + (if a < b: a else: b)" * 60,
     ],
 )
-def test_adversarial_formulas_under_the_limits_are_fast(formula):
-    import time as _time
+def test_adversarial_formulas_under_the_limits_are_fast(formula, monkeypatch):
+    visits = 0
+    children = fn.children
 
+    def counted(node):
+        nonlocal visits
+        visits += 1
+        return children(node)
+
+    monkeypatch.setattr(fn, "children", counted)
     assert len(formula) <= S.MAX_FORMULA_CHARS
-    started = _time.monotonic()
     S.floor_constructs(S.formula_parts(formula), {})
     _issues(_module(formula, [_atom(STATED)]))
-    assert (
-        _time.monotonic() - started < 0.1 * 3 * _CLOCK_SLACK
-    )  # floor pass + whole module
+    # The floor pass and the whole module can each walk the tree several times.
+    assert visits <= 6 * len(formula)
 
 
 def test_the_deadline_also_covers_parameter_preprocessing(monkeypatch):
@@ -2642,13 +2652,23 @@ def test_the_admissibility_lookup_equals_the_scan_over_units():
 
 
 def test_many_cited_units_do_not_slow_the_admissibility_check():
-    import time as _time
+    class Units(frozenset):
+        visits = 0
 
-    units = frozenset(f"us/regulation/7/{i}/{i}" for i in range(400_000))
-    started = _time.monotonic()
-    for _ in range(1_000):
-        S._admissible("us/regulation/7/273/10/a", units, "us/regulation/7/273/10")
-    assert _time.monotonic() - started < 0.5 * _CLOCK_SLACK
+        def __iter__(self):
+            for unit in super().__iter__():
+                self.visits += 1
+                yield unit
+
+        def __contains__(self, unit):
+            self.visits += 1
+            return super().__contains__(unit)
+
+    path = "us/regulation/7/273/10/a"
+    for size in (100, 400_000):
+        units = Units(f"us/regulation/7/{i}/{i}" for i in range(size))
+        assert not S._admissible(path, units, "us/regulation/7/273/10")
+        assert units.visits <= len(path.split("/"))
 
 
 def test_wording_spends_per_clause_scan_and_per_match():
