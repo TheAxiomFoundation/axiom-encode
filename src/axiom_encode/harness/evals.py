@@ -296,6 +296,13 @@ from .source_completeness import (
     mask_example_cross_references,
     recognize_source_structure,
 )
+from .split_offer import (
+    CONTEXT_FILE_NAME as SPLIT_SECTION_FILE_NAME,
+)
+from .split_offer import (
+    SplitSection,
+    render_split_offer,
+)
 from .start_date_evidence import (
     MetadataStartDates,
     ReplacedModule,
@@ -700,6 +707,11 @@ _RULESPEC_VALIDATION_STAGING_ROOT: ContextVar[Path | None] = ContextVar(
 # The module that this encode replaces (:func:`_replaced_module_scope`).
 _REPLACED_MODULE: ContextVar[ReplacedModule | None] = ContextVar(
     "_REPLACED_MODULE", default=None
+)
+# The landed section that this encode is one paragraph of
+# (:func:`_split_section_scope`).
+_SPLIT_SECTION: ContextVar[SplitSection | None] = ContextVar(
+    "_SPLIT_SECTION", default=None
 )
 # While a Claude prompt is built: the bytes of every prepared context copy, by
 # the path of the copy and of the file it was copied from. None otherwise.
@@ -1447,6 +1459,9 @@ class EvalWorkspace:
     # from the existing target (`importer_interface.py`); None when the unit
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
+    # `split-section.txt`: the rule names of the landed section that this
+    # paragraph can take over (`split_offer.py`); None outside a split.
+    split_section_text: str | None = None
     # `excluded-import-modules.txt`: context modules left out as import
     # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
@@ -2146,8 +2161,13 @@ def run_model_eval(
     required_import_paths: Sequence[Path] = (),
     generate_from_candidate: ValidationRetryCandidate | None = None,
     replaced_module: ReplacedModule | None = None,
+    split_section: SplitSection | None = None,
 ) -> list[EvalResult]:
     """Run a deterministic comparison over one or more citations.
+
+    ``split_section`` is the landed section that a split replaces by one module
+    per paragraph (``split_offer.load_split_section``). The one citation is
+    then a paragraph of it, and the section stands for ``replaced_module``.
 
     ``generate_from_candidate`` is the original pair of
     ``--generate-from-repair-candidate``: an answer that leaves it as it was is
@@ -2208,6 +2228,16 @@ def run_model_eval(
                 "review findings, and excludes tests-only repair and the "
                 "retained-candidate preflight"
             )
+    if split_section is not None and (
+        replaced_module is not None
+        or target_relative_output is not None
+        or len(citations) != 1
+        or mode != "repo-augmented"
+    ):
+        raise ValueError(
+            "A split section requires one repo-augmented citation at its own "
+            "path and excludes a replaced module"
+        )
     include_tests = (
         include_tests or require_complete_source_unit or repair_candidate_tests_only
     )
@@ -2229,7 +2259,10 @@ def run_model_eval(
     with (
         _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
         document_pages_scope(corpus_document_pages(corpus_release)),
-        _replaced_module_scope(replaced_module),
+        _split_section_scope(split_section),
+        _replaced_module_scope(
+            replaced_module if split_section is None else split_section.module
+        ),
     ):
         for runner in runners:
             for citation, source_unit in resolved_sources:
@@ -7981,6 +8014,12 @@ def prepare_eval_workspace(
     if excluded_import_text is not None:
         (workspace_root / EXCLUDED_IMPORT_FILE_NAME).write_text(excluded_import_text)
         workspace_inputs.append((EXCLUDED_IMPORT_FILE_NAME, "required"))
+    split_section_text = render_split_offer(_SPLIT_SECTION.get()) or None
+    if split_section_text is not None:
+        (workspace_root / SPLIT_SECTION_FILE_NAME).write_text(
+            split_section_text, encoding="utf-8"
+        )
+        workspace_inputs.append((SPLIT_SECTION_FILE_NAME, "required"))
     importer_interface_text: str | None = None
     if target_rel is not None and any(
         item.kind == "existing_target" for item in context_files
@@ -8058,6 +8097,8 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if split_section_text is not None:
+            manifest_payload["split_section_file"] = SPLIT_SECTION_FILE_NAME
         if surrounding_context:
             manifest_payload["surrounding_context"] = (
                 surrounding_context.manifest_payload()
@@ -8159,6 +8200,7 @@ def prepare_eval_workspace(
         ),
         publisher_history_notes_text=publisher_history_notes_text,
         importer_interface_text=importer_interface_text,
+        split_section_text=split_section_text,
         excluded_import_text=excluded_import_text,
         surrounding_context=surrounding_context,
         amendment_documents=rendered_context.amendment_documents,
@@ -16317,7 +16359,7 @@ Preferred principal output:
                         else None
                     )
                 ),
-                carried_starts=offered_carried_starts(start_date_evidence, source_text),
+                carried_starts=_offered_starts(start_date_evidence, source_text),
             )
         )
     elif (
@@ -16587,7 +16629,7 @@ Primary legal authority:
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
 {inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
-{source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
+{source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{_format_split_section_guidance(workspace.split_section_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
 {INTERPRETATIONS_PROTOCOL}
@@ -17516,6 +17558,34 @@ def _replaced_module_scope(module: ReplacedModule | None) -> Iterator[None]:
         yield
     finally:
         _REPLACED_MODULE.reset(token)
+
+
+@contextlib.contextmanager
+def _split_section_scope(section: SplitSection | None) -> Iterator[None]:
+    """Encode one paragraph of ``section``; ``None`` changes nothing."""
+
+    token = _SPLIT_SECTION.set(section)
+    try:
+        yield
+    finally:
+        _SPLIT_SECTION.reset(token)
+
+
+def _offered_starts(
+    evidence: StartDateEvidence, source_text: str
+) -> tuple[tuple[str, str, date, date | None], ...]:
+    """The carried starts that the prompt offers.
+
+    In a split only the names that the offer lists: the section also holds the
+    rules of every other paragraph.
+    """
+
+    offered = offered_carried_starts(evidence, source_text)
+    section = _SPLIT_SECTION.get()
+    if section is None:
+        return offered
+    listed = section.listed_names()
+    return tuple(item for item in offered if item[0] in listed)
 
 
 def _workspace_start_date_evidence(
@@ -18505,6 +18575,28 @@ Modules that are not import targets (`./{EXCLUDED_IMPORT_FILE_NAME}`):
 === BEGIN {EXCLUDED_IMPORT_FILE_NAME} ===
 {text.rstrip()}
 === END {EXCLUDED_IMPORT_FILE_NAME} ===
+"""
+
+
+def _format_split_section_guidance(text: str | None) -> str:
+    """The names of the landed section; empty outside a split."""
+
+    if not text:
+        return ""
+    return f"""
+Names of the landed section (`./{SPLIT_SECTION_FILE_NAME}`):
+One module of this section is on the base branch today. One module per
+paragraph replaces it, and this encode writes the module of this unit. Other
+modules and programs read the names below. When the text of this unit states
+the rule that a listed name describes, use that exact name once, with the listed
+kind, entity, dtype, period and unit, and keep the listed names of the facts
+that the rule reads. When the text of this unit does not state it, leave the
+name out. The source text decides: never add, widen or join a rule to keep a
+name, and where the text gives the rule to another entity or another fact, follow
+the text. A rule of this unit that no listed name describes gets its own name.
+=== BEGIN {SPLIT_SECTION_FILE_NAME} ===
+{text.rstrip()}
+=== END {SPLIT_SECTION_FILE_NAME} ===
 """
 
 

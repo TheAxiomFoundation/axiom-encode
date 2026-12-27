@@ -458,6 +458,33 @@ of a new module, resolve the owners of the removed module, compare behaviour,
 run whole-tree validation (which today requires equal unit sets on both
 trees), or write a receipt. Those slices come after it.
 
+## Encoding a paragraph of a split
+
+Each landed rule of the section needs a successor with the same name and
+interface below it. A plain encode of a paragraph does not know the section and
+chooses its own names. To give it the names:
+
+1. Prepare a RuleSpec checkout without the section module and its companion.
+2. Keep the landed module in a file outside that checkout.
+3. Run `encode <paragraph citation> --split-section-file <file> --no-sync`.
+
+The encode is refused with `--apply` and with a replacement path, when the
+paragraph is not below the section, and when the checkout still holds the
+section. The workspace then has `split-section.txt`: the names of the rules
+that can belong to the paragraph, each with its interface and the free names
+that its formulas read. It has no formula and no value. The `source` of a landed
+rule gives its place: a rule that names only other paragraphs, or a paragraph
+above the unit, is left out, and a rule whose place is not clear is listed
+apart. The prompt says that the source text decides: a listed name is used only
+where the text of the unit states the rule.
+
+A rule that keeps its name may also keep its start (basis `carried`,
+`docs/validator-checks.md`); the prompt offers the starts of the listed names
+only. The offer decides nothing: a carried start needs the section as the
+replaced module at signing too, and split signing is switched off.
+Rules that join several paragraphs are not offered. They belong to the program
+that uses the section.
+
 ## Split content (inactive)
 
 `reviewed_replacement_split_content` reads the content of a split that
