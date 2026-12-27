@@ -179,6 +179,21 @@ Compared with the stored row (us-mt/manual/dphhs/snap-policy-manual/snap201-1-ho
 
 Finding: YES. 2: Suffix of printed 301a-2, apparent reference to 301-2. The author looked through the stored sections: none is numbered 301a-2; eligible alien status stands in section 301-2.
 
+### Characters 460–470
+
+> SNAP **703**-**1**
+
+| Number | Place | Kind | What it names |
+|---|---|---|---|
+| 703 | 465–468 | section_number | section 703-1 of this manual as the page prints it, for members who are out over work registration; an apparent discrepancy, because the section titled “WORK REGISTRATION Disqualification” is 705-1, while 703-1 is “Good Cause and Unsuitable Employment”: the part before the hyphen |
+| 1 | 469–470 | section_number | section 703-1 of this manual as the page prints it, for members who are out over work registration: the part after the hyphen |
+
+Not asked for by the two number checks: 703 (465–468), stands beside another listed number.
+
+Compared with the stored row (us-mt/manual/dphhs/snap-policy-manual/snap201-1-household-composition/page-9, 2026-07-17-mt-snap-policy-manual): fingerprint `abda876e837a`, clause 460–470, 703 at 465, 1 at 469: agrees.
+
+Finding: YES. 703, 1: Printed 703-1 citation, with acknowledged target discrepancy. Compared by the author with the stored first pages of sections 703-1 and 705-1.
+
 ### Characters 2006–2014
 
 > SNAP **0**-**4**
