@@ -97,6 +97,8 @@ def test_a_us_statute_or_regulation_prompt_offers_an_input(tmp_path, citation):
         "the amount before the exception, as an output whose name says so, and a "
         "second output with `dtype: Judgment` and the formula `not "
         "excepted_under_section_<section>`. Write no `else: 0` for the excepted case.",
+        "For such an amount this form replaces the rule against an exception that "
+        "stands only in a standalone helper",
         "`Notwithstanding section X` needs no input",
         "When a filing-status rule forbids the input and no export exists, defer only "
         "that output",

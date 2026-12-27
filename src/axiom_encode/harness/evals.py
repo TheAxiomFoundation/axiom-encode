@@ -14951,7 +14951,8 @@ _NAMED_PROVISION_INPUT_RULE = """\
     whose name says so, and a second output with `dtype: Judgment` and the
     formula `not excepted_under_section_<section>`. Write no `else: 0` for the
     excepted case. The tests need a pair of cases that differ only in the
-    Boolean of the exception;
+    Boolean of the exception. For such an amount this form replaces the rule against an
+    exception that stands only in a standalone helper;
   - `subject to` a cited limit: name the input for the limit being met or
     exceeded, never `subject_to_...`. `Notwithstanding section X` needs no
     input;
