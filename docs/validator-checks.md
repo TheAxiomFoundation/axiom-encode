@@ -2439,36 +2439,31 @@ Limits:
 
 `complete-source-unit:tests/exception-pair-missing` reads which way an exception
 works. In "No individual may participate as a member of more than one household, unless
-the individual is a resident of a shelter", living in a shelter lifts the ban. So a rule
-under which the shelter resident may take part passes, and one that shuts the shelter
-resident out is refused (issue #3213). The check reads both sides of such a sentence
-(`harness/lifted_ban.py`):
+the individual is a resident of a shelter" (7 CFR 273.3(a), shortened), living in a
+shelter lifts the ban. So a rule under which the shelter resident may take part passes,
+and one that shuts the shelter resident out is refused (issue #3213).
 
-- **The sentence.** "No \<subject\> may, shall, can or will \<verb\> ... unless" and
-  "\<subject\> may not, shall not, must not, will not or cannot \<verb\> ... unless" are
-  bans that the exception lifts, like "No individual is eligible ... unless".
-- **The output.** Beside a ban, a word of denial in the output's name means that the
-  output states the ban, as in `member_barred`, `dual_participation_denied` or
-  `second_household_limit_applies`. It must become false with the exception. Otherwise a
-  word such as "may" or "allowed" in the name means that it states the act, and it must
-  become true. Only for a name with neither does the description count, up to its first
-  "if", "when" or "unless": it often repeats the sentence. If nothing denies, the output
-  states the act.
-- **"Barred" and "prohibited" beside other sentences.** They make an output negative, as
-  "ineligible" does, in a name (`person_barred_from_program`, not
-  `prohibited_transfer_made`) or in a description ("is barred from"). Beside a sentence
-  that the check reads as `[exclude]`, they count only if it says who is or isn't
-  eligible; beside "Use is prohibited, except if ..." they don't.
+The check reads only these printed openings so (`harness/lifted_ban.py`):
 
-These sentences aren't read as such a ban: a ban with "except", a sentence that opens
-with "Unless", a subject with a comma, "and" or "or" ("If it rains, no person may ..."),
-a second statement before the exception, and a ban on a refusal ("No household shall be
-denied benefits unless"), where both `benefits_denied` and `household_eligible` are plain
-outputs.
+- "No individual", "No person", "No household" or "No family", then "may" or "shall";
+- "An individual" or "Individuals" (or person, household, family), then "may not",
+  "shall not", "must not" or "cannot";
+- then "participate", "receive" or "be certified", up to "unless", without another verb,
+  condition, colon or full stop in between.
 
-An output that says the opposite of the act without a word of denial, such as
-`household_keeps_full_benefits` for "may not reduce benefits unless", is taken for the
-act. A right rule with such an output is refused; name the act or the ban instead.
+**The output.** Beside such a ban, and beside "No individual is eligible ... unless", an
+output states the ban if its name says `barred` or `prohibited`
+(`participation_barred`, `person_barred_from_program`, not `prohibited_transfer_made`),
+or `may_not`, `shall_not`, `must_not` or `cannot`, or if its description says "is barred"
+or "is prohibited". The words that count beside every sentence, such as "ineligible",
+count here too. An output that states the ban must become false with the exception, and
+any other output must become true.
+
+Every other sentence has the direction that the check's general rules give it, also when
+it forbids something: "Such term shall not include a payment unless ..." doesn't say
+whether the term helps or harms. For a sentence that needs another direction, a reviewed
+`joint_condition` entry can state the way its facts move the output
+(`docs/reviewed-readings.md`).
 
 ## "Falls" and a lifted bar in New Zealand conditions
 

@@ -143,29 +143,16 @@ def test_the_four_rules_of_the_issue(source, row):
         "No individual may participate as a member of more than one household or in more "
         "than one project area, in any month,",
         "(a) Residency. No individual may participate in more than one household",
-        "No individual may participate in a household, or in a project area,",
-        "No individual may participate under \u00a7 271.2 or 7 U.S.C. 2015",
-        "No individual shall participate twice",
-        "No individual can participate twice",
-        "No individual will participate twice",
-        "No individual who is disabled may participate twice",
-        "No household whose income is above the limit may participate",
-        "No household in which a member is a student may participate",
-        "No person who may apply shall be paid",
-        "Under this section, no individual may participate twice",
-        "Except as provided in paragraph (2), no individual may participate twice",
-        "No deduction shall be allowed under subsection (a)",
-        "An individual may not participate twice",
-        "An individual shall not participate twice",
-        "An individual must not participate twice",
-        "An individual cannot participate twice",
-        "An individual who receives assistance may not participate twice",
-        "A household whose income exceeds the limit may not participate",
-        "The State agency may not terminate benefits",
-        "An individual may not participate in a month in which the individual is away",
+        "B. Individuals may not participate in more than one (1) household",
+        "An individual may not be certified to participate in more than one household",
+        "An individual may not receive aid and commodities (from a program [ABC]),",
+        "(b) A family cannot receive aid for more than a total of 60 months",
+        "No person shall receive aid twice",
+        "A person must not receive aid twice",
+        "Households shall not participate twice",
     ],
 )
-def test_a_plain_ban_is_lifted_by_its_exception(sentence):
+def test_a_printed_ban_is_lifted_by_its_exception(sentence):
     text = f"{sentence} unless the individual is a resident of a shelter."
     assert sc._source_exception_effect_requirement(text) == "enable"
 
@@ -173,42 +160,36 @@ def test_a_plain_ban_is_lifted_by_its_exception(sentence):
 @pytest.mark.parametrize(
     "sentence",
     [
-        # No ban, or a "no" and a "may not" of something else.
-        "An individual may participate in one household",
-        "No later than January 1, the agency shall pay",
-        "No fewer than three members shall apply",
-        "No report is required before the agency shall pay",
-        "A household with no income shall pay",
-        "A household that may not work pays a fee",
-        "The amount that the agency may not recover rises",
-        "The agency may not only visit but also call",
-        # A second statement can own the exception.
-        "No individual may participate twice, and the agency shall pay the claim",
-        "No individual may participate twice and the agency shall pay the claim",
-        "An individual may not participate twice, but the agency pays the claim",
-        "The individual may not participate. The agency pays the claim",
-        # The limits on the subject.
-        "If the income is high, the individual may not participate",
-        "After the agency acts the individual may not participate",
-        # A ban on a refusal: "eligible" and "denied" are both plain outputs.
+        # Other openings and other acts. What "such term" is for isn't in the words.
+        "The exemption shall not continue between terms",
+        "Such term shall not include a payment",
+        "The agency may not terminate benefits",
+        "The individual may not participate",
+        "No individual who is disabled may participate",
+        "No individual may leave the household",
         "No household shall be denied benefits",
-        "The agency may not deny benefits",
-        "No agency may fail to act",
+        "An individual may participate in one household",
+        "An individual may not only participate",
+        # Another verb, condition or sentence can own the exception.
+        "No individual may participate if the household has moved",
+        "No individual may participate twice and the agency shall pay the claim",
+        "No individual may participate. The agency pays the claim",
+        "If it rains, no person may participate",
     ],
 )
-def test_any_other_sentence_keeps_its_direction(sentence):
+def test_any_other_sentence_isn_t_read_as_a_printed_ban(sentence):
     text = f"{sentence} unless the individual is a resident of a shelter."
     assert sc._source_exception_effect_requirement(text) == "exclude"
 
 
 @pytest.mark.parametrize("cue", ["except", "except when", "except if"])
-def test_except_after_a_ban_keeps_its_direction(cue):
+def test_except_after_a_ban_is_not_read_as_lifting_it(cue):
     text = f"No individual may participate twice, {cue} the individual is a student."
     assert sc._source_exception_effect_requirement(text) == "exclude"
 
 
 RIGHT = (NO_NO, YES_NO, YES_YES)
-NOT_FORM = "An individual may not participate as a member of more than one household, unless the individual is a resident of a shelter."
+NOT_FORM = MAY.replace("No individual may", "An individual may not")
 
 
 @pytest.mark.parametrize("source", [MAY, NOT_FORM], ids=["no-may", "may-not"])
@@ -217,74 +198,37 @@ NOT_FORM = "An individual may not participate as a member of more than one house
     [
         ("dual_participation_prohibited", "", True),
         ("member_barred_from_second_household", "", True),
-        ("dual_participation_denied", "", True),
-        ("second_household_limit_applies", "", True),
-        ("one_household_minimum_applies", "", True),
-        ("member_cannot_take_part", "", True),
-        ("one_household_rule_applies", "", True),
-        ("member_in_only_one_household", "", True),
+        ("member_barred_for_dual_participation", "", True),
         ("member_may_not_take_part", "", True),
+        ("member_cannot_take_part", "", True),
         ("member_disqualified", "", True),
-        ("dual_participation", "The person may not take part in this household.", True),
-        ("dual_participation", "True when the person is prohibited from it.", True),
-        ("dual_participation", "No individual may take part twice, unless.", True),
+        ("dual_participation", "The person is prohibited from it.", True),
         ("dual_participation", "", False),
         ("member_may_take_part", "", False),
-        ("dual_participation_allowed", "", False),
         ("dual_participation_not_prohibited", "", False),
-        ("dual_participation", "The person isn't let into a second one.", True),
-        ("dual_participation", "Living in two households. It is barred.", False),
-        # The description repeats the sentence, the name says what "true" means.
+        ("member_passes_dual_participation_rule", "", False),
         ("member_may_take_part", MAY, False),
     ],
 )
-def test_the_output_of_a_ban_is_read_by_its_words(
-    source, name, description, states_ban
-):
+def test_the_output_of_a_printed_ban(source, name, description, states_ban):
     barred = _refused(source, name, BARRED, RIGHT, description)
     allowed = _refused(source, name, MAY_TAKE_PART, RIGHT, description)
     assert (barred, allowed) == ((None, "enable") if states_ban else ("enable", None))
 
 
 @pytest.mark.parametrize(
-    ("source", "name", "formula", "right"),
+    ("source", "name", "formula"),
     [
-        # A grant with an exception, and a refusal with a condition.
-        ("A person is eligible unless {}.", "person_barred", B, True),
-        ("A person is eligible unless {}.", "person_barred", f"not {B}", False),
-        ("A person is eligible unless {}.", "person_eligible", f"not {B}", True),
-        ("A person is not eligible if {}.", "person_prohibited", B, True),
-        # Sentences that aren't read as such a ban: the words don't count beside them.
-        ("Use of a hall is prohibited, except if {}.", "use_prohibited", B, False),
-        (
-            "Use of a hall is prohibited, except if {}.",
-            "use_prohibited",
-            f"not {B}",
-            True,
-        ),
-        ("If it rains, a person may not work, unless {}.", "work_barred", B, False),
-        (
-            "If it rains, a person may not work, unless {}.",
-            "work_barred",
-            f"not {B}",
-            True,
-        ),
-        (
-            "No household shall be refused unless {}.",
-            "household_eligible",
-            f"not {B}",
-            True,
-        ),
-        ("The agency may not terminate it unless {}.", "agency_may_terminate", B, True),
-        ("The agency may not terminate it unless {}.", "termination_allowed", B, True),
+        ("Use of a hall is prohibited, except if {}.", "use_prohibited", f"not {B}"),
+        ("If it rains, a person may not work, unless {}.", "work_barred", f"not {B}"),
+        ("A person is eligible unless {}.", "person_eligible", f"not {B}"),
     ],
 )
-def test_a_bar_word_counts_only_beside_a_sentence_that_is_read(
-    source, name, formula, right
+def test_bar_words_count_only_beside_a_ban_that_an_exception_lifts(
+    source, name, formula
 ):
     text = source.format("the member is a resident of a shelter")
-    refused = _refused(text, name, formula, ((0,), (1,)), facts=(B,))
-    assert (refused is None) is right
+    assert _refused(text, name, formula, ((0,), (1,)), facts=(B,)) is None
 
 
 @pytest.mark.parametrize(
@@ -292,31 +236,34 @@ def test_a_bar_word_counts_only_beside_a_sentence_that_is_read(
     [
         ("person_barred", True),
         ("person_barred_from_program", True),
-        ("transfer_prohibited_under_section_1", True),
+        ("person_may_not_take_part", True),
         ("person_not_barred", False),
         ("transfer_no_longer_prohibited", False),
         ("prohibited_transfer_made", False),
         ("barred_person_receives_notice", False),
-        ("rebarred_steel", False),
+        ("person_may_not_only_apply", False),
     ],
 )
-def test_a_name_that_states_a_bar(name, bar):
-    assert sc._rule_has_negative_output_semantics(None, fallback_name=name) is bar
+def test_a_name_that_states_a_ban(name, bar):
+    read = sc._rule_has_negative_output_semantics
+    assert read(None, fallback_name=name, beside_ban=True) is bar
+    assert read(None, fallback_name=name) is False
 
 
 @pytest.mark.parametrize(
     ("description", "bar"),
     [
         ("The person is barred from taking part.", True),
-        ("The person shall be prohibited from taking part.", True),
         ("The person is not barred from taking part.", False),
         ("A person who is barred receives a notice.", False),
         ("The person takes part if the spouse is barred.", False),
     ],
 )
-def test_a_description_that_states_a_bar(description, bar):
+def test_a_description_that_states_a_ban(description, bar):
     rule = {"name": "taking_part", "description": description}
-    assert sc._rule_has_negative_output_semantics(rule, fallback_name="x") is bar
+    read = sc._rule_has_negative_output_semantics
+    assert read(rule, fallback_name="x", beside_ban=True) is bar
+    assert read(rule, fallback_name="x") is False
 
 
 def test_two_facts_of_one_exception():
@@ -343,7 +290,7 @@ def test_a_required_exception_beside_a_ban():
     for name, formula, found in (
         ("member_barred", BARRED, None),
         ("member_barred", f"{A} and {B}", B),
-        ("dual_participation_denied", f"not {B}", None),
+        ("member_may_not_take_part", f"not {B}", None),
         ("member_may_take_part", MAY_TAKE_PART, None),
     ):
         rule = {"name": name, "dtype": "Judgment", "versions": [{"formula": formula}]}
@@ -374,19 +321,3 @@ def test_the_replay_fixture_has_no_finding():
     )
     report = replay_case(case)
     assert (report["error"], report["issues"]) == (None, [])
-
-
-def test_a_ban_with_a_condition_and_an_exception():
-    """The pair on the exception is asked for, not the one on the condition."""
-
-    text = (
-        "No benefits may be paid if the household has moved unless the agency agrees."
-    )
-    facts = ("household_has_moved", "agency_agrees")
-    paid = f"not {facts[0]} or {facts[1]}"
-    assert _refused(text, "benefits_may_be_paid", paid, RIGHT, facts=facts) is None
-    denied = f"{facts[0]} and not {facts[1]}"
-    assert _refused(text, "payment_barred", denied, RIGHT, facts=facts) is None
-    wrong = f"not {facts[0]} and not {facts[1]}"
-    rows = (NO_NO, NO_YES, YES_NO)
-    assert _refused(text, "benefits_may_be_paid", wrong, rows, facts=facts) == "enable"
