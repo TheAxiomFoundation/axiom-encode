@@ -667,7 +667,18 @@ versions), in this order (`start_basis`):
   `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
   strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
-  differs from `source_as_of`. A `CURRENCY_DATE_FIELDS` date is no basis
+  differs from `source_as_of`. An `expression_date` that is the day of a server
+  date of the same row is no basis: `SERVER_DATE_FIELDS` (`source_last_modified`,
+  `source_file_modified`, `original_last_modified`, `source_index_updated`) hold
+  the day on which the publisher's server or index last changed the file. A named
+  date field with the same date still is one. The `expression_date` bars the
+  snapshot as before, so such a unit has no corpus start unless its text, its
+  heading or a named field gives one. The check reads the unit's own row and does
+  not say that the page states no date: a page can print the date of a section in
+  another row ("Effective Date: 12/15/2025"). It also does not see a server or
+  edition date that no field of the row names. The start rule of the prompt does
+  not know this refusal yet, so it can still offer such a date; the issue names it.
+  A `CURRENCY_DATE_FIELDS` date is no basis
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
