@@ -1040,9 +1040,10 @@ carried start gets its label. All of this must hold for each document:
   or above it from the section on. The section is the smallest part that counts:
   an act that amends 2015(o) can move or rewrite another part of 2015.
 - Neither its title, its metadata nor its text prints the number of the unit's
-  section, except in a date (`July 4, 2025`, `fiscal year 2025`). They print no
-  range of numbers that holds it (`2015 through 2018`) and no part of the Code
-  without a section number (`2011 et seq.`, `Chapter 51 of title 7`).
+  section, except in a date (`July 4, 2025`, `fiscal year 2025`, `2025-07-04`).
+  They print no range of numbers that holds it (`2015 through 2018`, `2015-18`).
+  They name no part of the Code without a section number (`2011 et seq.`, `Chapter
+  51 of title 7`), and do not say that a whole act, Code or title `is amended`.
 - A document without a target is the commencement section of such documents only,
   and it states no `commencement_date`.
 - The unit's own scope holds no amending act that names its target in words:
@@ -1050,8 +1051,9 @@ carried start gets its label. All of this must hold for each document:
 
 Everything else still bars the carry: the name of an act, a document found by its
 name, a bound text without its document, a unit outside the U.S. Code. Limits: an
-act that amends the unit, does not declare it, and cites it only by the act's own
-section number (`section 8(a) of the Food and Nutrition Act`) is not seen, and an
+act that amends the unit without declaring it is not seen when its text does not
+print the section number of the Code or one of the forms above, for example when
+it cites only the act's own section (`Section 8 of such Act shall read`), and an
 unbound act of another scope is not read. Nothing else changes for such a unit; a
 new module there is checked as before.
 
