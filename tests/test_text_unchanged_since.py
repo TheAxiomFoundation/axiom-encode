@@ -762,7 +762,9 @@ def _carried(ev, start, text=SILENT):
     payload = module(start, cite=UNIT)
     raw = yaml.safe_dump(payload, sort_keys=False)
     ev = replace(
-        ev, replaced_module=sde.ReplacedModule("us/regulation/7/273/9/d.yaml", raw)
+        ev,
+        replaced_module=sde.ReplacedModule("us/regulation/7/273/9/d.yaml", raw),
+        texts_above=(),
     )
     record = sde.module_start_bases(payload, text, evidence=ev, raw_content=raw)[0]
     return record.basis, record.carry_refusal or ""
