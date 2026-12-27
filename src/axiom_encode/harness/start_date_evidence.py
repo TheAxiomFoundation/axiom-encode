@@ -3382,8 +3382,8 @@ def replacement_carry_refusal(
         )
     if proved not in (None, start, UNCHANGED_SINCE_FIRST_SERVED):
         return (
-            f"before `{proved}` the publisher's text was another one, or the unit "
-            "was not there"
+            f"before `{proved}` the publisher's text, the text above it or its "
+            "place was different, or the unit was not there"
         )
     # On the publisher's first day no earlier text can be compared, so the proof
     # says nothing against an earlier start.

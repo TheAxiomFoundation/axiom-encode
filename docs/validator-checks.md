@@ -995,10 +995,11 @@ no start (`replacement_carry_refusal`). All of these hold:
   since which the corpus proves the text unchanged (`text_unchanged_since`) is
   no such date. A start on it is judged as on a row without the field. So is an
   earlier start, but only when the date is 2017-01-01, the first day that eCFR
-  serves: after that day, eCFR showed another text, or no such paragraph, before
-  the date. A start after the date is refused, because the text was already in
-  force; the check does not see the date when the text above the unit prints one
-  or when the unit is composed of more rows. A field that
+  serves. When the date is later, eCFR showed another text, or no such paragraph,
+  before it, and an earlier start is refused. A start after the date is refused,
+  because the text was already in force. The check sees the date in neither case
+  when the text above the unit prints one or when the unit is composed of more
+  rows; such a unit is judged as a row without the field. A field that
   is no proof stays a barrier.
 
 For the unit text and the proof texts, a wider reader decides here
