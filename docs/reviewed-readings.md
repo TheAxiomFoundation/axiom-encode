@@ -429,72 +429,82 @@ person and for a much larger group.
 
 An `arithmetic_step` entry says that the page's condition word asks no fact, because it
 belongs to an arithmetic step that answers it. It supplies `step` instead of
-`operand_words`: `{"form": "excess_if_any", "rule": "excess_of_income"}`. `rule` is the
-name of the module's rule that is the step: lower-case letters, digits and underscores, and
-none of the engine's own words. `form` is one of three, and `text` is the whole of its
-printed words:
+`operand_words`:
 
-* `excess_if_any`: "excess (if any) of".
-* `greater_of`: "(or, if greater, the rent)". One to eight plain words name the amount.
-* `rounding_applies`: "If the amount in paragraph (1) is not a multiple of $50, such
-  amount shall be rounded to the next lowest multiple of $50." with its full stop. The
-  sentence can also say "any amount" or "the dollar amount", name no place, or add
-  ", after being increased under paragraph (2)," before "is not".
+```json
+{"form": "excess_if_any", "rule": "excess_of_income", "amounts": ["income", "costs"]}
+```
+
+`rule` is the name of the module's rule that is the step. `amounts` are the names of its
+two amounts, in the order of the step. The three names differ, hold lower-case letters,
+digits and underscores, and aren't words of the engine. `form` is one of two, and `text`
+is the whole of its printed words:
+
+* `excess_if_any`: "excess (if any) of". The formula is `max(0, income - costs)` or
+  `max(income - costs, 0)`.
+* `greater_of`: "(or, if greater, the rent)". One to eight plain words name the amount,
+  each of letters, with single hyphens between them. The formula is `max(wages, rent)` or
+  `max(rent, wages)`.
 
 A list with an entry whose words hold a second condition word can't be read.
 
-The entry answers only "if any", "if greater" or the "If" of the sentence. The pair of
-cases for this word falls away if the check knows all that touches the step:
+The entry answers only "if any" or "if greater". The check asks for no pair of cases for
+this word if it finds all of the following, and in every other case it asks as without
+the entry:
 
-* **The words stand by themselves** in a marked provision of the source, and leaving out
-  the answered word changes the reading of no other condition word. The source holds no
-  invisible sign.
-* **The named rule is the step.** It's a derived rule with the dtype `Money`, its `source`
-  cites the clause itself, and its formula proof quotes the entry's words in a passage that
-  stands once in the source. Its whole formula is `max(0, a - b)`, `max(a - b, 0)`,
-  `max(a, b)` or `floor(a / u) * u`, character by character, with the names of two
-  different amounts. No other entry of this kind names the rule.
-* **No other rule quotes the condition,** whatever it cites: "excess (if any) of", "if
-  greater" or "is not a multiple of", in `excerpt` or in `quote`, whole or in part. Only
-  letters and digits count for this comparison. Another part of the clause can be quoted.
-* **Every other amount of the clause reads the step or is read by it,** itself or through
-  other rules. An amount belongs to the clause if it cites the clause or a part of it, or
-  quotes from it. A quote that the source doesn't hold counts as one from the clause if it
-  names this source, a text above it or a part of it. A printed number, a yes or no, and a
-  number of people that a rule only hands on aren't amounts.
-* **The step, every rule that reads it, every other amount of the clause and every rule on
-  the way are plain.** Each is derived, with the dtype `Money` or `Judgment` and the step's
-  entity, period and unit. It has no fields but `name`, `kind`, `entity`, `dtype`,
-  `period`, `unit`, `label`, `description`, `source`, `source_url`, `metadata` and
-  `versions`, and one version with `effective_from`, the same day as the step's, and
-  `formula`.
-* **Their formulas hold only** names, numbers, `+`, `-`, `*`, `/` between two blanks,
-  comparisons, `min`, `max` and branches. A rule that the step reads can also hold `and`,
-  `or`, `not`, `floor` and a number looked up in a table.
-* **Every rule of the file has a version and cites in full,** such as "26 U.S.C. 24(d)(1);
-  26 U.S.C. 24(d)(2)": no abbreviated list, no range. Each quote names the path of its
-  text. The file has no other top-level field than `format`, `imports`, `inputs`, `module`
-  and `rules`, no relation of the type `sets`, and the step's name stands nowhere else.
+* **The words.** They stand in a marked provision of the source. The smallest one holds no
+  other condition word that the check reads, but for the word of another entry of this
+  kind that holds too. Before the words stand blanks or line ends, and before those a
+  letter from A to Z, a digit or one of `, ; : . ) —`. Behind them stand an optional
+  comma, semicolon or full stop, blanks or line ends and then such a letter, a digit, `$`,
+  `(` or `“`, or the end of the source. Or a dash stands there, with a `(` behind it or
+  with blanks or line ends and then such a letter, a digit or `(`.
+* **The step.** The named rule is derived, has the dtype `Money`, cites the provision
+  itself, and holds one of the two formulas, character by character. Its formula proof
+  quotes the entry's words in a passage that stands once in the source. No other entry
+  names the rule.
+* **The two amounts.** The rule of an amount can only hand on a name if the file imports
+  it and has no rule and no input with that name. Two amounts don't hand on the same
+  result.
+* **The quotes.** Every quote in a proof of the file names the path of its text. No quote
+  holds a part of the entry's words, "excess", "if any" and "of" or "if greater", but for
+  the step's own, and these hold all of them. A quote with the path of this source, of a
+  text above it or of a part of it stands in the source. The check compares letters and
+  digits; the source and the quotes hold no letters but Latin ones.
+* **Every other amount of the provision** reads the step or is read by it, itself or
+  through other rules. An amount belongs to the provision if it cites the provision or a
+  part of it, or quotes from it. A printed number, a yes or no, and a number of people
+  that a rule only hands on aren't amounts.
+* **The rules that touch the step:** the step, every rule that reads it, itself or through
+  other rules, every other amount of the provision and the rules between it and the step.
+  Each is derived, with the dtype `Money` or `Judgment` and the step's entity, period and
+  unit; a yes or no can leave out the unit. It has no fields but `name`, `kind`,
+  `entity`, `dtype`, `period`, `unit`, `label`, `description`, `source`, `source_url`,
+  `metadata` and `versions`, and one version with `effective_from`, the same day as the
+  step's, and `formula`.
+* **Their formulas** are ones that the check can parse, and hold only names, numbers, `+`,
+  `-`, `*`, `/` between two blanks, comparisons, `min`, `max` and branches. A yes or no
+  can also be `not` and the name of one other yes or no. A rule that the step reads can
+  also hold `and`, `or`, `not`, `floor` and a number looked up in a table.
+* **The file.** Every rule has a version and cites in full, such as "26 U.S.C. 24(d)(1);
+  26 U.S.C. 24(d)(2)": no abbreviated list, no range, and a section number of digits with
+  up to two letters and one decimal part. The file has no top-level field but `format`,
+  `imports`, `inputs`, `module` and `rules`, and no relation of the type `sets`. The
+  step's name stands nowhere else.
 
-Anything that isn't on this list leaves the demand as it is, with the same finding as
-without the entry. Every other condition word that the check reads in the clause still
-needs its pair of cases, and no other demand changes. A condition in other words is for
-the reviewer.
+**What the reviewer of the module checks.** The check doesn't establish that a result of
+the file depends on the step. A formula can name the step and give the same result without
+it. The reviewer also checks that the two amounts are the page's and stand in its order,
+and whether the provision holds a condition in words that the check doesn't read. For an
+amount that a rule only hands on, the reviewer looks at the import behind the name.
 
-`reviewer_must_verify` holds the two questions of the form, word for word. The first asks
-about the page and the second about the file under review: the module's reviewer reads
-both together with the module and its cases.
-
-The author adds a question in numbers, up to what the page does with the result of the
-step. For a credit that "shall not exceed the excess (if any) of" one amount over another:
-"With 4,000 and 1,000, the limit is 3,000. Is the credit then 2,500 where paragraph (1)
-gives 2,500, and 3,000 where it gives 3,500?" The evidence page holds the cases behind the
-numbers.
-
-This kind is for six places in 26 U.S.C. 24 and 32. An entry for any other place needs a
-decision of its own. For that decision the author first works out, for the clause, files
-that take another amount and files that use the result in another way, with the numbers
-that tell each of them from the right file.
+`reviewer_must_verify` holds the four questions of the form, word for word. The first and
+the last are the same for both forms: "Does each result that the file gives for these
+words really use the step, in every case? Name a case in which another result of the step
+changes it. The check doesn't establish this." and "Does a rule only hand on an imported
+result as one of the two amounts? Then look at the import behind the name: is it the
+page's amount?" The second asks about the page and the third about the file under review.
+The module's reviewer reads all four together with the module and its cases.
 
 * `excess_if_any`: "Which amount is taken from which, for whom (each person, each
   activity or all together), and what does the page do with the excess: pay it, use it
@@ -506,9 +516,17 @@ that tell each of them from the right file.
   the greater one: from all of it, or only from the part above another amount?" and
   "Does the file compare exactly these two amounts, work out from the greater one
   exactly what the page says, and use it nowhere else?"
-* `rounding_applies`: "Which amount is rounded, after which steps, and how many times?"
-  and "Does the file round exactly this whole amount, not the increase alone and no
-  amount already rounded, down to this multiple, and leave the result as it is?"
+
+The author adds a question in numbers, up to what the page does with the result of the
+step. For a credit that "shall not exceed the excess (if any) of" one amount over another:
+"With 4,000 and 1,000, the limit is 3,000. Is the credit then 2,500 where paragraph (1)
+gives 2,500, and 3,000 where it gives 3,500?" The evidence page holds the cases behind the
+numbers.
+
+This kind is for five places in 26 U.S.C. 24 and 32. An entry for any other place needs a
+decision of its own. For that decision the author first works out, for the provision,
+files that take another amount and files that use the result in another way, with the
+numbers that tell each of them from the right file.
 
 ## Readings that need no entry
 

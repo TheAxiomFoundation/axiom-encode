@@ -635,7 +635,7 @@ def residual(branch, text, rows):
         branch,
         text,
         [
-            arithmetic_step.cue(r) if r["reading"] == "arithmetic_step" else span(r)
+            span(r)
             for r in rows
             if r["reading"] in ("arithmetic_step", "hypothetical", "joint_condition")
         ],
@@ -1237,6 +1237,8 @@ def needs_pair(branch, text, rows):
         # that a reviewer named for it.
         return False
     remaining = residual(branch, text, rows)
-    return remaining == branch.text or bool(
-        sc._source_exception_or_applicability_matches(remaining)
+    return (
+        remaining == branch.text
+        or arithmetic_step.leaves_more(rows, text, branch.start, branch.text)
+        or bool(sc._source_exception_or_applicability_matches(remaining))
     )

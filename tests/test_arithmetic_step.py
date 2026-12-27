@@ -27,43 +27,45 @@ EXCESS = (
 )
 GREATER = "(or, if greater, the rent)"
 LEVY = f"(a) Levy. The levy is paid on the wages {GREATER} of the worker."
-MULTIPLE = (
-    "If the amount in paragraph (a) is not a multiple of $7, such amount shall be "
-    "rounded to the next lowest multiple of $7."
-)
-ROUNDED = f"(a) Levy. The levy is the wages of the worker.\n(b) Rounding. {MULTIPLE}"
 STEPS = {
     "excess_if_any": (EXCESS, IF_ANY),
     "greater_of": (LEVY, GREATER),
-    "rounding_applies": (ROUNDED, MULTIPLE),
 }
+USE = (
+    "Does each result that the file gives for these words really use the step, in every "
+    "case? Name a case in which another result of the step changes it. The check "
+    "doesn't establish this."
+)
+IMPORT = (
+    "Does a rule only hand on an imported result as one of the two amounts? Then look at "
+    "the import behind the name: is it the page's amount?"
+)
 QUESTIONS = {
     "excess_if_any": [
+        USE,
         "Which amount is taken from which, for whom (each person, each activity or all "
         "together), and what does the page do with the excess: pay it, use it as a "
         "limit, or take it into another step?",
         "Does the file take exactly these two amounts, each whole and not already "
         "limited or netted with another, for the same people, and then use the excess "
         "just as the page says, with no step left out and none added?",
+        IMPORT,
     ],
     "greater_of": [
+        USE,
         "Which two amounts does the page compare, and what does it work out from the "
         "greater one: from all of it, or only from the part above another amount?",
         "Does the file compare exactly these two amounts, work out from the greater "
         "one exactly what the page says, and use it nowhere else?",
-    ],
-    "rounding_applies": [
-        "Which amount is rounded, after which steps, and how many times?",
-        "Does the file round exactly this whole amount, not the increase alone and no "
-        "amount already rounded, down to this multiple, and leave the result as it is?",
+        IMPORT,
     ],
 }
 # The rule that is the step, as the entries below name it.
 NAMES = {
     "excess_if_any": "excess",
     "greater_of": "levied_amount",
-    "rounding_applies": "rounded_levy",
 }
+AMOUNTS = ["wages", "rent"]
 
 
 def _rule(name, *formulas, quote=None, cites="(a)", dtype="Money", **changes):
@@ -93,13 +95,15 @@ def _rule(name, *formulas, quote=None, cites="(a)", dtype="Money", **changes):
 def _entry(step, **changes):
     text, words = STEPS[step]
     text = changes.pop("source", text)
+    names = {"rule": NAMES[step], "amounts": AMOUNTS}
+    names = {key: changes.pop(key, value) for key, value in names.items()}
     return {
         "citation_path": CITATION,
         "source_text_sha256": rr.text_sha256(text),
         "physical_start": text.index(words),
         "text": words,
         "reading": "arithmetic_step",
-        "step": {"form": step, "rule": changes.pop("rule", NAMES[step])},
+        "step": {"form": step, **names},
         "reason": "The step itself answers the condition word.",
         "not_examined": ["The amounts themselves."],
         "reviewer_must_verify": QUESTIONS[step],
@@ -150,12 +154,12 @@ def _add_a_second_paragraph(monkeypatch):
     monkeypatch.setitem(STEPS, "excess_if_any", (text, IF_ANY))
 
 
-def _settled(monkeypatch, step, rules):
+def _settled(monkeypatch, step, rules, top=None):
     """Whether the entry takes the pair away; else every finding stays as it is."""
 
     text = STEPS[step][0]
-    before = _issues(monkeypatch, text, rules)
-    after = _issues(monkeypatch, text, rules, _entry(step))
+    before = _issues(monkeypatch, text, rules, top=top)
+    after = _issues(monkeypatch, text, rules, _entry(step), top=top)
     [pair] = _pairs(before)
     if not _pairs(after):
         assert after == tuple(issue for issue in before if issue != pair)
@@ -193,28 +197,9 @@ def _levied(*formulas, **changes):
     return [_rule("levied_amount", *formulas, **{"quote": LEVY[10:], **changes})]
 
 
-def _rounded(*formulas, **changes):
-    settings = {"quote": MULTIPLE, "cites": "(b)", **changes}
-    return [
-        _rule("levy", "wages"),
-        _rule(
-            "unit",
-            "7",
-            kind="parameter",
-            cites="(b)",
-            quote="next lowest multiple of $7.",
-        ),
-        _rule("rounded_levy", *formulas, **settings),
-    ]
-
-
-DOWN = "floor(levy / unit) * unit"
-
-
 RIGHT = {
     "excess_if_any": lambda: [_excess(DIFFERENCE)],
     "greater_of": lambda: _levied("max(wages, rent)"),
-    "rounding_applies": lambda: _rounded(DOWN),
 }
 
 
@@ -229,13 +214,12 @@ RIGHT = {
         ("excess_if_any", [_quoted_as_quote(_excess(DIFFERENCE))]),
         ("greater_of", _levied("max(wages, rent)")),
         ("greater_of", _levied("max(rent, wages)")),
-        ("rounding_applies", _rounded(DOWN)),
     ],
 )
 def test_the_named_rule_that_is_the_step_meets_the_entry(monkeypatch, step, rules):
     assert _settled(monkeypatch, step, rules)
     for name in ("award", "Excess", "excess "):
-        other = {**_entry(step), "step": {"form": step, "rule": name}}
+        other = _entry(step, rule=name)
         text = STEPS[step][0]
         if name == "award":
             before = _issues(monkeypatch, text, rules)
@@ -256,7 +240,7 @@ def test_the_named_rule_that_is_the_step_meets_the_entry(monkeypatch, step, rule
             _rule("old", "age", dtype="Judgment"),
         ],
         # Rules that the step reads, with facts joined and a number from a table.
-        [_rule("wages", "gross_wages", cites="(a)(1)")],
+        [_rule("wages", "gross_wages - 1", cites="(a)(1)")],
         [_rule("wages", "if old and not sick: basic else: table[size]")],
         [_rule("wages", "floor(gross / 10) * 10")],
         # No amounts: a yes or no, a number of people handed on, and printed numbers.
@@ -271,7 +255,7 @@ def test_the_named_rule_that_is_the_step_meets_the_entry(monkeypatch, step, rule
             )
         ],
         # A quote of another part of the clause.
-        [_rule("wages", "gross_wages", quote="the wages of the worker, over")],
+        [_rule("wages", "gross_wages - 1", quote="the wages of the worker, over")],
         [_rule("fee", "15", kind="parameter", quote="the wages of the worker, over")],
     ],
 )
@@ -295,6 +279,8 @@ def test_other_rules_of_the_clause_beside_the_step(monkeypatch, others):
                 "max(0, wages)",
                 "max(0, wages - wages)",
                 "max(0, wages - rent, 1)",
+                "max(0, rent - wages)",
+                "max(0, pay - rent)",
                 "max(0, wages - rent - 1)",
                 "max(0, wages - rent) * 2",
                 "max(0, wages - rent) + 50",
@@ -324,30 +310,12 @@ def test_other_rules_of_the_clause_beside_the_step(monkeypatch, others):
                 "min(wages, rent)",
                 "wages + rent",
                 "max(wages, wages)",
+                "max(wages, tips)",
                 "max(wages, 0)",
                 "max(wages, rent, 0)",
                 "0.05 * max(wages, rent)",
                 "max(wages, rent - 1)",
                 "max(wages, other/rent)",
-            )
-        ),
-        *(
-            ("rounding_applies", formula)
-            for formula in (
-                "levy",
-                "ceil(levy / unit) * unit",
-                "floor(levy / unit + 0.5) * unit",
-                "floor(levy / unit)",
-                "floor(levy / unit) * levy",
-                "floor(levy / unit) + unit",
-                "floor(levy * unit) * unit",
-                "floor(levy/unit) * unit",
-                "floor(levy/ unit) * unit",
-                "floor(levy /unit) * unit",
-                "floor(levy / unit)*unit",
-                "floor(levy / 7) * 7",
-                "floor(unit / unit) * unit",
-                "unit * floor(levy / unit)",
             )
         ),
     ],
@@ -356,7 +324,6 @@ def test_another_formula_keeps_the_pair(monkeypatch, step, formula):
     rules = {
         "excess_if_any": lambda: [_excess(formula)],
         "greater_of": lambda: _levied(formula),
-        "rounding_applies": lambda: _rounded(formula),
     }[step]()
     assert not _settled(monkeypatch, step, rules)
 
@@ -372,7 +339,7 @@ def _way(**changed):
     """
 
     rules = [
-        _rule("wages", "gross_wages", cites="(a)(1)"),
+        _rule("wages", "gross_wages - 1", cites="(a)(1)"),
         _excess(DIFFERENCE),
         _rule("half", "excess / 2", cites="(b)"),
         _rule("rest", "half - 1", cites="(b)"),
@@ -441,6 +408,50 @@ def test_the_step_and_its_readers_hold_nothing_unknown(monkeypatch, name, change
     assert _settled(monkeypatch, "excess_if_any", rules) is (name == "wages")
 
 
+def test_only_the_whole_name_of_a_reader_counts(monkeypatch):
+    _add_a_second_paragraph(monkeypatch)
+    for name, settled in (("the_half", True), ("half_day", True), ("half", False)):
+        for blank in ("", "\n", "\x0b", "\u2028"):
+            rules = [_excess(DIFFERENCE), _rule("half", "excess / 2")]
+            rules += [_rule("fee", f"ceil({blank}{name})", cites="(b)")]
+            assert _settled(monkeypatch, "excess_if_any", rules) is settled
+
+
+def test_a_yes_or_no_can_be_the_opposite_of_another(monkeypatch):
+    _add_a_second_paragraph(monkeypatch)
+    small = _rule("small", "excess < 100", dtype="Judgment", cites="(b)")
+    for formula, dtype, settled in (
+        ("not small", "Judgment", True),
+        ("not small", "Money", False),
+        ("not not small", "Judgment", False),
+        ("not (small)", "Judgment", False),
+        ("not excess < 100", "Judgment", False),
+        ("not small and old", "Judgment", False),
+        ("old and not small", "Judgment", False),
+    ):
+        large = _rule("large", formula, dtype=dtype, cites="(b)")
+        rules = [_excess(DIFFERENCE), small, large]
+        assert _settled(monkeypatch, "excess_if_any", rules) is settled
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"versions": _version("half", to="2026-12-31")},
+        {"versions": _version("half", effective_to="2026-12-31")},
+        {"rounding": "floor"},
+        {"entity": "Household"},
+    ],
+)
+def test_a_rule_that_reads_a_reader_is_plain_too(monkeypatch, changes):
+    _add_a_second_paragraph(monkeypatch)
+    rules = [_excess(DIFFERENCE), _rule("half", "excess / 2")]
+    rules += [_rule("fee", "half", cites="(b)")]
+    assert _settled(monkeypatch, "excess_if_any", rules)
+    rules[2] |= changes
+    assert not _settled(monkeypatch, "excess_if_any", rules)
+
+
 def test_every_amount_has_the_unit_of_the_step(monkeypatch):
     rules = [
         _excess(DIFFERENCE, unit="USD"),
@@ -448,7 +459,10 @@ def test_every_amount_has_the_unit_of_the_step(monkeypatch):
         _rule("award", "if small: excess else: 0", unit="USD"),
     ]
     assert _settled(monkeypatch, "excess_if_any", rules)
-    del rules[2]["unit"]
+    for unit, settled in (("USD", True), ("GBP", False)):
+        rules[1]["unit"] = unit
+        assert _settled(monkeypatch, "excess_if_any", rules) is settled
+    del rules[1]["unit"], rules[2]["unit"]
     assert not _settled(monkeypatch, "excess_if_any", rules)
 
 
@@ -458,11 +472,11 @@ def test_every_amount_has_the_unit_of_the_step(monkeypatch):
         {"rounding": "floor"},
         {"default": 0},
         {"entity": "Household"},
-        {"versions": _version("pay") + _version("0", "2025-01-01")},
+        {"versions": _version("pay - 1") + _version("0", "2025-01-01")},
     ],
 )
 def test_an_amount_of_the_clause_that_the_step_reads_is_plain(monkeypatch, changes):
-    wages = _rule("wages", "pay")
+    wages = _rule("wages", "pay - 1")
     assert _settled(monkeypatch, "excess_if_any", [_excess(DIFFERENCE), wages])
     rules = [_excess(DIFFERENCE), {**wages, **changes}]
     assert not _settled(monkeypatch, "excess_if_any", rules)
@@ -501,6 +515,8 @@ def test_an_amount_of_the_clause_under_the_step_is_known_too(monkeypatch):
         "if days_between(period_start, excess) > 0: wages else: rent",
         "Excess - rent",
         "max - excess",
+        "excess ** 2",
+        "(wages, excess)",
     ],
 )
 def test_every_amount_of_the_clause_is_tied_to_the_step(monkeypatch, formula, cites):
@@ -516,6 +532,10 @@ def test_every_amount_of_the_clause_is_tied_to_the_step(monkeypatch, formula, ci
         "if excess > 0 and old: 1 else: 0",
         "excess -> rent",
         "ceil(\nexcess)",
+        "excess ** 2",
+        "(rent, excess)",
+        "excess +",
+        "0 < excess < rent",
         "ceil(\x0bexcess)",
     ],
 )
@@ -523,21 +543,83 @@ def test_no_rule_reads_the_step_in_an_unknown_way(monkeypatch, formula):
     _add_a_second_paragraph(monkeypatch)
     rules = [_excess(DIFFERENCE), _rule("bonus", formula, cites="(b)")]
     assert not _settled(monkeypatch, "excess_if_any", rules)
-    rules[1]["versions"] = _version(formula.replace("excess", "wages"))
+    rules[1]["versions"] = _version(formula.replace("excess", "net"))
     assert _settled(monkeypatch, "excess_if_any", rules)
 
 
+WORDS = """
+abs all amend and any calendar_years_to_months ceil count count_over_periods count_where
+date_add_days date_add_months date_add_years days_between elif else entity exactly_one
+exists false floor from if input_for_year len match max max_over_periods max_where min
+min_over_periods min_where not only only_related or period_end period_start round sum
+sum_over_periods sum_top_n_over_periods sum_where to true
+""".split()
+
+
+@pytest.mark.parametrize("name", WORDS)
+def test_a_word_of_the_engine_names_nothing(monkeypatch, name):
+    for changes in ({"rule": name}, {"amounts": ["wages", name]}):
+        with pytest.raises(ValueError):
+            rr.parse(json.dumps(_entry("excess_if_any", **changes)))
+    # Nor does it name an amount that a reader of the step takes.
+    for other in ("rent", name):
+        rules = [_excess(DIFFERENCE), _rule("award", f"min(excess, {other})")]
+        assert _settled(monkeypatch, "excess_if_any", rules) is (other == "rent")
+
+
 @pytest.mark.parametrize(
-    "name", ["period_start", "days_between", "floor", "max", "to", "match"]
+    ("imports", "handed_on", "settled"),
+    [
+        (["us:statutes/99/1#pay"], {"wages": "pay"}, True),
+        (["us:statutes/99/1#pay", "us:statutes/99/2#lease"], {"rent": "lease"}, True),
+        (["us:statutes/99/1#repay"], {"wages": "pay"}, False),
+        (["us:statutes/99/1#pay_day"], {"wages": "pay"}, False),
+        (["us:statutes/99/1#pay"], {"wages": "pay", "rent": "pay"}, False),
+        (["us:statutes/99/1#rent"], {"wages": "rent"}, False),
+        (["us:statutes/99/1#wages"], {"rent": "( wages )"}, False),
+    ],
 )
-def test_a_word_of_the_engine_names_no_step(monkeypatch, name):
-    with pytest.raises(ValueError):
-        rr.parse(json.dumps(_entry("excess_if_any", rule=name)))
-    # Nor does it name an amount that the step or its reader takes.
-    for step, reader in ((f"max(0, wages - {name})", "excess"), (DIFFERENCE, name)):
-        rules = [_excess(step), _rule("award", f"min(excess, {reader})")]
-        settled = _settled(monkeypatch, "excess_if_any", rules)
-        assert settled is (step == DIFFERENCE and reader == "excess")
+def test_an_amount_can_be_an_imported_one(monkeypatch, imports, handed_on, settled):
+    _add_a_second_paragraph(monkeypatch)
+    rules = [_excess(DIFFERENCE)]
+    rules += [_rule(name, f, cites="(b)") for name, f in handed_on.items()]
+    top = {"imports": imports}
+    assert _settled(monkeypatch, "excess_if_any", rules, top=top) is settled
+
+
+def test_an_imported_amount_has_one_name_and_one_way(monkeypatch):
+    _add_a_second_paragraph(monkeypatch)
+    top = {"imports": ["us:statutes/99/1#pay"]}
+    rules = [_excess(DIFFERENCE), _rule("wages", "pay", cites="(b)")]
+    assert _settled(monkeypatch, "excess_if_any", rules, top=top)
+    # The name is an input or a rule of the file as well.
+    entry = _entry("excess_if_any")
+    places = sc.recognize_source_structure(EXCESS, corpus_citation_path=CITATION)
+    for name, kept in (("pay", []), ("pay_day", [entry])):
+        for inputs in ([{"name": name}], {name: {"dtype": "Money"}}, [name]):
+            payload = {**top, "inputs": inputs, "rules": rules}
+            assert arithmetic_step.settled([entry], EXCESS, places, payload) == kept
+    for formula in ("tips", "tips + 1"):
+        pay = _rule("pay", formula, cites="(b)")
+        assert not _settled(monkeypatch, "excess_if_any", [*rules, pay], top=top)
+    # A rule hands on what another rule hands on.
+    rules[1:] = [_rule("wages", "net", cites="(b)"), _rule("net", "pay", cites="(b)")]
+    assert not _settled(monkeypatch, "excess_if_any", rules, top=top)
+    # Two rules hand on the same result, in one version of each.
+    rules[1:] = [_rule(name, "pay", cites="(b)") for name in ("wages", "rent")]
+    assert not _settled(monkeypatch, "excess_if_any", rules, top=top)
+
+
+@pytest.mark.parametrize(
+    "words", ["wages", "(wages)", " ( pay )", "pay", "pay # rent", "# rent\n(pay)"]
+)
+def test_an_amount_that_is_only_another_name_is_unknown(monkeypatch, words):
+    _add_a_second_paragraph(monkeypatch)
+    for amount in ("wages", "rent"):
+        for formula in (words, "pay + 1"):
+            rules = [_excess(DIFFERENCE), _rule(amount, formula, cites="(b)")]
+            settled = _settled(monkeypatch, "excess_if_any", rules)
+            assert settled is (formula == "pay + 1")
 
 
 @pytest.mark.parametrize(
@@ -566,6 +648,9 @@ def test_the_rest_of_the_file_leaves_the_step_alone(monkeypatch, top):
     assert before == _issues(monkeypatch, EXCESS, rules, entry, top=top)
 
 
+TABLE = [{"effective_from": "2026-01-01", "values": {"1": 15}}]
+
+
 @pytest.mark.parametrize("changes", [{"kind": "parameter"}, {"dtype": "Count"}])
 def test_an_amount_under_another_name_is_an_amount(monkeypatch, changes):
     formula = "15" if "kind" in changes else "children"
@@ -576,6 +661,7 @@ def test_an_amount_under_another_name_is_an_amount(monkeypatch, changes):
         ({"versions": _version(formula), "formula": "wages - rent"}, False),
         ({"versions": _version(formula), "dtype": "Money", "kind": "derived"}, False),
         ({"versions": [], "dtype": "Money", "kind": "data_relation"}, False),
+        ({"versions": TABLE, "dtype": "Money", "kind": "derived"}, False),
     ):
         rules = [_excess(DIFFERENCE), {**_rule("other", **changes), **more}]
         assert _settled(monkeypatch, "excess_if_any", rules) is settled
@@ -689,9 +775,12 @@ END = " § 9999.7 Fees."
         (ABOVE, f"§ 9999.6 Awards. {EXCESS}"),
         (f"{ABOVE} ", f"§ 9999.6 Awards. {EXCESS}"),
         (ABOVE, f"(if any) of— {EXCESS[53:]}{END}"),
+        (ABOVE, f"any) of— {EXCESS[53:]}{END}"),
+        (ABOVE, "Fees. § 9999.8 Tips."),
         # Signs that stand for nothing in letters, or that nobody sees.
         (CITATION, "—"),
         (CITATION, "the wages\u200b of the worker"),
+        ("us/regulation/99/9998", "the \u115ftips"),
         (f"/{CITATION}", "the bonus"),
         ("us//regulation/99/9999", "the bonus"),
         ("", "the bonus"),
@@ -712,16 +801,63 @@ def test_no_other_rule_quotes_the_condition(monkeypatch, cite, quote, field):
     assert not _settled(monkeypatch, "excess_if_any", [step, fee])
 
 
+def test_a_quote_that_the_source_does_not_hold_is_unknown(monkeypatch):
+    """Not if it's from another law. Also on a rule of the step's own way."""
+
+    _add_a_second_paragraph(monkeypatch)
+    for cite, settled in (
+        (CITATION, False),
+        (ABOVE, False),
+        (f"{CITATION}/a", False),
+        ("us/regulation/99/9998", True),
+    ):
+        for formula in ("excess - rent", "15"):
+            kind = "parameter" if formula == "15" else "derived"
+            other = _rule("other", formula, kind=kind, quote=f"{EXCESS[56:]}{END}")
+            [atom] = other["metadata"]["proof"]["atoms"]
+            atom["source"]["corpus_citation_path"] = cite
+            rules = [_excess(DIFFERENCE), other]
+            assert _settled(monkeypatch, "excess_if_any", rules) is settled
+
+
+@pytest.mark.parametrize(
+    ("cite", "quote", "settled"),
+    [
+        (CITATION, "the wages of the worker, over", True),
+        (CITATION, "(if any) of—", False),
+        (CITATION, "The award is the excess", False),
+        (CITATION, "the tips", False),
+        (None, "the wages of the worker, over", False),
+    ],
+)
+def test_every_quote_of_the_step_is_known(monkeypatch, cite, quote, settled):
+    _add_a_second_paragraph(monkeypatch)
+    source = {"corpus_citation_path": cite, "excerpt": quote}
+    if cite is None:
+        del source["corpus_citation_path"]
+    step = _excess(DIFFERENCE)
+    step["metadata"]["proof"]["atoms"].append(
+        {"path": "description", "kind": "text", "source": source}
+    )
+    assert _settled(monkeypatch, "excess_if_any", [step]) is settled
+
+
+@pytest.mark.parametrize(
+    "quote", ["(or, if greater", "greater, the rent", "wages (or, if"]
+)
+def test_no_other_rule_quotes_if_greater(monkeypatch, quote):
+    fee = _rule("fee", "15", kind="parameter", quote=quote)
+    rules = _levied("max(wages, rent)")
+    assert _settled(monkeypatch, "greater_of", rules)
+    assert not _settled(monkeypatch, "greater_of", [*rules, fee])
+
+
 @pytest.mark.parametrize("field", [lambda rule: rule, _quoted_as_quote])
 @pytest.mark.parametrize(
     ("cite", "quote", "belongs"),
     [
         (CITATION, "the wages of the worker, over", True),
         ("us/regulation/99/9998", "the wages of the worker, over", True),
-        (ABOVE, f"{EXCESS[56:]}{END}", True),
-        (ABOVE, f"{EXCESS[-4:]}{END}", True),
-        (f"{CITATION}/a", "of the worker, over the edge", True),
-        (ABOVE, "Fees. § 9999.8 Tips.", True),
         ("us/regulation/99/9998", "The fee is the tips", False),
         (CITATION, "The bonus is", False),
     ],
@@ -752,6 +888,12 @@ def test_an_amount_that_quotes_the_clause_belongs_to_it(
         ("99 CFR 9999.6(a) and (b)", False),
         ("99 CFR 9999.6(b), 99 CFR 9999.6(a)", False),
         ("99 CFR § 9999.6(b)", False),
+        ("99 CFR 9999.5-9999.7", False),
+        ("99 CFR 9998-9999", False),
+        ("99 CFR --1", False),
+        ("99 CFR 1.", False),
+        ("26 U.S.C. 45A(b)", True),
+        ("26 U.S.C. 7701(a)(38)", True),
         ("99 CFR 9999.6(b) ", False),
         ("the handbook", False),
         ("", False),
@@ -828,9 +970,29 @@ def test_another_condition_of_the_clause_keeps_its_pair(monkeypatch, words):
             "subject to a lien.",
         ),
         ("greater_of", GREATER, "The award shall be subject to a limit of wages {}."),
+        # Another sentence of the provision holds it.
+        (
+            "excess_if_any",
+            IF_ANY,
+            "The award is $5 if the worker is blind. The rest is the {} wages over rent.",
+        ),
+        (
+            "greater_of",
+            GREATER,
+            "The levy is paid on the wages {}. No levy is paid if the worker is blind.",
+        ),
+        # One sentence of the clause, read alone without "if any", would lose it.
+        (
+            "excess_if_any",
+            IF_ANY,
+            "\u201cAnnual report. The worker shall report all income other than the {} "
+            "wages over rent subject to a lien. Keep a copy.\u201d",
+        ),
     ],
 )
-def test_the_rest_of_the_clause_reads_as_before(monkeypatch, step, words, sentence):
+def test_a_second_condition_of_the_clause_keeps_the_pair(
+    monkeypatch, step, words, sentence
+):
     text = f"(a) Award. {sentence.format(words)}"
     [rule] = RIGHT[step]()
     [atom] = rule["metadata"]["proof"]["atoms"]
@@ -838,27 +1000,36 @@ def test_the_rest_of_the_clause_reads_as_before(monkeypatch, step, words, senten
     assert _does_nothing(monkeypatch, text, words, step, [rule])
 
 
-def test_each_provision_reads_as_before_too():
-    report = "The worker shall report all income other than (a) the "
-    text = f"\u201c{report}{IF_ANY} wages over rent and (b) the tips subject to a lien."
-    entry = _entry("excess_if_any", source=text)
-    arithmetic_step._leaves_the_rest([entry], text, ())
-    provision = types.SimpleNamespace(start=1, end=len(text))
-    with pytest.raises(ValueError):
-        arithmetic_step._leaves_the_rest([entry], text, (provision,))
+REPORT = "The worker shall report all income other than tips subject to a lien."
 
 
-def test_the_whole_text_reads_as_before_too():
-    words = f"the {IF_ANY} wages over rent and (b) the tips subject to a lien."
-    text = f"The worker shall report all income other than (a) {words}"
-    entry = _entry("excess_if_any", source=text)
-    with pytest.raises(ValueError):
-        arithmetic_step._leaves_the_rest([entry], text, ())
-    text = text.replace("subject to", "with")
-    arithmetic_step._leaves_the_rest([entry], text, ())
+def test_a_passage_is_read_in_the_whole_text_and_by_itself():
+    award = f"The award is the {IF_ANY} wages over rent."
+    # In the whole text "subject to" describes the tips, after a mark it's a condition.
+    for text, cut in (
+        (f"{REPORT} {award}", REPORT.index("tips")),
+        (f"“{REPORT} {award}", 1),
+    ):
+        rows = [_entry("excess_if_any", source=text)]
+        after = text.index("The award")
+        assert arithmetic_step.leaves_more(rows, text, cut, text[cut:])
+        assert not arithmetic_step.leaves_more(rows, text, after, text[after:])
+        assert not arithmetic_step.leaves_more(rows, text, cut, text[cut:after])
+        assert not arithmetic_step.leaves_more([], text, cut, text[cut:])
 
 
-HIDDEN = "\u00ad\u200b\u200e\u2060\ufeff"
+def test_a_passage_that_goes_on_after_the_provision_keeps_its_pair():
+    text = (
+        f"The worker shall report all income other than (a) the {IF_ANY} wages over "
+        "rent and (b) the tips subject to a lien."
+    )
+    for passage, needed in ((text, True), (text.replace("subject to", "with"), False)):
+        rows = [_entry("excess_if_any", source=passage)]
+        branch = types.SimpleNamespace(start=0, end=len(passage), text=passage)
+        assert rr.needs_pair(branch, passage, rows) is needed
+
+
+HIDDEN = "\u00ad\u200b\u200e\u2060\ufeff\u115f\u3164\u034f"
 HYPHENS = "-\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d"
 
 
@@ -868,6 +1039,14 @@ HYPHENS = "-\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d"
         ("excess_if_any", "Pay the {}fered by the worker."),
         ("excess_if_any", "Pay the {}\u2019s wages."),
         ("excess_if_any", "Pay the non{} the wages."),
+        ("excess_if_any", "Pay the {}\t the wages."),
+        ("excess_if_any", "Pay the {}\u2014fered by the worker."),
+        ("excess_if_any", "Pay the {}\u2014\n-fered by the worker."),
+        ("excess_if_any", "Pay the {}\n\u115f-fered by the worker."),
+        ("excess_if_any", "Pay the {} \u2800 the wages."),
+        ("excess_if_any", "Pay th\u00e9 {} the wages."),
+        ("excess_if_any", "Pay the\u00a0{} the wages."),
+        ("excess_if_any", "Pay the {}\u00a0the wages."),
         *(
             ("excess_if_any", sentence.replace("~", sign))
             for sign in HYPHENS
@@ -889,8 +1068,6 @@ HYPHENS = "-\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d"
                 "Pay the {}~fered by the worker.",
             )
         ),
-        ("rounding_applies", "{}25"),
-        ("rounding_applies", "{}”"),
     ],
 )
 def test_the_words_stand_by_themselves(monkeypatch, step, sentence):
@@ -935,7 +1112,8 @@ def test_two_places_of_a_clause_need_two_entries(monkeypatch):
     entries = []
     for step, words in (("excess_if_any", IF_ANY), ("greater_of", GREATER)):
         monkeypatch.setitem(STEPS, step, (text, words))
-        entries.append(_entry(step))
+        amounts = ["most", "levied_amount"] if step == "excess_if_any" else AMOUNTS
+        entries.append(_entry(step, amounts=amounts))
     rules = [
         _rule("most", "500", kind="parameter"),
         _excess("max(0, most - levied_amount)", quote="the excess (if any) of $500"),
@@ -960,7 +1138,9 @@ def test_a_step_serves_one_entry(monkeypatch):
     [finding] = _pairs(_issues(monkeypatch, text, [both], entries[0]))
     assert "paragraph (a)" not in finding and "paragraph (b)" in finding
     # Two rules, each with a quote of its own place.
-    entries[1] = _entry("excess_if_any", rule="fee", **second)
+    entries[1] = _entry(
+        "excess_if_any", rule="fee", amounts=["tips", "costs"], **second
+    )
     excess = _excess(DIFFERENCE, quote=text[11 : text.index("(b)")])
     fee = _rule("fee", "max(0, tips - costs)", quote=text[text.index("The fee") :])
     fee["source"] = "99 CFR 9999.6(b)"
@@ -988,17 +1168,7 @@ def test_an_entry_of_another_kind_leaves_the_step_alone(monkeypatch):
     [
         ("greater_of", "(or, if greater, the adjusted rent of the worker)"),
         ("greater_of", "(or, if greater, the one two three four five six seven eight)"),
-        (
-            "rounding_applies",
-            "If any amount is not a multiple of $10, such amount shall be rounded to "
-            "the next lowest multiple of $10.",
-        ),
-        (
-            "rounding_applies",
-            "If the dollar amount in subsection (c)(2), after being increased under "
-            "paragraph (1), is not a multiple of $20, such amount shall be rounded to "
-            "the next lowest multiple of $20.",
-        ),
+        ("greater_of", "(or, if greater, the take-home pay)"),
     ],
 )
 def test_the_printed_forms(step, words):
@@ -1015,6 +1185,9 @@ def test_the_printed_forms(step, words):
         ("excess_if_any", "excess of"),
         ("excess_if_any", GREATER),
         ("greater_of", "(or, if less, the rent)"),
+        ("greater_of", "(or, if greater, the -)"),
+        ("greater_of", "(or, if greater, the rent -)"),
+        ("greater_of", "(or, if greater, the rent- paid)"),
         ("greater_of", "(or, if greater, the rent) of"),
         ("greater_of", "(or, if greater, the rent if the worker is blind)"),
         ("greater_of", "(or, if greater, the rent or the wages)"),
@@ -1028,12 +1201,6 @@ def test_the_printed_forms(step, words):
             "greater_of",
             "(or, if greater, the one two three four five six seven eight nine)",
         ),
-        ("rounding_applies", MULTIPLE[:-1]),
-        ("rounding_applies", MULTIPLE.replace("next lowest", "nearest")),
-        ("rounding_applies", MULTIPLE.replace("$7", "$7\u0660")),
-        ("rounding_applies", MULTIPLE.replace("multiple of $7.", "multiple of $9.")),
-        ("rounding_applies", MULTIPLE.replace("If the amount", "If the worker's age")),
-        ("rounding_applies", MULTIPLE.replace("is not", "is blind and is not")),
     ],
 )
 def test_other_words_are_no_entry(step, words):
@@ -1041,23 +1208,41 @@ def test_other_words_are_no_entry(step, words):
         rr.parse(json.dumps(_entry(step, text=words)))
 
 
+def _step(**changes):
+    return {"form": "excess_if_any", "rule": "excess", "amounts": AMOUNTS, **changes}
+
+
 @pytest.mark.parametrize("step", list(STEPS))
 @pytest.mark.parametrize(
     "changes",
     [
         {"step": "excess_if_any"},
-        {"step": ["form", "rule"]},
-        {"step": {"form": "another_step", "rule": "excess"}},
-        {"step": {"form": ["excess_if_any"], "rule": "excess"}},
-        {"step": {"form": "excess_if_any", "rule": "other/excess"}},
-        {"step": {"form": "excess_if_any", "rule": "Excess"}},
-        {"step": {"form": "excess_if_any", "rule": "if"}},
-        {"step": {"form": "excess_if_any", "rule": ["excess"]}},
-        {"step": {"form": "excess_if_any"}},
-        {"step": {"form": "excess_if_any", "rule": "excess", "unit": "USD"}},
+        {"step": ["form", "rule", "amounts"]},
+        {"step": _step(form="another_step")},
+        {"step": _step(form=["excess_if_any"])},
+        {"step": _step(rule="other/excess")},
+        {"step": _step(rule="Excess")},
+        {"step": _step(rule="if")},
+        {"step": _step(rule=["excess"])},
+        {"step": _step(unit="USD")},
+        {"step": {"form": "excess_if_any", "rule": "excess"}},
+        {"step": {"form": "excess_if_any", "amounts": AMOUNTS}},
+        {"step": _step(amounts="wages")},
+        {"step": _step(amounts={"wages": 1, "rent": 2})},
+        {"step": _step(amounts=["wages"])},
+        {"step": _step(amounts=["wages", "rent", "tips"])},
+        {"step": _step(amounts=["wages", "wages"])},
+        {"step": _step(amounts=["excess", "rent"])},
+        {"step": _step(amounts=["wages", "1000"])},
+        {"step": _step(amounts=["wages", "period_start"])},
         {"reviewer_must_verify": ["Is the amount right?"]},
         {"reviewer_must_verify": [questions[0] for questions in QUESTIONS.values()]},
         {"reviewer_must_verify": [questions[1] for questions in QUESTIONS.values()]},
+        {"reviewer_must_verify": [questions[2] for questions in QUESTIONS.values()]},
+        {"reviewer_must_verify": QUESTIONS["excess_if_any"][1:]},
+        {"reviewer_must_verify": QUESTIONS["excess_if_any"][:-1]},
+        {"reviewer_must_verify": QUESTIONS["greater_of"][:-1]},
+        {"reviewer_must_verify": QUESTIONS["greater_of"][1:]},
         {"operand_words": [["blue", "gain"]]},
         {"pairs": ["heating/cooling"]},
     ],
@@ -1075,7 +1260,7 @@ def test_the_reviewer_reads_the_form_and_its_questions(monkeypatch, step):
     parsed = rr.parse(json.dumps(_entry(step)))
     monkeypatch.setattr(rr, "load", lambda: parsed)
     [place] = places(rr.for_the_reviewer(CITATION, STEPS[step][0]))
-    assert place["step"] == {"form": step, "rule": NAMES[step]}
+    assert place["step"] == {"form": step, "rule": NAMES[step], "amounts": AMOUNTS}
     assert place["reviewer_must_verify"] == QUESTIONS[step]
 
 
