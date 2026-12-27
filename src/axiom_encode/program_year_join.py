@@ -72,7 +72,8 @@ def stage_joined_checkout(
 
     Raises ``DatedRuleJoinError`` when the program reaches two years and the
     rule does not allow the join. ``work`` holds at most one staged checkout;
-    one of an earlier program is removed first.
+    one of an earlier program is removed first. A ``spec`` outside the checkout
+    stays where it is.
     """
     checkout, spec = Path(checkout).resolve(), Path(spec).resolve()
     # The engine refuses a root that is an alias of its own path.
@@ -92,21 +93,8 @@ def stage_joined_checkout(
 
     modules = _Modules((checkout, *dependency_roots))
     scope = dated_rule_join.import_closure(_spec_targets(spec), _Imports(modules))
-    if not any(
-        sum(not period_modules.isdisjoint(scope) for period_modules in periods) > 1
-        for periods in (
-            [frozenset(period.modules) for period in item.periods] for item in series
-        )
-    ):
-        return None
-
-    _require_same_rule_as_the_build(checkout)
-    _require_every_module_is_read(scope, modules)
-    try:
-        join = dated_rule_join.join_dated_rules(series, scope, modules)
-    except TypeError as error:
-        raise DatedRuleJoinError(f"a module has a malformed rule: {error}") from error
-    if join is None:  # pragma: no cover - two periods are always joined or refused
+    join = _join_scope(checkout, series, scope, modules)
+    if join is None:
         return None
 
     for target in join.payloads:
@@ -130,7 +118,7 @@ def stage_joined_checkout(
         )
     return JoinedCheckout(
         root=root,
-        spec=root / spec.relative_to(checkout),
+        spec=root / spec.relative_to(checkout) if checkout in spec.parents else spec,
         scope=frozenset(scope),
         year_names=frozenset(
             str(rule["name"])
@@ -139,6 +127,39 @@ def stage_joined_checkout(
         ),
         report=join.report,
     )
+
+
+def join_program_years(
+    checkout: Path, series: Sequence[dated_rule_join.Series], scope: Sequence[str]
+) -> dated_rule_join.Join | None:
+    """The years that ``scope`` joins, for a caller that writes no staged copy.
+
+    It is the join of ``stage_joined_checkout``, with the same refusals.
+    ``scope`` is the import closure of the program.
+    """
+    return _join_scope(checkout, series, scope, _Modules((Path(checkout),)))
+
+
+def _join_scope(
+    checkout: Path,
+    series: Sequence[dated_rule_join.Series],
+    scope: Sequence[str],
+    modules: _Modules,
+) -> dated_rule_join.Join | None:
+    if not any(
+        sum(not period_modules.isdisjoint(scope) for period_modules in periods) > 1
+        for periods in (
+            [frozenset(period.modules) for period in item.periods] for item in series
+        )
+    ):
+        return None
+
+    _require_same_rule_as_the_build(checkout)
+    _require_every_module_is_read(scope, modules)
+    try:
+        return dated_rule_join.join_dated_rules(series, scope, modules)
+    except TypeError as error:
+        raise DatedRuleJoinError(f"a module has a malformed rule: {error}") from error
 
 
 def check_composed_program(joined: JoinedCheckout, composed: Path) -> None:
@@ -166,6 +187,42 @@ def check_composed_program(joined: JoinedCheckout, composed: Path) -> None:
         raise DatedRuleJoinError(
             f"composed imports are outside the joined scope: {outside}"
         )
+
+
+def require_each_name_once(composed: Path, root: Path) -> None:
+    """Refuse a program with a parameter or a derived rule whose name is there twice.
+
+    The engine finds the two kinds by the name alone. Of a table and an amount with one
+    name it keeps the table, and gives it the address of the file that it reads last.
+    Relations may share a name, because the engine names each one with its file.
+    """
+    program = yaml.safe_load(composed.read_text())
+    if not isinstance(program, Mapping):
+        raise DatedRuleJoinError("the composed program is not a mapping")
+    modules, imports = _Modules((root,)), program.get("imports") or ()
+    scope = dated_rule_join.import_closure(map(str, imports), _Imports(modules))
+    _require_every_module_is_read(scope, modules)
+    for target in scope:
+        # The engine looks here before it looks in the folder of the jurisdiction.
+        prefix, _, path = target.partition(":")
+        own, whole = f"rulespec-{prefix}", f"rulespec-{prefix.partition('-')[0]}"
+        before = [root if root.name == own else root / own]
+        if root.name != whole:
+            before.append(root / whole / prefix)
+        for folder in before:
+            if (first := folder / f"{path}{_MODULE_SUFFIX}").exists():
+                raise DatedRuleJoinError(
+                    f"{first.relative_to(root)} stands before the file of {target}"
+                )
+    stated: dict[str, tuple[str, bool]] = {}
+    files = {"the program file": program, **{name: modules[name] for name in scope}}
+    for file, payload in files.items():
+        for rule in payload.get("rules") or ():
+            relation = str(rule.get("kind")).endswith("_relation")
+            other, too = stated.get(name := str(rule.get("name")), (None, True))
+            if other and not (relation and too):
+                raise DatedRuleJoinError(f"{other} and {file} both state {name}")
+            stated[name] = (file, relation)
 
 
 def composed_program_roots(
@@ -353,6 +410,19 @@ def _require_same_rule_as_the_build(checkout: Path) -> None:
         )
 
 
+def is_copied(file: Path) -> bool:
+    """True if the staged copy has this file, given by its place in the checkout."""
+    top, *folders = file.parts[:-1] or ("",)
+    kept = _is_top_directory(top) and _is_copied_name(file.name)
+    return kept and not any(folder.startswith((".", "_")) for folder in folders)
+
+
+def _is_copied_name(name: str) -> bool:
+    return name.endswith((".yaml", ".yml")) and not name.endswith(
+        (".test.yaml", ".test.yml")
+    )
+
+
 def _copy_yaml_tree(checkout: Path, root: Path) -> None:
     """Copy the program specs and the modules of each jurisdiction, byte for byte.
 
@@ -375,12 +445,7 @@ def _copy_yaml_tree(checkout: Path, root: Path) -> None:
                     raise DatedRuleJoinError(
                         f"{(source / name).relative_to(checkout)} is a symbolic link"
                     )
-        kept = [
-            name
-            for name in file_names
-            if name.endswith((".yaml", ".yml"))
-            and not name.endswith((".test.yaml", ".test.yml"))
-        ]
+        kept = [name for name in file_names if _is_copied_name(name)]
         if kept:
             destination = root / source.relative_to(checkout)
             destination.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,1 @@
+Three reviewed entries for 26 U.S.C. 24(b) and 151(d)(5): the section numbers in "any amount excluded from gross income under section 911, 931, or 933" are no longer taken for amounts, and the $150,000 for joint returns in 151(d)(5)(C)(iii)(I) no longer has to stand in one formula with the $75,000 for every other return.

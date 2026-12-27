@@ -1,0 +1,120 @@
+name: Verify program files
+
+# Runs on the pull requests and merge groups of a rules repository (rulespec-us),
+# not on this one. docs/program-file-check.md has the rules.
+#
+# Two ways to run it. As an ordinary check, a workflow of rulespec-us calls it by
+# commit:
+#
+#   uses: TheAxiomFoundation/axiom-encode/.github/workflows/verify-program.yml@<commit>
+#
+# As a required workflow, an organization rule names this file and a commit.
+# Then a pull request can't leave the check out or change it: the workflow and the
+# code come from that commit, and the scripts that write program files again come
+# from rulespec-us main. The pull request is read as Git objects, and nothing that
+# it brings is run, installed or imported.
+on:
+  workflow_call:
+  merge_group:
+    types: [checks_requested]
+  pull_request:
+    branches: [main]
+    # For this repository only, where the job below is skipped. A required workflow
+    # ignores these filters and runs on every pull request.
+    paths:
+      - ".github/workflows/verify-program.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  program-files:
+    name: program files
+    # Every other repository runs it, so that a wrong name can't switch it off.
+    if: github.repository != 'TheAxiomFoundation/axiom-encode'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # No concurrency group: the ordinary run and the required one would share it, and
+    # one would cancel the other.
+    steps:
+      - name: Find the commit that this workflow file comes from
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          COMMIT: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$REPOSITORY" != "TheAxiomFoundation/axiom-encode" ] || ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::This check has to come from a commit of axiom-encode, not from '$REPOSITORY' at '$COMMIT'."
+            exit 1
+          fi
+
+      # The check is installed before anything of the pull request is on the disk.
+      - name: Check out the check
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: check
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+          enable-cache: "false"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+          enable-cache: "false"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+          enable-cache: "false"
+
+      - name: Install locked dependencies
+        working-directory: check
+        run: uv sync --locked --python 3.13
+
+      - name: Fetch main and the change
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # GitHub's merge of the pull request with main, or the merge group; all
+          # of main's history, for a version that stood on main before.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: rules
+          persist-credentials: false
+
+      - name: Compare the change with main
+        working-directory: check
+        env:
+          HEAD: ${{ github.sha }}
+          # Public. It verifies the signatures of the encoder's records.
+          AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KEY: ${{ vars.AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -I -m axiom_encode.program_check \
+            --repo "$GITHUB_WORKSPACE/rules" --head "$HEAD"

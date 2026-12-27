@@ -76,6 +76,11 @@ _BASIS_EVIDENCE_FIELD: Final = {
 # v2 added ``admission_basis`` and the per-basis evidence field.
 SCHEMA = "axiom-encode/live-reviewed-pr-admission/v2"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_CANDIDATE_FILE_BYTES: Final = 10 * 1024 * 1024
+# GitHub's contents API returns no content for a file over 1 MB (``encoding``
+# is ``none``). A candidate file whose tree entry states more bytes than this
+# is read by its Git blob id instead: one read, as for every other file.
+CONTENTS_API_MAX_BYTES: Final = 1_000_000
 MAX_PAGES = 10
 INDEX_PATH = ".axiom/index/provisions_to_rules.json"
 
@@ -982,6 +987,10 @@ def _leaf_entries(tree: dict) -> dict[str, dict]:
         if entry["type"] != "tree":
             leaves[path] = entry
     return leaves
+
+
+def _git_blob_id(raw: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
 
 
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -2350,15 +2359,24 @@ def _verify_reviewed_pr_once(
         entry = entries.get(path, {})
         if entry.get("type") != "blob" or entry.get("mode") != "100644":
             raise AdmissionError("candidate file is not a non-executable regular blob")
+        listed = entry.get("size")
+        by_blob_id = type(listed) is int and listed > CONTENTS_API_MAX_BYTES
+        if by_blob_id and listed > MAX_CANDIDATE_FILE_BYTES:
+            raise AdmissionError("candidate file exceeds its size bound")
         blob = _object(
             fetch(
-                f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
+                f"{root}/git/blobs/{entry['sha']}"
+                if by_blob_id
+                else f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
             ),
             "candidate file",
         )
         if (
-            blob.get("type") != "file"
-            or blob.get("path") != path
+            # A blob answer names no path and no type: both come from the tree.
+            (
+                not by_blob_id
+                and (blob.get("type") != "file" or blob.get("path") != path)
+            )
             or blob.get("encoding") != "base64"
             or blob.get("sha") != entry.get("sha")
         ):
@@ -2367,8 +2385,14 @@ def _verify_reviewed_pr_once(
             raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
         except (KeyError, TypeError, ValueError) as exc:
             raise AdmissionError("candidate content encoding is invalid") from exc
-        if len(raw) != blob.get("size") or len(raw) > 10 * 1024 * 1024:
+        if (
+            len(raw) != blob.get("size")
+            or len(raw) > MAX_CANDIDATE_FILE_BYTES
+            or (by_blob_id and len(raw) != listed)
+        ):
             raise AdmissionError("candidate content size differs")
+        if by_blob_id and _git_blob_id(raw) != entry["sha"]:
+            raise AdmissionError("candidate content does not hash to its Git blob id")
         digests[path] = hashlib.sha256(raw).hexdigest()
         contents[path] = raw
     # Under both admission bases: a candidate without the source pin fails the

@@ -50,6 +50,11 @@
 /tests/test_reviewed_replacement_pin_cascade.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_replacement_pin_cascade_promotion.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_replacement_pin_cascade_publication.py @PavelMakarchuk @MaxGhenis
+# The rest of the reviewed replacement lane that decides what is signed: the
+# receipt readers, the admission and the run binding.
+/src/axiom_encode/reviewed_replacement_receipt.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/reviewed_replacement_admission.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/reviewed_replacement_run.py @PavelMakarchuk @MaxGhenis
 /scripts/prepare_reviewed_pr_promotion.py @PavelMakarchuk @MaxGhenis
 /scripts/check_candidate_source_pin.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_pr_admission.py @PavelMakarchuk @MaxGhenis

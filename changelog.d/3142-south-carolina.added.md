@@ -1,0 +1,1 @@
+Reviewed entries for twelve pages of South Carolina's SNAP manual of October 2026 say which printed numbers are page numbers, list labels, numbers of sections and appendices, or years in the names of laws.

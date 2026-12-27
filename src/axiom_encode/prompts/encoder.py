@@ -8,7 +8,9 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 11
+import re
+
+__version__ = 14
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -278,6 +280,10 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
   (`corpus_citation_path` and verbatim `excerpt`), adopted `reading`, non-empty
   `alternatives` (`id`, `reading`, optional `effect`), `basis`, and non-empty `affects`
   naming local `rules[].name`; never name deferred outputs.
+- A `reading`, a `basis`, a deferral's `reason`, `module.summary` and a rule's
+  `description` rest on the law's own words. They name no note, instruction,
+  finding or review from the drafting of this file. Where the law itself speaks
+  of a review finding or a note, quote it as printed.
 - Every alternative requires a non-blank string `id` matching
   `^[a-z0-9]+(-[a-z0-9]+)*$`, unique within its interpretation. Its only allowed
   keys are `id`, `reading`, and `effect`; all strings must be non-blank.
@@ -290,6 +296,47 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
 - Interpretation texts document the reading; they do not count as proof atoms
   or source coverage. A publisher-contradicted reading must be repaired: move
   the old reading into `alternatives` and set the new reading's status."""
+
+REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
+- If the page says that nobody gets a benefit without passing a test, write one
+  yes/no rule that holds for whoever passes, and mark it in its own `metadata`,
+  beside `proof`:
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "<the sentence>"
+- `puts_out` is `household` or `person`, as the sentence says. The marked rule is
+  `kind: derived`, `dtype: Judgment` and about that same entity (`Household` or
+  `Person`); a rule that holds for whoever is barred is not that rule. `quote` is
+  the sentence of this page, word for word. The only `benefit` is `snap`, the
+  Supplemental Nutrition Assistance Program under whatever name a State gives it;
+  a page on anything else gets no mark and no extra rule for one.
+- Don't mark a rule that only defines or verifies, or that a State may adopt but
+  need not. An exception on the page belongs in the rule; one from elsewhere is
+  imported or deferred.
+"""
+
+#: The corpus paths of the pages that get the instruction, each with everything below
+#: it. Only the path decides, not the program that the corpus names for the page. Some
+#: pages on SNAP are missing, and some that are on the list are on something else:
+#: docs/validator-checks.md names them.
+_SNAP_PAGE = re.compile(
+    r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
+    r"|us/regulation/7/273"
+    r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
+    r"|us-nh/manual/dhhs/fsm"
+    r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"
+    r"(?:/.*)?"
+)
+
+
+def requirement_mark_guidance(citation_path: str | None) -> str:
+    """The instruction on requirement marks for a page on the list, else ``""``."""
+    return (
+        REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(citation_path or "") else ""
+    )
+
 
 _REPOSITORY_CONTEXT = """
 Repository context:
@@ -970,6 +1017,9 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
 - Do not put source graph relationships in executable rule metadata. If a
   source `sets`, `amends`, `implements`, or `restates` another source, encode a
   separate `kind: source_relation` record in the same RuleSpec file.
+- When a State, county or city page repeats an amount from a federal rule named in context, import that rule and use it if a computed rule here uses the amount. Keep no second copy.
+- If no rule here uses it (for example, a printed table), give it a local `parameter` with a different name from the federal rule. Take its amounts, dates and proof from this page, and its `dtype`, `unit`, `indexed_by`, `period` and `entity` word for word from the federal parameter, leaving out any that the federal parameter lacks. Add a `restates` record with absolute references in `source_relation.target` (federal parameter) and `source_relation.value` (local parameter). If the page gives no last day and the federal parameter has one, use that last day.
+- Apart from that last day, never change an amount, date or target to make the two agree. If the page prints a different amount, unit or period, keep what it prints and omit the record.
 - If supplied context for this target or a same-program sibling contains a
   `kind: source_relation` record, preserve that legal/provenance edge unless
   the source text proves it wrong; executable formula changes are not a reason
@@ -1937,6 +1987,8 @@ affected executable surface.
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
 """
+    if marks := requirement_mark_guidance(corpus_citation_path or citation):
+        corpus_section += f"\n{marks}"
 
     return f"""{ENCODER_PROMPT}
 
