@@ -1,5 +1,5 @@
-# PROPOSAL, not pushed anywhere: the five test files that the first ARM run could not finish, because GitHub's Mac puts Homebrew's Git first and has no Go.
-# Would replace .github/workflows/arm-tests.yml on hub/arm-tests-1226, which is never merged. New against the first run: Go from go.mod, /usr/bin first in PATH, only these files, no shards.
+# PROPOSAL, not pushed anywhere: the 670 tests that need the real rules engine; the first two ARM runs left them out.
+# Would replace .github/workflows/arm-tests.yml on hub/arm-tests-1226, which is never merged. The steps are those of the job "real-engine" in ci.yml, without its cache.
 name: ARM tests
 on:
   push:
@@ -9,7 +9,11 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 150
+    env:
+      AXIOM_RULES_ENGINE_REF: 363c6a6c56f7ad130996b63f7a09cfd4c3d9b021
+      AXIOM_PROGRAM_RULES_ENGINE_REF: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
+      AXIOM_COMPOSE_REF: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -20,16 +24,78 @@ jobs:
       - run: uv python install cpython-3.13.9-macos-aarch64-none
       - run: uv sync --locked --python 3.13.9 --extra dev
       - run: .venv/bin/python -c "import platform; assert (platform.machine(), platform.python_version()) == ('arm64', '3.13.9')"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
       - run: echo /usr/bin >> "$GITHUB_PATH"
-      - run: command -v git && git --version && go version
-      - run: >-
-          .venv/bin/pytest -m "not real_engine" -rs
-          tests/test_provision_supervisor.py
-          tests/test_provision_verification_supervisor.py
-          tests/test_reviewed_repair_protected_git.py
-          tests/test_encoder_git_hardening.py
-          tests/test_signing_supervisor.py
+      - run: command -v git && git --version
+
+      # Outside the workspace, so the encoder checkout stays clean.
+      - name: Check out the pinned axiom-rules-engine
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/axiom-rules-engine"
+          git init -q "$engine"
+          git -C "$engine" fetch -q --depth=1 \
+            https://github.com/TheAxiomFoundation/axiom-rules-engine.git \
+            "$AXIOM_RULES_ENGINE_REF"
+          git -C "$engine" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$engine" rev-parse HEAD)" = "$AXIOM_RULES_ENGINE_REF"
+
+      - name: Check out the pinned program engine and composer
+        run: |
+          set -euo pipefail
+          checkout() {
+            local repository="$1" ref="$2" directory="$3"
+            git init -q "$directory"
+            git -C "$directory" fetch -q --depth=1 \
+              "https://github.com/TheAxiomFoundation/$repository.git" "$ref"
+            git -C "$directory" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$directory" rev-parse HEAD)" = "$ref"
+          }
+          checkout axiom-rules-engine "$AXIOM_PROGRAM_RULES_ENGINE_REF" \
+            "$RUNNER_TEMP/axiom-program-rules-engine"
+          checkout axiom-compose "$AXIOM_COMPOSE_REF" "$RUNNER_TEMP/axiom-compose"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      # engine-bind builds with `cargo build --release --locked`, re-checks the
+      # checkout is clean at the pin afterwards, and writes the receipt that
+      # binds the binary's bytes to the commit; the tests verify it.
+      - name: Build and bind the pinned engine
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/axiom-rules-engine"
+          --pin "$AXIOM_RULES_ENGINE_REF"
+
+      - name: Build and bind the pinned program engine
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/axiom-program-rules-engine"
+          --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
+
+      # No install: this job's Python environment is exactly the locked dev
+      # set. The pinned composer's only dependency is PyYAML, which that set
+      # holds at the composer lock's version (6.0.3); the launcher imports the
+      # package from the pinned checkout. The signing runtime provisions the
+      # composer separately, on its own locked runtime.
+      - name: Create the pinned composer launcher
+        run: |
+          set -euo pipefail
+          launcher="$RUNNER_TEMP/axiom-compose-launcher"
+          {
+            echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
+            echo "import sys"
+            echo "sys.path.insert(0, '$RUNNER_TEMP/axiom-compose/src')"
+            echo "from axiom_compose.cli import main"
+            echo "raise SystemExit(main())"
+          } > "$launcher"
+          chmod 0755 "$launcher"
+          "$launcher" --help > /dev/null
+
+      - name: Run real-engine tests
+        env:
+          AXIOM_REQUIRE_REAL_ENGINE: "1"
+          AXIOM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-rules-engine
+          AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-program-rules-engine
+          AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
+          AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
+        run: .venv/bin/pytest tests/ -m real_engine -rs
