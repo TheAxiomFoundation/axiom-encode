@@ -1228,6 +1228,9 @@ RELEASE_CATEGORIES = (
     "run-stopped-before-model",
     "owner-sweep-no-run",
 )
+# Every row of the export for machine 1 blocks its unit, every unit above it
+# and every unit below it (``match`` column; the queue's own tree rule).
+EXPORT_MATCH_TREE = "tree"
 # The derived state of a claim at a moment.
 CLAIM_LIVE = "live"
 CLAIM_EXPIRED = "expired"
@@ -1271,6 +1274,8 @@ _CLAIM_REQUIRED = {
 }
 _CLAIM_OPTIONAL: dict[str, type | tuple[type, ...]] = {
     "heartbeat_at": str,
+    "swept_at": str,
+    "swept_by": str,
     "closed_at": str,
     "closed_by": str,
     "close_kind": str,
@@ -1343,6 +1348,12 @@ def validate_claims(document: Any) -> dict[str, Any]:
             entry.get("outcome") not in ATTEMPT_OUTCOMES or "category" in entry
         ):
             raise QueueError(f"{item} is reported with no attempt outcome")
+        swept = [k for k in ("swept_at", "swept_by") if k in entry]
+        if swept and (len(swept) != 2 or entry["state"] != CLAIM_REPORTED):
+            raise QueueError(f"{item} has a sweep record but is not a report after it")
+        if swept:
+            parse_time(entry["swept_at"])
+            check_person(entry["swept_by"])
         for key in ("signing_run", "candidate_pr"):
             if key in entry:
                 _count(entry[key], f"{item}.{key}", minimum=1)

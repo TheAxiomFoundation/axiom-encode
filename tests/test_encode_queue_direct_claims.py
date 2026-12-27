@@ -33,6 +33,13 @@ OUTSIDE = "us-nh/manual/dhhs/fam/600"
 MAX = {"machine": "direct-line", "person": "bob"}
 
 
+def seed_open(queue, packages):
+    """Seed, then open direct claims (the owner's last rollout step)."""
+
+    seed(queue, packages)
+    queue.init_claims(person="alice")
+
+
 def direct(queue, citation, *, version=V1, owner=MAX, **kwargs):
     return queue.claim_citation(citation, encoder_version=version, **owner, **kwargs)
 
@@ -45,7 +52,7 @@ def test_a_direct_claim_keeps_every_party_off_the_tree(store, clock):
     worker can encode the same text."""
 
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC, f"{DOC}/p1", f"{DOC}/p2/i", A]})
+    seed_open(queue, {"snap-us-az": [DOC, f"{DOC}/p1", f"{DOC}/p2/i", A]})
     answer = direct(queue, f"{DOC}/p2", hold_hours=6)
     assert answer["state"] == "claimed" and answer["repeated"] is False
     assert model.is_direct_lease(answer["claim_id"])
@@ -66,7 +73,7 @@ def test_a_package_claim_refuses_a_unit_whose_tree_is_leased_elsewhere(store):
     package is handed out, so two workers encode overlapping text."""
 
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC], "tanf-us-az": [f"{DOC}/p1", B]})
+    seed_open(queue, {"snap-us-az": [DOC], "tanf-us-az": [f"{DOC}/p1", B]})
     assert [x["citation"] for x in claim(queue, package="snap-us-az")] == [DOC]
     claimed = claim(queue, package="tanf-us-az", count=2)
     assert [x["citation"] for x in claimed] == [B]
@@ -82,7 +89,7 @@ def test_a_lease_in_the_same_package_does_not_block_its_tree(store):
     its existing order."""
 
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC, f"{DOC}/p1"]})
+    seed_open(queue, {"snap-us-az": [DOC, f"{DOC}/p1"]})
     assert [x["citation"] for x in claim(queue, count=2)] == [DOC, f"{DOC}/p1"]
 
 
@@ -91,7 +98,7 @@ def test_a_lease_in_the_same_package_does_not_block_its_tree(store):
 
 def test_a_direct_claim_is_refused_on_a_held_attempted_or_claimed_tree(store):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [A, B, DOC], "tanf-us-az": [OUTSIDE]})
+    seed_open(queue, {"snap-us-az": [A, B, DOC], "tanf-us-az": [OUTSIDE]})
     global_tests.publish_holds(queue, [f"{A}/x"], scope="all")
     attempts_tests.publish(queue, [entry(f"{B}/y", "candidate")], scope="all")
     with pytest.raises(QueueError, match="on the hold list|hold"):
@@ -113,7 +120,7 @@ def test_a_direct_claim_is_refused_on_a_held_attempted_or_claimed_tree(store):
 
 def test_the_same_request_returns_the_same_claim(store):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [A]})
+    seed_open(queue, {"snap-us-az": [A]})
     one = direct(queue, OUTSIDE, request_id="req-00000001")
     two = direct(queue, OUTSIDE, request_id="req-00000001")
     assert two["repeated"] is True and two["claim_id"] == one["claim_id"]
@@ -124,7 +131,7 @@ def test_the_same_request_returns_the_same_claim(store):
 
 def test_hold_hours_are_bounded_and_ids_are_checked(store):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [A]})
+    seed_open(queue, {"snap-us-az": [A]})
     for hours in (0, 169, True):
         with pytest.raises(QueueError, match="1 to 168 hours|wrong type"):
             direct(queue, OUTSIDE, hold_hours=hours)
@@ -143,7 +150,7 @@ def test_hold_hours_are_bounded_and_ids_are_checked(store):
 
 def test_a_release_frees_the_unit_and_a_report_is_an_attempt(store):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC, f"{DOC}/p1"]})
+    seed_open(queue, {"snap-us-az": [DOC, f"{DOC}/p1"]})
     first = direct(queue, DOC)
     with pytest.raises(QueueError, match="another owner"):
         queue.release_citation(
@@ -194,7 +201,7 @@ def ledger_lease(queue, citation, package="snap-us-az"):
 
 def test_a_candidate_report_blocks_every_version(store):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC]})
+    seed_open(queue, {"snap-us-az": [DOC]})
     answer = direct(queue, f"{DOC}/p1")
     queue.report_citation(
         f"{DOC}/p1", answer["claim_id"], **MAX, outcome="candidate", candidate_pr=7
@@ -209,7 +216,7 @@ def test_a_candidate_report_blocks_every_version(store):
 
 def test_an_expired_claim_counts_as_unknown_until_reported_or_swept(store, clock):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC]})
+    seed_open(queue, {"snap-us-az": [DOC]})
     answer = direct(queue, DOC, hold_hours=1)
     with pytest.raises(QueueError, match="a sweep frees only an expired claim"):
         queue.release_citation(
@@ -241,7 +248,7 @@ def test_an_expired_claim_counts_as_unknown_until_reported_or_swept(store, clock
 
 def test_a_heartbeat_extends_a_live_claim(store, clock):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [A]})
+    seed_open(queue, {"snap-us-az": [A]})
     answer = direct(queue, OUTSIDE, hold_hours=2)
     clock.advance(3000)
     longer = queue.heartbeat_citation(OUTSIDE, answer["claim_id"], **MAX, hold_hours=3)
@@ -257,7 +264,7 @@ def test_a_package_lease_ends_at_heartbeat_under_a_later_direct_claim(store, clo
     heartbeat: the lease ends as attempted and its unit never starts."""
 
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC]})
+    seed_open(queue, {"snap-us-az": [DOC]})
     lease = claim(queue, count=1, lease_seconds=60)[0]
     clock.advance(60 + model.LEASE_GRACE_SECONDS + 1)
     direct(queue, f"{DOC}/p1")
@@ -271,13 +278,33 @@ def test_a_package_lease_ends_at_heartbeat_under_a_later_direct_claim(store, clo
 # ------------------------------------------------------------ the store
 
 
-def test_the_first_claim_marks_the_list_required_and_a_loss_is_damage(store):
+def test_no_direct_claim_before_the_owner_opens_them(store):
+    """Known-bad: on the first head of this PR the first claim wrote the
+    marker itself, so one claim by another party locked every older runtime
+    and kit out of the whole queue."""
+
     queue = make_queue(store)
     seed(queue, {"snap-us-az": [A]})
+    with pytest.raises(QueueError, match="queue claims init"):
+        direct(queue, OUTSIDE)
+    assert "claims" not in store.snapshot().read(model.PACKAGES_DOC)
+    assert queue.claim_list() is None
+    first = queue.init_claims(person="alice")
+    assert first == {"changed": True, "claims_required": True}
+    assert queue.init_claims(person="alice")["changed"] is False
+    assert queue.claim_list() == model.empty_claims()
+    assert direct(queue, OUTSIDE)["state"] == "claimed"
+
+
+def test_init_never_makes_a_lost_list_again_and_a_loss_is_damage(store):
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [A]})
     direct(queue, OUTSIDE)
     snapshot = store.snapshot()
     assert snapshot.read(model.PACKAGES_DOC)["claims"] == "required"
     store.commit(snapshot.revision, {"lists/claims.json": None}, "lose it")
+    with pytest.raises(QueueError, match="restore it from the branch history"):
+        queue.init_claims(person="alice")
     with pytest.raises(model.DamagedClaimsError, match="claims: required"):
         claim(queue, count=1)
     status = queue.status()
@@ -287,7 +314,7 @@ def test_the_first_claim_marks_the_list_required_and_a_loss_is_damage(store):
 
 def test_a_claims_list_edited_by_hand_is_refused(store):
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [A]})
+    seed_open(queue, {"snap-us-az": [A]})
     direct(queue, OUTSIDE, hold_hours=2)
     snapshot = store.snapshot()
     document = snapshot.read("lists/claims.json")
@@ -300,11 +327,13 @@ def test_a_claims_list_edited_by_hand_is_refused(store):
 # ------------------------------------------------------------- the kit
 
 
-def test_the_kit_drops_a_unit_claimed_directly_after_its_claim(store, tmp_path):
+def test_a_direct_claim_on_a_leased_tree_is_refused_so_the_kit_keeps_its_unit(
+    store, tmp_path
+):
     from axiom_encode.encode_queue.kit import Kit
 
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC]})
+    seed_open(queue, {"snap-us-az": [DOC]})
     queue.set_package_policy("snap-us-az", person="alice", one_attempt=True)
     lease = claim(queue, count=1)[0]
     lease["package"] = "snap-us-az"
@@ -323,7 +352,7 @@ def test_the_kit_recheck_reads_the_direct_claims(store):
     from axiom_encode.encode_queue.kit import Kit, _attempted_line
 
     queue = make_queue(store)
-    seed(queue, {"snap-us-az": [DOC, A]})
+    seed_open(queue, {"snap-us-az": [DOC, A]})
     queue.set_package_policy("snap-us-az", person="alice", one_attempt=True)
     direct(queue, f"{DOC}/p1")
     kit = Kit.__new__(Kit)
@@ -343,7 +372,7 @@ def test_the_kit_recheck_reads_the_direct_claims(store):
 
 def test_the_cli_claims_reports_and_releases_a_citation(tmp_path, capsys):
     store_dir = tmp_path / "q"
-    seed(make_queue(base.LocalFileStore(store_dir)), {"snap-us-az": [A]})
+    seed_open(make_queue(base.LocalFileStore(store_dir)), {"snap-us-az": [A]})
     who = ("--machine", "direct-line", "--person", "bob")
     code, answer = base.run(
         capsys, store_dir, "claim", "--citation", OUTSIDE, "--hold-hours", "4",
@@ -392,3 +421,174 @@ def test_the_cli_claims_reports_and_releases_a_citation(tmp_path, capsys):
     assert json.loads((store_dir / "lists" / "claims.json").read_text())["schema"] == (
         model.CLAIMS_SCHEMA
     )
+
+
+# ------------------------------------------------ second review of #3384
+
+
+def test_every_export_row_says_it_blocks_the_tree(store):
+    """Known-bad: the first head had no ``match``, and machine 1's filter
+    matched the ``unit`` column exactly, so a claim on DOC did not keep it
+    off DOC/p1."""
+
+    from axiom_encode.encode_queue.cli import EXPORT_HEADER, export_tsv
+
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [A]})
+    claim(queue, count=1)
+    direct(queue, DOC)
+    export = queue.central_attempts()
+    assert {r["match"] for r in export["units"]} == {"tree"}
+    text = export_tsv(export)
+    assert EXPORT_HEADER[-1] == "match"
+    assert "# match: tree rows block the unit, every unit above it" in text
+    assert f"{DOC}\tcentral-direct-live\t" in text
+    assert all(line.endswith("\ttree") for line in text.splitlines()[-2:])
+
+
+def test_a_live_claim_never_hides_behind_an_earlier_reported_one(store):
+    """Known-bad: the export kept one row per citation, so a live claim
+    under V2 after a refused one under V1 was not a row."""
+
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [A]})
+    first = direct(queue, OUTSIDE, version=V1)
+    queue.report_citation(OUTSIDE, first["claim_id"], **MAX, outcome="refused")
+    second = direct(queue, OUTSIDE, version=V2)
+    rows = [r for r in queue.central_attempts()["units"] if r["citation"] == OUTSIDE]
+    assert [r["state"] for r in rows] == ["direct-live", "direct-reported"]
+    assert second["state"] == "claimed"
+
+
+def sweep(queue, citation, claim_id):
+    return queue.release_citation(
+        citation, claim_id, machine="m1", person="alice",
+        category="owner-sweep-no-run", sweep=True,
+    )  # fmt: skip
+
+
+def test_the_owner_report_after_a_sweep_is_recorded_and_blocks(store, clock):
+    """Known-bad: on the first head a report after a sweep was refused, so
+    a run that did reach the model left no attempt and the unit was free."""
+
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [DOC]})
+    answer = direct(queue, DOC, hold_hours=1)
+    clock.advance(3600 + model.LEASE_GRACE_SECONDS + 1)
+    sweep(queue, DOC, answer["claim_id"])
+    assert base.states(queue)[DOC] == "ready"
+    late = queue.report_citation(
+        DOC, answer["claim_id"], **MAX, outcome="candidate", signing_run=5
+    )
+    assert late["state"] == "reported" and late["outcome"] == "candidate"
+    assert (late["swept_by"], late["closed_by"]) == ("alice", "bob")
+    stored = queue.claim_list()["claims"][0]
+    assert stored["swept_at"] and stored["close_kind"] == "report"
+    assert "category" not in stored
+    for version in (V1, V2):
+        assert claim(queue, count=1, encoder_version=version) == []
+    # A second report is the same answer; another outcome is refused.
+    again = queue.report_citation(DOC, answer["claim_id"], **MAX, outcome="candidate")
+    assert again["repeated"] is True
+    # A plain release is never reported over.
+    other = direct(queue, OUTSIDE)
+    queue.release_citation(OUTSIDE, other["claim_id"], **MAX, category="not-dispatched")
+    with pytest.raises(QueueError, match="was released"):
+        queue.report_citation(OUTSIDE, other["claim_id"], **MAX, outcome="unknown")
+
+
+def test_a_sweep_and_claims_init_act_as_the_gh_login(
+    tmp_path, capsys, monkeypatch: pytest.MonkeyPatch, clock
+):
+    """Known-bad: on the first head a sweep took any typed --person."""
+
+    from axiom_encode.encode_queue import cli
+
+    store_dir = tmp_path / "q"
+    local = base.LocalFileStore(store_dir, clock=clock)
+    seed(make_queue(local), {"snap-us-az": [A]})
+    monkeypatch.setattr(cli, "_store", lambda args: local)
+    monkeypatch.setattr(cli, "_gh_login", lambda: "alice")
+    repo = ("--repo", "example/repo")
+    code = base.run_queue([*repo, "claims", "init", "--person", "mallory"])
+    assert code == 1 and "is not the gh login 'alice'" in capsys.readouterr().err
+    code = base.run_queue([*repo, "claims", "init", "--person", "alice"])
+    assert code == 0 and json.loads(capsys.readouterr().out)["claims_required"]
+    who = ("--machine", "direct-line", "--person", "bob")
+    assert base.run_queue([*repo, "claim", "--citation", OUTSIDE, *who]) == 0
+    claim_id = json.loads(capsys.readouterr().out)["claim_id"]
+    clock.advance(48 * 3600 + model.LEASE_GRACE_SECONDS + 1)
+    argv = [
+        *repo, "release", OUTSIDE, "--claim-id", claim_id, "--sweep",
+        "--category", "owner-sweep-no-run", "--machine", "m1",
+    ]  # fmt: skip
+    assert base.run_queue([*argv, "--person", "mallory"]) == 1
+    assert "is not the gh login" in capsys.readouterr().err
+    assert base.run_queue([*argv, "--person", "alice"]) == 0
+    capsys.readouterr()
+    stored = make_queue(local).claim_list()["claims"][0]
+    assert (stored["closed_by"], stored["close_kind"]) == ("alice", "sweep")
+
+
+def test_an_expired_encoding_lease_elsewhere_blocks_the_tree(store, clock):
+    """Known-bad: the first head counted live leases only, so the parent of
+    a unit whose encode may have reached the model was handed out."""
+
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [DOC], "tanf-us-az": [f"{DOC}/p1"]})
+    lease = claim(queue, package="tanf-us-az", lease_seconds=60)[0]
+    queue.heartbeat({lease["citation"]: lease["lease_id"]}, machine="m1",
+                    person="alice", encoding=True)  # fmt: skip
+    clock.advance(60 + model.LEASE_GRACE_SECONDS + 1)
+    assert claim(queue, package="snap-us-az") == []
+    # The direct claim says the same about the same tree.
+    with pytest.raises(QueueError, match="attempted in package tanf-us-az"):
+        direct(queue, DOC)
+
+
+def test_two_direct_claims_racing_for_one_citation_get_it_once(store):
+    """A write conflict retries on a new snapshot and checks again."""
+
+    import threading
+
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [A]})
+    racing = base._MeetAfterFirstRead(store)
+    results: dict[str, object] = {}
+
+    def worker(person: str) -> None:
+        try:
+            results[person] = direct(
+                make_queue(racing), OUTSIDE,
+                owner={"machine": f"line-{person}", "person": person},
+            )  # fmt: skip
+        except QueueError as error:
+            results[person] = error
+
+    threads = [threading.Thread(target=worker, args=(p,)) for p in ("bob", "carol")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    won = [p for p, r in results.items() if isinstance(r, dict)]
+    lost = [r for r in results.values() if isinstance(r, QueueError)]
+    assert len(won) == 1 and len(lost) == 1
+    assert "is not free: direct claim" in str(lost[0])
+    assert len(queue.claim_list()["claims"]) == 1
+
+
+def test_an_encoding_heartbeat_on_a_revived_lease_never_starts_it(store, clock):
+    """An expired ``reserved`` lease is still its owner's until another
+    claim. A direct claim on its tree in between: the heartbeat that marks
+    it ``encoding`` ends it instead, and the unit never starts."""
+
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [DOC]})
+    lease = claim(queue, count=1, lease_seconds=60)[0]
+    clock.advance(60 + model.LEASE_GRACE_SECONDS + 1)
+    direct(queue, f"{DOC}/p1")
+    answer = queue.heartbeat(
+        {DOC: lease["lease_id"]}, machine="m1", person="alice", encoding=True
+    )[DOC]
+    assert answer["ok"] is False and answer["direct"] is True
+    assert base.ledger(queue)[DOC]["state"] == "ready"

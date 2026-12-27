@@ -80,6 +80,11 @@ _DAMAGED_ATTEMPTS = (
 )
 
 
+_CLAIMS_NOT_OPEN = (
+    "direct claims are not open in this queue yet: the queue owner runs "
+    "`queue claims init` as the last rollout step, after every runtime and "
+    "kit reads direct claims (docs/central-queue-for-other-encoders.md)"
+)
 _DAMAGED_CLAIMS = (
     "the list of direct claims fails its check or is missing; no unit is "
     "claimed until the queue owner restores it from the branch history"
@@ -369,30 +374,45 @@ def _relation(other: str, citation: str) -> str | None:
     return None
 
 
-def _below_index(
-    leases: dict[str, tuple[str, dict[str, Any]]],
-) -> dict[str, set[str]]:
-    """Citation -> the packages with a live lease on a unit below it."""
+def _tree_index(work: _Work) -> dict[str, set[str]]:
+    """Citation -> the packages whose ledger has a live lease on it, or an
+    expired ``encoding`` lease (an encode that may have reached the model;
+    the direct claim counts it as attempted too)."""
+
+    index: dict[str, set[str]] = {}
+    for package in work.ranked():
+        for citation, entry in work.ledger(package["id"])["units"].items():
+            if entry["state"] == model.ENCODING or (
+                entry["state"] in model.ACTIVE_LEASE_STATES
+                and model.lease_is_live(entry, work.now)
+            ):
+                index.setdefault(citation, set()).add(package["id"])
+    return index
+
+
+def _below_index(index: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Citation -> the packages of :func:`_tree_index` on a unit below it."""
 
     below: dict[str, set[str]] = {}
-    for citation, (package, _entry) in leases.items():
+    for citation, packages in index.items():
         for ancestor in model.citation_ancestors(citation):
-            below.setdefault(ancestor, set()).add(package)
+            below.setdefault(ancestor, set()).update(packages)
     return below
 
 
 def _tree_leased(
     citation: str,
     package: str,
-    leases: dict[str, tuple[str, dict[str, Any]]],
+    index: dict[str, set[str]],
     below: dict[str, set[str]],
 ) -> bool:
-    """A live lease in another package on a unit above or below ``citation``."""
+    """A lease in another package (live, or an expired ``encoding`` one) on
+    a unit above or below ``citation``."""
 
     if below.get(citation, set()) - {package}:
         return True
     return any(
-        ancestor in leases and leases[ancestor][0] != package
+        index.get(ancestor, set()) - {package}
         for ancestor in model.citation_ancestors(citation)
     )
 
@@ -401,7 +421,8 @@ def _claim_answer(entry: dict[str, Any]) -> dict[str, Any]:
     keys = (
         "citation", "claim_id", "request_id", "owner", "claimed_at",
         "expires_at", "encoder_version", "state", "category", "outcome",
-        "signing_run", "candidate_pr",
+        "signing_run", "candidate_pr", "closed_by", "close_kind", "swept_at",
+        "swept_by",
     )  # fmt: skip
     return {k: entry[k] for k in keys if k in entry}
 
@@ -1554,14 +1575,17 @@ class EncodeQueue:
                         "updated_at": (entry or {}).get("updated_at")
                         or (units or {}).get("built_at")
                         or model.format_time(now),
+                        "match": model.EXPORT_MATCH_TREE,
                     }
                 )
         if direct:
+            # Every claim that is not released is a row of its own, also on
+            # a citation that has a row already: a live claim never hides
+            # behind a ledger row or an earlier reported claim.
             for claim in work.claim_index().document["claims"]:
                 effective = model.claim_state(claim, now)
-                if effective == model.CLAIM_RELEASED or claim["citation"] in seen:
+                if effective == model.CLAIM_RELEASED:
                     continue
-                seen.add(claim["citation"])
                 rows.append(
                     {
                         "citation": claim["citation"],
@@ -1572,12 +1596,13 @@ class EncodeQueue:
                         "category": model.claim_outcome(claim, now) or "",
                         "candidate_pr": claim.get("candidate_pr"),
                         "updated_at": claim["updated_at"],
+                        "match": model.EXPORT_MATCH_TREE,
                     }
                 )
         return {
             "revision": work.snapshot.revision,
             "at": model.format_time(now),
-            "units": sorted(rows, key=lambda r: r["citation"]),
+            "units": sorted(rows, key=lambda r: (r["citation"], r["state"])),
         }
 
     def check(
@@ -1910,7 +1935,8 @@ class EncodeQueue:
         # Live leases by the units above them, for the tree rule: a unit
         # whose ancestor or descendant has a live lease in another package
         # is not handed out (their text overlaps).
-        leased_below = _below_index(leases)
+        tree = _tree_index(work)
+        leased_below = _below_index(tree)
         on_hold: list[dict[str, Any]] = []
         elsewhere: list[dict[str, Any]] = []
         directly: list[dict[str, Any]] = []
@@ -1948,7 +1974,7 @@ class EncodeQueue:
                     continue
                 if citation in leases:
                     continue  # a live lease in the ledger of another package
-                if _tree_leased(citation, package, leases, leased_below):
+                if _tree_leased(citation, package, tree, leased_below):
                     continue  # a unit above or below is leased in another package
                 on = holds.holds_for(citation)
                 if on:
@@ -2010,6 +2036,7 @@ class EncodeQueue:
                     entry["requeues"] = previous["requeues"]
                 ledger["units"][citation] = entry
                 leases[citation] = (package, entry)
+                tree.setdefault(citation, set()).add(package)
                 for ancestor in model.citation_ancestors(citation):
                     leased_below.setdefault(ancestor, set()).add(package)
                 work.touch(model.ledger_doc(package))
@@ -2207,12 +2234,44 @@ class EncodeQueue:
 
     @staticmethod
     def _store_claims(work: _Work, document: dict[str, Any]) -> None:
+        if not work.list_required(model.CLAIMS_LIST):
+            raise QueueError(_CLAIMS_NOT_OPEN)
         work.replace_list(model.CLAIMS_LIST, document, volatile=())
-        packages_doc = work.packages()
-        if packages_doc.get(model.PACKAGES_CLAIMS_FIELD) != model.LIST_REQUIRED:
-            # From now on a lost claims list is damage, not an empty list.
-            packages_doc[model.PACKAGES_CLAIMS_FIELD] = model.LIST_REQUIRED
-            work.touch(model.PACKAGES_DOC)
+
+    def init_claims(self, *, person: str) -> dict[str, Any]:
+        """Open direct claims: write the empty list and ``claims: required``.
+
+        The queue owner's last rollout step, after every runtime and kit
+        reads direct claims: code older than them refuses the whole queue
+        from then on. A second run changes nothing. A lost list is never
+        made again here (that would free its claims): restore it from the
+        branch history.
+        """
+
+        person = model.check_person(person)
+
+        def decide(work: _Work) -> _Decision:
+            document = work.published_list(model.CLAIMS_LIST)  # damaged: refused
+            required = work.list_required(model.CLAIMS_LIST)
+            if document is None and required:
+                raise QueueError(
+                    "the list of direct claims is missing, but packages.json "
+                    "says the queue has one; restore it from the branch history"
+                )
+            changed = False
+            if document is None:
+                work.replace_list(model.CLAIMS_LIST, model.empty_claims(), volatile=())
+                changed = True
+            if not required:
+                work.packages()[model.PACKAGES_CLAIMS_FIELD] = model.LIST_REQUIRED
+                work.touch(model.PACKAGES_DOC)
+                changed = True
+            return f"queue: {person}: open direct claims", {
+                "changed": changed,
+                "claims_required": True,
+            }
+
+        return self._transact(decide)
 
     def _direct_claim(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
         owner = model.check_owner(op.get("machine"), op.get("person"))
@@ -2222,6 +2281,8 @@ class EncodeQueue:
             _field(op, "hold_hours", int, model.DEFAULT_HOLD_HOURS)
         )
         request_id = model.check_request_id(op.get("request_id"))
+        if not work.list_required(model.CLAIMS_LIST):
+            raise QueueError(_CLAIMS_NOT_OPEN)
         now = work.now
         claims = work.claim_index()
         same = claims.live_by_request(request_id, owner)
@@ -2382,9 +2443,16 @@ class EncodeQueue:
                 )
             return {**_claim_answer(entry), "repeated": True}
         if entry["state"] == model.CLAIM_RELEASED:
-            raise QueueError(
-                f"claim {entry['claim_id']} was released; claim the unit again"
-            )
+            if entry["close_kind"] != "sweep":
+                raise QueueError(
+                    f"claim {entry['claim_id']} was released; claim the unit again"
+                )
+            # The owner swept a claim whose run did exist after all: the
+            # real attempt is recorded and blocks again. Both events stay.
+            entry["swept_at"] = entry.pop("closed_at")
+            entry["swept_by"] = entry.pop("closed_by")
+            entry.pop("category")
+            entry.pop("note", None)
         now = model.format_time(work.now)
         entry.update(
             state=model.CLAIM_REPORTED,

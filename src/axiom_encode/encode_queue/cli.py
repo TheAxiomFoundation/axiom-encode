@@ -228,6 +228,17 @@ def _parser() -> argparse.ArgumentParser:
     release.add_argument("--note", default="")
     owner(release)
 
+    claims = commands.add_parser("claims", help="Open direct claims (owner).")
+    claim_commands = claims.add_subparsers(dest="claims_command", required=True)
+    init = claim_commands.add_parser(
+        "init",
+        help="Write the empty list of direct claims and claims: required. The "
+        "queue owner's last rollout step: code older than direct claims "
+        "refuses the whole queue from then on. With --repo, --person must be "
+        "the gh login.",
+    )
+    person(init)
+
     batch = commands.add_parser(
         "apply",
         help="Run a JSON list of claim, heartbeat, report and release "
@@ -846,8 +857,12 @@ EXPORT_SCHEMA = "axiom-encode/central-queue/attempts-export/v1"
 # column, `#` comment lines first. Machine 1's filter reads it by column name,
 # one unit per row, like its other hold files. `read_hold_file` checks
 # `# rows: N` only for the corpus format, not for this one, so machine 1's
-# filter must check `# rows: N` itself to refuse a cut file.
-EXPORT_HEADER = ("unit", "class", "reason", "date")
+# filter must check `# rows: N` itself to refuse a cut file. The `match`
+# column says how far a row reaches: `tree` (every row today) blocks the
+# unit, every unit above it and every unit below it, as the queue's own tree
+# rule does. A filter that matches the `unit` column exactly misses the
+# units above and below.
+EXPORT_HEADER = ("unit", "class", "reason", "date", "match")
 
 
 def _tsv_field(value: str) -> str:
@@ -864,6 +879,8 @@ def export_tsv(export: dict[str, Any]) -> str:
         f"# revision: {export['revision']}",
         f"# at: {export['at']}",
         f"# rows: {len(export['units'])}",
+        "# match: tree rows block the unit, every unit above it and every "
+        "unit below it",
         "\t".join(EXPORT_HEADER),
     ]
     for row in export["units"]:
@@ -884,6 +901,7 @@ def export_tsv(export: dict[str, Any]) -> str:
                     f"central-{state}",
                     reason,
                     row["updated_at"],
+                    row.get("match", model.EXPORT_MATCH_TREE),
                 )
             )
         )
@@ -1505,7 +1523,12 @@ def _run(args: argparse.Namespace) -> Any:
                 encoding=args.encoding,
             )
         }
+    if command == "claims":
+        _require_login(args, "claims init")
+        return queue.init_claims(person=args.person)
     if command == "release" and args.claim_id:
+        if args.sweep:
+            _require_login(args, "a sweep")
         if args.lease_id:
             raise QueueError("give --lease-id or --claim-id, not both")
         if not args.category:
@@ -1575,6 +1598,20 @@ def _run(args: argparse.Namespace) -> Any:
             override_one_attempt=args.override_one_attempt,
         )
     raise QueueError(f"unknown queue command {command!r}")
+
+
+def _require_login(args: argparse.Namespace, what: str) -> None:
+    """With the GitHub backend, ``--person`` must be the gh login: an owner
+    step acts as the login, not as a typed label (as a requeue does)."""
+
+    if not args.repo:
+        return
+    login = _gh_login()
+    if login != args.person:
+        raise QueueError(
+            f"--person {args.person} is not the gh login {login!r}; {what} acts "
+            "as the gh login"
+        )
 
 
 def _direct_claim(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:

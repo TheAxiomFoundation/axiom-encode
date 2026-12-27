@@ -645,8 +645,9 @@ the second format of "Holds":
 # revision: <commit of the state branch>
 # at: <time of the read>
 # rows: <N>
-unit	class	reason	date
-us-az/manual/des/a	central-refused	refused in the central queue, package snap-us-az; attempts 1; versions 0.2.2399; category ci/x	2026-11-25T12:00:00Z
+# match: tree rows block the unit, every unit above it and every unit below it
+unit	class	reason	date	match
+us-az/manual/des/a	central-refused	refused in the central queue, package snap-us-az; attempts 1; versions 0.2.2399; category ci/x	2026-11-25T12:00:00Z	tree
 ```
 
 - `class` is `central-<state>` (`central-reserved`, `central-encoding`,
@@ -655,8 +656,11 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   `central-attempted`). `reason` names the package, the attempts, the
   versions, the category and a candidate pull request. `date` is the time of
   the ledger entry.
-- A row names one unit. The file has no tree rows, so machine 1's filter
-  applies the tree rule itself (see below).
+- A row names one unit, and its `match` column says how far it reaches.
+  Every row is `tree` today: it blocks the unit, every unit above it and
+  every unit below it, as the queue's own tree rule does. A filter that
+  matches the `unit` column exactly honors a row for that unit only, and
+  misses the units above and below it.
 - **`# rows: N`.** `read_hold_file` checks `# rows: N` only for the corpus
   format, not for this one. So machine 1's filter must check the count
   itself to refuse a cut file.
@@ -687,9 +691,13 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   the machine that exports (the branch has no clock). An expired `encoding`
   lease is a row (`central-attempted`); an expired `reserved` lease is not.
 
-### How machine 1 uses the export (not wired)
+### How machine 1 uses the export
 
-Nothing in machine 1's chain reads the export yet. To wire it:
+Machine 1's worklist filter is the owner's live file, outside this
+repository. Today it reads the `unit` column and leaves out exactly the
+units that the export names: it does not apply the tree rule, so a row (a
+direct claim on `.../doc`, for example) does not keep machine 1 off
+`.../doc/p1`. The wiring that the export needs:
 
 1. Export on a schedule, before each worklist is built, to a file next to the
    chain's other hold files. Write it with `--output`, so the file is
@@ -698,9 +706,10 @@ Nothing in machine 1's chain reads the export yet. To wire it:
    list of machine-2 claims: read the `unit` column by name, skip `#` lines,
    check that the number of rows is `# rows: N` (the reader of the queue does
    not check it for this format), and leave out each unit that
-   the file names. Apply the tree rule here too (also leave out the units
-   above and below a named unit), as the queue does for machine 1's
-   attempts. Record each skip with the class as its rule (for example
+   the file names. Apply the tree rule to every row whose `match` is
+   `tree` (also leave out the units above and below a named unit), as the
+   queue does for machine 1's attempts. This step is the owner's wiring
+   and is not done yet. Record each skip with the class as its rule (for example
    `central:central-refused`).
 3. Fail closed: when the file is missing, older than the chain allows, has a
    bad header or a wrong row count, select no unit and write the reason to
@@ -786,12 +795,14 @@ named citation first: `queue claim --citation C --hold-hours H`. The guide
 for such a party is `docs/central-queue-for-other-encoders.md`.
 
 - **Store.** `lists/claims.json` (schema `claims/v1`): one entry per claim,
-  kept after it closes. The first claim writes `claims: required` into
-  `packages.json`. From then on a missing list is damage, which refuses
-  every claim, and code older than direct claims refuses the whole queue
-  (unknown field). **Update machine 1's runtime and every kit before the
-  first direct claim.** No publish repairs the list: restore it from the
-  branch history.
+  kept after it closes. `queue claims init --person <login>` writes the
+  empty list and `claims: required` into `packages.json`; until then
+  `claim --citation` refuses and names the rollout. From then on a missing
+  list is damage, which refuses every claim, and code older than direct
+  claims refuses the whole queue (unknown field). **Run `claims init` last,
+  after machine 1's runtime and every kit read direct claims.** With
+  `--repo`, `--person` must be the gh login. Neither `claims init` nor a
+  publish repairs a lost list: restore it from the branch history.
 - **Ids.** `direct:<32 hex>`. The same `--request-id` gives the same claim
   while it is live.
 - **The claim checks** the citation, every unit above it and every unit
@@ -803,6 +814,10 @@ for such a party is `docs/central-queue-for-other-encoders.md`.
   then `expired`), `released` (with category `not-dispatched`,
   `run-stopped-before-model`, or `owner-sweep-no-run` with `--sweep`) and
   `reported` (with an attempt outcome, `--signing-run`, `--candidate-pr`).
+  A sweep acts as the gh login (`--person` must be it with `--repo`), and
+  records it as `closed_by`. The claim owner's report after a sweep is
+  still taken: the claim becomes `reported`, keeps `swept_at` and
+  `swept_by`, and blocks as that attempt.
   `heartbeat --claim C=ID [--hold-hours H]` extends a live claim.
 - **What a claim blocks.** A live claim blocks every encode of its tree. A
   reported claim blocks as an attempt with its outcome. An expired claim
@@ -810,8 +825,10 @@ for such a party is `docs/central-queue-for-other-encoders.md`.
   version). A released claim blocks nothing.
 - **The package claim** skips a unit that a direct claim blocks
   (`claimed_directly` in the answer, at most 40 listed). It also skips a
-  unit whose ancestor or descendant has a live lease in **another**
-  package: their text overlaps. Leases in one package keep their order.
+  unit whose ancestor or descendant has a lease in **another** package: a
+  live lease, or an expired `encoding` lease (the encode may have reached
+  the model; the direct claim counts it as attempted too). Their text
+  overlaps. Leases in one package keep their order.
 - **Heartbeat.** A `reserved` lease on a unit that a direct claim blocks
   ends as `attempted`, with `direct: true`, and the unit never starts (a
   lease that expired once, then a direct claim, then the old heartbeat).
@@ -822,8 +839,10 @@ for such a party is `docs/central-queue-for-other-encoders.md`.
   units under one. `check` lists the claims with `relation` and counts
   `blocking_claims`. `attempts export` writes one row per claim that is not
   released, with class `central-direct-live`, `central-direct-expired` or
-  `central-direct-reported`. Machine 1's filter matches a unit exactly, not
-  by tree.
+  `central-direct-reported`, and `match` `tree`. Every claim that is not
+  released is a row of its own, also on a citation that has another row.
+  Machine 1 honors a row for its exact unit only until its filter applies
+  the tree rule (see "How machine 1 uses the export").
 
 ## How a worker will use it (worker-wiring milestone, not in this change)
 

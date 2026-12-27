@@ -1,11 +1,12 @@
 # The central queue for other encoders
 
-**Do not make a direct claim until the queue owner says that the rollout
-is done.** The first direct claim writes `claims: required` into the
+**Direct claims open only after the rollout.** Until the queue owner runs
+`queue claims init`, every `claim --citation` is refused with a message
+that names the rollout. That step writes `claims: required` into the
 queue, and from then on every runtime and kit that is older than direct
-claims refuses the whole queue. The owner first updates, in this order:
-the owner's own runtime, every contributor kit, and then confirms that
-the first claim may go. Ask the queue owner before your first claim.
+claims refuses the whole queue. So the owner first updates, in this order,
+the owner's own runtime and every contributor kit, and runs `claims init`
+last. Ask the queue owner before your first claim.
 
 This page is for a party that encodes outside the queue's packages, for
 example with direct runs of the signing workflow
@@ -37,7 +38,7 @@ or to a unit below it (their text overlaps):
 | --- | --- |
 | A hold (`lists/holds.json`) | Every encode. A `unit` hold blocks its unit and the units below it, never a unit above. |
 | An attempt (`lists/attempts.json`) | `candidate` and `unknown`: every encoder version. `refused` and `blocked`: the same encoder version. An attempt with no version: every version. |
-| A live direct claim (`lists/claims.json`) | Every encode, by every party, until it is reported, released or expired. |
+| A live direct claim (`lists/claims.json`) | Every encode in the queue and every other direct claim, until it is reported, released or expired. Machine 1 honors it for the exact unit only, until the owner's filter applies the tree rule to the export rows. |
 | A reported direct claim | As an attempt with the reported outcome. |
 | An expired direct claim with no report | As an attempt with outcome `unknown`: every encoder version. |
 | A unit of a package that is claimed, encoding, decided or attempted | Every direct claim. |
@@ -144,7 +145,9 @@ A claim with no report or release counts as an attempt with outcome
 the unit, the units above it and the units below it. Its owner can still
 report or release it. The queue owner can free it only after checking that
 no signing run exists for it (`release ... --sweep --category
-owner-sweep-no-run`).
+owner-sweep-no-run`), as the gh login. If your run did reach the model
+after all, report it even after a sweep: the report is recorded and blocks
+the unit again.
 
 ## When the queue refuses
 
