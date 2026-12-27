@@ -12,7 +12,7 @@ import hashlib
 import pytest
 import yaml
 
-from axiom_encode.checks import ValidationIssue
+from axiom_encode.checks import ValidationIssue, issue_fix_feedback
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
@@ -42,7 +42,7 @@ def _judgment(name, formula, **fields):
     }
 
 
-def _issues(rules, cases, *, exports=None, local=(), provider=None):
+def _issues(rules, cases, *, exports=None, local=(), provider=None, declared=(TERMS,)):
     exports = exports or [_judgment(GATE, "fact")]
     symbols = ()
     if provider is None:
@@ -55,7 +55,7 @@ def _issues(rules, cases, *, exports=None, local=(), provider=None):
             "imports": uris,
             "inputs": [
                 {"name": n, "entity": "TaxUnit", "dtype": "Boolean", "period": "Year"}
-                for n in (TERMS, *local)
+                for n in (*declared, *local)
             ],
             "rules": rules,
         },
@@ -296,3 +296,45 @@ def test_each_condition_and_result_is_read_on_its_own(name, formula):
 def test_a_comment_in_the_formula_does_not_hide_the_import():
     rule = _rule(f'{GATE} """ section 651 """ and not {TERMS} # see (a)')
     assert f"{NOTE}`{GATE}`." in _finding([rule], _pair())
+
+
+@pytest.mark.parametrize("asserted", [True, False])
+def test_a_rule_that_is_exactly_the_import_gives_the_condition_its_pair(asserted):
+    imported, fact = "trust_terms_allocate_income", "allocation_is_in_the_terms"
+    export = _judgment(imported, fact)
+    provider = yaml.safe_dump({"format": "rulespec/v1", "rules": [export]})
+    atom = {
+        "path": "versions[0].formula",
+        "kind": "import",
+        "import": {
+            "target": f"{PROVIDER}#{imported}",
+            "output": imported,
+            "hash": f"sha256:{hashlib.sha256(provider.encode()).hexdigest()}",
+        },
+    }
+    handed_on = _judgment(TERMS, imported, metadata={"proof": {"atoms": [atom]}})
+    result = _judgment("proportion_applies", f"not {TERMS}")
+    cases = [
+        {
+            "period": "2025",
+            "input": {f"{PROVIDER}#input.{fact}": terms},
+            "output": {
+                f"{MODULE}#proportion_applies": "not_holds" if terms else "holds",
+                **(
+                    {f"{MODULE}#{TERMS}": "holds" if terms else "not_holds"}
+                    if asserted
+                    else {}
+                ),
+            },
+        }
+        for terms in (False, True)
+    ]
+    finding = _finding([handed_on, result], cases, exports=[export], declared=())
+    assert (finding is None) is asserted
+
+
+def test_the_repair_hint_says_how_an_imported_condition_gets_its_pair():
+    hint = "let a rule of its own be exactly that import"
+    finding = _finding([_rule()], _pair())
+    assert hint not in finding
+    assert hint in "\n".join(issue_fix_feedback([finding]))

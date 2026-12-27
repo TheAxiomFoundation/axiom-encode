@@ -32631,7 +32631,11 @@ CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
     ),
     fix=(
         "For each listed condition, add two same-period cases that differ only "
-        "in its controlling input: one where it applies and one where it blocks."
+        "in its controlling input: one where it applies and one where it blocks. "
+        "If the condition is a yes or no of another module, let a rule of its own be "
+        "exactly that import, with the import in its proof and the words of the "
+        "condition in its name. Let the result read that rule, and assert both rules "
+        "in both cases."
     ),
 )
 CHECK_TESTS_NONAPPLICABILITY_UNWITNESSED = _declare_companion_test_check(

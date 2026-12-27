@@ -462,7 +462,7 @@
     {
       "category": "complete-source-unit:tests",
       "cause": "encoder_output",
-      "fix": "For each listed condition, add two same-period cases that differ only in its controlling input: one where it applies and one where it blocks.",
+      "fix": "For each listed condition, add two same-period cases that differ only in its controlling input: one where it applies and one where it blocks. If the condition is a yes or no of another module, let a rule of its own be exactly that import, with the import in its proof and the words of the condition in its name. Let the result read that rule, and assert both rules in both cases.",
       "gate": "ci",
       "id": "complete-source-unit:tests/exception-pair-missing",
       "requires": "Each source-stated exception or applicability condition has a same-period pair of cases that differ in exactly the controlling input and assert the affected principal output.",

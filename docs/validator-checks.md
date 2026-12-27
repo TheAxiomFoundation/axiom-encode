@@ -1480,6 +1480,14 @@ When a rule reads imported values in a condition or as a plain result, the findi
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.
 
+A condition that is a yes or no of another module gets its pair of cases when a rule of
+its own is exactly that import. This rule has a proof atom of kind `import` for it and a
+name with the words of the condition, the result reads it, and both cases assert it. For
+"if such individual has made a joint return" that is a rule
+`individual_has_made_joint_return` with the formula `person_has_made_valid_joint_return`.
+The two cases still differ in one fact only, the one behind the import. The hint that the
+check gives for a repair says the same.
+
 ## Printed columns by household size
 
 On a page that holds only complete income tables by household size, the
