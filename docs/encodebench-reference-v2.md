@@ -365,20 +365,21 @@ one folder outside Git, because it holds modules and texts.
 - A case whose module is gone or changed, or whose own text changed after the
   encode, is not read. (The module names no digest of the rows below a unit that
   has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
-- **A packet shows the text that a unit belongs to** (form `whole-page/2`, since the evening
-  of 2026-12-24):
+- **A packet shows the text that a unit belongs to** (form `whole-page/3`):
 
   | Unit | Shown beside it, up to 40,000 characters |
   |---|---|
   | A block of a page | all other blocks of the page |
   | Another page of a document, or another unit of a manual, a policy or a guidance | the unit before it and the unit after it, because a page break cuts sentences and lists; of a long one its near end |
   | A part of a section of law | the widest text above it that fits (its section, or else its paragraph); of a longer one the stretch around the unit |
-  | A whole section of law | nothing more: the units beside it are other sections |
+  | A section of a regulation whose parts are numbered by dots (`004`, `004.01.a`), or one of its parts, when no text above it holds it; only for California, Colorado, Delaware and Nebraska | the other parts of its section: first the texts that it stands under, then the nearest |
+  | Another whole section of law | nothing more: the units beside it are other sections |
 
   Up to three units on each side, the units above and the units that the module names
   are shown too, cut at 2,500 characters. A text that does not fit is named with its size, and
   the brief asks for `UNSURE` when a rule can depend on it. The form stands in the key and in
-  the protocol digest, so a read with another form is never in the same report.
+  the protocol digest, so a read with another form is never in the same report. The form `whole-page/2` had no
+  row for the numbers with dots: such a unit was read with its near units only.
 - A packet holds at most 20 cases and 230,000 characters, with the brief and the
   control cases. A long case first loses text of the units near it, then its page or section, and its own text last; the units
   that the module names stay longest. A cut always says how much is missing.
