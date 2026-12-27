@@ -452,6 +452,30 @@ def _room(monkeypatch, room):
     monkeypatch.setattr(packets, "CASE_LIMITS", (limits,))
 
 
+def test_a_manual_section_is_read_with_the_sections_above_it(tmp_path):
+    from tests.test_evals import _write_test_corpus_release
+
+    unit, limit = "us-xx/manual/m/chapter-4/4.4.2.B", "Only for farm workers."
+    head = "--- THE SECTIONS ABOVE IT (not part of the unit; their text can limit"
+
+    def text_of(name, body):
+        rows = [
+            {"citation_path": c, "body": b, "source_url": "https://e.org/m.pdf", **DAY}
+            for c, b in ((f"{unit[:-4]}", body), (unit, "Count it."))
+        ]
+        release = _write_test_corpus_release(tmp_path / name, rows)
+        case = _case(tmp_path, unit)
+        return packets.render_case(case, packets.CorpusView(release))[0]
+
+    text = text_of("short", limit)
+    assert text.index(head) < text.index(limit) < text.index("--- MODULE")
+    # Never cut to the size of a unit near it.
+    long = text_of("long", f"{'x' * 9_000} {limit}")
+    assert limit in long.split("--- MODULE")[0]
+    over = text_of("over", f"{'x' * 10_000} {limit}")
+    assert head in over and "[not shown: the sections above this unit have" in over
+
+
 def test_a_block_is_read_with_its_whole_page(tmp_path):
     # The file holds block 1 of every page, then block 2 of every page.
     view = _view(
