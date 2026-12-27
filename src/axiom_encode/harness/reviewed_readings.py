@@ -534,22 +534,12 @@ def local(branch, text, spans):
                 yield start - branch.start, end - branch.start
 
 
-def annotate(branch, text, rows, extract):
+def annotate(branch, text, rows):
+    """Tell a clause which phrases of accepted entries it holds."""
     from dataclasses import replace
 
-    spans = list(local(branch, text, numeric(rows)))
-    if not spans:
-        return branch
-    numbers = tuple(
-        dict.fromkeys(
-            (n.start, n.end)
-            for n in extract(branch.text)
-            if any(a <= n.start < n.end <= b for a, b in spans)
-        )
-    )
-    return replace(
-        branch, structural_numeric_spans=branch.structural_numeric_spans + numbers
-    )
+    phrases = tuple(local(branch, text, numeric(rows)))
+    return replace(branch, reviewed_phrases=phrases) if phrases else branch
 
 
 def residual(branch, text, rows):
@@ -944,7 +934,6 @@ def evaluate(
     failures,
     bindings,
     extract,
-    extract_grounding,
 ):
     from . import source_completeness as sc
 
@@ -1041,16 +1030,7 @@ def evaluate(
             pass
         failures.append((cite, row))
     if accepted:
-
-        def read(clause):
-            # The clause check reads a clause with the second reader, which also finds
-            # the year in "calendar year 2016". Both count, so a number that either of
-            # them finds in the phrase is no operand.
-            return *extract(clause), *extract_grounding(clause)
-
-        clauses = {
-            annotate(b, text, accepted, read): names for b, names in clauses.items()
-        }
+        clauses = {annotate(b, text, accepted): names for b, names in clauses.items()}
     return tuple(accepted), clauses
 
 

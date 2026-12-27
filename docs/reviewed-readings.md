@@ -25,8 +25,10 @@ clause that holds the phrase; words before the first such clause belong to the
 rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes no second one.
 
 * `names_a_class` drops numeric naming, boundary and formula demands inside
-  the phrase, also for a year such as the one in "calendar year 2016". It doesn't
-  examine whether the words are a class or whether the operand is that class.
+  the phrase, also for a year such as the one in "calendar year 2016". The formula
+  demand drops a number only if the whole number, such as "10 3/7 percent", stands
+  inside the phrase of one entry. It doesn't examine whether the words are a class
+  or whether the operand is that class.
 * `replaced_wording` makes the same exchange. Add `replaced_by` with
   `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
   (null for no end). Covering versions and asserted periods must fit, and every

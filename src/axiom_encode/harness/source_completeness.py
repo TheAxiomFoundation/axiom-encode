@@ -286,6 +286,9 @@ class SourceStructureBranch:
     structural_numeric_spans: tuple[tuple[int, int], ...] = ()
     computation_chapeaux: tuple[tuple[int, int, str], ...] = ()
     required_principal_output: str | None = None
+    # The phrases of accepted reviewed readings in `text`. A number that stands
+    # wholly inside one of them is no operand of the clause.
+    reviewed_phrases: tuple[tuple[int, int], ...] = ()
     # Printed-case designations for `path` (`("a", "6", "i", "A")` for the
     # lowercased `("a", "6", "i", "a")`). Display only: excluded from equality
     # and hashing, and ignored unless it still spells `path`.
@@ -11773,7 +11776,6 @@ def _analyze_rulespec_payload(
         reading_failures,
         imported_export_bindings,
         extract_numeric_occurrences,
-        extract_numeric_grounding_occurrences,
     )
     if readings:
         formula_branches = tuple(principal_formula_clause_rules)
@@ -38868,6 +38870,7 @@ def _formula_branch_computation_occurrences(
         if branch.start <= e.start < e.end <= branch.end
         and branch.text[e.start - branch.start : e.end - branch.start] == str(e.year)
     )
+    source_map = _NumericRecallSourceMap(list(range(len(branch.text))))
     recall_text = authoritative_numeric_recall_text(
         _mask_numeric_spans(
             _mask_numeric_spans(
@@ -38878,7 +38881,8 @@ def _formula_branch_computation_occurrences(
                 *_method_sequence_adverb_spans(branch.text),
                 *_nonnumeric_ordinal_spans(branch.text),
             ),
-        )
+        ),
+        _source_map=source_map if branch.reviewed_phrases else None,
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
     fractional_spans = tuple(
@@ -38920,6 +38924,20 @@ def _formula_branch_computation_occurrences(
         )
         + fractional_percentages
     )
+
+    def reviewed(occurrence: NumericOccurrenceLike) -> bool:
+        # Every number is read before a phrase counts, so a phrase can't change how a
+        # number beside it is read. One without a certain place stays an operand.
+        place = source_map.source_span(occurrence.start, occurrence.end)
+        return place is not None and any(
+            start <= place[0] and place[1] <= end
+            for start, end in branch.reviewed_phrases
+        )
+
+    if branch.reviewed_phrases:
+        source_occurrences = tuple(
+            occurrence for occurrence in source_occurrences if not reviewed(occurrence)
+        )
     boundaries = (
         ()
         if interval is None

@@ -1,10 +1,13 @@
 """An entry settles every number of its phrase that the clause check asks for.
 
-The clause check also asks for the year in "calendar year 2016". The section, the
-modules and the cases are made up.
+The clause check also asks for the year in "calendar year 2016". A number counts as
+part of a phrase only if it stands wholly inside, and a phrase never changes how a
+number beside it is read. The section, the modules and the cases are made up.
 """
 
 import json
+
+import pytest
 
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
@@ -113,3 +116,75 @@ def test_a_year_outside_the_phrase_stays(monkeypatch):
 def test_an_entry_without_its_pair_or_its_fact(monkeypatch):
     assert asked(monkeypatch, shares=(0.1,))
     assert asked(monkeypatch, words=("wage", "percentage"))
+
+
+def operands(text, *phrases):
+    """The numbers that a formula of this clause has to use, beside these entries."""
+    branch = sc.SourceStructureBranch(
+        (), "formula-clause", "allowance", text, 0, len(text)
+    )
+    rows = [entry(text, ["price", "percentage"], phrase) for phrase in phrases]
+    return [
+        (number.start, number.raw, number.value)
+        for number in sc._formula_branch_computation_occurrences(
+            rr.annotate(branch, text, rows),
+            interval=None,
+            extract_numeric_occurrences=vp.extract_typed_numeric_occurrences_from_text,
+        )
+    ]
+
+
+def printed(text, *phrases):
+    return sorted({raw for _start, raw, _value in operands(text, *phrases)})
+
+
+def test_a_phrase_before_an_amount_makes_no_citation_of_it(monkeypatch):
+    """ "Section three 250" isn't section 250 without its "three"."""
+    phrase = "the amount determined under section three"
+    text = f"There shall be added to {phrase} 250 multiplied by the number of children."
+    assert printed(text) == ["250", "three"]
+    assert printed(text, phrase) == ["250"]
+    # The same in a module that leaves the 250 out.
+    named = "such dollar amount determined under section three"
+    for amount, stays in ((" 250", True), ("", False)):
+        unit = TEXT.replace("such dollar amount", named + amount)
+        unit = unit.replace(PHRASE, "the price percentage")
+        assert bool(asked(monkeypatch, text=unit, phrase=named)) is stays
+
+
+def test_a_mixed_percentage_is_one_number():
+    text = "The benefit equals 10 3/7 percent of eligible wages."
+    whole, part = "10 3/7 percent of eligible wages", "3/7 percent of eligible wages"
+    read = operands(text)
+    assert read
+    assert operands(text, part) == read
+    # Two entries that hold it only together don't settle it.
+    assert operands(text, "10 3", part) == read
+    assert operands(text, "10 3", "/7 percent of eligible wages") == read
+    assert operands(text, whole) == []
+
+
+@pytest.mark.parametrize("gap", [" ", ", ", " — "])
+def test_an_amount_right_beside_the_phrase_stays(gap):
+    text = f"The levy is 40{gap}{PHRASE}{gap}60, multiplied by the rate."
+    assert printed(text) == ["2016", "2025", "40", "60"]
+    assert printed(text, PHRASE) == ["40", "60"]
+
+
+def test_a_number_that_is_only_partly_inside_stays():
+    text = f"The allowance is multiplied by {PHRASE}."
+    assert printed(text, PHRASE.removesuffix("16”")) == ["2016"]
+    assert printed(text, "25” for “calendar year 2016”") == ["2025"]
+
+
+def test_a_citation_before_the_phrase_does_not_move_it():
+    """The check takes a citation out of the text before it reads the numbers."""
+    text = f"Under 26 U.S.C. 1(f)(3) the levy of 40 is multiplied by {PHRASE} and 60."
+    assert printed(text, PHRASE) == ["40", "60"]
+
+
+def test_a_number_without_a_certain_place_stays(monkeypatch):
+    text = f"The levy of 40 is multiplied by {PHRASE}."
+    assert printed(text, PHRASE) == ["40"]
+    monkeypatch.setattr(sc._NumericRecallSourceMap, "source_span", lambda *_: None)
+    assert operands(text, PHRASE) == operands(text)
