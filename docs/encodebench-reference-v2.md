@@ -951,7 +951,7 @@ whole section, only the paragraph and the units near it. 25 of the stored faults
 were read under the brief of the encoding queue, the others under the brief of the
 content read.
 
-- **Most faults are close readings.** In 56 of the 69 known-bad cases from the content
+- **Most faults are close readings.** In 55 of the 69 known-bad cases from the content
   read, both readers who name the fault call the case close. A reviewer that passes
   them is not careless.
 - **The newest 17 come from five rounds of the queue's own content read**: SNAP and
