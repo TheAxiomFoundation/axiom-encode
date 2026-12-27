@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 import yaml
-from axiom_encode.rules_engine_compat import run_rulespec_compile
 
 from axiom_encode import borrowed_facts, cli, yaml_anchor_limit
 from axiom_encode.harness import evals
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.rules_engine_compat import run_rulespec_compile
 from tests.release_object_fixtures import bind_test_corpus_release
 from tests.test_claude_api_context import _prompt_workspace
 from tests.test_long_companion_retry import encode  # noqa: F401
