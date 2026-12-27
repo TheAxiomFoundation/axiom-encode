@@ -1369,13 +1369,14 @@ _REVIEWER_PROGRESS_NOTE = re.compile(
 #: also when the word stands in a question ("whether it omits ...").
 _REVIEWER_JUDGMENT_WORD = re.compile(
     r"\b(?:absent|accept|although|approv|bad\b|because|below|block(?:\b|ed|er|ing)|"
-    r"broke|but\b|cannot|conflict|contradict|contrar|correct|declin|defect|"
-    r"den(?:y|ie)|differ|disagree|disqualif|drop|error|exceed|fail|false|fix|flag|"
-    r"flaw|grade|however|ignor|improper|inaccura|incomplet|inconsisten|incorrect|"
-    r"instead|insufficien|invalid|issue|lack|lost|mis|must|negative|never|no\b|"
-    r"nor\b|not\b|omi[ts]|out\b|outdated|overstat|pass|problem|promot|rather|reject|"
-    r"refus|scor|should|since|though|too\b|true|un(?:accept|clear|derstat|faithful|"
-    r"fit|reliab|safe|sound|support|true)|verdict|violat|which|withh|wrong)|n't\b",
+    r"broke|but\b|cannot|concern|conflict|contradict|contrar|correct|declin|defect|"
+    r"den(?:y|ie)|deviat|differ|disagree|discrepan|disqualif|diverg|drop|error|exceed|"
+    r"extra\b|fail|false|fix|flag|"
+    r"flaw|grade|hallucinat|however|ignor|improper|inaccura|incomplet|inconsisten|incorrect|"
+    r"instead|insufficien|invalid|invent|issue|lack|lost|mis|must|negative|never|no\b|"
+    r"nor\b|not\b|omi[ts]|out\b|outdated|overly|overstat|pass|problem|promot|rather|reject|"
+    r"refus|scor|should|since|stale|though|too\b|true|un(?:accept|clear|derstat|faithful|"
+    r"fit|justif|model|reliab|safe|sound|stated|support|true)|verdict|violat|which|withh|wrong)|n't\b",
     re.IGNORECASE,
 )
 

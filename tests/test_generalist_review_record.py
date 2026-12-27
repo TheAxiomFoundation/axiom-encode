@@ -6276,6 +6276,13 @@ _CODEX_NOT_A_PROGRESS_NOTE = [
     *(
         f"I'll check the rule against the text{mark}the rate is high."
         for mark in [
+            ". ",
+            ": ",
+            "; ",
+            " \u2014 ",
+            " }",
+            " ]",
+            " >",
             "\n",
             "\r",
             "\x0b",
@@ -6313,6 +6320,18 @@ _CODEX_NOT_A_PROGRESS_NOTE = [
     "I'll check the rule against the text and f\u0430il it.",
     "I'll check the rule against the text and fa\u200bil it.",
     "I'll review the module to land it.",
+    "I'll check the rule with the text.",
+    "The rate is high. I'll check the rule against the text.",
+    *(
+        f"I'll check the rule against the text, focusing on the {words}."
+        for words in [
+            "apparent discrepancy in the threshold",
+            "extra condition the formula adds",
+            "hallucinated exclusion",
+            "unstated household limit",
+            "unjustified deferral",
+        ]
+    ),
     # Another opening, no sentence end, no object of the check.
     "I'll fail this against the source.",
     "I'd refuse this, but I'll check it against the text.",
