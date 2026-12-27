@@ -1,3 +1,9 @@
+## 0.2.2560
+
+- Program check: pins of a signed replacement, programs by content (#3262)
+- Accept the printed last day in poverty tables (#3271)
+- Join declared years in an assembled program (#3244)
+
 ## 0.2.2559
 
 - Check program files and changed rule files in rulespec-us (#3240)
