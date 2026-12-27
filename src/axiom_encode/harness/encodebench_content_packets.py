@@ -66,6 +66,9 @@ _BLOCK = re.compile(r"block-\d+")
 _PAGE = re.compile(r"page-\d+")
 #: Documents that are cut into pages, so that a rule can run over two units.
 _PAGED = frozenset({"manual", "policy", "guidance"})
+#: Whose regulations number the parts of a section by dots. Elsewhere such a number
+#: can be a section of its own: Oklahoma put 340:50-5-7.1 in after 340:50-5-7.
+_DOTTED = frozenset({"us-ca", "us-co", "us-de", "us-ne"})
 #: Tried in order until a case fits: rows below, characters of each, units near
 #: it, characters of each, characters of an imported module, of the unit text, of
 #: the page or section around it. The unit's own text is cut last.
@@ -508,8 +511,21 @@ class CorpusView:
             return None
         texts = {i: self.text_of(units[i]) for i in others}
         # The nearest blocks or parts first; of two neighbours the shorter one first.
+        # Before all of them the texts that a part stands under: they can say when
+        # and for whom it applies.
         may_cut = is_page and not is_block
-        order = sorted(others, key=lambda i: len(texts[i]) if may_cut else abs(i - at))
+        above = {
+            i
+            for i in others
+            if not is_page and citation.startswith(f"{units[i].row.citation_path}.")
+        }
+        order = sorted(
+            others,
+            key=lambda i: (
+                i not in above,
+                len(texts[i]) if may_cut else abs(i - at),
+            ),
+        )
         shown: dict[int, str] = {}
         for i in order:
             text = texts[i]
@@ -578,9 +594,9 @@ def _dotted_section(
 
     The section is the shortest part of its number that is a unit itself. Without
     such a unit the dots prove nothing: in ``65.12`` they can be a part of the
-    number of a section, and ``65.11`` is then another one. In a statute they
-    prove nothing at all: ``25-2-1.1`` is a section that was put in after
-    ``25-2-1``.
+    number of a section, and ``65.11`` is then another one. In a statute and in the
+    regulations of most States they prove nothing at all: ``25-2-1.1`` is a section
+    that was put in after ``25-2-1``.
     """
 
     def name(row: ActiveCorpusBodyRow) -> str:
@@ -593,7 +609,8 @@ def _dotted_section(
         for n in range(1, len(parts) + 1)
         if (number := ".".join(parts[:n])) in numbers
     )
-    if citation.split("/")[1] != "regulation":
+    state, kind = citation.split("/")[:2]
+    if kind != "regulation" or state not in _DOTTED:
         return [r for r in units if r.row.citation_path == citation]
     return [r for r in units if f"{name(r)}.".startswith(f"{section}.")]
 

@@ -611,43 +611,75 @@ def test_the_packet_shows_the_day_since_which_a_text_is_unchanged():
     assert f"{field}=2019-02-01" in shown and f"`{field}`" in packets.brief()
 
 
-def _dotted(kind="regulation", section=True):
+def _dotted(place="us-ne/regulation", section=True):
     names = ["001", "001.01", "004", "004.01", "004.01.a", "004.02", "0041", "005"]
     return _long(
-        f"us-xx/{kind}/t/c-1/{n}" for n in names if section or n not in ("004", "005")
+        f"{place}/t/c-1/{n}" for n in names if section or n not in ("004", "005")
     )
+
+
+def _parts(page):
+    return re.findall(r"^\[us-ne/regulation/t/c-1/([\w.]+)\]", page, re.MULTILINE)
 
 
 def test_a_part_that_is_numbered_by_dots_is_read_with_the_other_parts(
     tmp_path, monkeypatch
 ):
-    unit = "us-xx/regulation/t/c-1/004.01"
+    unit = "us-ne/regulation/t/c-1/004.01"
     view = _view(tmp_path, _dotted())
     _, page, near = _shown(tmp_path, view, unit, PARTS)
-    shown = re.findall(r"^\[us-xx/regulation/t/c-1/([\w.]+)\]", page, re.MULTILINE)
-    assert shown == ["004", "004.01.a", "004.02"]
-    assert "[us-xx/regulation/t/c-1/0041]" in near and "004.02]" not in near
+    assert _parts(page) == ["004", "004.01.a", "004.02"]
+    assert "[us-ne/regulation/t/c-1/0041]" in near and "004.02]" not in near
+    # The section itself is read with its parts.
+    _, page, _ = _shown(tmp_path, view, unit[:-3], PARTS)
+    assert _parts(page) == ["004.01", "004.01.a", "004.02"]
     # Over the limit the nearest parts stand whole, and the others are named.
     _room(monkeypatch, 7_000)
     _, page, _ = _shown(tmp_path, view, unit, PARTS)
-    assert "cut here" not in page
-    assert "[not shown, too long: us-xx/regulation/t/c-1/004.02 (" in page
+    assert _parts(page) == ["004", "004.01.a"] and "cut here" not in page
+    assert "[not shown, too long: us-ne/regulation/t/c-1/004.02 (" in page
 
 
-@pytest.mark.parametrize("kind, section", [("regulation", False), ("statute", True)])
-def test_dots_prove_no_part_without_a_section_and_in_no_statute(
-    tmp_path, kind, section
-):
-    # Section 65.12 without a unit 65; section 1.1 put in after section 1.
-    view = _view(tmp_path, _dotted(kind, section))
-    text, _ = packets.render_case(_case(tmp_path, f"us-xx/{kind}/t/c-1/004.02"), view)
+def test_the_texts_that_a_dotted_part_stands_under_come_first(tmp_path, monkeypatch):
+    names = ["002", "002.01", "002.09", "002.09.a", "002.09.b", "002.09.c"]
+    view = _view(tmp_path, _long(f"us-ne/regulation/t/c-1/{n}" for n in names))
+    _room(monkeypatch, 10_000)
+    unit = "us-ne/regulation/t/c-1/002.09.c"
+    _, page, _ = _shown(tmp_path, view, unit, PARTS)
+    assert _parts(page) == ["002", "002.09", "002.09.b"]
+
+
+@pytest.mark.parametrize(
+    "place, section",
+    [
+        # Section 65.12 without a unit 65.
+        ("us-ne/regulation", False),
+        # Section 1.1 that was put in after section 1.
+        ("us-ne/statute", True),
+        ("us-ok/regulation", True),
+    ],
+)
+def test_dots_prove_a_part_in_the_known_regulations_only(tmp_path, place, section):
+    view = _view(tmp_path, _dotted(place, section))
+    text, _ = packets.render_case(_case(tmp_path, f"{place}/t/c-1/004.02"), view)
     assert not any(title in text for title in (BLOCKS, BESIDE, SECTION, PARTS))
 
 
 def test_the_text_of_a_section_goes_before_its_dotted_parts(tmp_path):
     names = ["9", "9/1", "9/1.1"]
-    view = _view(tmp_path, _long(f"us-xx/regulation/7/273/{n}" for n in names))
-    _shown(tmp_path, view, "us-xx/regulation/7/273/9/1.1", SECTION)
+    view = _view(tmp_path, _long(f"us-ne/regulation/7/273/{n}" for n in names))
+    _shown(tmp_path, view, "us-ne/regulation/7/273/9/1.1", SECTION)
+
+
+def test_a_reader_can_name_each_start_basis_of_the_brief():
+    named = re.findall(r"^- `([a-z-]+)`: ", packets.brief(), re.MULTILINE)
+    assert set(reads.START_BASES) <= set(named)
+    lines = [_verdict(n, start_basis=b) for n, b in enumerate(reads.START_BASES, 1)]
+    answer = "\n".join(map(json.dumps, lines))
+    parsed = parse_verdicts(answer, len(lines))
+    assert [v["start_basis"] for v in parsed] == list(reads.START_BASES)
+    assert "unchanged-since" in reads.START_BASES
+    assert reads._SHOWS_NO_START == ("edition-line", "person-or-deadline-date", "none")
 
 
 def test_a_section_of_a_statute_has_nothing_beside_it(tmp_path, release):

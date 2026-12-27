@@ -372,8 +372,8 @@ one folder outside Git, because it holds modules and texts.
   | A block of a page | all other blocks of the page |
   | Another page of a document, or another unit of a manual, a policy or a guidance | the unit before it and the unit after it, because a page break cuts sentences and lists; of a long one its near end |
   | A part of a section of law | the widest text above it that fits (its section, or else its paragraph); of a longer one the stretch around the unit |
-  | A part of a section of a regulation that is numbered by dots (`004.01.a`), when no text above it holds it | the other parts of its section, the nearest first |
-  | A whole section of law | nothing more: the units beside it are other sections |
+  | A section of a regulation whose parts are numbered by dots (`004`, `004.01.a`), or one of its parts, when no text above it holds it; only for California, Colorado, Delaware and Nebraska | the other parts of its section: first the texts that it stands under, then the nearest |
+  | Another whole section of law | nothing more: the units beside it are other sections |
 
   Up to three units on each side, the units above and the units that the module names
   are shown too, cut at 2,500 characters. A text that does not fit is named with its size, and
