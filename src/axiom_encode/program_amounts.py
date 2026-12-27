@@ -25,13 +25,14 @@ import json
 import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from axiom_encode.program_compiled import (
+    RELATION,
     CompileError,
     Item,
     Program,
@@ -53,6 +54,8 @@ class Reached:
     version: Version
     older: bool
     read_by: tuple[str, ...]
+    #: The last day on which an output reaches it.
+    until: str
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,18 +87,45 @@ def numbers_reached(
     the older ones first."""
 
     found: dict[tuple[Item, int], set[str]] = {}
-    for day in program.turns(first, last):
+    until: dict[tuple[Item, int], str] = {}
+    turns = program.turns(first, last)
+    ends = [str(date.fromisoformat(day) - timedelta(days=1)) for day in turns[1:]]
+    for day, end in zip(turns, [*ends, last], strict=True):
         for output in outputs:
             for item, place in program.reached(output, day).items():
                 if place is not None and program.versions(item)[place].numbers:
                     found.setdefault((item, place), set()).add(output)
+                    until[item, place] = end
     listed = []
     for (item, place), names in found.items():
         version, address = program.versions(item)[place], program.address(item)
         older = (version.begins or "") < first
-        one = Reached(item, address, version, older, tuple(sorted(names)))
+        names = tuple(sorted(names))
+        one = Reached(item, address, version, older, names, until[item, place])
         listed.append(((not older, address or "", item, place), one))
     return [one for _, one in sorted(listed)]
+
+
+def versions_missing(
+    program: Program, outputs: Sequence[str], first: str, last: str
+) -> list[tuple[str, str, str]]:
+    """(output, first day, rule) for each rule that an output lacks on some day.
+
+    Of the program's own rules only an output counts, and only on the first day: an
+    answer ends with the last day on which its period can begin, and a stop never has a
+    value.
+    """
+
+    found: dict[tuple[str, str], str] = {}
+    for day in program.turns(first, last):
+        for output in outputs:
+            for item, place in program.reached(output, day).items():
+                if place is not None or item[0] == RELATION:
+                    continue
+                rule = program.address(item)
+                if rule or (item[1] == output and day == first):
+                    found.setdefault((output, rule or output), day)
+    return sorted((output, day, rule) for (output, rule), day in found.items())
 
 
 def program_outputs(program_file: Path) -> list[str]:

@@ -19,6 +19,7 @@ from axiom_encode import program_entries as entries
 from axiom_encode.corpus_materialize import remote_fetch_is_disabled
 from axiom_encode.corpus_resolver import CorpusSourceNotFoundError
 from axiom_encode.program_amounts import numbers_reached
+from axiom_encode.program_compiled import Number
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
 from tests.test_corpus_resolver import _release, _scope, _write_rows, _write_selector
 from tests.test_program_amounts import (
@@ -46,8 +47,16 @@ LIMIT = "has not attained the age of 19"
 RISES = "increased by a cost-of-living adjustment"
 PAGE = f"(a) A child is a person who {LIMIT}. (b) The amount is $2,200, {RISES}."
 PLAIN = f"(a) A child is a person who {LIMIT}."
-ROOT = "us-xx/manual/root"
+ROOT = "us/statute/26/9"
 ONE, OTHER = "claude-opus-5-6", "gpt-6.3-astra"
+QUESTION = entries.QUESTIONS[0]
+SAID = (
+    "Subsection (a) prints 19, in years.",
+    "It prints the number itself.",
+    "No yearly paper states this limit.",
+    "The law names no last day.",
+)
+ANSWERS = dict(zip(entries.QUESTIONS, SAID, strict=True))
 
 
 def _quoted(quote: str, path: str = ROOT) -> dict[str, str]:
@@ -61,6 +70,10 @@ class Laws(dict):
         if path not in self:
             raise CorpusSourceNotFoundError(f"no text for {path}")
         return self[path]
+
+
+#: The rules of a made-up file.
+RULES = (_made("limit", 19, "1990-01-01"), _made("half", "limit / 2"))
 
 
 class Case:
@@ -84,8 +97,8 @@ class Case:
     def list(self) -> Path:
         return self.root.joinpath(*entries.ENTRIES_FILE)
 
-    def page(self, name: str, *laws: str, rules=(), **module) -> None:
-        """A rule file. Its head names the stored law, and only that is read of it."""
+    def page(self, name: str, *laws: str, rules=RULES, **module) -> None:
+        """A rule file with an amount and a formula. Its head names the stored law."""
 
         head = {"corpus_citation_path": laws[0]} if laws else {}
         if len(laws) > 1:
@@ -131,7 +144,7 @@ class Case:
                     "read_at": "2027-01-04",
                     "words": _quoted(LIMIT, line["texts"][0]["citation_path"]),
                     "adjusts": "none",
-                    "answers": ["not this limit" for _ in line["hints"]],
+                    "answers": ANSWERS,
                 }
                 for change in changes if place else ():
                     _merge(line, change)
@@ -180,7 +193,7 @@ class Case:
         found = numbers_reached(program, ["out"], *days)
         listed = entries.load_entries(self.root)
         sources = entries.Sources(self.root, self.laws)
-        missing = entries.without_an_entry(program, found, listed, sources, days[1])
+        missing = entries.without_an_entry(program, found, listed, sources)
         return {one.item[1]: why for one, why in missing}
 
 
@@ -217,6 +230,8 @@ def test_two_readers_agree_and_the_amount_goes_on(case: Case, capsys) -> None:
     [line] = case.propose()
     assert line["rule"] == f"{PAGES}/page#limit"
     assert line["about"]["numbers"] == ["19 (the whole value)"]
+    assert line["about"]["program"] == "2027-01-01 to 2027-12-31"
+    assert line["reader"]["answers"] == dict.fromkeys(entries.QUESTIONS, "")
     [text] = line["texts"]
     assert text["citation_path"] == ROOT
     read = case.proposal.with_name(f"{text['text_sha256']}.txt")
@@ -226,13 +241,23 @@ def test_two_readers_agree_and_the_amount_goes_on(case: Case, capsys) -> None:
     [entry] = _read(case.joined)
     assert set(entry) == {*entries._GIVEN, "reading", "readers"}
     assert [reader["model"] for reader in entry["readers"]] == [ONE, OTHER]
+    # Whoever approves the entry sees the number and what both answered.
+    said = capsys.readouterr().out
+    assert f"{PAGES}/page#limit, since 1990-01-01: fixed, ['19 (the whole" in said
+    for part in (ONE, OTHER, *(f"{asked} {ANSWERS[asked]}" for asked in ANSWERS)):
+        assert part in said
     case.list.parent.mkdir(parents=True)
     case.list.write_text(case.joined.read_text())
     assert case.open() == {}
     assert case.check() == 0
     assert case.propose() == []
-    # Another program, and a later year, use the same entry.
-    assert case.open(("2031-01-01", "2031-12-31")) == {}
+    # Another program uses the same entry. A later year has to be asked for again.
+    case.out["versions"][0]["effective_from"] = "2026-01-01"
+    assert case.open(("2026-01-01", "2026-12-31")) == {}
+    why = "its readers were asked for a time up to 2027-12-31"
+    assert case.open(("2027-02-01", "2028-01-31")) == {"limit": why}
+    [again] = case.propose(("2028-01-01", "2028-12-31"))
+    assert again["asked_until"] == "2028-12-31"
 
 
 def test_a_checkout_without_the_list_has_no_entries(case: Case) -> None:
@@ -261,9 +286,16 @@ def test_a_checkout_without_the_list_has_no_entries(case: Case) -> None:
         ({"reader": {"words": LIMIT}}, "words needs citation_path, quote"),
         ({"reader": {"words": _quoted(LIMIT, "us/a")}}, "is none of the entry's texts"),
         ({"reader": {"adjusts": "no"}}, "adjusts needs citation_path, quote"),
-        ({"reader": {"answers": ["a", "b"]}}, "one answer to each hint"),
+        ({"reader": {"answers": list(SAID)}}, "has to answer each question"),
+        ({"reader": {"answers": {QUESTION: SAID[0]}}}, "has to answer each question"),
+        ({"reader": {"answers": ANSWERS | {"Why?": "It says so."}}}, "word for word"),
+        ({"reader": {"answers": ANSWERS | {QUESTION: " "}}}, "is no text"),
+        ({"reader": {"answers": ANSWERS | {QUESTION: 19}}}, "is no text"),
+        ({"reader": {"answers": ANSWERS | {QUESTION: "In (a)."}}}, "needs a sentence"),
+        ({"reader": {"answers": ANSWERS | {QUESTION: SAID[1]}}}, "sentence of its own"),
+        ({"reader": {"why": "It says so."}}, "a reader has other fields"),
         ({"rule": f"{PAGES}/page#out"}, "a reader has left it out"),
-        ({"hints": ["nothing"]}, "changed what the script gives"),
+        ({"asked_until": "2028-12-31"}, "changed what the script gives"),
         ({"texts": []}, "changed what the script gives"),
         ({"about": {"numbers": ["20"]}}, "changed what the script gives"),
     ],
@@ -275,13 +307,20 @@ def test_no_entry_without_two_equal_readings(case: Case, capsys, change, why) ->
     assert why in capsys.readouterr().out
 
 
-def test_every_hint_needs_an_answer_of_each_reader(case: Case, capsys) -> None:
-    case.laws[ROOT] = PAGE
-    [line] = case.propose()
-    assert line["hints"] == ["the text says 'cost of living'", "the text says 'adjust'"]
-    assert case.join(case.readings({"reader": {"answers": ["not this one", " "]}})) == 1
-    assert "an answer is no text" in capsys.readouterr().out
-    assert case.join(case.readings()) == 0
+@pytest.mark.parametrize(
+    ("days", "why"),
+    [
+        (("2027-01-01", "2028-01-01"), "one year at most"),
+        (("2027-10-01", "2028-10-01"), "one year at most"),
+        (("2027-10-01", "2027-09-30"), "--to is too early"),
+        (("2027-01-01", "2027-02-29"), "--to is no day"),
+    ],
+)
+def test_the_readers_are_asked_for_one_year(case: Case, capsys, days, why) -> None:
+    options = ["--root", case.root, *case.corpus, *case.tools]
+    options += ["--program-file", case.file, "--out", case.folder / "proposal"]
+    assert case.run("propose", *options, "--from", days[0], "--to", days[1]) == 2
+    assert why in capsys.readouterr().err
 
 
 def test_a_file_of_a_reader_has_the_form_of_the_proposal(case: Case, capsys) -> None:
@@ -290,10 +329,15 @@ def test_a_file_of_a_reader_has_the_form_of_the_proposal(case: Case, capsys) -> 
     assert case.join(paths[:1]) == 2
     good = paths[1].read_text()
     [line] = _read(paths[1])
-    for change in ({"last_day": None}, {"reading": ["fixed"]}, {"reader": "me"}):
+    for change in (
+        *({"last_day": None}, {"reading": ["fixed"]}, {"reader": "me"}),
+        *({"about": None}, {"about": []}),
+    ):
         _write(paths[1], [line | change])
         assert case.join(paths) == 2
         assert "line 1: " in capsys.readouterr().err
+    paths[1].write_text("[" * 200_000)
+    assert case.join(paths) == 2
     paths[1].write_text(good * 2)
     assert case.join(paths) == 2
     assert "is there twice" in capsys.readouterr().err
@@ -333,8 +377,8 @@ def _changed_table(case: Case) -> None:
 
 
 def _changed_citation(case: Case) -> None:
-    case.laws["us-xx/manual/other"] = PLAIN
-    case.page("page", "us-xx/manual/other")
+    case.laws["us/statute/26/10"] = PLAIN
+    case.page("page", "us/statute/26/10")
 
 
 def _changed_text(case: Case) -> None:
@@ -357,11 +401,11 @@ def _other_address(case: Case) -> None:
 @pytest.mark.parametrize(
     ("change", "why"),
     [
-        (_changed_amount, "no program has a version with this hash"),
-        (_changed_first_day, "no program has a version with this hash"),
-        (_changed_unit, "no program has a version with this hash"),
-        (_changed_table, "no program has a version with this hash"),
-        (_other_address, "no program has it"),
+        (_changed_amount, "no output of a named program reads this version"),
+        (_changed_first_day, "no output of a named program reads this version"),
+        (_changed_unit, "no output of a named program reads this version"),
+        (_changed_table, "no output of a named program reads this version"),
+        (_other_address, "no output of a named program reads this rule"),
         (_changed_citation, "a stored text is another one"),
         (_changed_text, "a stored text is another one"),
         (_text_gone, "its text can't be read"),
@@ -394,17 +438,34 @@ def test_an_entry_stays_when_only_other_things_change(case: Case) -> None:
     case.enter()
     later = _parameter("limit", (19, "1990-01-01", "2039-12-31"), (18, "2040-01-01"))
     case.limit = later | {"source": "the same page", "source_url": "https://a.test"}
-    case.page("page", ROOT, rules=[{"name": "limit", "note": 5}], summary="More.")
+    case.page("page", ROOT, rules=[_made("limit", 20)], summary="More.")
     assert case.open() == {}
     assert case.check() == 0
 
 
-def test_a_new_yearly_paper_asks_the_readers_again(case: Case, capsys) -> None:
+def test_a_number_that_no_output_reads_keeps_no_entry(case: Case, capsys) -> None:
     case.enter()
-    _paper(case, "limit", "19", "20")
+    # Of two versions with one first day the engine takes the later one.
+    case.limit = _parameter("limit", (19, "1990-01-01"), (29, "1990-01-01"))
     assert case.check() == 1
-    said = capsys.readouterr().err
-    assert "there are other hints now: the yearly paper relief-table has a rule" in said
+    assert "no output of a named program reads this version" in capsys.readouterr().err
+    case.limit = _parameter("limit", (19, "1990-01-01"))
+    case.out = _derived("out", (_asked("a"), YEAR[0]))
+    assert case.check() == 1
+    assert "no output of a named program reads this rule" in capsys.readouterr().err
+
+
+def test_a_version_without_an_open_number_keeps_no_entry(case: Case, capsys) -> None:
+    entry = case.enter()
+    more = _all("max", _is(0), _asked("a"))
+    case.limit = _derived("limit", (more, "1990-01-01"))
+    case.out = _derived("out", (_rule("limit"), YEAR[0]))
+    program = case.compiled()
+    [one] = numbers_reached(program, ["out"], *YEAR)
+    entry["version_sha256"] = entries.version_sha256(program, one.item, one.version)
+    _write(case.list, [entry])
+    assert (case.open(), case.check()) == ({}, 1)
+    assert "no output of a named program reads this rule" in capsys.readouterr().err
 
 
 # --- the three readings ------------------------------------------------------------
@@ -413,7 +474,9 @@ def test_a_new_yearly_paper_asks_the_readers_again(case: Case, capsys) -> None:
 def test_an_amount_until_a_day(case: Case) -> None:
     ends = "for a year that begins before January 1, 2029"
     case.laws[ROOT] = f"(a) The limit of 19 is in force {ends}."
-    case.propose()
+    # Another rule changes in the meantime.
+    case.more = [_parameter("size", (2, "1990-01-01"), (3, "2028-11-01"))]
+    case.propose(("2028-10-01", "2029-09-30"))
     read = {"words": _quoted(ends)}
     change = {"reading": "until", "last_day": "2028-12-31", "reader": read}
     assert case.join(case.agree(change)) == 0
@@ -427,6 +490,34 @@ def test_an_amount_until_a_day(case: Case) -> None:
     # The rule itself ends that day, so nothing reads the number afterwards.
     case.limit["versions"][0]["effective_to"] = "2028-12-31"
     assert case.open(("2028-10-01", "2029-09-30")) == {}
+    # Or the answer has another formula from then on.
+    case.limit["versions"][0]["effective_to"] = None
+    case.out = _derived("out", (_row("limit"), YEAR[0]), (_asked("a"), "2029-01-01"))
+    assert case.open(("2028-10-01", "2029-09-30")) == {}
+    assert case.open(("2028-10-01", "2028-12-31")) == {}
+    case.out["versions"][1]["effective_from"] = "2029-01-02"
+    assert case.open(("2028-10-01", "2029-09-30")) == later
+
+
+@pytest.mark.parametrize(
+    ("words", "last_day", "agreed"),
+    [
+        ("in force through 2028-12-31", "2028-12-31", True),
+        ("ends before January 1, 2029", "2028-12-31", True),
+        ("ends in fiscal 2028", "2028-12-31", True),
+        ("ends after 12028 or 20289 days", "2028-12-31", False),
+        ("ended in the year 1989", "1989-12-31", False),
+        ("began in the year 1990", "1990-01-01", True),
+    ],
+)
+def test_the_last_day_is_one_that_the_words_print(
+    case: Case, words: str, last_day: str, agreed: bool
+) -> None:
+    case.laws[ROOT] = f"(a) The limit of 19 {words}."
+    case.propose()
+    change = {"reading": "until", "last_day": last_day}
+    change["reader"] = {"words": _quoted(words)}
+    assert case.join(case.agree(change)) == (0 if agreed else 1)
 
 
 def test_until_covers_a_filter_only_up_to_its_day(case: Case) -> None:
@@ -469,8 +560,7 @@ def _coded(case: Case, formula: dict, **reader) -> int:
     case.limit = _derived("joint", (formula, "2018-01-01"))
     case.out = _derived("out", (_if(_rule("joint"), _asked("a"), _asked("b")), YEAR[0]))
     case.propose()
-    read = {"words": _quoted(""), "adjusts": "", "answers": []}
-    read |= {"why": "1 stands for a joint return"} | reader
+    read = {"words": _quoted(""), "adjusts": ""} | reader
     return case.join(case.agree({"reading": "code", "reader": read}))
 
 
@@ -486,11 +576,11 @@ def test_the_keys_that_a_match_repeats_are_codes_too(case: Case) -> None:
     assert _coded(case, _if(_status(1), _asked("c"), none_fits)) == 0
 
 
-def test_a_code_is_no_amount_and_says_why(case: Case) -> None:
+def test_a_code_is_no_amount_and_quotes_nothing(case: Case) -> None:
     case.more = [_parameter("rows", ({3: 5}, YEAR[0]), indexed_by="size")]
     assert _coded(case, _all("or", _status(1), _status(4), _row("rows", 3))) == 0
     [entry] = _read(case.joined)
-    assert set(entry["readers"][0]) == {"model", "read_at", "why"}
+    assert set(entry["readers"][0]) == {"model", "read_at", "answers"}
     case.list.parent.mkdir(parents=True)
     case.list.write_text(case.joined.read_text())
     assert case.open() == {}
@@ -508,7 +598,7 @@ def test_a_number_that_is_not_compared_as_equal_is_no_code(
 def test_an_entry_written_by_hand_can_not_say_code_either(case: Case, capsys) -> None:
     entry = case.enter()
     readers = [
-        {"model": reader["model"], "read_at": reader["read_at"], "why": "only a code"}
+        {key: reader[key] for key in ("model", "read_at", "answers")}
         for reader in entry["readers"]
     ]
     _write(case.list, [entry | {"reading": "code", "readers": readers}])
@@ -521,11 +611,12 @@ def test_an_entry_written_by_hand_can_not_say_code_either(case: Case, capsys) ->
 @pytest.mark.parametrize(
     ("reader", "why"),
     [
-        ({"why": "a code"}, "why needs three words"),
+        ({"answers": {}}, "has to answer each question"),
+        ({"adjusts": "none"}, "adjusts doesn't belong to code"),
         ({"words": _quoted(LIMIT)}, "words doesn't belong to code"),
     ],
 )
-def test_a_code_has_a_reason_and_no_quotation(case: Case, capsys, reader, why) -> None:
+def test_a_code_has_answers_and_no_quotation(case: Case, capsys, reader, why) -> None:
     assert _coded(case, _status(1), **reader) == 1
     assert why in capsys.readouterr().out
 
@@ -557,7 +648,17 @@ def test_a_zero_needs_an_entry_where_it_is_a_result(case: Case, tree, needs) -> 
 def test_a_zero_in_a_table_needs_an_entry(case: Case) -> None:
     case.limit = _parameter("limit", ({1: 0}, "2018-01-01"), indexed_by="size")
     assert case.open() == {"limit": "no entry"}
-    assert case.propose()[0]["hints"] == []
+
+
+@pytest.mark.parametrize("zero", ["0", "0.00", "-0", "0e1000000"])
+def test_a_zero_in_any_form_is_one(zero: str) -> None:
+    assert not entries.needs_an_entry(Number(zero, ("max item",)))
+    assert entries.needs_an_entry(Number(zero, ("else",)))
+
+
+@pytest.mark.parametrize("says", ["1e1000000", "1e99999999999999999999", "2027-01-01"])
+def test_a_number_of_any_size_needs_an_entry(says: str) -> None:
+    assert entries.needs_an_entry(Number(says, ("max item",)))
 
 
 def test_the_keys_of_a_table_need_an_entry_and_can_be_codes(case: Case) -> None:
@@ -575,59 +676,7 @@ def test_the_readers_see_no_number_that_needs_no_entry(case: Case) -> None:
     assert case.propose()[0]["about"]["numbers"] == ["5 (sub right)"]
 
 
-# --- the hints ---------------------------------------------------------------------
-
-
-def _hints(case: Case) -> list[str]:
-    return case.propose()[0]["hints"]
-
-
-@pytest.mark.parametrize(
-    ("words", "hint"),
-    [
-        ("adjusted for inflation", "the text says 'inflation'"),
-        ("a cost of living increase", "the text says 'cost of living'"),
-        ("the Consumer Price Index", "the text says 'price index'"),
-        ("shall be indexed", "the text says 'indexed'"),
-        ("is adjusted annually", "the text says 'adjust'"),
-        ("applied by substituting", "the text says 'substituting'"),
-        ("in 2021 only", "the text names the years 2021"),
-        ("before January 1, 2029. After 2025", "the text names the years 2025, 2029"),
-    ],
-)
-def test_words_that_may_change_an_amount(case: Case, words: str, hint: str) -> None:
-    case.laws[ROOT] = f"{PLAIN} {words}."
-    assert hint in _hints(case)
-
-
-@pytest.mark.parametrize(
-    "words",
-    [
-        "adjusted gross income",
-        "$2,021 or 2,021 or 1.2021",
-        "Act of 1975",
-        "section 12021",
-    ],
-)
-def test_words_that_say_nothing_about_the_amount(case: Case, words: str) -> None:
-    case.laws[ROOT] = f"{PLAIN} {words}"
-    assert _hints(case) == []
-
-
-@pytest.mark.parametrize(
-    ("number", "text", "hints"),
-    [
-        (2200, "The amount is $2,200.", []),
-        (2200, "The amount is $22,000 or $2,2.", ["the text doesn't print 2200"]),
-        (0.075, "The share is 7.5 percent.", []),
-        (-3, "Take away 3 of them.", []),
-        (0.5, "The share is one half.", ["the text doesn't print 0.5"]),
-    ],
-)
-def test_a_number_that_the_text_does_not_print(case, number, text, hints) -> None:
-    case.limit = _parameter("limit", (number, "1990-01-01"))
-    case.laws[ROOT] = text
-    assert _hints(case) == hints
+# --- the stored text ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -644,64 +693,21 @@ def test_a_number_that_the_text_does_not_print(case, number, text, hints) -> Non
         ("a cap of 1,200 dollars", "200 dollars", False),
         ("The capital is 19", "The cap", False),
         ("Recap is 19", "cap is 19", False),
+        ("The cap is 23. Section 5 applies.", "The cap is 23.", True),
+        ("The cap is 19, or less.", "The cap is 19", True),
+        ("The cap is $23.75. Section 23 applies.", "The cap is $23.", False),
+        ("The cap is $23.75 today.", "The cap is $", False),
+        ("a cap of 1,200 dollars", ",200 dollars", False),
+        ("a cap of 23.75 dollars", "75 dollars", False),
+        ("a cap of 23.75 dollars", ".75 dollars", False),
+        ("a share of 1/2 of it", "a share of 1", False),
+        ("in force to 2028-12-31", "in force to 2028", False),
+        # One place that fits is enough.
+        ("The cap is 190. The cap is 19.", "The cap is 19", True),
     ],
 )
 def test_a_quotation_has_whole_words_and_numbers(text, quote, there) -> None:
     assert entries._has(text, quote) is there
-
-
-def _paper(case: Case, name: str, first, second, unit=None) -> None:
-    """A document of two years, with one rule of a name in both."""
-
-    for page, says, days in (("one", first, FIRST), ("two", second, SECOND)):
-        said = {"values": says} if isinstance(says, dict) else {"formula": says}
-        rule = {"name": name, "unit": unit, "versions": [said]}
-        case.page(f"table-{page}", ROOT, rules=[rule])
-    _declare(case.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
-
-
-@pytest.mark.parametrize(
-    ("name", "first", "second", "hints"),
-    [
-        ("limit", "7", "8", ["has a rule of this name and changes it"]),
-        ("limit", "7", "7", ["has a rule of this name and states it"]),
-        ("part", "19", "20", ["also states 19 and changes it"]),
-        ("part", "1_9.0", "20", ["also states 19 and changes it"]),
-        # The amount was last year's, and now it's nothing.
-        ("part", "19", "0", ["also states 19 and changes it"]),
-        ("part", "19", "19", []),
-        ("part", "7", "8", []),
-        ("part", "min(1,19)", "min(1,20)", ["also states 19 and changes it"]),
-    ],
-)
-def test_a_yearly_paper_is_a_hint(case: Case, name, first, second, hints) -> None:
-    _paper(case, name, first, second)
-    assert _hints(case) == [f"the yearly paper relief-table {hint}" for hint in hints]
-
-
-def test_a_code_is_compared_with_no_amount(case: Case) -> None:
-    case.out = _derived(
-        "out", (_if(_status(19), _asked("a"), _asked("b")), "2018-01-01")
-    )
-    case.laws[ROOT] = "A joint return."
-    _paper(case, "part", "19", "20")
-    assert _hints(case) == []
-
-
-def test_a_number_of_another_unit_is_no_hint(case: Case) -> None:
-    _paper(case, "part", "19", "20", unit="USD")
-    assert _hints(case) == []
-
-
-@pytest.mark.parametrize("later", [{1: 20, 2: 7}, {1: 7, 2: 19}])
-def test_a_table_of_a_paper_is_compared_row_by_row(case: Case, later: dict) -> None:
-    _paper(case, "part", {1: 19, 2: 7}, later)
-    assert _hints(case) == [
-        "the yearly paper relief-table also states 19 and changes it"
-    ]
-
-
-# --- the stored text ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -710,8 +716,6 @@ def test_a_table_of_a_paper_is_compared_row_by_row(case: Case, later: dict) -> N
         ("us/statute/26/55/d/4", "us/statute/26/55"),
         ("us/statute/26/55", "us/statute/26/55"),
         ("us/regulation/7/999/10/e/1", "us/regulation/7/999/10"),
-        ("us-xx/manual/agency/page-7", "us-xx/manual/agency/page-7"),
-        ("us/guidance/agency/memo/page-7", "us/guidance/agency/memo/page-7"),
     ],
 )
 def test_the_whole_section_is_read(case: Case, path: str, section: str) -> None:
@@ -720,8 +724,22 @@ def test_the_whole_section_is_read(case: Case, path: str, section: str) -> None:
     assert case.propose()[0]["texts"][0]["citation_path"] == section
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        *("us/statute/26", "us/regulation/7/999", "us/guidance/agency/memo/page-7"),
+        *("us-ca/statute/10/5/a", "us-xx/manual/agency/page-7", "us"),
+    ],
+)
+def test_no_entry_where_nobody_can_tell_the_section(case: Case, capsys, path) -> None:
+    case.page("page", path)
+    case.laws = Laws({path: PLAIN})
+    assert case.given() == (1, [])
+    assert f"nobody can tell the whole section of {path}" in capsys.readouterr().out
+
+
 def test_a_file_with_several_laws_has_the_texts_of_all(case: Case) -> None:
-    other = "us-xx/manual/other"
+    other = "us/statute/26/10"
     case.laws |= {ROOT: "A child is a person of 21.", other: PLAIN}
     case.page("page", ROOT, other)
     entry = case.enter()
@@ -780,7 +798,7 @@ def test_the_texts_are_those_of_the_pinned_release(
     [
         ([], "its file names no stored law"),
         ([""], "its file names no stored law"),
-        (["us-xx/manual/gone"], "its text can't be read"),
+        (["us/statute/26/404"], "its text can't be read"),
     ],
 )
 def test_an_address_without_a_law_has_no_entry(case: Case, capsys, laws, why) -> None:
@@ -790,6 +808,32 @@ def test_an_address_without_a_law_has_no_entry(case: Case, capsys, laws, why) ->
     assert said in capsys.readouterr().out
 
 
+def test_a_head_of_another_form_names_no_law(case: Case, capsys) -> None:
+    case.page("page", source_verification={"corpus_citation_paths": 5})
+    assert case.given() == (1, [])
+    assert "its file names no stored law" in capsys.readouterr().out
+
+
+def test_a_missing_version_is_named(case: Case, capsys) -> None:
+    said = "no version: out reads {}, which has none on {}"
+    case.limit = _parameter("limit", (19, "1990-01-01", "2026-12-31"))
+    assert case.given() == (1, [])
+    assert said.format(f"{PAGES}/page#limit", "2027-01-01") in capsys.readouterr().out
+    # The number is proposed all the same if it holds for a part of the time.
+    case.limit = _parameter("limit", (19, "1990-01-01", "2027-06-30"))
+    code, [line] = case.given()
+    assert (code, line["about"]["read_until"]) == (1, "2027-06-30")
+    assert said.format(f"{PAGES}/page#limit", "2027-07-01") in capsys.readouterr().out
+
+
+def test_an_answer_of_the_program_may_end_and_not_begin_late(case, capsys) -> None:
+    case.out = _derived("out", (_asked("a"), YEAR[0], YEAR[0]), id=None)
+    assert case.given() == (0, [])
+    case.out = _derived("out", (_asked("a"), "2027-02-01"), id=None)
+    assert case.given() == (1, [])
+    assert "out reads out, which has none on 2027-01-01" in capsys.readouterr().out
+
+
 def test_a_rule_of_the_program_itself_has_no_entry(case: Case, capsys) -> None:
     case.out = _derived("out", (_is(221), "2018-01-01"), id=None)
     assert case.given() == (1, [])
@@ -797,14 +841,24 @@ def test_a_rule_of_the_program_itself_has_no_entry(case: Case, capsys) -> None:
     assert said in capsys.readouterr().out
 
 
-def test_a_later_paper_has_no_entry_under_the_first_address(case: Case, capsys) -> None:
+@pytest.mark.parametrize("kind", ["parameter", "derived"])
+def test_a_later_paper_has_no_entry_under_the_first_address(
+    case: Case, capsys, kind: str
+) -> None:
     # The joined rule has the address of the first year's file for both years.
-    case.page("table-one", ROOT)
-    case.page("table-two", "us-xx/manual/next")
+    for page, law, number, days in (
+        ("table-one", ROOT, "19", FIRST),
+        ("table-two", "us/statute/26/10", "21", SECOND),
+    ):
+        formula = number if kind == "parameter" else f"{number} + 0"
+        case.page(page, law, rules=[_made("limit", formula, *days)])
     _declare(case.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
     both = _parameter("limit", (19, *FIRST), (21, SECOND[0]))
-    case.limit = both | {"id": f"{MANUAL}/table-one#limit"}
     case.out["versions"][0]["effective_from"] = FIRST[0]
+    if kind == "derived":
+        both = _derived("limit", (_is(19), *FIRST), (_is(21), SECOND[0]))
+        case.out = _derived("out", (_rule("limit"), FIRST[0]))
+    case.limit = both | {"id": f"{MANUAL}/table-one#limit"}
     [line] = case.propose(("2026-01-01", "2026-09-30"))
     assert line["began_on"] == FIRST[0]
     assert case.given(("2027-01-01", "2027-09-30")) == (1, [])
@@ -849,10 +903,13 @@ def test_line_breaks_of_a_quote_do_not_matter(case: Case) -> None:
     [
         ({"reading": "stays"}, "the reading is none of"),
         ({"note": "x"}, "a fixed entry has exactly"),
-        ({"hints": None}, "a fixed entry has exactly"),
+        ({"hints": []}, "a fixed entry has exactly"),
+        ({"asked_until": None}, "a fixed entry has exactly"),
+        ({"asked_until": "2027"}, "asked_until is no day"),
         ({"last_day": "2028-12-31"}, "a fixed entry has exactly"),
         ({"reading": "until", "last_day": "soon"}, "last_day is no day"),
         ({"reading": "until", "last_day": "9999-12-31"}, "a real last day"),
+        ({"reading": "until", "last_day": "1989-12-31"}, "ends before the version"),
         ({"reading": "until", "last_day": "2028-12-31"}, "don't print the year"),
         ({"reading": "base"}, "the reading is none of"),
         ({"rule": "limit"}, "is no rule's address"),
@@ -868,7 +925,6 @@ def test_line_breaks_of_a_quote_do_not_matter(case: Case) -> None:
             {"texts": [{"citation_path": "26 USC 9", "text_sha256": "0" * 64}]},
             "26 USC 9",
         ),
-        ({"hints": "none"}, "hints is no list"),
         ({"readers": []}, "it needs two readers"),
         ({"readers": [{}, {}]}, "reader 1 needs"),
     ],

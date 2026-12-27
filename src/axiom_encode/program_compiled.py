@@ -359,9 +359,6 @@ class Program:
             raise CompileError(f"a formula reads {item[1]}, which no {item[0]} have")
         return self._rules[item]
 
-    def items(self) -> list[Item]:
-        return list(self._rules)
-
     def address(self, item: Item) -> str | None:
         """The rule's full address. A rule of the program file itself has none."""
 

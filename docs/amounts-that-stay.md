@@ -22,7 +22,10 @@ whole stored section and agree.
 
 2. Give each reader a copy of `proposal.jsonl` and the texts, and nothing of what
    the other reader wrote.
-3. Make the entries on which both agree, and add them to the list:
+3. Make the entries on which both agree. The command prints the number, the quotations
+   and the answers of both readers. Whoever approves an entry reads them first: the
+   script doesn't judge whether the words fit the number. Then add the entries to the
+   list:
 
    ```
    axiom-encode programs entries join --proposal FOLDER/proposal.jsonl \
@@ -44,6 +47,9 @@ whole stored section and agree.
   joining two years of a document sets one that no file states.
 - **The stored law of the rule's own address:** what the head of the file at that address
   names, always the whole section.
+- **The program's last day** (`asked_until`). The readers say whether there's a newer
+  amount for that year, so an entry covers no later day. `propose` takes one year at
+  most, and gives the version again for the next one.
 
 **An update of the engine can make entries void, and that's on purpose.** If it writes a
 formula in another way, a number may stand somewhere else in it. Then two readers look
@@ -55,9 +61,14 @@ again.
 
 - a rule of the program file itself, because it has no address;
 - a rule at whose address there's no file, or a file whose head names no stored law;
+- a law of which nobody can tell the whole section from its path. Today that's every law
+  but the federal statutes and regulations;
 - a version that a later paper of a yearly document states. The joined rule has the
   address of the first year's file, and that file's law isn't the one that states the
   number. The declared year has to cover it.
+
+It names each rule that an answer reads and that has no version on some day of the
+year, and returns 1 for that too.
 
 ## What a reader does
 
@@ -72,18 +83,23 @@ no others:
     year of that day or of the day after.
   - `code`: the number is no amount of the law. It stands for one case of a list, such
     as 1 for a joint return, or for a row of a table. This is possible only if
-    `code_is_possible` under `about` says so. Fill in `why` with one line, and leave
-    `words`, `adjusts` and `answers` empty.
+    `code_is_possible` under `about` says so. Leave `words` and `adjusts` empty, and
+    say in the answers for which case the number stands.
 - `model` and `read_at`: the reader's model id, and the day.
 - `words`: the words that state the number, copied exactly (`quote`), and the section
-  in which they stand (`citation_path`). Begin and end with a whole word or number.
+  in which they stand (`citation_path`). Begin and end with a whole word or number: a
+  quotation of "$23.75" can't end after "$23".
 - `adjusts`: the words by which a section raises or lowers any amount from year to
   year, in the same form, also if they don't touch this amount. Write `none` if no
   section does that.
-- `answers`: one answer to each hint, in the same order. Say what it means for this
-  amount. If a hint says that the text doesn't print a number, name the words that
-  state it another way, such as "one half". If there are none, make no entry.
-- `why`: only for a `code`.
+- `answers`: an answer to each of the four questions, in a sentence of its own. If one
+  doesn't apply, say why. The program's year and the unit are under `about`.
+  1. Which words of the law print this amount, and in which unit?
+  2. If the law prints it in another form (percent, words, a sum), how does it become
+     this number?
+  3. Is there a later yearly paper for this amount, and does it give one for the
+     program's year?
+  4. Until when does the law's own text let it apply?
 
 A 0 needs an entry only where it's a result or a factor, such as `else 0`. Quote the
 words that give nothing, or the words that say who gets something. A 0 in `max(0, x)`
@@ -97,15 +113,13 @@ amount from this one. Then there's no entry, and the answers that read the amoun
 
 An entry covers nothing any more, and `check` fails and says why, if
 
-- no program that you name has this version any more,
-- the stored law changed, or the head of the file names another one,
-- the script has another hint now, for example because a new yearly paper changes a
-  rule of this name.
+- no output of a program that you name reads this version any more,
+- the stored law changed, or the head of the file names another one.
 
 Take the entry out, or have it read again.
 
-`check` looks at the list. Whether an entry covers what a certain program reads is asked
-when that program is assembled.
+`check` looks at the list only. Which amounts still need an entry is asked by `propose`,
+and by no other command today: `programs assemble` doesn't read the list yet.
 
 `check` and `propose` read the law from `--corpus` and fetch nothing. The release that
 the checkout pins has to be there with its signature. Outside the signing workflow, give
@@ -117,5 +131,5 @@ its public key with `--corpus-release-public-key`.
 - Whether another law, outside the stored section, changes the amount.
 - Whether the named models did read the text. The list takes that on trust.
 - Whether the number comes from this law. If a rule replaces another one with `sets`, the
-  program has the new number under the old address. The hint that the text doesn't print
-  the number is the only sign.
+  program has the new number under the old address. The answer to the first question is
+  the only sign.

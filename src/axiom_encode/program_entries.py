@@ -9,42 +9,46 @@ entry::
     {"rule": "us:statutes/26/9#age_limit",
      "began_on": "2018-01-01",
      "version_sha256": "...",
+     "asked_until": "2027-12-31",
      "texts": [{"citation_path": "us/statute/26/9", "text_sha256": "..."}],
-     "hints": ["the text says 'inflation'"],
      "reading": "fixed",
      "readers": [{"model": "...", "read_at": "2027-01-04",
                   "words": {"citation_path": "us/statute/26/9",
                             "quote": "has not attained the age of 19"},
-                  "adjusts": "none", "answers": ["only the limit in (b) rises"]},
+                  "adjusts": "none",
+                  "answers": {"Which words of the law ...?": "Subsection (a) ..."}},
                  {...}]}
 
 **What an entry is bound to.** The version as it stands in the compiled program, and the
 stored law of the rule's own address. The hash covers the address, the first day, the
 formula or table, and the rule's type and unit. The law is what the head of the file at
 that address names, the whole section. So an update of the engine that writes other
-formulas makes entries void, on purpose: the number may stand somewhere else then.
+formulas makes entries void, on purpose: the number may stand somewhere else then. The
+readers were asked for a program that ends on ``asked_until``, so an entry covers no
+later day.
 
 **Who has no entry.** A rule without an address, which is one of the program file
-itself. An address at which no file names a stored law. A version that a later paper of
-a yearly document stated, because the joined rule has the address of the first one.
+itself. An address at which no file names a stored law, or one of which nobody can tell
+the whole section. A version that a later paper of a yearly document stated, because
+the joined rule has the address of the first one.
 
 **Three readings.** ``fixed``: the law states the number and nothing in the section
 changes it from year to year. ``until``: like ``fixed``, up to ``last_day``. ``code``:
 the number is no amount, and stands for one case of a list, such as 1 for a joint return,
-or for a row of a table. The law has no words for it, so each reader says ``why``
-instead. It's possible only where the version compares every number with ``==`` or
-``!=`` or asks a table for that row.
+or for a row of a table. The law has no words for it, so nobody quotes any. It's
+possible only where the version compares every number with ``==`` or ``!=`` or asks a
+table for that row.
 
-**A script proposes, two readers read.** ``propose`` gives all but the last two fields.
-Each reader gives the rest, from the whole stored text: the reading, the words that
-state the number, the words by which a section adjusts any amount from year to year (or
-``none``), and an answer to each hint. A quotation names its section and has to stand
-there, with whole words and numbers at both ends. The two are models of two companies.
-``join`` makes an entry only where they agree.
+**A script proposes, two readers read, a person approves.** ``propose`` gives all but
+the last two fields. Each reader gives the rest, from the whole stored text: the
+reading, the words that state the number, the words by which a section adjusts any
+amount from year to year (or ``none``), and an answer to each of ``QUESTIONS``. The two
+are models of two companies. ``join`` makes an entry only where they agree, and prints
+what both answered, for the person who approves it. The script doesn't judge whether
+the words fit the number.
 
-**What makes an entry void.** The compiled version changed, a stored text changed, or
-there is another hint now. A void entry covers nothing, and ``check`` fails until it's
-gone.
+**What makes an entry void.** The compiled version changed, or a stored text did. A void
+entry covers nothing, and ``check`` fails until it's gone.
 
 **What an entry can't say.** Whether the law was changed after its text was stored, or
 whether the readers did what they say.
@@ -74,7 +78,12 @@ from axiom_encode.corpus_resolver import (
     resolve_local_corpus_source,
 )
 from axiom_encode.judges.client import model_family
-from axiom_encode.program_amounts import Reached, numbers_reached, program_outputs
+from axiom_encode.program_amounts import (
+    Reached,
+    numbers_reached,
+    program_outputs,
+    versions_missing,
+)
 from axiom_encode.program_compiled import (
     RELATION,
     Item,
@@ -92,11 +101,22 @@ CODE = "code"
 UNTIL = "until"
 READINGS = ("fixed", UNTIL, CODE)
 NONE = "none"
+#: What each reader answers, each question with a sentence of its own.
+QUESTIONS = (
+    "Which words of the law print this amount, and in which unit?",
+    "If the law prints it in another form (percent, words, a sum), how does it become "
+    "this number?",
+    "Is there a later yearly paper for this amount, and does it give one for the "
+    "program's year?",
+    "Until when does the law's own text let it apply?",
+)
 #: What ``propose`` gives, and what the readers may not change.
-_GIVEN = ("rule", "began_on", "version_sha256", "texts", "hints")
+_GIVEN = ("rule", "began_on", "version_sha256", "asked_until", "texts")
 _READER = {"model", "read_at", "words", "adjusts", "answers"}
-#: What a reader says about a code.
-_CODE_READER = {"model", "read_at", "why"}
+#: Of a code nobody quotes words.
+_CODE_READER = {"model", "read_at", "answers"}
+#: How many parts of a path name a whole section, by how the path begins.
+_SECTIONS = {"us/statute": 4, "us/regulation": 5}
 #: The places of a number that can be a code.
 _CODE_PLACE = re.compile(r"\w+ [=!]= \?|\? [=!]= \w+|row of \w+|key|no_match \d+")
 #: The places where a 0 is a result or a factor. Elsewhere it needs no entry.
@@ -104,21 +124,8 @@ _RESULT = re.compile(r"then|else|row -?\d+|default of \w+|(?:mul|div) (?:left|ri
 #: What an entry's hash has of the rule, besides the version itself.
 _ABOUT = ("unit", "dtype", "entity", "period", "rounding", "indexed_by")
 _ADDRESS = re.compile(r"[^#]+#(?:relation\.)?\w+")
-_DIGITS = re.compile(r"(?<![\w.])\d[\d_]*(?:\.\d+)?")
-_PRINTED = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-#: Words of a section that may change an amount of it from year to year.
-_CHANGES = (
-    ("inflation", re.compile(r"\binflation", re.I)),
-    ("cost of living", re.compile(r"\bcosts?[- ]of[- ]living", re.I)),
-    ("price index", re.compile(r"\bprice ind(?:ex|ices)", re.I)),
-    ("indexed", re.compile(r"\bindex(?:ed|ing|ation)\b", re.I)),
-    ("adjust", re.compile(r"\badjust(?!ed (?:gross|taxable|current))", re.I)),
-    ("substituting", re.compile(r"\bsubstitut", re.I)),
-)
-_YEAR = re.compile(r"(?<![\d.,$§-])(?:19|20)\d\d(?![\d.,]\d|\d|-\d)")
-
 #: The stored text of a citation path. It raises ``CorpusResolutionError``.
 Law = Callable[[str], str]
 
@@ -136,8 +143,8 @@ class Entry:
     rule: str
     began_on: str | None
     version_sha256: str
+    asked_until: str
     texts: tuple[tuple[str, str], ...]
-    hints: tuple[str, ...]
     reading: str
     readers: tuple[Mapping[str, Any], ...]
     last_day: str | None = None
@@ -199,12 +206,25 @@ def _quotation(value: Any, paths: Collection[str], where: str) -> dict[str, str]
     return said
 
 
+def _answers(value: Any, where: str) -> dict[str, str]:
+    """An answer to each question, in a sentence that answers no other one."""
+
+    _require(
+        isinstance(value, dict) and set(value) == set(QUESTIONS),
+        f"{where} has to answer each question, word for word: {' '.join(QUESTIONS)}",
+    )
+    said = {asked: _text(value[asked], f"{where}: {asked!r}") for asked in QUESTIONS}
+    for asked, answer in said.items():
+        _require(len(answer.split()) > 2, f"{where}: {asked!r} needs a sentence")
+    _require(
+        len(set(said.values())) == len(said),
+        f"{where} has to answer each question with a sentence of its own",
+    )
+    return said
+
+
 def _reader(
-    value: Any,
-    reading: str,
-    paths: Collection[str],
-    hints: Sequence[str],
-    where: str,
+    value: Any, reading: str, paths: Collection[str], where: str
 ) -> dict[str, Any]:
     keys = _CODE_READER if reading == CODE else _READER
     _require(
@@ -217,33 +237,22 @@ def _reader(
         f"{where}: whose model is {read['model']!r}?",
     )
     read["read_at"] = _real_day(value["read_at"], f"{where}: read_at")
+    read["answers"] = _answers(value["answers"], where)
     if reading == CODE:
-        read["why"] = _text(value["why"], f"{where}: why")
-        _require(len(read["why"].split()) > 2, f"{where}: why needs three words")
         return read
     read["words"] = _quotation(value["words"], paths, f"{where}: words")
     read["adjusts"] = NONE
     if value["adjusts"] != NONE:
         read["adjusts"] = _quotation(value["adjusts"], paths, f"{where}: adjusts")
-    answers = value["answers"]
-    _require(
-        isinstance(answers, list) and len(answers) == len(hints),
-        f"{where} needs one answer to each hint",
-    )
-    read["answers"] = [_text(item, f"{where}: an answer") for item in answers]
     return read
 
 
 def _two_readers(
-    values: Any,
-    reading: str,
-    last_day: str | None,
-    paths: Collection[str],
-    hints: Sequence[str],
+    values: Any, reading: str, last_day: str | None, paths: Collection[str]
 ) -> tuple[Mapping[str, Any], ...]:
     _require(isinstance(values, list) and len(values) == 2, "it needs two readers")
     readers = tuple(
-        _reader(value, reading, paths, hints, f"reader {place}")
+        _reader(value, reading, paths, f"reader {place}")
         for place, value in enumerate(values, 1)
     )
     one, other = (model_family(reader["model"]) for reader in readers)
@@ -257,10 +266,10 @@ def _two_readers(
     )
     if last_day is not None:
         after = date.fromisoformat(last_day) + timedelta(days=1)
+        year = re.compile(rf"(?<!\d)(?:{last_day[:4]}|{after.year})(?!\d)")
         for reader in readers:
-            printed = set(_YEAR.findall(reader["words"]["quote"]))
             _require(
-                {last_day[:4], str(after.year)} & printed,
+                year.search(reader["words"]["quote"]),
                 f"the words of {reader['model']} don't print the year of {last_day}",
             )
     return readers
@@ -294,6 +303,7 @@ def parse_entry(value: Any, line: int = 0) -> Entry:
         isinstance(sha256, str) and _SHA256.fullmatch(sha256),
         "version_sha256 is no sha256",
     )
+    asked_until = _real_day(value["asked_until"], "asked_until")
     _require(isinstance(value["texts"], list) and value["texts"], "it names no text")
     texts = tuple(
         _pairs(item, ("citation_path", "text_sha256"), "a text")
@@ -304,16 +314,14 @@ def parse_entry(value: Any, line: int = 0) -> Entry:
             require_canonical_corpus_citation_path(path)
         except CorpusResolutionError as exc:
             raise EntriesError(str(exc)) from exc
-    hints = value["hints"]
-    _require(isinstance(hints, list), "hints is no list")
-    hints = tuple(_text(hint, "a hint") for hint in hints)
     last_day = None
     if reading == UNTIL:
         last_day = _real_day(value["last_day"], "last_day")
         _require(last_day < "9999", "until needs a real last day")
+        _require(last_day >= (began_on or ""), "it ends before the version begins")
     paths = [path for path, _ in texts]
-    readers = _two_readers(value["readers"], reading, last_day, paths, hints)
-    given = rule, began_on, sha256, texts, hints
+    readers = _two_readers(value["readers"], reading, last_day, paths)
+    given = rule, began_on, sha256, asked_until, texts
     return Entry(*given, reading, readers, last_day, line)
 
 
@@ -363,24 +371,20 @@ def load_entries(root: Path) -> dict[tuple[str, str], Entry]:
 # --- what the script gives ---------------------------------------------------------
 
 
-def _plain(number: str) -> Decimal | None:
-    """The number as such: 2_200.0 and 2,200 are 2200. ``None`` for a day or a text."""
+def _is_zero(number: str) -> bool:
+    """Whether it's a 0 in some form. A day or a text is none."""
 
     try:
-        return abs(Decimal(number.replace("_", "").replace(",", ""))).normalize()
+        return Decimal(number).is_zero()
     except InvalidOperation:
-        return None
-
-
-def _printed(text: str) -> set[Decimal]:
-    return {number for found in _PRINTED.findall(text) if (number := _plain(found))}
+        return False
 
 
 def needs_an_entry(number: Number) -> bool:
     """A 0 needs one only as a result or a factor, and any other number always."""
 
     where = number.place[-1] if number.place else "else"
-    return _plain(number.says) != 0 or _RESULT.fullmatch(where) is not None
+    return not _is_zero(number.says) or _RESULT.fullmatch(where) is not None
 
 
 def no_codes(version: Version) -> list[Number]:
@@ -422,14 +426,13 @@ def version_sha256(program: Program, item: Item, version: Version) -> str:
 
 
 def _section(path: str) -> str:
-    """The whole section that a federal path is a part of. Other paths stay."""
+    """The whole section that a path is a part of."""
 
     parts = path.split("/")
-    if parts[:2] == ["us", "statute"]:
-        return "/".join(parts[:4])
-    if parts[:2] == ["us", "regulation"]:
-        return "/".join(parts[:5])
-    return path
+    size = _SECTIONS.get("/".join(parts[:2]))
+    if size is None or len(parts) < size:
+        raise NoEntryPossible(f"nobody can tell the whole section of {path}")
+    return "/".join(parts[:size])
 
 
 def _spaced(text: str) -> str:
@@ -439,17 +442,14 @@ def _spaced(text: str) -> str:
 def _has(text: str, quote: str) -> bool:
     """Whether ``text`` has the words of ``quote``, whole ones at both ends.
 
-    "The cap is 19" isn't in "The cap is 190" and not in "The cap is 19,500"."""
+    A quotation neither begins nor ends inside a number. "The cap is 19" isn't in "The
+    cap is 19,500", and "The cap is $23." isn't in "The cap is $23.75"."""
 
     quote = _spaced(quote)
-    before = r"(?<!\w)(?<!\d[.,])" if quote[:1].isalnum() else ""
-    after = r"(?!\w|%|[.,]\d)" if quote[-1:].isalnum() else ""
+    before, after = r"(?<!\d)(?<!\d[.,/-])", r"(?!\d|[.,/-]\d)"
+    before += r"(?<!\w)" if quote[:1].isalnum() else ""
+    after += r"(?!\w|%)" if quote[-1:].isalnum() else ""
     return re.search(before + re.escape(quote) + after, _spaced(text)) is not None
-
-
-#: By name, the unit of a rule of a yearly paper and what the papers state for it: each
-#: number with its row or its place in the formula.
-Papers = dict[str, tuple[Any, set[frozenset[tuple[str, Decimal]]]]]
 
 
 @dataclass(frozen=True)
@@ -469,21 +469,6 @@ class Sources:
         folder, _, rest = target.partition(":")
         value = yaml.safe_load((self.root / folder / f"{rest}.yaml").read_bytes())
         return value if isinstance(value, Mapping) else {}
-
-    @cached_property
-    def papers(self) -> dict[str, Papers]:
-        """By series, what the papers of its years state for the rules of each name."""
-
-        found: dict[str, Papers] = {}
-        for series in self.years.series:
-            stated = found.setdefault(series.id, {})
-            for target in (item for year in series.periods for item in year.modules):
-                for rule in _mappings(self._file(target).get("rules")):
-                    name, unit = str(rule.get("name")), rule.get("unit")
-                    for version in _mappings(rule.get("versions")):
-                        if values := frozenset(_stated(version)):
-                            stated.setdefault(name, (unit, set()))[1].add(values)
-        return found
 
     def texts(self, address: str, begins: str | None) -> dict[str, str]:
         """The stored law of a rule's own address: what the head of its file names."""
@@ -506,51 +491,14 @@ class Sources:
         head = module.get("source_verification") if isinstance(module, dict) else None
         head = head if isinstance(head, dict) else {}
         named = head.get("corpus_citation_paths") or [head.get("corpus_citation_path")]
-        if not all(isinstance(path, str) and path.strip() for path in named):
+        if not isinstance(named, list) or not all(
+            isinstance(path, str) and path.strip() for path in named
+        ):
             raise NoEntryPossible("its file names no stored law")
         try:
             return {path: self.law(path) for path in sorted({*map(_section, named)})}
         except CorpusResolutionError as exc:
             raise NoEntryPossible(f"its text can't be read: {exc}") from exc
-
-
-def _mappings(value: Any) -> Iterator[Mapping[str, Any]]:
-    yield from (item for item in value or () if isinstance(item, Mapping))
-
-
-def _stated(version: Mapping[str, Any]) -> Iterator[tuple[str, Decimal]]:
-    """The numbers of a version in a file, for the hints only: a rough look is enough."""
-
-    cells = version.get("values")
-    if isinstance(cells, Mapping):
-        found = [(f"row {row}", str(cell)) for row, cell in cells.items()]
-    else:
-        numbers = _DIGITS.findall(str(version.get("formula")))
-        found = [(str(place), number) for place, number in enumerate(numbers)]
-    for place, number in found:
-        if (value := _plain(number)) is not None:
-            yield place, value
-
-
-def _paper_hints(
-    name: str, unit: Any, own: Collection[Decimal], papers: Mapping[str, Papers]
-) -> Iterator[str]:
-    for series, stated in sorted(papers.items()):
-        if name in stated:
-            does = "changes it" if len(stated[name][1]) > 1 else "states it"
-            yield f"the yearly paper {series} has a rule of this name and {does}"
-        # Another name says less, so only a number of the same unit is worth a look.
-        changed = {
-            number
-            for other, values in stated.values()
-            if other == unit
-            for _, number in set().union(*values) - set.intersection(*map(set, values))
-        }
-        if shared := sorted(changed.intersection(own)):
-            yield (
-                f"the yearly paper {series} also states "
-                f"{', '.join(f'{number:f}' for number in shared)} and changes it"
-            )
 
 
 def given(
@@ -561,24 +509,6 @@ def given(
     if (address := program.address(item)) is None:
         raise NoEntryPossible("it's a rule of the program file, without an address")
     texts = sources.texts(address, version.begins)
-    law = "\n".join(texts.values())
-    # What a reader has to look at, always the same for the same version and texts.
-    hints = [
-        f"the text says '{word}'" for word, pattern in _CHANGES if pattern.search(law)
-    ]
-    since = (version.begins or "")[:4]
-    if years := sorted({year for year in _YEAR.findall(law) if year >= since}):
-        hints.append(f"the text names the years {', '.join(years)}")
-    own = {plain for number in no_codes(version) if (plain := _plain(number.says))}
-    hints += _paper_hints(
-        address.partition("#")[2], program.rule(item).get("unit"), own, sources.papers
-    )
-    printed = _printed(law)
-    hints += [
-        f"the text doesn't print {number:f}"
-        for number in sorted(own)
-        if number not in printed and (number * 100).normalize() not in printed
-    ]
     return {
         "rule": address,
         "began_on": version.begins,
@@ -590,7 +520,6 @@ def given(
             }
             for path, text in texts.items()
         ],
-        "hints": hints,
     }
 
 
@@ -610,9 +539,6 @@ def void(
         return f"the version began on {now['began_on']}"
     if entry.texts != tuple(tuple(text.values()) for text in now["texts"]):
         return "a stored text is another one now"
-    if entry.hints != tuple(now["hints"]):
-        new = [hint for hint in now["hints"] if hint not in entry.hints]
-        return f"there are other hints now{': ' if new else ''}{'; '.join(new)}"
     return None
 
 
@@ -637,9 +563,8 @@ def without_an_entry(
     found: Iterable[Reached],
     entries: Mapping[tuple[str, str], Entry],
     sources: Sources,
-    last: str,
 ) -> list[tuple[Reached, str]]:
-    """The older numbers that no entry covers up to ``last``, and why."""
+    """The older numbers that no entry covers for as long as they're read, and why."""
 
     missing = []
     for one in found:
@@ -652,9 +577,10 @@ def without_an_entry(
             continue
         why = void(entry, program, one.item, one.version, sources)
         why = why or "; ".join(faults(entry, one.version, sources))
-        needed = min(last, one.version.ends or last)
-        if not why and entry.last_day is not None and entry.last_day < needed:
+        if not why and (entry.last_day or one.until) < one.until:
             why = f"its entry ends on {entry.last_day}"
+        if not why and entry.asked_until < one.until:
+            why = f"its readers were asked for a time up to {entry.asked_until}"
         if why:
             missing.append((one, why))
     return missing
@@ -663,14 +589,18 @@ def without_an_entry(
 # --- proposing and joining ---------------------------------------------------------
 
 
-def _to_read(program: Program, one: Reached, sources: Sources) -> dict[str, Any]:
+def _to_read(
+    program: Program, one: Reached, sources: Sources, days: tuple[str, str]
+) -> dict[str, Any]:
     """One line for a reader: what the script gives, what it's about, what to fill."""
 
-    told = given(program, one.item, one.version, sources)
+    told = given(program, one.item, one.version, sources) | {"asked_until": days[1]}
     paths = [text["citation_path"] for text in told["texts"]]
     quote = {"citation_path": paths[0] if len(paths) == 1 else "", "quote": ""}
     return told | {
         "about": {
+            "program": f"{days[0]} to {days[1]}",
+            "read_until": one.until,
             "unit": program.rule(one.item).get("unit"),
             "numbers": [
                 shown_number(number)
@@ -686,12 +616,13 @@ def _to_read(program: Program, one: Reached, sources: Sources) -> dict[str, Any]
             "read_at": "",
             "words": quote,
             "adjusts": quote,
-            "answers": ["" for _ in told["hints"]],
-            "why": "",
+            "answers": dict.fromkeys(QUESTIONS, ""),
         },
     }
 
 
+#: The first and the last day of all, for a program whose year isn't given.
+_EVER = ("0001-01-01", "9999-12-31")
 _LINE = {*_GIVEN, "about", "reading", "last_day", "reader"}
 
 
@@ -705,7 +636,8 @@ def _filled(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
         texts = ("rule", "version_sha256", "reading", "last_day")
         for name in texts:
             _require(isinstance(value[name], str), f"{where}: {name} is no text")
-        _require(isinstance(value["reader"], dict), f"{where}: reader is no object")
+        for name in ("about", "reader"):
+            _require(isinstance(value[name], dict), f"{where}: {name} is no object")
         key = (value["rule"], value["version_sha256"])
         _require(key not in found, f"{where}: {value['rule']} is there twice")
         found[key] = value
@@ -716,27 +648,38 @@ def _said_by(reader: Mapping[str, Any], reading: str) -> dict[str, Any]:
     """The fields of a filled reader that belong to the reading. The others are empty."""
 
     wanted = _CODE_READER if reading == CODE else _READER
-    _require(
-        set(reader) == _READER | _CODE_READER,
-        "a reader has other fields",
-    )
+    _require(set(reader) == _READER, "a reader has other fields")
     for key in sorted(set(reader) - wanted):
         said = reader[key]
         if isinstance(said, dict):
             said = said.get("quote")
-        empty = not any(said) if isinstance(said, list) else not said
-        _require(empty, f"{key} doesn't belong to {reading or 'no reading'}")
+        _require(not said, f"{key} doesn't belong to {reading or 'no reading'}")
     return {key: reader[key] for key in reader if key in wanted}
+
+
+def _to_approve(entry: Entry, numbers: Any) -> Iterator[str]:
+    """What both readers say, for the person who approves the entry."""
+
+    reading = " ".join(filter(None, (entry.reading, entry.last_day)))
+    since = f"since {entry.began_on}" if entry.began_on else "at any time"
+    yield f"{entry.rule}, {since}: {reading}, {numbers}"
+    for reader in entry.readers:
+        yield f"  {reader['model']}"
+        if "words" in reader:
+            yield f"    quotes {reader['words']['quote']!r}"
+        for question, answer in reader["answers"].items():
+            yield f"    {question} {answer}"
 
 
 def join(
     proposal: Path, readings: Sequence[Path]
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The entries on which the two readers agree, and why the others are none."""
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """The entries on which the two readers agree, what a person has to read before
+    approving them, and why the others are none."""
 
     proposed = _filled(proposal)
     read = [_filled(path) for path in readings]
-    entries, differ = [], []
+    entries, told, differ = [], [], []
     for key, line in proposed.items():
         both = [part.get(key) for part in read]
         try:
@@ -745,10 +688,10 @@ def join(
                 same = all(part[name] == line[name] for name in (*_GIVEN, "about"))
                 _require(same, "a reader has changed what the script gives")
             said = {(part["reading"], part["last_day"]) for part in both}
-            told = " and ".join(
+            both_say = " and ".join(
                 sorted(" ".join(item).strip() or "nothing" for item in said)
             )
-            _require(len(said) == 1, f"the readers differ: {told}")
+            _require(len(said) == 1, f"the readers differ: {both_say}")
             [(reading, last_day)] = said
             _require(
                 (reading == UNTIL) == bool(last_day), "a last day belongs to until"
@@ -757,10 +700,12 @@ def join(
             if reading == UNTIL:
                 entry["last_day"] = last_day
             if reading == CODE:
-                possible = line["about"]["code_is_possible"]
-                _require(possible, "a number of it stands where no code can stand")
+                possible = line["about"].get("code_is_possible")
+                _require(
+                    possible is True, "a number of it stands where no code can stand"
+                )
             entry["readers"] = [_said_by(part["reader"], reading) for part in both]
-            parse_entry(entry)
+            told += _to_approve(parse_entry(entry), line["about"].get("numbers"))
         except EntriesError as exc:
             differ.append(f"{key[0]}: {exc}")
             continue
@@ -769,7 +714,7 @@ def join(
         differ += [
             f"{rule}: nobody proposed it" for rule, _ in sorted({*part} - {*proposed})
         ]
-    return entries, differ
+    return entries, told, differ
 
 
 # --- the commands ------------------------------------------------------------------
@@ -852,6 +797,8 @@ def stored_law(options: argparse.Namespace) -> Law:
 def _propose(options: argparse.Namespace, law: Law) -> int:
     first, last = options.first, options.last
     _require(_real_day(first, "--from") <= _real_day(last, "--to"), "--to is too early")
+    after = f"{int(first[:4]) + 1:04}{first[4:]}"
+    _require(last < after, "a program answers for one year at most")
     _require(not options.out.exists(), f"{options.out} is there already")
     tools = Tools(options.composer.absolute(), options.engine.absolute())
     outputs = program_outputs(options.program_file)
@@ -859,10 +806,11 @@ def _propose(options: argparse.Namespace, law: Law) -> int:
     found = numbers_reached(program, outputs, first, last)
     sources = Sources(options.root, law)
     entries = load_entries(options.root)
+    missing = versions_missing(program, outputs, first, last)
     lines, impossible, texts = [], [], {}
-    for one, _ in without_an_entry(program, found, entries, sources, last):
+    for one, _ in without_an_entry(program, found, entries, sources):
         try:
-            line = _to_read(program, one, sources)
+            line = _to_read(program, one, sources, (first, last))
         except NoEntryPossible as exc:
             impossible.append(f"{one.rule or one.item[1]}: {exc}")
             continue
@@ -875,18 +823,22 @@ def _propose(options: argparse.Namespace, law: Law) -> int:
         (options.out / f"{sha256}.txt").write_bytes(text.encode())
     print(
         f"{first} to {last}: to read {len(lines)}, texts {len(texts)}, no entry "
-        f"possible {len(impossible)}"
+        f"possible {len(impossible)}, no version {len(missing)}"
     )
     for line in impossible:
         print(f"no entry possible: {line}")
-    return 1 if impossible else 0
+    for output, day, rule in missing:
+        print(f"no version: {output} reads {rule}, which has none on {day}")
+    return 1 if impossible or missing else 0
 
 
 def _join(options: argparse.Namespace) -> int:
     _require(len(options.reading) == 2, "--reading is needed twice")
     _require(not options.out.exists(), f"{options.out} is there already")
-    entries, differ = join(options.proposal, options.reading)
+    entries, told, differ = join(options.proposal, options.reading)
     options.out.write_text(_dump(entries), encoding="utf-8")
+    for line in told:
+        print(line)
     print(f"entries {len(entries)}, none for {len(differ)}")
     for line in differ:
         print(f"no entry: {line}")
@@ -900,18 +852,17 @@ def _check(options: argparse.Namespace, law: Law) -> int:
     known: dict[tuple[str, str], tuple[Program, Item, Version]] = {}
     for path in options.program_file if entries else ():
         program = compile_program(options.root, path, tools)
-        for item in program.items():
-            if address := program.address(item):
-                for version in program.versions(item):
-                    key = address, version_sha256(program, item, version)
-                    known.setdefault(key, (program, item, version))
+        for one in numbers_reached(program, program_outputs(path), *_EVER):
+            if one.rule and any(map(needs_an_entry, one.version.numbers)):
+                key = one.rule, version_sha256(program, one.item, one.version)
+                known.setdefault(key, (program, one.item, one.version))
     rules = {rule for rule, _ in known}
     void_ones = wrong = 0
     for key, entry in entries.items():
         where = f"line {entry.line}: {entry.rule}"
         if key not in known:
-            has = "has a version with this hash" if entry.rule in rules else "has it"
-            why = f"no program {has}"
+            what = "this version" if entry.rule in rules else "this rule"
+            why = f"no output of a named program reads {what}"
         else:
             why = void(entry, *known[key], sources)
         if why:
@@ -942,7 +893,7 @@ def run_entries(argv: Iterable[str], law: Law | None = None) -> int:
             if options.command == "propose"
             else _check(options, law)
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, RecursionError, ValueError) as exc:
         print(f"programs entries: {exc}", file=sys.stderr)
         return 2
     except yaml.YAMLError as exc:
