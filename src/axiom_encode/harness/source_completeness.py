@@ -5436,24 +5436,69 @@ def recognize_source_structure(
                 ),
             )
         )
-    if view is None:
-        return _with_display_paths(
-            _recognize_source_structure(
-                source_text,
-                sentence_markers=sentence_markers,
-                leaf_roman_items=leaf_paragraph_roman_items(
-                    source_text, corpus_citation_path
-                ),
-            )
+    unlisted = _recognize_source_structure(
+        source_text,
+        sentence_markers=sentence_markers,
+        leaf_roman_items=leaf_paragraph_roman_items(source_text, corpus_citation_path),
+    )
+    listed = None
+    if view is not None:
+        listed = _with_closing_sentences(
+            _us_code_outline_source_structure(view, sentence_markers=sentence_markers),
+            view,
+            corpus_citation_path,
         )
+    # A record has to keep every label that is read without it, at its place.
+    if listed is None or not _labels_at(unlisted) <= _labels_at(listed):
+        return _with_display_paths(unlisted)
     # The view has the offsets of `source_text`, so each excerpt is taken from
     # the caller's text.
     return _with_display_paths(
         replace(branch, text=source_text[branch.start : branch.end].strip())
-        for branch in _us_code_outline_source_structure(
-            view, sentence_markers=sentence_markers
-        )
+        for branch in listed
     )
+
+
+def _labels_at(branches: Iterable[SourceStructureBranch]) -> set[tuple[int, str]]:
+    """Each label with the place where it stands, whatever it stands below."""
+
+    return {(branch.start, branch.path[-1]) for branch in branches if branch.path}
+
+
+def _with_closing_sentences(
+    branches: tuple[SourceStructureBranch, ...], view: str, corpus_citation_path: str
+) -> tuple[SourceStructureBranch, ...] | None:
+    """End a list's labels before the sentences that close it (listed texts only).
+
+    The sentences then belong to the provision above the list, which already owns the
+    text that no label below it takes. None if an entry names a label or a provision that
+    this text doesn't have, or no sentence follows the label's line.
+    """
+
+    for citation, label, owner in _US_CODE_CLOSING_SENTENCES:
+        if citation != corpus_citation_path:
+            continue
+        paths = {branch.path: branch for branch in branches}
+        above = label[: len(owner)] == owner and (not owner or owner in paths)
+        if label not in paths or label == owner or not above:
+            return None
+        end = paths[label].end
+        line, _, sentences = view[paths[label].start : end].partition("\n")
+        if not sentences.strip() or sentences.lstrip().startswith("("):
+            return None
+        start = paths[label].start + len(line) + 1
+        branches = tuple(
+            replace(branch, end=start)
+            if branch.end == end and len(branch.path) > len(owner)
+            else branch
+            for branch in branches
+        )
+        if not owner:
+            whole = SourceStructureBranch(
+                (), "source-unit", "source unit", sentences, start, end
+            )
+            branches = (*branches, whole)
+    return branches
 
 
 def _recognize_source_structure(
@@ -6098,6 +6143,18 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
         "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
         1145,
     ),
+)
+
+
+# Sentences without a label that close a list in a text of _US_CODE_OUTLINE_RECORDS.
+# Each entry holds the text's citation path, the label whose line they follow and the
+# provision that the Code prints them at; ``()`` is the text itself. The tests hold the
+# place where they start.
+_US_CODE_CLOSING_SENTENCES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("us/statute/26/24/d", ("1", "b", "ii", "ii"), ("1",)),
+    ("us/statute/26/24/d/1", ("b", "ii", "ii"), ()),
+    ("us/statute/26/32/i", ("2", "e", "ii"), ("2",)),
+    ("us/statute/26/32/i/2", ("e", "ii"), ()),
 )
 
 

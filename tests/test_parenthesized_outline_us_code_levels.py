@@ -13,7 +13,8 @@ the rows of 26 U.S.C. 24 and 32 that tests/test_usc_26_outline_records.py
 holds. These tests pin the signed body's reading to the identifiers of the
 Office of the Law Revision Counsel (OLRC), and check that every recognizer
 call for an unlisted text, including one with one character changed or another
-citation, reads as it does with no record listed. With the list empty, the gate falls through to
+citation, reads as it does with no record listed. With the list empty, the gate
+falls through to
 the line main runs, so that is main's reading. The tests compare against this
 module with the list emptied, not against an older commit, so they need no
 repository history.
@@ -1184,22 +1185,12 @@ _USC_12_1463_E = (
     "to a State lottery.\n"
 )
 
-# Listed, each of these reads differently. On the first four the U.S. Code
+# Listed, each of these reads differently. On the first three the U.S. Code
 # reading is wrong, as round 4 and the round 5 corpus check found; they are the
 # regression inputs for a general U.S. Code reading. On the rest it gives the
 # paths the earlier revision's tests expected, which only a listed record gets
 # for now.
 _READ_DIFFERENTLY_IF_LISTED = {
-    # Round 4: the bare letters a) and b) under (aa) disappear.
-    "round 4 bare-letter list under (aa)": (
-        "(a) First.\n(b) Second.\n(z) Required filing.\n"
-        "   1a. All applicants shall register.\n"
-        "(aa) An applicant must submit the following:\n"
-        "   a) A signed form.\n   b) A statement listing—\n"
-        "      1. The applicant's name.\n      2. The applicant's address.\n"
-        "(bb) The agency shall retain the materials.\n",
-        _CITATION,
-    ),
     # Round 4: a citation wrapped after a colon becomes items (aa) and (bb).
     "round 4 wrapped citation after a colon": (
         "(a) First rule.\n(b) Second rule.\n"
@@ -1250,13 +1241,23 @@ _READ_DIFFERENTLY_IF_LISTED = {
 }
 
 # Listed or not, each of these reads the same: the checks of the U.S. Code
-# reading leave them to the earlier reading. They guard those checks for any
-# record that joins the list.
+# reading leave them to the earlier reading, or the record would lose a label.
+# They guard those checks for any record that joins the list.
 _READ_THE_SAME_IF_LISTED = {
     "(H), (I), (J) letters": (
         "(1) Rule.\n"
         + "".join(f"({letter}) Duty {letter}.\n" for letter in "ABCDEFGH")
         + "(I) Duty I.\n(J) Duty J.\n(2) Next.\n",
+        _CITATION,
+    ),
+    # Round 4: the U.S. Code reading has no bare letters a) and b) under (aa).
+    "round 4 bare-letter list under (aa)": (
+        "(a) First.\n(b) Second.\n(z) Required filing.\n"
+        "   1a. All applicants shall register.\n"
+        "(aa) An applicant must submit the following:\n"
+        "   a) A signed form.\n   b) A statement listing—\n"
+        "      1. The applicant's name.\n      2. The applicant's address.\n"
+        "(bb) The agency shall retain the materials.\n",
         _CITATION,
     ),
     # Round 4: a lone (aa) after (z) needs corroboration to be an item.
