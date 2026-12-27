@@ -178,13 +178,14 @@ REACHING = [
     ),
     pytest.param({"amendment_targets": [OTHER, None]}, id="empty-target"),
     pytest.param({"amendment_target": OTHER, "repeals": UNIT}, id="another-field"),
+    pytest.param({"amendment_target": OTHER, "repeals": TITLE}, id="field-title"),
     pytest.param(
         {"amendment_target": OTHER, "amended_section": f"{TITLE}/2017"},
         id="another-field-above",
     ),
     pytest.param({"amends": [OTHER]}, id="no-provision-target"),
+    pytest.param(_targets(OTHER, f"{TITLE}/2017/b"), id="same-section"),
     pytest.param(_targets(OTHER, f"{TITLE}/2017/a-f"), id="range-of-subsections"),
-    pytest.param(_targets(OTHER, f"{TITLE}/2017/a,b"), id="two-subsections"),
     pytest.param(_targets(OTHER, f"{TITLE}/2017/a.1"), id="misspelled-subsection"),
     pytest.param(_targets(OTHER, f"{TITLE}/2017/g"), id="new-subsection"),
     pytest.param(_targets(OTHER, f"{TITLE}/2107/a"), id="misspelled-section"),
@@ -231,62 +232,87 @@ def test_a_new_provision_of_another_section_is_another_provision(tmp_path):
     assert _elsewhere(source, release)
 
 
-@pytest.mark.parametrize(
-    ("body", "elsewhere"),
-    [
-        (ACT_BODY, True),
-        # The section of the unit, explained by a declared target below it.
-        ("Section 8 (7 U.S.C. 2017) is amended by striking subsection (b).", True),
-        ("Section 8(b) (7 U.S.C. 2017(b)(1)) is repealed.", True),
-        # The unit, a place in it, or an undeclared place of its section.
-        ("Section 8(a) (7 U.S.C. 2017(a)) is amended.", False),
-        ("7 U.S.C. 2015(f) and 2017 (A)(2) are amended.", False),
-        ("Section 8 (7 U.S.C. 2017(c)) is amended.", False),
-        ("Sections 6 to 9 (7 U.S.C. 2015 through 2018) are amended.", False),
-        ("The Act (7 U.S.C. 2011 et seq.) is amended.", False),
-        ("7 U.S.C. 2015(f)\u20132018(b) are amended.", False),
-        # Another section with the same digits.
-        ("Section 9 (42 U.S.C. 12017(a)) applies.", True),
-        # The act moves provisions in the section of the unit.
-        ("(1) by redesignating subsection (b) as subsection (a);", False),
-        ("Subsection (b) is renumbered.", False),
-    ],
-)
-def test_the_text_of_the_act_can_reach_the_unit(tmp_path, body, elsewhere):
-    release = _release(tmp_path, _act(body=body, **_targets(f"{TITLE}/2017/b")))
-    source = evals.resolve_corpus_source_unit(UNIT, release)
-    assert _elsewhere(source, release) is elsewhere
+REACHING_TEXTS = [
+    "Section 8(a) (7 U.S.C. 2017(a)) is amended.",
+    "7 U.S.C.2017(a) is amended.",
+    "7 U.S.C. 2015(f) and 2017 (A)(2) are amended.",
+    "Section 8 (7 U.S.C. 2017) is amended- (1) in subsection (a), by striking 30.",
+    "Subsections (a) and (b) of section 2017 of title 7, United States Code, end.",
+    "Sections 6 to 9 (7 U.S.C. 2015 through 2018) are amended.",
+    "Sections 2015 through 2018 of title 7, United States Code, are amended.",
+    "7 U.S.C. 2013, 2015(f) to 2018 are amended.",
+    "7 U.S.C. 2015(f)\u20132018(b) are amended.",
+    "The Act (7 U.S.C. 2011 et seq.) is amended.",
+    "The Act (7 U.S.C. 2011, et. seq.) is amended.",
+    "7 U.S.C. 2011 and following are amended.",
+    "Chapter 51 of title 7, United States Code, is amended.",
+    "The Act (7 U.S.C. ch. 51) is amended.",
+    "Subpart A of part IV of subchapter A of chapter 1 is amended.",
+    "The place /us/usc/t7/s2017/a is amended.",
+    "The place us/statute/7/2017/a is amended.",
+    "It ends on December 31, 2017(a).",
+    "It applies in 2017.",
+    "It applies in fiscal years 2016 and 2017.",
+]
+OTHER_TEXTS = [
+    ACT_BODY,
+    "It ends on December 31, 2017, and in fiscal year 2017.",
+    "Section 9 (42 U.S.C. 12017(a)) applies.",
+    "Paragraphs (1) to (3) of section 6(f) (7 U.S.C. 2015(f)) end.",
+    "7 U.S.C. 2011 through 2016 are amended.",
+    "Section 8a (7 U.S.C. 2017a) is amended.",
+    "Paragraph (7) of section 6(o) is redesignated as paragraph (8).",
+]
 
 
 @pytest.mark.parametrize(
-    ("body", "elsewhere"),
-    [
-        ("It ends on December 31, 2017, and in fiscal year 2017.", True),
-        ("It ends on December 31, 2017(a).", False),
-        ("It applies in 2017.", False),
-        ("It applies in fiscal years 2016 and 2017.", False),
-    ],
+    ("text", "elsewhere"),
+    [(text, False) for text in REACHING_TEXTS] + [(text, True) for text in OTHER_TEXTS],
 )
-def test_a_year_is_no_section_only_in_the_form_of_a_date(tmp_path, body, elsewhere):
-    release = _release(tmp_path, _act(body=body, **_targets(OTHER)))
-    source = evals.resolve_corpus_source_unit(UNIT, release)
-    assert _elsewhere(source, release) is elsewhere
-
-
-def test_the_section_of_a_declared_target_can_hold_the_unit(tmp_path):
-    """The real rows of the act name the section of their target too."""
-    targets = {**_targets(f"{TITLE}/2017/b"), "amended_section": f"{TITLE}/2017"}
-    body = "Section 8(b) (7 U.S.C. 2017(b)) is amended."
-    release = _release(tmp_path, _act(body=body, **targets))
+def test_the_text_and_the_metadata_can_reach_the_unit(tmp_path, text, elsewhere):
+    release = _release(tmp_path, _act(**_targets(OTHER)))
     source = evals.resolve_corpus_source_unit(UNIT, release)
     assert _elsewhere(source, release)
+    for path in (ACT, APPROVAL):
+        for change in (
+            lambda item: {"body": text},
+            lambda item: {"title": text},
+            lambda item: {"metadata": {**item.metadata, "commencement_note": text}},
+            lambda item: {"metadata": {**item.metadata, "changes": {text: "x"}}},
+        ):
+            documents = [
+                dataclasses.replace(item, **change(item))
+                if item.citation_path == path
+                else item
+                for item in source.amendment_documents
+            ]
+            assert amend_other_provisions_only(documents, UNIT, release) is elsewhere
 
 
-def test_a_move_in_another_section_does_not_reach_the_unit(tmp_path):
-    body = "Paragraph (7) is redesignated as paragraph (8)."
-    release = _release(tmp_path, _act(body=body, **_targets(OTHER)))
-    source = evals.resolve_corpus_source_unit(UNIT, release)
+@pytest.mark.parametrize("dash", ["-", "\u2011", "\u2013"])
+def test_a_section_number_with_a_dash_is_read(tmp_path, dash):
+    unit = "us/statute/42/1396r-8/a"
+    target = "us/statute/42/1396b/a"
+    title = [_row(path, source="title-42") for path in ("us/statute/42", unit, target)]
+    release = _release(tmp_path, _act(**_targets(target)), *title)
+    source = evals.resolve_corpus_source_unit(unit, release)
     assert _elsewhere(source, release)
+    documents = [
+        dataclasses.replace(item, body=f"42 U.S.C. 1396b(a), 1396r{dash}8(a) end.")
+        for item in source.amendment_documents
+    ]
+    assert not amend_other_provisions_only(documents, unit, release)
+
+
+@pytest.mark.parametrize("version", ["2026-07-22-title-7", "2026-07-22-named"])
+def test_an_unbound_act_counts_in_the_scope_of_the_unit_only(tmp_path, version):
+    """Discovery matches a name in the scope of the unit only. An act of another
+    scope that names its target in words never barred a carry."""
+    named = _act("us/statute/public-law/110-1/section-4", amends="Nutrition Act")
+    named.update(version=version, source_path="sources/us/statute/named.xml")
+    release = _release(tmp_path, _act(**_targets(OTHER)), named)
+    source = evals.resolve_corpus_source_unit(UNIT, release)
+    assert _elsewhere(source, release) is (version == "2026-07-22-named")
 
 
 def test_the_commencement_section_can_name_the_unit(tmp_path):

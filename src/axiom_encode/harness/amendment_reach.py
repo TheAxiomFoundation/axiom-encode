@@ -2,9 +2,10 @@
 
 Discovery binds documents to a unit by the document that they amend: one act
 that amends 7 U.S.C. 2015(f) is bound to every unit of title 7. The start that
-a reviewed replacement carries needs a narrower answer: does one of them reach
-the unit? Only units of the U.S. Code are read. Everything unclear counts as
-reaching.
+a reviewed replacement carries needs a narrower answer: can one of them speak
+about the unit? Only units of the U.S. Code are read, and the answer is given for
+the whole section of the unit: an act that amends 2015(o) can move or rewrite any
+part of 2015. Everything unclear counts as yes.
 """
 
 from __future__ import annotations
@@ -20,41 +21,45 @@ from axiom_encode.corpus_resolver import (
     resolve_local_corpus_source,
 )
 
-_USC_UNIT = re.compile(r"us/statute/(\d+[a-z]?)/([0-9][0-9a-z-]*)(?:/[0-9a-z]+)*", re.I)
+_USC_UNIT = re.compile(
+    r"us/statute/(?P<title>\d+[a-z]?)/(?P<section>\d+[0-9a-z]*(?:-[0-9a-z]+)*)"
+    r"(?:/[0-9a-z]+)*",
+    re.I,
+)
 # jurisdiction, document class, title, section: "us/statute/7/2014".
 _SECTION_DEPTH = 4
-# An act that moves a provision changes the number of a provision that it does
-# not name as its target. This word list only keeps the bar.
-_MOVES = re.compile(r"re-?designat|re-?number|re-?letter|transfer", re.I)
+_DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-"))
 _DESIGNATORS = r"(?:\s*\([0-9A-Za-z]+\))*"
-# "July 4, 2025" and "fiscal year 2025" are no section 2025.
+# "December 31, 2028" and "fiscal year 2028" are no section 2028.
 _YEAR_BEFORE = re.compile(
     r"(?:\b(?:January|February|March|April|May|June|July|August|September|October"
     r"|November|December)(?:\s+\d{1,2},)?|\b(?:fiscal|calendar)\s+year)\s+$"
 )
-_USC_RANGE = re.compile(
-    r"U\.?\s*S\.?\s*C\.?\s*(?:§+\s*)?\d[0-9A-Za-z]*"
-    + _DESIGNATORS
-    + r"\s*(?:through\b|to\b|et\s+seq|[-\u2013\u2014]\s*[0-9(])",
+_RANGE = re.compile(
+    rf"(?<![\w-])(\d+)[A-Za-z]*(?:-\d+[a-z]*)?{_DESIGNATORS}"
+    rf"\s*(?:-|\bthrough\b|\bthru\b|\bto\b)\s*(?:sections?\s+)?(\d+)",
     re.I,
 )
-
-
-def _related(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
-    """One path is the other, above it or below it."""
-
-    width = min(len(first), len(second))
-    return first[:width] == second[:width]
+# Words for a part of the Code that no section number bounds.
+_WHOLE_PART = re.compile(
+    r"\bet\.?\s+seq|\band\s+(?:the\s+)?following\s+sections?\b|\d\)*\s+and\s+following\b"
+    r"|\bU\.?\s*S\.?\s*C\.?\s*(?:ch|pt|subch)"
+    r"|\b(?:chapter|part)s?\s+[0-9IVXA-Z]+(?:\s+of\s+\w+\s+[0-9IVXA-Z]+)*"
+    r"\s+of\s+(?:title|the\s+Internal\s+Revenue\s+Code)\b"
+    r"|\bsub(?:chapter|part)s?\s+[0-9IVXA-Z]+\s+of\b",
+    re.I,
+)
 
 
 def _leaves(
     value: object, target_keys: frozenset[str], declared: bool = False
 ) -> Iterator[tuple[bool, object]]:
-    """Each value of the metadata, and whether a target field holds it."""
+    """Each key and value of the metadata, and whether a target field holds it."""
 
     if isinstance(value, Mapping):
         for key, item in value.items():
             name = str(key).casefold().replace("-", "_")
+            yield declared, str(key)
             yield from _leaves(item, target_keys, declared or name in target_keys)
     elif isinstance(value, (list, tuple)):
         for item in value:
@@ -71,71 +76,61 @@ def _release_has_row(citation_path: str, release: LocalCorpusRelease) -> bool:
     return resolved.row.citation_path == citation_path
 
 
-def _is_another_provision(
-    target: object, unit: tuple[str, ...], release: LocalCorpusRelease
+def _is_in_another_section(
+    target: object, unit_path: str, release: LocalCorpusRelease
 ) -> bool:
-    """Whether a declared target certainly is not the unit, above it or below it.
+    """Whether a declared target certainly is in another section than the unit.
 
-    The target, or the nearest path above it from the section on, must be a row
-    of the release. When that row also holds the unit, the target can be a
-    misspelling of the unit.
+    The release must have a row at the target or above it, from the section on:
+    a misspelled section has none.
     """
 
     from axiom_encode.harness.evals import _normalized_citation_path_segments
 
     path = _normalized_citation_path_segments(target) if isinstance(target, str) else ()
-    if not path or _related(path, unit):
+    unit = _normalized_citation_path_segments(unit_path)
+    if not path or path[:_SECTION_DEPTH] == unit[:_SECTION_DEPTH]:
         return False
     segments = str(target).strip().strip("/").split("/")
-    for depth in range(len(segments), _SECTION_DEPTH - 1, -1):
-        if _release_has_row("/".join(segments[:depth]), release):
-            return depth == len(segments) or path[:depth] != unit[:depth]
-    return False
+    return any(
+        _release_has_row("/".join(segments[:depth]), release)
+        for depth in range(len(segments), _SECTION_DEPTH - 1, -1)
+    )
 
 
-def _text_can_reach(
-    text: str, unit: tuple[str, ...], targets: Sequence[tuple[str, ...]]
-) -> bool:
-    """Whether the text of a document can speak about the unit.
+def _speaks_about(text: str, unit: re.Match[str]) -> bool:
+    """Whether a text can speak about the section of the unit.
 
-    It can when it moves provisions in the unit's section, when it names a range
-    of the Code, and when it prints the number of the unit's section and no
-    declared target explains that place.
+    It can when it prints the number of the section in any form but a date, when
+    a range of numbers holds it, and when it names a part of the Code without a
+    number of a section.
     """
 
-    section = unit[:_SECTION_DEPTH]
-    if _MOVES.search(text) and any(
-        path[:_SECTION_DEPTH] == section for path in targets
+    text = text.translate(_DASHES)
+    # The USLM form of a citation: "/us/usc/t7/s2017/a".
+    text = re.sub(r"/([ts])(?=\d)", r"/\1 ", text)
+    section = unit["section"]
+    number = re.compile(rf"(?<![\w-]){re.escape(section)}(?!\w|-\w|\.\d)(\s*\()?", re.I)
+    if any(
+        match.group(1) or not _YEAR_BEFORE.search(text[: match.start()][-40:])
+        for match in number.finditer(text)
     ):
         return True
-    if _USC_RANGE.search(text):
+    base = int(re.match(r"\d+", section).group())
+    if any(int(a) <= base <= int(b) for a, b in _RANGE.findall(text)):
         return True
-    number = re.compile(
-        rf"(?<![\w.-]){re.escape(section[-1])}(?![\w-])({_DESIGNATORS})", re.I
-    )
-    for match in number.finditer(text):
-        if not match.group(1) and _YEAR_BEFORE.search(text[: match.start()][-40:]):
-            continue
-        cited = section + tuple(
-            item.casefold() for item in re.findall(r"\w+", match.group(1))
-        )
-        if not any(_related(cited, path) for path in targets):
-            return True
-    return False
+    return bool(_WHOLE_PART.search(text))
 
 
-def _hidden_act(
-    unit_path: str, bound: frozenset[str], release: LocalCorpusRelease
-) -> bool:
-    """Whether the unit's own scope holds an amending act that is not bound and
-    that names its target in words. Discovery drops some of these acts."""
+def _hidden_act(unit_path: str, release: LocalCorpusRelease) -> bool:
+    """Whether the unit's own scope holds an amending act that names its target in
+    words. Discovery drops some of these acts."""
 
     from axiom_encode.harness import evals
 
     row = resolve_local_corpus_source(unit_path, release).row
     return any(
-        item.row.citation_path not in bound
-        and evals._is_amendment_row(item)
+        evals._is_amendment_row(item)
         and any(
             declared
             and not (
@@ -157,56 +152,47 @@ def _hidden_act(
 def amend_other_provisions_only(
     documents: Sequence[Any], unit_path: str, release: object
 ) -> bool:
-    """Whether the bound amendment documents all amend other provisions.
+    """Whether the bound amendment documents all amend other sections.
 
     Each document must have a provision target, and each target that it declares
-    must be another provision (:func:`_is_another_provision`). The commencement
-    section of such documents only declares none, and no date. No other
-    metadata field may name the unit, a provision above it or one below it,
-    except as the place of a declared target, and no text may speak about the
-    unit (:func:`_text_can_reach`).
+    must be in another section (:func:`_is_in_another_section`). The commencement
+    section of such documents only declares none, and no date. Neither the
+    metadata nor the text of a document may speak about the section of the unit
+    (:func:`_speaks_about`).
     """
 
     from axiom_encode.harness import evals
 
+    unit = _USC_UNIT.fullmatch(unit_path)
     if (
-        not documents
+        unit is None
+        or not documents
         or not isinstance(release, LocalCorpusRelease)
         or not all(isinstance(x, evals.CorpusAmendmentDocument) for x in documents)
-        or not _USC_UNIT.fullmatch(unit_path)
     ):
         return False
-    unit = evals._normalized_citation_path_segments(unit_path)
+    title = evals._normalized_citation_path_segments(f"us/statute/{unit['title']}")
     acts: list[Any] = []
     others: list[Any] = []
     for document in documents:
         if document.required_for_target or document.match_tier != "structured":
             return False
-        declared = []
-        named = []
+        has_target = any(evals._amendment_provision_targets(document.metadata))
         for is_target, value in _leaves(
             document.metadata, evals._AMENDMENT_TARGET_KEYS
         ):
-            if is_target:
-                if not _is_another_provision(value, unit, release):
-                    return False
-                declared.append(evals._normalized_citation_path_segments(value))
-            elif isinstance(value, str):
-                named.append(evals._normalized_citation_path_segments(value))
-        # 7 U.S.C. 2012 is above the target 2012(u), so it can stand beside it.
-        if any(
-            path
-            and _related(path, unit)
-            and not any(_related(path, target) for target in declared)
-            for path in named
-        ):
+            if is_target and not (
+                has_target and _is_in_another_section(value, unit_path, release)
+            ):
+                return False
+            if isinstance(value, str) and (
+                _speaks_about(value, unit)
+                or evals._normalized_citation_path_segments(value) == title
+            ):
+                return False
+        if _speaks_about(document.body, unit) or _speaks_about(document.title, unit):
             return False
-        if _text_can_reach(document.body, unit, declared):
-            return False
-        has_target = any(evals._amendment_provision_targets(document.metadata))
         (acts if has_target else others).append(document)
-        if declared and not has_target:
-            return False
     commencing = {str(item.metadata.get("commencement_citation_path")) for item in acts}
     if any(
         item.citation_path not in commencing
@@ -216,7 +202,6 @@ def amend_other_provisions_only(
     ):
         return False
     try:
-        bound = frozenset(item.citation_path for item in documents)
-        return not _hidden_act(unit_path, bound, release)
+        return not _hidden_act(unit_path, release)
     except (CorpusResolutionError, OSError, TypeError, ValueError):
         return False

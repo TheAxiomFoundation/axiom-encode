@@ -990,8 +990,8 @@ no start (`replacement_carry_refusal`). All of these hold:
   not complete: a module that is not in it was not shown to have a good start.
 - The source is silent on dates: the snapshot has no barrier, the unit has no
   amendment or commencement documents that can reach it (see below), and no
-  `effective_period` proof text of the rule prints a date, in the new or in the replaced module, whatever unit
-  the text cites. The day on which the publisher last saved the page
+  `effective_period` proof text of the rule prints a date, in the new or in the
+  replaced module, whatever unit the text cites. The day on which the publisher last saved the page
   (`sitemap_lastmod`) bars the carry only where it bars the snapshot.
 - The text above the unit was read, and it prints no start word with a date after
   the carried start, also when the unit itself prints a date. The reader is the
@@ -1023,38 +1023,37 @@ an amendment document or a proof text.
 In a unit with amendment or commencement documents a start without a basis needs
 the support of a bound document, as above, and its manifest has no label. No start
 is carried there, except as the next paragraphs say: neither the replaced module
-nor a statement replaces the document. A replacement of such a unit is also refused a start without a basis of
-its own that is `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`, that is
+nor a statement replaces the document. A replacement of such a unit is also
+refused a start without a basis of its own that is `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`, that is
 `2008-10-01` without the statement above, or that a listed module already had. A
 real commencement on one of these dates that only the document prints is refused
 too. Nothing compares the old and the new periods of such a unit.
 
 Discovery binds a section of an amending act to every unit of the document that
 the act amends: an act that amends 7 U.S.C. 2015(f) is bound to 7 U.S.C. 2017(a)
-too. For a unit of the U.S. Code, the bound documents do not bar the carry when
-they show that they amend other provisions only (`harness/amendment_reach.py`).
-Then a carried start gets its label. All of this must hold for each document:
+too. For a unit of the U.S. Code, the bound documents do not bar the carry when they
+show that they amend other sections only (`harness/amendment_reach.py`). Then a
+carried start gets its label. All of this must hold for each document:
 
 - It has a provision target. Each target that it declares, `amends` too, is a
-  citation path that is not the unit, above it or below it, and the release has a
-  row there, or on the nearest path above it from the section on. When that nearest
-  row also holds the unit, the target can be a misspelling, and it bars.
-- No other metadata field names the unit, a provision below it, or one above it
-  that holds no declared target.
-- Its text does not print the number of the unit's section, except as the place of
-  a declared target or in a date (`July 4, 2025`, `fiscal year 2025`). It names
-  no range of the Code (`7 U.S.C. 2011 et seq.`). It does not redesignate, renumber
-  or transfer a provision when a declared target is in the unit's section.
+  citation path in another section than the unit, and the release has a row there,
+  or above it from the section on. The section is the smallest part that counts:
+  an act that amends 2015(o) can move or rewrite another part of 2015.
+- Neither its title, its metadata nor its text prints the number of the unit's
+  section, except in a date (`July 4, 2025`, `fiscal year 2025`). They print no
+  range of numbers that holds it (`2015 through 2018`) and no part of the Code
+  without a section number (`2011 et seq.`, `Chapter 51 of title 7`).
 - A document without a target is the commencement section of such documents only,
-  and it states no date in its metadata.
-- The unit's own scope holds no unbound amending act that names its target in
-  words: discovery leaves out some of these.
+  and it states no `commencement_date`.
+- The unit's own scope holds no amending act that names its target in words:
+  discovery leaves out some of these.
 
 Everything else still bars the carry: the name of an act, a document found by its
-name, a bound text without its document, a unit outside the U.S. Code. Limit: an
+name, a bound text without its document, a unit outside the U.S. Code. Limits: an
 act that amends the unit, does not declare it, and cites it only by the act's own
-section number (`section 8(a)`) is not seen. Nothing else changes for such a unit;
-a new module there is checked as before.
+section number (`section 8(a) of the Food and Nutrition Act`) is not seen, and an
+unbound act of another scope is not read. Nothing else changes for such a unit; a
+new module there is checked as before.
 
 The signed manifest labels the start `carried`, and `manifest:start-basis/shape`
 admits that basis only in a manifest with a reviewed-replacement receipt. The
