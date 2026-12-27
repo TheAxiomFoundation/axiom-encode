@@ -59,22 +59,22 @@ than ``PAGE_BLOCK_TEXT_LIMIT`` it gets none, and the context is *incomplete*:
 the pre-encode gate then stops the encode before any model call.
 
 **The parent sections of a manual section.** A manual that is cut at its printed
-sections stores the text of a section that stands before its first subsection
-or list item in the row of the section only. That text can limit what is below
-it ("This provision applies only to migrant or seasonal farm worker AGs."). A
+sections stores the text of a section that stands before its first subsection or
+list item in the row of the section only. That text can limit what is below it
+("This provision applies only to migrant or seasonal farm worker AGs."). A
 section gets the text of every section above it, outermost first. A row is a
 section above another when both come from the same document (the same source
-file and source URL) and the path says so: by a path segment
-(``part-x/a/5`` above ``part-x/a/5/b``) or by a printed number (``4.4`` above
-``4.4.2.B``). A table of contents limits nothing, so it is no parent: neither a
-contents page that is a document of its own nor a row that the corpus marks as
-contents (``unit_kind``). A parent whose row also prints the text of a row
-below it is reported and not given. A parent without text gives its heading, and
-only a heading that opens with the section's printed number: a title that the
-corpus gave to a document or a chapter is not in the source. When all parents together are longer than
-``PARENT_SECTION_TEXT_LIMIT`` none is given, nothing is cut, and the context is
-*incomplete*, as for a page that is too long. A unit that is a PDF page or a
-block of a page has no parent section.
+file and source URL) and the path says so: by a path segment (``part-x/a/5``
+above ``part-x/a/5/b``) or by a printed number (``4.4`` above ``4.4.2.B`` and
+``4.4.2`` above ``4.4.2A``). A table of contents limits nothing, so it is no
+parent: neither a contents page that is a document of its own nor a row that the
+corpus marks as contents (``unit_kind``). A parent whose row also prints the
+text of a row below it is reported and not given. A parent without text gives
+its heading, and only a heading that opens with the section's printed number: a
+title that the corpus gave to a document or a chapter is not in the source. When
+all parents together are longer than ``PARENT_SECTION_TEXT_LIMIT`` none is
+given, nothing is cut, and the context is *incomplete*, as for a page that is
+too long. A unit that is a PDF page or a block of a page has no parent section.
 
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
@@ -151,6 +151,9 @@ _PAGE_OR_BLOCK = re.compile(r"(?:page|block)-[0-9]+")
 # appendix. Its first step is a number or one capital letter, so "form-1.a" and
 # a file name with a dot are none.
 _SECTION_NUMBER = re.compile(r"(?:[0-9]+|[A-Z])(?:\.[0-9A-Za-z]+)+")
+# A number whose last step ends in a letter of its own: "400.12.04A" stands below
+# "400.12.04".
+_LETTER_STEP = re.compile(r"(?P<above>.*[0-9])[A-Z]")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
 # in parentheses or before a full stop or a closing parenthesis. An inserted
@@ -896,8 +899,12 @@ def paths_above_section(citation_path: str) -> list[str]:
     path = citation_path
     while _MANUAL_PATH.fullmatch(path):
         folder, _, segment = path.rpartition("/")
-        numbered = _SECTION_NUMBER.fullmatch(segment) is not None
-        path = f"{folder}/{segment.rpartition('.')[0]}" if numbered else folder
+        if _SECTION_NUMBER.fullmatch(segment) is None:
+            path = folder
+        elif lettered := _LETTER_STEP.fullmatch(segment):
+            path = f"{folder}/{lettered['above']}"
+        else:
+            path = f"{folder}/{segment.rpartition('.')[0]}"
         found.append(path)
     return found
 

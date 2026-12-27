@@ -91,6 +91,18 @@ def test_a_number_can_start_with_one_letter(tmp_path):
     assert _given(context) == {f"{folder}/C.4": (LIMIT,)}
 
 
+def test_a_last_step_can_end_in_a_letter_of_its_own(tmp_path):
+    folder = f"{DOCUMENT}/chapter-400"
+    rows = [
+        _row(f"{folder}/400.12", "Deeming budgets."),
+        _row(f"{folder}/400.12.04", LIMIT),
+        _row(f"{folder}/400.12.04A", UNIT_TEXT),
+        _row(f"{folder}/400.12.04B", "Another rule."),
+    ]
+    context = _context(tmp_path, rows, f"{folder}/400.12.04A")
+    assert list(_given(context)) == [f"{folder}/400.12", f"{folder}/400.12.04"]
+
+
 def test_a_heading_that_the_parent_text_prints_is_not_given_twice(tmp_path):
     context = _context(tmp_path, _rows(limit=f"4.4.4.C Destitute AGs\n{LIMIT}"))
     assert context.text.count("Destitute AGs") == 1
