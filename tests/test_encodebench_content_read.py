@@ -736,6 +736,7 @@ def test_the_brief_names_each_fault_class():
 def test_the_brief_asks_for_two_items_and_a_reader_can_answer():
     question = next(p for p in packets.brief().split("\n\n") if "`per_item`" in p)
     assert "for each input" in question and "two items in one month" in question
+    assert "It is no fault when the text asks only if any item meets" in question
     line = _verdict(1, "FAULT", fault_class="per_item")
     assert parse_verdicts(json.dumps(line), 1)[0]["fault_class"] == "per_item"
 

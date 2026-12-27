@@ -1,1 +1,1 @@
-The brief of the EncodeBench content read asks for each input if the text decides once or for each item, with the fault class `per_item` and a test case with two items. Reads under the older brief are another series.
+The brief of the EncodeBench content read asks for each input if the text decides once or for each item, with the fault class `per_item` and a test case with two items. It also names an amount that is counted in a second month. Reads under the older brief are another series.

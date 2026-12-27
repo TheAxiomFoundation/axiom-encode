@@ -238,8 +238,10 @@ limit; a wrong value, comparison, period or rounding; a wrong result for
 persons outside the rule; an output whose name says more than its formula; a
 missing end date or a missing later version; one answer for a person or household
 where the text decides for each item (each bill, payment, policy or vehicle).
-Readers look for the last kind since 2026-12-27. A read before that day has
-another brief, so its rate is another series: do not compare or pool the two.
+Readers look for the last kind since the brief names `per_item`. A read under an
+older brief is another series (`protocol`): do not compare or pool the two. A
+reader names one class per case, so the count of `per_item` in `fault_classes` is a
+lower bound.
 
 ### Protocol, version 1
 
@@ -290,6 +292,10 @@ another brief, so its rate is another series: do not compare or pool the two.
    is a fault again only with a test case that shows it in the engine. Else it
    is unsettled. A case that cannot be mapped stays a fault and is counted as
    not run.
+   A `per_item` fault has two items, but the check enters one value for both. When
+   it does not show the fault with one value that fits an item, and another value
+   that fits an item was not tried or gives a wrong result, no vote falls and the
+   case is counted as not run.
 10. **Control cases.** Two of the 20 cases have a known answer. They never
     enter a rate. There are two types, reported apart:
     - *attention*: a module whose fault an earlier read found. A reader who
@@ -969,7 +975,8 @@ not by a reader. The readers saw the whole page or section, with one exception: 
 13 Nebraska regulation cases (8 known-good, 5 known-bad) the packet does not show the
 whole section, only the paragraph and the units near it. Eight of the stored faults
 were read under the brief of the encoding queue, the others under the brief of the
-content read.
+content read. All were read before the brief asked about items (`per_item`), so
+a known-good label does not exclude that fault.
 
 - **Most faults are close readings.** In 57 of the 70 known-bad cases from the content
   read, both readers who name the fault call the case close. A reviewer that passes
