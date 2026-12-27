@@ -21,6 +21,7 @@ import pytest
 
 from axiom_encode import repo_routing
 from axiom_encode.harness import evals
+from tests.environment_assertions import hides_environment
 
 CITATION = "us-ga/manual/dfcs/snap/3720/block-2"
 DIRECTORY = Path("policies/dfcs/snap/3720")
@@ -366,6 +367,7 @@ def _at(monkeypatch, name: str, number: int, change: Callable[[], object]) -> No
     original = getattr(evals, name)
     calls = 0
 
+    @hides_environment
     def watching(*arguments, **options):
         nonlocal calls
         calls += 1
