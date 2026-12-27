@@ -237,7 +237,9 @@ def test_the_rule_of_an_item_is_a_plain_yes_or_no(change):
     rules = file()
     assert shown(rules, stated=four())
     rules[0] |= change
-    assert "Judgments of one entity, period and version" in lack(rules, stated=four())
+    assert "derived Judgment with one" in (found := lack(rules, stated=four())) or (
+        "one entity and one period" in found
+    )
 
 
 @pytest.mark.parametrize(
@@ -277,8 +279,10 @@ def paged(*lines, line=LINE):
 
 
 ONE, TWO, THREE = "the person files", "a child is here", "the spouse is gone"
-MARKS, ONCE = "the first mark, (a), (A), (1), (i) or (I)", "each item once below"
-JOIN, NEXT = "as the only join right before a mark", "no next mark behind"
+FIRST, ONCE = "stands directly between the line and an item", "each item once below"
+ABC = [f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."]
+AND_C = [f"(A) {ONE};", f"(B) {TWO}; and", f"(C) {THREE}."]
+LATE = "(D) it is late."
 
 
 @pytest.mark.parametrize(
@@ -287,50 +291,79 @@ JOIN, NEXT = "as the only join right before a mark", "no next mark behind"
         (paged(f"(i) {ONE}, or", f"(ii) {TWO}, or", f"(iii) {THREE}."), None, "any", None),
         (paged(f"(1) {ONE}", f"(2) {TWO}", f"(3) {THREE}"), None, "any", None),
         (paged(f"(1) {ONE}", f"(2) {TWO}", f"(3) {THREE}"), None, "all", None),
-        (paged(f"(I) {ONE}, and—", f"(II) {TWO}, and", f"(III) {THREE}"), None, "all", None),
-        # Words stand behind an item, and a list in it.
-        (paged(f"(a) {ONE} (as in clause (i) or (ii));", f"(b) {TWO}", "(1) or", f"(c) {THREE}. A home counts."), None, "any", None),
-        # The page joins them otherwise.
-        (paged(f"(i) {ONE}, or", f"(ii) {TWO}, or", f"(iii) {THREE}."), None, "all", JOIN),
-        (paged(f"(A) {ONE}; and", f"(B) {TWO}; and", f"(C) {THREE}."), None, "any", JOIN),
-        # The words of an item hold the page's join.
-        (paged(f"(A) {ONE};", f"(B) {TWO}; and", f"(C) {THREE}."), [ONE, f"{TWO}; and", THREE], "any", JOIN),
-        (paged(f"(A) {ONE};", f"(B) {TWO}; and", f"(C) {THREE}."), [ONE, f"{TWO}; and", THREE], "all", JOIN),
-        (paged(f"(A) {ONE};", f"(B) {TWO}; and—", f"(C) {THREE}."), [ONE, f"{TWO}; and—", THREE], "any", JOIN),
-        # An item is missing, at the start, between two or at the end.
-        (paged("(A) it is late;", f"(B) {ONE};", f"(C) {TWO};", f"(D) {THREE}."), None, "any", MARKS),
-        (paged(f"(A) {ONE};", "(B) it is late;", f"(C) {TWO};", f"(D) {THREE}."), None, "any", MARKS),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}; or", "(D) it is late."), None, "any", NEXT),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE};", "(D) it is late."), None, "any", NEXT),
-        # The words of an item hold the next one.
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}; or", "(D) it is late."), [ONE, TWO, f"{THREE}; or (D) it is late"], "any", NEXT),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}; or", "(D) it is late."), [ONE, TWO, f"{THREE}; or (D)"], "any", NEXT),
-        (paged(f"(A) {ONE};", "(B) it is late;", f"(C) {TWO};", f"(D) {THREE}."), [f"{ONE}; (B) it is late", TWO, THREE], "any", MARKS),
-        # Words that aren't the start of an item, or no item at all.
-        (paged(f"(A) if {ONE};", f"(B) {TWO};", f"(C) {THREE}."), None, "any", MARKS),
-        (paged(f"(A) {ONE};", f"(B) it is late. Then {TWO};", f"(C) {THREE}."), None, "any", MARKS),
-        (paged(f"(A) {ONE};", f"(B) {TWO}.", THREE), None, "any", MARKS),
-        (paged(f"{ONE};", f"{TWO};", THREE), None, "any", MARKS),
-        (paged("in a year when", f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), None, "any", MARKS),
-        # Marks of two lists.
-        (paged(f"(A) {ONE};", f"(B) {TWO}.", f"(iii) {THREE}."), None, "any", MARKS),
-        (paged(f"(A) {ONE};", f"(b) {TWO};", f"(C) {THREE}."), None, "any", MARKS),
-        # The list goes on from another page.
-        (paged(f"(D) {ONE};", f"(E) {TWO};", f"(F) {THREE}."), None, "any", MARKS),
+        (paged(f"(I) {ONE}, and—", f"(II) {TWO}, AND", f"(III) {THREE}"), None, "all", None),
+        (paged(f"(a) {ONE}, (b) {TWO} or (c) {THREE}.", "(6) A fee is due."), None, "any", None),
+        (paged(*ABC, "(3) A fee is due.", "It is low."), None, "any", None),
+        # An item is taken whole, with a list and a sentence in it.
+        (paged(f"(a) {ONE} (see (b) or (d));", f"(b) {TWO}:", "(1) now, or", "(2) then; or", f"(c) {THREE}. It counts."), [f"{ONE} (see (b) or (d))", f"{TWO}: (1) now, or (2) then", f"{THREE}. It counts"], "any", None),
+        # The page joins them otherwise. What an item leaves out or holds hides no join.
+        (paged(f"(i) {ONE}, or", f"(ii) {TWO}, or", f"(iii) {THREE}."), None, "all", 0),
+        (paged(*AND_C), None, "any", 1),
+        (paged(ABC[0], f"(B) {TWO}; AND", ABC[2]), None, "any", 1),
+        (paged(ABC[0], f"(B) {TWO}; and/or", ABC[2]), None, "any", 1),
+        (paged(ABC[0], f"(B) {TWO}; and/or", ABC[2]), None, "all", 1),
+        (paged(ABC[0], f"(B) {TWO}; and or", ABC[2]), None, "any", 1),
+        *((paged(*AND_C), [ONE, f"{TWO}{end}", THREE], join, 1) for end in ("; and", "; an", "; and (C", "; a") for join in ("any", "all")),
+        (paged(ABC[0], f"(B) {TWO}; and—", ABC[2]), [ONE, f"{TWO}; and—", THREE], "any", 1),
+        (paged(ABC[0], f"(B) {TWO}; AND", ABC[2]), [ONE, f"{TWO}; AND", THREE], "any", 1),
+        # An item is cut inside a word or before its end.
+        (paged("(A) the worker has a creditor;", "(B) the household files; AND", "(C) rent is due."), ["the worker has a credit", "the household files"], "all", 0),
+        (paged("(A) the worker has a creditor;", "(B) the household files; or", "(C) rent is due."), ["the worker has a credit", "the household files", "rent is due"], "any", 0),
+        (paged(f"(A) {ONE} today;", *ABC[1:]), None, "any", 0),
+        (paged(*ABC[:2], f"(C) {THREE}. A home counts."), None, "any", 2),
+        (paged(*ABC), [ONE, TWO, THREE[:-1]], "any", 2),
+        (paged(f"(A) {ONE};", "(B) it is late. Then a child is here;", ABC[2]), None, "any", 0),
+        # A mark without punctuation in front, or marks of two lists.
+        (paged(ABC[0], f"(B) {TWO} (C) {THREE}."), None, "any", 1),
+        (paged(ABC[0], f"(B) {TWO}(C) {THREE}."), None, "any", 1),
+        (paged(ABC[0], f"(B) {TWO}; or(C) {THREE}."), None, "any", 1),
+        (paged(*ABC[:2], f"(C) {THREE}. (3) A fee is due."), None, "any", 2),
+        (paged(*ABC[:2], f"(iii) {THREE}."), None, "any", 1),
+        (paged(ABC[0], f"(b) {TWO};", ABC[2]), None, "any", 0),
+        # An item is missing: between two, at the end, or inside the words of another.
+        (paged(ABC[0], "(B) it is late;", f"(C) {TWO};", f"(D) {THREE}."), None, "any", 0),
+        (paged(ABC[0], "(B) it is late;", f"(C) {TWO};", f"(D) {THREE}."), [f"{ONE}; (B) it is late", TWO, THREE], "any", 0),
+        (paged(*ABC[:2], f"(C) {THREE}; or", LATE), None, "any", 2),
+        (paged(*ABC[:2], f"(C) {THREE};", LATE), None, "any", 2),
+        (paged(*ABC[:2], f"(C) {THREE}.", LATE), None, "any", 2),
+        (paged(*ABC[:2], f"(C) {THREE}.", "(E) it is late."), None, "any", 2),
+        (paged(*ABC[:2], f"(C) {THREE}; or", LATE), [ONE, TWO, f"{THREE}; or (D) it is late"], "any", 2),
+        (paged(*ABC[:2], f"(C) {THREE} {LATE}"), [ONE, TWO, f"{THREE} (D) it is late"], "any", 2),
+        (paged(*ABC[:2], f"(C) {THREE}; or", LATE), [ONE, TWO, f"{THREE}; or (D)"], "any", 2),
+        (paged(*AND_C), [ONE, TWO], "all", 1),
+        # The last item goes on in a list of its own or on a new line.
+        (paged(*ABC[:2], f"(C) {THREE}:", "(i) today, or", "(ii) then; or", LATE), None, "any", 2),
+        (paged(*ABC, "and the household applies."), None, "any", 2),
+        # The first mark is another one, or doesn't stand directly behind the line.
+        (paged("(A) it is late;", f"(B) {ONE};", f"(C) {TWO};", f"(D) {THREE}."), None, "any", FIRST),
+        (paged(f"(D) {ONE};", f"(E) {TWO};", f"(F) {THREE}."), None, "any", FIRST),
+        (paged(f"(A) if {ONE};", *ABC[1:]), None, "any", FIRST),
+        (paged(f"{ONE};", f"{TWO};", THREE), None, "any", FIRST),
+        (paged("in a year when", *ABC), None, "any", FIRST),
         # The entry's words: another order, twice on the page, or nowhere.
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [TWO, ONE, THREE], "any", ONCE),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}. So {TWO}."), None, "any", ONCE),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [ONE, TWO, "the spouse left"], "any", ONCE),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [ONE, "a child is", "child is here"], "any", ONCE),
+        (paged(*ABC), [TWO, ONE, THREE], "any", ONCE),
+        (paged(*ABC[:2], f"(C) {THREE}. So {TWO}."), None, "any", ONCE),
+        (paged(*ABC), [ONE, TWO, "the spouse left"], "any", ONCE),
+        (paged(*ABC), [ONE, "a child is", "child is here"], "any", ONCE),
     ],
 )  # fmt: skip
 def test_the_page_prints_the_items_as_one_list(law, items, join, lacks):
     items = items or [ONE, TWO, THREE]
-    rules = file({"any": ANY, "all": f"{A} and {B} and {C}"}[join])
+    word, rules = {"any": " or ", "all": " and "}[join], file()
+    rules[3] = rule(SINGLE, word.join([A, B, C][: len(items)]), LINE)
     for one, words in zip(rules, items):
         one["metadata"] = rule("x", "x", words)["metadata"]
+    if len(items) == 2:
+        del rules[2]
     found = lack(rules, entry(items, join, law=law), law)
-    assert lacks in found if lacks else not found
+    if lacks is None:
+        assert not found
+    elif isinstance(lacks, str):
+        assert lacks in found
+    else:
+        end = lacks + 1 == len(items)
+        start = "the list ends right behind" if end else "between"
+        assert found.startswith(f"{start} `{items[lacks]}`")
 
 
 def test_no_item_stands_above_the_line():
@@ -451,10 +484,52 @@ def test_a_parameter_is_the_same_and_a_list_never_is():
     moving = rule("limit", f"2 if {EARNS} else 1", kind="parameter")
     counted = file(result=read, more=[moving])
     assert not shown(counted, stated=four(beside=lambda number: size), facts=facts)
+    assert "parameters that read no other name (not limit)" in lack(
+        counted, stated=four(beside=lambda number: size), facts=facts
+    )
+    # That holds also if the cases state its value.
+    given = four(lambda number: {"limit": 2}, lambda number: size)
+    assert "(not limit)" in lack(counted, stated=given, facts=facts)
     persons = {"name": "persons", "kind": "data_relation"}
     rows = {f"{MODULE}#relation.persons": [{f"{MODULE}#input.age": 7}]}
     counted = file(result=f"len(persons) < 2 and not {SINGLE}", more=[persons])
     assert not shown(counted, stated=four(beside=lambda number: rows))
+
+
+def test_a_fact_read_beside_stands_in_no_row_of_a_list():
+    persons = {"name": "persons", "kind": "data_relation"}
+    here, there = f"{MODULE}#input.{WED}", f"{OTHER}#input.{WED}"
+
+    def rows(key):
+        row = {key: True}
+        return four(
+            beside=lambda number: {f"{MODULE}#relation.persons": [row] * number}
+        )
+
+    for key in (here, there):
+        found = lack(file(more=[persons]), stated=rows(key))
+        assert "(1 different cases count now; one doesn't: ValueError" in found
+        assert f"{key} inside the rows of a list" in found
+    # Another fact can stand there, also one that an item reads.
+    for name in ("age", FILES):
+        assert shown(file(more=[persons]), stated=rows(f"{OTHER}#input.{name}"))
+
+
+def test_a_period_is_the_same_in_any_order_of_its_keys():
+    june = {"period_kind": "month", "start": "2026-06-01", "end": "2026-06-30"}
+    turned = dict(reversed(june.items()))
+    assert shown(file(), stated=four(period=lambda number: turned if number else june))
+    # So a pair that moves the result the other way isn't missed.
+    result = f"({WED} and not {SINGLE}) or (not {WED} and {SINGLE})"
+
+    def back(number):
+        return {MARRIED: number == 0}
+
+    apart = {f"{MODULE}#input.{WED}": False}
+    for one in (june, turned):
+        other = four(back, lambda n: apart, lambda n, one=one: one if n else june)[:2]
+        found = lack(file(result=result), stated=[*four(period=june), *other])
+        assert "none in which it moves the other way" in found
 
 
 def test_the_two_cases_have_the_same_period():
@@ -471,7 +546,9 @@ def test_two_equal_cases_with_other_results_keep_the_demand():
     assert shown(file(), stated=[*four(), *four()])
 
 
-@pytest.mark.parametrize("value", [None, "500", [500], float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "value", [None, "500", [500], float("nan"), float("inf"), -float("inf")]
+)
 def test_a_result_without_a_number_doesnt_count(value):
     grant = [rule("grant", f"0 if {SINGLE} else 500", **MONEY)]
     rules, row = file(result=None, more=grant), entry(result="grant")
@@ -551,6 +628,24 @@ def test_the_entry_settles_the_line_in_the_whole_check(monkeypatch):
         assert words in issue
 
 
+def changed(number, **fields):
+    rules = file()
+    rules[number] |= fields
+    return rules
+
+
+def test_the_first_case_that_doesnt_count_is_named():
+    cut = four()
+    del cut[1]["output"][f"{MODULE}#{B}"], cut[2]["period"]
+    wrong = four(lambda number: {SINGLE: True})
+    assert "(2 different cases count now; one doesn't: KeyError" in lack(
+        file(), stated=cut
+    )
+    found = lack(file(), stated=wrong)
+    assert "(1 different cases count now; one doesn't: ValueError" in found
+    assert "answers that don't fit the formula" in found
+
+
 def named(name):
     other = rule("other", EARNS)
     return file(more=[other | {"label": name, "default": name}])
@@ -562,6 +657,17 @@ def named(name):
         (file()[:-1] + [rule("other", WED, LINE)], f"(now {SINGLE}, other)"),
         (file()[:3], "(now none)"),
         (file(joined=f"{A} and {B} and size > 2"), f"`{SINGLE}` only joins names"),
+        (file(joined=f"{A} and {B} and size({C})"), f"`{SINGLE}` only joins names"),
+        (file(joined=f"{A} and {B} and {C} and ({A} or {WED})"), f"`{SINGLE}` reads just"),
+        (changed(3, dtype="Boolean"), f"`{SINGLE}` is a derived Judgment with one"),
+        (changed(3, default=True), f"`{SINGLE}` is a derived Judgment with one"),
+        (changed(3, versions=[{"effective_from": "2020-01-01"}]), f"`{SINGLE}` is a der"),
+        (changed(1, versions=[{"effective_from": "2020-01-01"}]), f"`{B}` is a derived"),
+        (changed(1, dtype="Boolean"), f"`{B}` is a derived Judgment with one version"),
+        (changed(1, entity="Household"), "one entity and one period for"),
+        (changed(3, versions=[{"formula": 7}]), f"`{SINGLE}` only joins names"),
+        ([*file(), {"kind": "derived"}], "the usual form of a file (KeyError('name'))"),
+        (file(result=f"{WED} and there and not {SINGLE}"), "(not there)"),
         (file(joined=f"{A} or {B} or {C}"), "holds if all of them are met"),
         (file(quote=GRANT), f"for `{ITEMS[0]}`: one rule that the joining rule reads"),
         (file(more=[rule("other", SINGLE)]), f"last rules above it now: {MARRIED}, other"),

@@ -309,9 +309,13 @@ of `operand_words`, `decided_by` holds two things:
 **Items** are the words of the list, exact but on one line. Each stands once in the text, below
 the line, in the order of the page. The page marks them with (a), (b), (c), with (1), (2), (3)
 or with (i), (ii), (iii), in small or capital letters and from the first mark on. The first mark
-stands directly behind the line, and an item's words begin directly behind its mark. Where `or`
-or `and` stands right before a mark on the page, it is the entry's join. An item doesn't end in
-`or` or `and`, and no next mark follows the last item. To see the words that no item holds, run
+stands directly behind the line.
+
+An item is taken whole, with each sentence and each list in it. It begins right behind its mark.
+Between its last word and the next mark stand only punctuation or a new line and at most one
+`or` or `and`, in small or capital letters, which is the entry's join. That word belongs to no
+item. Behind the last item the text ends, or a new line begins with a mark. That mark is neither
+a later one of this list nor the first one of another. To see the words that no item holds, run
 the script with each item:
 
 ```
@@ -358,7 +362,8 @@ The pair of cases that the check asks for at this place then comes from these ru
 
 * **One rule for each member.** An item's rule quotes the item's words at their place on this
   page, and no other item's. Its formula is free. An output's rule hands it on: its formula is
-  the import's name alone, or that name after one `not`, and no second rule hands it on.
+  the import's name alone, or that name after one `not`. No second rule hands it on, not even
+  in one of several versions.
 * **One rule joins them.** Its formula has only the names of those rules, `and`, `or`, `not`
   and brackets, and its truth table is the entry's `any` or `all`. It quotes the whole
   condition, in a passage that stands only once in the text. No other rule quotes it, in
@@ -380,8 +385,10 @@ period and one version. They have no field for a relation, an index, a default, 
 rounding. The joining formula and those that hand an output on stand on one line, in lower case
 and with single blanks, without a comment, a quotation mark, `true` or `false`. Every rule but
 a list (`data_relation`) has `versions`. If the module has a `source_relation` of the type
-`sets`, whatever it sets, the entry changes nothing. No other field of any rule holds the name
-of one of these rules or of a rule on the way, also not as the name of another module's rule.
+`sets`, whatever it sets, the entry changes nothing. The name of one of these rules, or of a rule
+on the way, stands in no other field of any rule than its formula, `name`, `kind`, `entity`,
+`dtype`, `period`, `description`, `label`, `metadata`, `proof`, `source`, `source_url` and
+`sources`, also not as the name of another module's rule.
 
 For each member, two cases of the same period assert the members' rules, the joining rule, the
 result and the results read beside. Among the members' rules only this one differs, and with it
@@ -391,13 +398,15 @@ not the same as one that it gives. The result moves the way that the entry says.
 cases move it the other way, and no two cases that agree in all of this state different
 results. Everything else in the two cases may differ. A case counts if
 
-* it has a period, inputs and outputs, and beside them at most a name;
+* it has a period, inputs and outputs, and beside them at most a name. The order of the keys in
+  a period doesn't matter;
 * the test runner takes its period, and the period doesn't end before it starts. The version
   is the one in force on the first day;
 * it asserts only rules of this module by their complete addresses, all of one entity;
 * no input, also in the rows of a list, is named like a rule of this module or like an
   imported output. Only the rows of a list that the module declares stand under its name,
-  as `#relation.<name>`.
+  as `#relation.<name>`;
+* no fact that is read beside the way stands in the rows of a list.
 
 If one of these is missing, the check asks for its pair as before, and the finding names the
 first thing that isn't met. That also holds if the text is a list of definitions without marks

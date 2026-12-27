@@ -574,6 +574,54 @@ def test_a_rule_that_reads_other_names_hands_no_output_on(text):
     assert not decided_elsewhere.missing(row, LAW, file | {"rules": rules}, cases)
 
 
+@pytest.mark.parametrize("later", ["pension", "retirement", "retirement # later", "w"])
+@pytest.mark.parametrize("first", ["work", "not work"])
+def test_a_rule_with_several_versions_hands_no_output_on(first, later):
+    outputs = [f"{OTHER}#{name}" for name in ("work", "pension", "retirement")]
+    now = {"effective_from": "2020-01-01", "effective_to": "2029-12-31"}
+    then = {"effective_from": "2030-01-01", "formula": later}
+    several = {"versions": [now | {"formula": first}, then]}
+    joining = made(BARRED, "works or retired", BAR)
+    right = [made("works", "work"), made("retired", "pension"), joining]
+    states = [(False, False), (True, False), (False, True)]
+    row = entry(decided_by=decided(outputs[:2], way="raises", result=BARRED))
+
+    def lack(rules):
+        file = {"imports": outputs, "inputs": [{"name": "w"}], "rules": rules}
+        cases = [
+            {
+                "period": "2026-06",
+                "input": {},
+                "output": {
+                    f"{MODULE}#{name}": ("not_holds", "holds")[value]
+                    for name, value in zip(
+                        ("works", "retired", BARRED), (*two, any(two))
+                    )
+                },
+            }
+            for two in states
+        ]
+        return decided_elsewhere.missing(row, LAW, file, cases)
+
+    assert not lack(right)
+    # As a second rule, in either order, also if nothing reads it.
+    second = made("second", first) | several
+    for rules in ([*right, second], [second, *right]):
+        assert lack(rules).startswith(f"for `{outputs[0]}`: one rule that hands it on")
+    turned = several | {"versions": several["versions"][::-1]}
+    assert lack([*right, second | turned]).startswith(f"for `{outputs[0]}`")
+    # As the one rule, and as the one that joins them.
+    assert "`works` is a derived Judgment with one" in lack(
+        [second | {"name": "works"}, *right[1:]]
+    )
+    twice = [
+        now | {"formula": "works or retired"},
+        then | {"formula": "works or retired"},
+    ]
+    found = lack([*right[:2], joining | {"versions": twice}])
+    assert found.startswith(f"`{BARRED}` is a derived Judgment with one")
+
+
 def test_two_rules_for_one_output_dont_count_with_their_own_pairs():
     names = (NO_OWN, "copy", NO_SPOUSE)
     file = {
