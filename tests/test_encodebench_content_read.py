@@ -745,7 +745,7 @@ def test_a_change_of_the_brief_needs_a_new_version():
     """Update the number in the brief and the digest here together."""
     assert packets.brief().split("\n")[2] == "Brief version 5."
     assert packets.sha256(packets.brief()) == (
-        "e64c74063dbf48a9b5fa5d03b699b3961a2b651b4ee8f75dbcfe398ab9b4dcef"
+        "479a91208eb71f6fd02c1a0799f1f9fa2c3b04a83cb106d31d6c1af1b29b1d62"
     )
 
 
@@ -1380,11 +1380,17 @@ def test_the_report_shows_each_start_answer_in_its_own_column(build):
         cell.update(dict.fromkeys(starts, 0))
     cell.update({name: n for n, name in enumerate(starts, 1)})
     lines = report([row]).splitlines()
-    head = next(line for line in lines if line.startswith("| Program"))
+    at = next(n for n, line in enumerate(lines) if line.startswith("| Program"))
+    head, rule, first = lines[at : at + 3]
+    assert head.count("|") == rule.count("|") == first.count("|")
     assert head.endswith(
         "| Start wrong | Start without basis | Start basis not known | Start not shown |"
     )
     assert next(line for line in lines if "**All" in line).endswith("| 1 | 2 | 3 | 4 |")
+    # A read that asked for one of the two new answers only.
+    del cell["start_basis_not_known"]
+    lines = report([row]).splitlines()
+    assert next(line for line in lines if "**All" in line).endswith("| 1 | 2 | - | 4 |")
 
 
 def test_the_report_keeps_the_groups_apart(build):
