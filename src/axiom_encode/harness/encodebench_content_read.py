@@ -922,10 +922,13 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
                 fault = _rate_text(
                     weighted_rate([(w, c["read"], c["fault"]) for w, c in items])
                 )
+            # A read under an older brief did not ask for this answer.
+            asked = all("start_no_basis" in cell for _, cell in items)
+            no_basis = total["start_no_basis"] if asked else "-"
             return (
                 f"| {name} | {passed} | {fault} | {total['fault']} of {total['read']} "
                 f"| {total['fault_run']} | {total['close']} | {total['unsettled']} "
-                f"| {total['start_wrong']} | {total['start_no_basis']} "
+                f"| {total['start_wrong']} | {no_basis} "
                 f"| {total['start_not_shown']} |"
             )
 

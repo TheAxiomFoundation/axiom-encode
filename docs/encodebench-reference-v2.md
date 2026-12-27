@@ -285,9 +285,11 @@ lower bound.
    the section itself is a basis, and a start at the capture beside it is
    `wrong`. The day of a file on a server, a date in a file name, a date of the
    whole manual, a "Reviewed" line and a list of transmittals are no basis: when
-   the section has only such a date, the answer is `no_basis`. A start at the
+   the section has only such a date, the answer is `no_basis`. The fields
+   `manual_effective_date` and `manual_revision_date` date the whole manual. A start at the
    capture stays right when neither the row, the page nor the text prints any
-   date for the section. A read under an older brief is another series.
+   date for the section. The proof that the text stood unchanged since a day takes
+   the place of the start at the capture. A read under an older brief is another series.
 7. **Program.** Each reader names the program of the unit from the text. This
    checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error

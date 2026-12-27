@@ -740,7 +740,7 @@ def test_a_change_of_the_brief_needs_a_new_version():
     """Update the number in the brief and the digest here together."""
     assert packets.brief().split("\n")[2] == "Brief version 5."
     assert packets.sha256(packets.brief()) == (
-        "0a80164b3d9b0b7caa54cd7630755d8433f3c0010ff700ed4dcdf0f5a877258f"
+        "4cfe2e32f66d3f7f71ba819f2ec1ab6e125f91679c178a255f2aec56f0fa574a"
     )
 
 
@@ -1355,6 +1355,17 @@ def _grouped(row, *groups):
     return row
 
 
+def test_the_report_shows_starts_without_a_basis_in_their_own_column(build):
+    row = _finished(build, "w1", (10, 17), 4)
+    for cell in row["streams"]["production"]["cells"].values():
+        cell.update(start_wrong=0, start_no_basis=0, start_not_shown=0)
+    cell.update(start_wrong=1, start_no_basis=2, start_not_shown=3)
+    lines = report([row]).splitlines()
+    head = next(line for line in lines if line.startswith("| Program"))
+    assert head.endswith("| Start wrong | Start without basis | Start not shown |")
+    assert next(line for line in lines if "**All" in line).endswith("| 1 | 2 | 3 |")
+
+
 def test_the_report_keeps_the_groups_apart(build):
     old = _finished(build, "w1", (10, 17), 4)
     new = _finished(build, "w2", (17, 24), 2)
@@ -1373,6 +1384,8 @@ def test_the_report_keeps_the_groups_apart(build):
         "| Demanded numbers: read without groups",
     ]
     assert "of 40 | 5% (1% to 24%) | 1 of 20 |" in lines[2]
+    # The groups of `_grouped` stand for an older brief: it did not ask.
+    assert lines[2].endswith("| 0 | - | 0 |")
     assert "of 4 | fewer than 20 cases | 1 of 2 |" in lines[3]
     assert "| 4 of 22 |" in lines[4]
     assert "only inside one of the three counted groups" in text
