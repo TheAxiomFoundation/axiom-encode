@@ -64,7 +64,7 @@ def test_a_page_without_a_line_has_no_start(tmp_path):
         raw_content=str(module(VOLUME, cite=UNIT)),
     )
     said = str(issues[0]).split("Bases this unit offers")[0]
-    assert "the unit text does not print this day" in said
+    assert "the unit text does not print this day as a date that can be" in said
     assert "effective date is stated" not in said
     offered = sde.available_start_bases_text(ev, SILENT)
     assert (
@@ -109,6 +109,17 @@ def test_a_date_that_was_refused_before_gets_no_new_way(tmp_path, title):
     payload = module(VOLUME, excerpt="Revised July 1, 2026", cite=UNIT)
     assert found(payload, ev, citation=UNIT, text=body)[0][0] == WITHOUT
     assert ev.unprinted_revision_dates and not ev.unproved_revision_dates
+
+
+@pytest.mark.parametrize("printed", [True, False])
+def test_a_printed_day_counts_when_only_the_server_check_takes_the_field(
+    tmp_path, printed
+):
+    """An effective field, and one day as revision, expression and server date."""
+    body = f"Revised July 1, 2026\n{SILENT}" if printed else SILENT
+    fields = {"manual_effective_date": "2025-10-01", "source_last_modified": VOLUME}
+    _ev, refused = starts(tmp_path, row(body=body, **fields))
+    assert refused[VOLUME] == (None if printed else WITHOUT)
 
 
 def test_an_unread_release_proves_no_line(monkeypatch):
@@ -166,6 +177,10 @@ def test_the_printed_line_of_the_section_counts_on_a_continued_page(tmp_path):
         section(line="MS 2700 - R. 6/15/26", printed="MS 2700 - R. 6/15/26"),
         section(line="Rev. 6/2026", printed="Rev. 6/2026"),
         section(line="", printed=LINE),
+        section(
+            line="Cases before July 1, 2026 keep it.",
+            printed="Cases before July 1, 2026 keep it.",
+        ),
         section(line=20260701, printed=LINE),
     ],
 )

@@ -876,6 +876,19 @@ class StartDateEvidence:
         return frozenset(dates)
 
     @property
+    def metadata_dates_as_recorded(self) -> frozenset[date]:
+        """:attr:`metadata_dates` without the two checks of what a field holds.
+
+        Such a date can still be a printed start when a server date or a missing
+        printed line takes the corpus field away. A date that is refused for
+        another reason cannot.
+        """
+
+        return replace(
+            self, server_dates=frozenset(), unprinted_revision_dates=frozenset()
+        ).metadata_dates
+
+    @property
     def snapshot_dates(self) -> frozenset[date]:
         """``source_as_of`` and the evidence floor."""
 
@@ -4723,9 +4736,12 @@ def start_basis(
 
     if start == SCAFFOLD_START:
         return None
-    if start in evidence.revision_dates - evidence.unproved_revision_dates:
+    if start in evidence.revision_dates:
         # Also when the page prints it: that is the page's revision label.
-        return START_BASIS_REVISION if start in evidence.metadata_dates else None
+        if start in evidence.metadata_dates:
+            return START_BASIS_REVISION
+        if start not in evidence.metadata_dates_as_recorded:
+            return None
     prefixes = evidence.manual_prefixes
     manual = any(map(is_manual_citation, evidence.unit_citation_paths))
     if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
@@ -4902,8 +4918,8 @@ def _stated_metadata_values(evidence: StartDateEvidence) -> set[str]:
 
 
 UNPRINTED_REVISION_REASON = (
-    "the unit text does not print this day, and the corpus records no printed "
-    "line of the section with it. It can be the newest revision of the whole "
+    "the unit text does not print this day as a date that can be a start or a "
+    "revision, and the corpus records no printed line of the section with it. It can be the newest revision of the whole "
     "volume"
 )
 SERVER_DATE_REASON = (

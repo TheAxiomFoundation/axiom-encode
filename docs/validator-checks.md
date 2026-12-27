@@ -699,7 +699,8 @@ versions), in this order (`start_basis`):
   start-date proof atom that prints it still counts. A field that holds another
   day than its line (a line that prints only a month) is refused until the check
   reads the kind of the date. The day must stand as it must for `printed`: not
-  as a register issue or a manual number, and not only with words that deny a start.
+  as a register issue or a manual number, and not only with words that deny a
+  start (`before`, `until`, also `current through`).
   The date is no basis either, also not
   through an equal `expression_date`, while the unit text prints "effective"
   directly before a full date (`effective_date_phrases`): that date dates the
