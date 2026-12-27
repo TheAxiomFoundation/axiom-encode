@@ -2158,19 +2158,6 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
-- id: weekly-us-manual-ssa-poms-si-02005.001-block-24
-  citation: us/manual/ssa/poms/si/02005.001/block-24
-  label: known_bad
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 51a746c924ceeba6e948b92a6a692b3daeee11d6ae66c8315641af7691dde98a
-    tests_sha256: 17b50983feec8ae97793315ed0dab1331b7104075b48b0c4751b81c8be5ae2ee
-    source_sha256: 2b10c0bc887849fbde83b5b8b1ad5670b64bd423a144b3f162a62d539e1a87b7
-  labels:
-    from: readers
-    readers: 3
-    agree: 2
-    read_on: '2026-12-24'
 - id: weekly-us-mi-manual-mdhhs-bridges-bem-400-page-39
   citation: us-mi/manual/mdhhs/bridges/bem/400/page-39
   label: known_bad

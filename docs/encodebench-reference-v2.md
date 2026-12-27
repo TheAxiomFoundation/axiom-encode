@@ -904,12 +904,12 @@ has no read reason, the rate of right reasons stays empty. With two arms it also
 the cases that only one arm refuses. The verdicts on units that are no case are shown,
 so nothing drops out unseen.
 
-**Cases: 220 modules, 95 known-bad and 125 known-good.**
+**Cases: 219 modules, 94 known-bad and 125 known-good.**
 
 | Source | Known-bad | Known-good |
 |---|---:|---:|
 | Random sample of stored manual modules: the newest reviewer-yes pass of each unit | 33 | 66 |
-| First weekly read: a random draw of reviewer-yes passes, and the core | 26 | 44 |
+| First weekly read: a random draw of reviewer-yes passes, and the core | 25 | 44 |
 | Stored faults behind a reviewer yes | 36 | 0 |
 | First heading kit | 0 (its one case is among the stored faults) | 15 |
 
@@ -921,7 +921,7 @@ whole section, only the paragraph and the units near it. 25 of the stored faults
 were read under the brief of the encoding queue, the others under the brief of the
 content read.
 
-- **Most faults are close readings.** In 57 of the 70 known-bad cases from the content
+- **Most faults are close readings.** In 56 of the 69 known-bad cases from the content
   read, both readers who name the fault call the case close. A reviewer that passes
   them is not careless.
 - **The newest 17 come from five rounds of the queue's own content read**: SNAP and
@@ -949,7 +949,7 @@ Left out:
 - 4 candidates of the queue rounds: on one the two readers name different errors, on one
   only one reader names a fault, and on two the readers miss a floor at zero that no
   sentence of the text states. The encoder must not write such a floor, so a reviewer
-  that passes the module is right;
+  that passes the module is right. One case of the first index left for the same reason;
 - 4 units of a kit without a posted result.
 
 Two units of the first heading kit have a disputed label in that kit: on one of them two
@@ -1021,7 +1021,7 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases. **Built**, with the start
    cases first.
-5. Reviewer replay record and its reader in `kit-records`. **Built**, with 220 cases.
+5. Reviewer replay record and its reader in `kit-records`. **Built**, with 219 cases.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its
