@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -42,6 +43,13 @@ from axiom_encode.program_compiled import (
 )
 
 AMOUNTS_SCHEMA = "axiom-encode/program-numbers/v1"
+#: The names of the stops that ``program_stops`` writes.
+_STOPS = re.compile(
+    r"state_the_people_of_this_\w+_also_if_there_are_no_children"
+    r"|state_who_is_in_\w+_or_that_\w+"
+    r"|somebody_is_stated_in_\w+_although_\w+"
+    r"|state_the_same_people_in_every_relation_of_\w+"
+)
 
 
 @dataclass(frozen=True)
@@ -106,15 +114,19 @@ def numbers_reached(
     return [one for _, one in sorted(listed)]
 
 
+def _is_a_stop(program: Program, item: Item) -> bool:
+    """Whether a rule of the program file has the name and the day of a stop."""
+
+    begins = [version.begins for version in program.versions(item)]
+    ours = program.address(item) is None and begins == ["9999-12-31"]
+    return ours and _STOPS.fullmatch(item[1]) is not None
+
+
 def versions_missing(
     program: Program, outputs: Sequence[str], first: str, last: str
 ) -> list[tuple[str, str, str]]:
-    """(output, first day, rule) for each rule that an output lacks on some day.
-
-    Of the program's own rules only an output counts, and only on the first day: an
-    answer ends with the last day on which its period can begin, and a stop never has a
-    value.
-    """
+    """(output, first day, rule) for each rule that an output lacks on some day, but
+    for the numbers without a value by which the assembler stops a program."""
 
     found: dict[tuple[str, str], str] = {}
     for day in program.turns(first, last):
@@ -122,9 +134,9 @@ def versions_missing(
             for item, place in program.reached(output, day).items():
                 if place is not None or item[0] == RELATION:
                     continue
-                rule = program.address(item)
-                if rule or (item[1] == output and day == first):
-                    found.setdefault((output, rule or output), day)
+                if not _is_a_stop(program, item):
+                    rule = program.address(item) or item[1]
+                    found.setdefault((output, rule), day)
     return sorted((output, day, rule) for (output, rule), day in found.items())
 
 
