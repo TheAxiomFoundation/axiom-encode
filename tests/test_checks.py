@@ -59,7 +59,7 @@ WORKFLOW = REPO / ".github" / "workflows" / "targeted-signed-reencode.yml"
 #: to main before it merged; 675 after the three convention nonnegative-floor
 #: findings became declared checks; 673 on main when six unwired checks with
 #: six untyped sites were deleted, leaving 667.)
-UNTYPED_ISSUE_APPEND_BASELINE = 667
+UNTYPED_ISSUE_APPEND_BASELINE = 666
 
 #: ``echo ... >&2`` + ``exit 1`` refusals in the targeted re-encode workflow
 #: that record no infra issue (the hardened steps after the signing supervisor
@@ -75,6 +75,7 @@ TYPED_ISSUE_FACTORIES = frozenset(
         "_rules_engine_compile_failed_issue",
         "_rules_engine_compile_crashed_issue",
         "_out_of_scope_issue",
+        "_proof_requirement_issue",
         "_source_binding_issue",
         "_nonnegative_floor_issue",
         # reviewed_replacement_pin_cascade: each wraps ValidationIssue with

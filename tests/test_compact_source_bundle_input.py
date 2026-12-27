@@ -33,7 +33,10 @@ import scripts.enforce_attempt_budget as budget_mod
 import scripts.expand_source_bundle_input as expand_mod
 from axiom_encode import dispatched_source_bundle as dsb
 from axiom_encode import retired_source_metadata_workflow as rsm_workflow
-from axiom_encode.retired_source_metadata import PLAN_SCHEMA, PLAN_SCHEMAS
+from axiom_encode.retired_source_metadata import (
+    PLAN_SCHEMA,
+    RECEIPT_SCHEMA_BY_PLAN,
+)
 from axiom_encode.retired_source_metadata_workflow import (
     EXCLUSIVE_ARRAY_INPUTS,
     EXCLUSIVE_INPUTS,
@@ -587,7 +590,7 @@ def test_refuses_compact_schema_in_non_json_text(raw, tmp_path, monkeypatch) -> 
 
 
 def test_migration_plan_schemas_match_plan_module() -> None:
-    assert expand_mod.MIGRATION_PLAN_SCHEMAS == set(PLAN_SCHEMAS)
+    assert expand_mod.MIGRATION_PLAN_SCHEMAS == set(RECEIPT_SCHEMA_BY_PLAN)
     assert PLAN_SCHEMA in expand_mod.MIGRATION_PLAN_SCHEMAS
 
 

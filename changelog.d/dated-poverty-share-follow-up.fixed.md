@@ -1,0 +1,1 @@
+Tests now cover how the dated poverty share check selects a formula version, recognizes monthly poverty level names and handles division words. Validation is unchanged. A line break alone can leave a list opening in the first entry. The check can miss division instructions such as "paid in 12 equal installments" and "prorated".
