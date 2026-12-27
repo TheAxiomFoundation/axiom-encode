@@ -14578,15 +14578,12 @@ def _write_eval_trace(
         with contextlib.suppress(OSError):
             fcntl.flock(parent_fd, fcntl.LOCK_EX)
         attempt = 1
-        while True:
-            try:
-                os.stat(relative.name, dir_fd=parent_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                _secure_atomic_eval_write(root, relative, raw)
-                return root / relative
+        while os.path.lexists(root / relative):
             # A slug cannot contain "~", so retries cannot shadow another citation.
             attempt += 1
             relative = relative.with_name(f"{slug}~{attempt}.json")
+        _secure_atomic_eval_write(root, relative, raw)
+        return root / relative
 
 
 def _secure_atomic_eval_write(root: Path, relative_path: Path, raw: bytes) -> None:
