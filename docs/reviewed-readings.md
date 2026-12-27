@@ -227,57 +227,102 @@ Record a listed place absent from both counts in `not_counted` only if it stands
 beside another listed number. Include the reason under its evidence table and
 replace each open finding during review.
 
-## Conditions that other modules decide
+## Conditions that a list or other modules decide
 
-A case can't set another module's output, so the check can't see that a pair of cases
-switches one. A `decided_elsewhere` entry names the yes or no outputs that decide a
-condition, and no amount, count or date. In place of `operand_words`, `decided_by` lists
-the exact addresses of two to twelve outputs:
+The words of a condition can hold no fact that a pair of cases could switch: the line ends
+in "if" and a list of items follows, or yes or no outputs of other modules decide it, which
+no case can set. A `decided_elsewhere` entry then names what decides the condition. In place
+of `operand_words`, `decided_by` holds two things:
 
 ```json
-["us:statutes/7/9998#has_number", "us:statutes/7/9998#is_married"]
+{"any": ["the person files alone", "a child lives with the person"], "lowers": "us:statutes/7/9999/a#married"}
+{"all": ["us:statutes/7/9998#is_married", "not us:statutes/7/9998#has_number"], "raises": "us:statutes/7/9999/a#barred"}
 ```
+
+* `any` or `all` with a list of two to twelve members: one is enough, or it takes them all.
+  Either all members are items or all are outputs.
+* `raises` or `lowers` with the address of one result of this module, the way that it moves
+  when the condition is met and nothing else changes. `holds` is above `not_holds`.
+
+**Items** are the words of the list, exact but on one line. Each stands once in the text, below
+the line, in the order of the page. The first item's mark stands directly behind the line, each
+next mark is the next letter or number, and an item's words begin directly behind its mark. A
+mark is a letter, a number or a Roman number in round brackets. Where `or` or `and` stands
+right before a mark, it is the entry's join, and no next mark stands directly behind the last
+item. To see the words that no item holds, run the script with each item:
+
+```
+uv run python scripts/reviewed_reading_digest.py SOURCE.txt "…is married if—" --item "first item" --item "second item"
+```
+
+**Outputs** are addresses, with `not` before each one that the page turns round. An address has
+one spelling, `us:statutes/…#name` or `us-ne:regulations/…#name` (or `policies`), without a
+file ending and without an empty part or one that begins or ends with a dot, and names another
+module.
 
 `text` is the span of the stored text that the check cut out for this condition, unshortened
 and with its line breaks and blanks, and `physical_start` is its place. It can leave out the
 label, or end with "or" and the blank after it. The finding prints it on one line, without
 a blank at its end, and shortens a long one, so take it from the stored text. An entry for
-a part of a condition, or for more than one, changes nothing. An address has one spelling,
-`us:statutes/…#name` or `us-ne:regulations/…#name` (or `policies`), without a file ending
-and without an empty part or one that begins or ends with a dot, and names another module.
+a part of a condition, or for more than one, changes nothing.
 
-`reviewer_must_verify` holds these questions word for word, the first for each address:
+`reviewer_must_verify` holds these questions word for word. For items:
 
-* "Is us:statutes/7/9998#has_number the right output for this condition?"
-* "How are the addresses joined by the page's words (and, or, not): does each one alone
-  decide where the text says so? Name one case for each address alone."
-* "Does anything else in these words decide the condition: an amount, a count, a day or
-  another fact?" If so, write no such entry.
-* "Does the unit's own result depend on the result in which the pairs are shown?"
+* "Is each item of the page's list named once, and nothing that is no item?"
+* "The words between the items and behind the last one: is there an item among them, and which
+  rule holds the rest?"
+* "Does each item's rule say yes exactly when the item, as printed, is met?"
+
+For outputs, the first of these once for each address:
+
+* "Is us:statutes/7/9998#is_married the right output for this condition?"
+* "Does "not" stand before each output that the page turns round?"
+
+For both, with the entry's own join, way and result:
+
+* "Does the page join them by "or"? Name one case for each of them alone."
+* "Do these words hold another condition? Which rule holds it, and which two cases show it?"
+* "If the condition is met and nothing else changes, does that lower
+  us:statutes/7/9999/a#married?"
+* "Do the rules that read us:statutes/7/9999/a#married use it the right way round?"
+* "Which other results have to follow this list, and does each read
+  us:statutes/7/9999/a#married?"
 
 The pair of cases that the check asks for at this place then comes from these rules:
 
-* **Exactly one rule for each address hands it on.** Its whole formula is the import, or the
-  import after one `not`.
-* **One rule holds the condition.** Its formula has only the names of those rules, `and`,
-  `or`, `not` and brackets, and each of them can turn its answer. It quotes the whole
+* **One rule for each member.** An item's rule quotes the item's words at their place on this
+  page, and no other item's. Its formula is free. An output's rule hands it on: its whole
+  formula is the import, or the import after one `not`, and no second rule hands it on.
+* **One rule joins them.** Its formula has only the names of those rules, `and`, `or`, `not`
+  and brackets, and its truth table is the entry's `any` or `all`. It quotes the whole
   condition, in a passage that stands only once in the text. No other rule quotes it, in
   `excerpt` or in `quote`, also not inside a longer quote of the text above the unit. The
-  rules of the first kind and parameters don't count.
-* **What else the page asks** stands in another rule. It reads this one and quotes other
-  words, or only a part of these.
+  rules that hand on an output and parameters don't count.
+* **The result reads the joining rule,** itself or through rules between. Going up from the
+  joining rule through all rules that read it, no last rule is reached without passing the
+  result. The joining rule itself can be the result only if no rule reads it. The rules on
+  this way are derived and have one version.
+* **What the rules on this way read beside it** is a result that the cases assert, a parameter
+  whose formula reads no other name, or a fact that the module declares under `inputs`. An
+  output of another module counts only through a rule of this module that hands it on and that
+  both cases state.
+* **What else the page asks** stands in another rule, which quotes other words or only a part
+  of these.
 
-All rules of the first two kinds are derived Judgments with the same entity, the same
+The members' rules and the joining rule are derived Judgments with the same entity, the same
 period and one version. They have no field for a relation, an index, a default, a unit or
-rounding. Their formulas stand on one line, in lower case and with single blanks, without a
-comment, a quotation mark, `true` or `false`. If the module has a `source_relation` of the
-type `sets`, whatever it sets, the entry changes nothing. A relation of another type
-doesn't hold the name of one of these rules, also not as the name of another module's rule.
+rounding. The joining formula and those that hand an output on stand on one line, in lower case
+and with single blanks, without a comment, a quotation mark, `true` or `false`. Every rule but
+a list (`data_relation`) has `versions`. If the module has a `source_relation` of the type
+`sets`, whatever it sets, the entry changes nothing. No other field of any rule holds the name
+of one of these rules or of a rule on the way, also not as the name of another module's rule.
 
-For each address, two cases assert the condition's rule and every rule that it reads, each
-as `holds` or `not_holds`. Among these values they differ only in the rule for this address
-and in the condition's rule, and they agree with the formula. Facts, lists of rows and the
-period may differ, because the formula reads none of them. A case counts if
+For each member, two cases of the same period assert the members' rules, the joining rule, the
+result and the results read beside. Among the members' rules only this one differs, and with it
+the joining rule. Everything read beside is the same: a rule by its stated result, a fact by
+every value given for its name, under any module's address. The result moves the way that the
+entry says. No two such cases move it the other way, and no two cases that agree in all of this
+state different results. Everything else in the two cases may differ. A case counts if
 
 * it has a period, inputs and outputs, and beside them at most a name;
 * the test runner takes its period, and the period doesn't end before it starts. The version
@@ -289,17 +334,12 @@ period may differ, because the formula reads none of them. A case counts if
 
 If one of these is missing, the check asks for its pair as before, and the finding says what
 would meet the entry. That also holds if the text is a list of definitions without marks in
-brackets, or if the word "means" or "mean" stands in the condition or before it, in its
-sentence or in its item. The item is the innermost one with a mark in brackets, or the whole
-text if there is none. A sentence ends at a period, a question mark or an exclamation mark
-that comes after a small letter, a digit, a closing bracket or a quotation mark, and before
-a blank and a capital letter, an opening bracket or a quotation mark. Closing brackets and
-quotation marks can stand between the mark and the blank.
+brackets.
 
 Everything else is asked as before, the readings of numbers and the formula clauses too. No
-name counts for anything. Whether an address is the right one, how the addresses are
-joined, and whether an asserted value is what the other module gives is for the reviewer to
-say. State what stays open under `not_examined`.
+name counts for anything. What a member's rule asks, whether an address is the right one, and
+whether an asserted value is what the other module gives is for the reviewer to say. State what
+stays open under `not_examined`.
 
 ## Slashes that join words
 

@@ -18,8 +18,8 @@ from axiom_encode.harness import source_completeness as sc
 from tests.pair_cases import CITATION, MODULE, pair_finding
 
 BAR = (
-    "(1) A credit is allowed unless the taxpayer has no number or, if the taxpayer is"
-    " married, the spouse has no number."
+    "(1) A credit is allowed unless the taxpayer has no number, the spouse has no number"
+    " or the taxpayer is married."
 )
 LAW = f"{BAR}\n(2) A fee is due only if the return is late."
 OTHER = "us:statutes/7/9998"
@@ -28,7 +28,8 @@ OWN, SPOUSE, MARRIED = ADDRESSES = [f"{OTHER}#{name}" for name in OUTPUTS]
 NO_OWN, NO_SPOUSE, WED = "own_missing", "spouse_missing", "married_here"
 BARRED, CREDIT = "credit_is_barred", "credit_is_allowed"
 LATE, FEE = "return_is_late", "fee_is_due"
-FORMULA = f"{NO_OWN} or ({WED} and {NO_SPOUSE})"
+FORMULA = f"{NO_OWN} or {NO_SPOUSE} or {WED}"
+LISTED = [f"not {OWN}", f"not {SPOUSE}", MARRIED]
 RULES = {
     NO_OWN: "not own_number",
     NO_SPOUSE: "not spouse_number",
@@ -39,44 +40,47 @@ RULES = {
 }
 # Own number missing, spouse's number missing, married.
 FOUR = [
-    (True, True, False),
+    (False, False, False),
+    (True, False, False),
     (False, True, False),
-    (False, True, True),
-    (False,) * 2 + (True,),
+    (False, False, True),
 ]
 
 
-def asked(addresses):
-    """The questions that an entry holds for its reviewer."""
+def decided(listed=LISTED, join="any", way="lowers", result=CREDIT, module=MODULE):
+    return {join: listed, way: f"{module}#{result}"}
+
+
+def asked(result=f"{MODULE}#{CREDIT}"):
+    """The questions that the made-up entry holds for its reviewers."""
     return [
-        *(
-            f"Is {address} the right output for this condition?"
-            for address in addresses
-        ),
-        "How are the addresses joined by the page's words (and, or, not): does each one"
-        " alone decide where the text says so? Name one case for each address alone.",
-        "Does anything else in these words decide the condition: an amount, a count, a day"
-        " or another fact?",
-        "Does the unit's own result depend on the result in which the pairs are shown?",
+        *(f"Is {a} the right output for this condition?" for a in ADDRESSES),
+        'Does "not" stand before each output that the page turns round?',
+        'Does the page join them by "or"? Name one case for each of them alone.',
+        "Do these words hold another condition? Which rule holds it, and which two cases"
+        " show it?",
+        f"If the condition is met and nothing else changes, does that lower {result}?",
+        f"Do the rules that read {result} use it the right way round?",
+        f"Which other results have to follow this list, and does each read {result}?",
     ]
 
 
-def entry(text=BAR, decided_by=ADDRESSES, law=LAW, **change):
-    return {
+def entry(text=BAR, decided_by=None, law=LAW, **change):
+    row = {
         "citation_path": CITATION,
         "source_text_sha256": rr.text_sha256(law),
         "physical_start": law.index(text),
         "text": text,
         "reading": "decided_elsewhere",
-        "decided_by": decided_by,
+        "decided_by": decided_by or decided(),
         "reason": "Made up",
         "not_examined": ["Meaning"],
-        "reviewer_must_verify": asked(decided_by),
         "author": "A",
         "reviewer": "B",
         "reviewed_at": "2026-01-01",
         "review_evidence": "docs/reviewed-readings.md",
     } | change
+    return {"reviewer_must_verify": decided_elsewhere.questions(row)} | row
 
 
 def quoting(words, formula):
@@ -85,7 +89,7 @@ def quoting(words, formula):
 
 def case(answers, late=False, day="2021-01", bar=None, **results):
     own, spouse, wed = answers
-    barred = (own or wed and spouse) if bar is None else bar
+    barred = (own or spouse or wed) if bar is None else bar
     return (
         day,
         {
@@ -165,13 +169,16 @@ def test_the_finding_names_what_would_meet_the_entry(finding):
     issue = finding(cases=CASES[1:])
     for words in (
         f"exactly one rule for each of {'; '.join(ADDRESSES)} hands the output on",
-        "One other derived rule quotes all of these words, in a passage that stands only once",
+        f"holds if any of these hold: {'; '.join(LISTED)}",
+        "It quotes all words of the condition, in a passage that stands only once",
         "with one version and only the fields description, dtype, entity, kind, label,",
         "on one line, in lower case, with single blanks and without a comment",
+        "facts that the file declares under `inputs`",
         "no `source_relation` of the type `sets`",
-        "as holds or not_holds",
+        "For each address, two cases with the same period",
+        f"`{MODULE}#{CREDIT}` falls where the condition is met",
         "doesn't end before it starts",
-        "This entry changes nothing in a list of definitions, or if `means` stands in",
+        "This entry changes nothing in a list of definitions without marks in brackets",
     ):
         assert words in issue
     assert "hands the output on" not in finding(entries=[])
@@ -182,10 +189,15 @@ def test_each_output_needs_its_pair(finding, missing):
     assert BAR in finding(cases=[c for n, c in enumerate(CASES[:4]) if n != missing])
 
 
-def test_facts_and_period_may_differ_in_a_pair(finding):
-    days = ["2021-01", "2021-02", "2022-03", "2023-01"]
+def test_other_facts_may_differ_in_a_pair_but_not_the_period(finding):
+    facts = [
+        case(answers, late=n in (1, 3), fee_is_due=n in (1, 3))
+        for n, answers in enumerate(FOUR)
+    ]
+    assert BAR not in (finding(cases=facts) or "")
+    days = ["2021-01", "2021-02", "2021-03", "2021-04"]
     cases = [case(answers, day=day) for answers, day in zip(FOUR, days)]
-    assert BAR not in (finding(cases=[*cases, CASES[4]]) or "")
+    assert BAR in finding(cases=[*cases, CASES[4]])
 
 
 def test_an_entry_for_a_part_or_for_more_changes_nothing(finding):
@@ -197,7 +209,7 @@ def test_an_entry_for_a_part_or_for_more_changes_nothing(finding):
 def test_the_text_is_the_one_that_the_finding_prints(finding):
     # It can start after the label and end inside the sentence.
     cut = (
-        "unless the taxpayer has no number or, if married, the spouse has no number or "
+        "unless the taxpayer or the spouse has no number or the taxpayer is married or "
     )
     law = f"(1) A credit is allowed {cut}unless the return is late."
 
@@ -210,23 +222,32 @@ def test_the_text_is_the_one_that_the_finding_prints(finding):
 
 
 def test_one_broken_line_makes_the_list_unreadable(finding):
-    assert BAR in finding(entries=[entry(), entry("(2)", decided_by=[OWN])])
+    assert BAR in finding(
+        entries=[entry(), entry("(2)") | {"decided_by": decided([OWN])}]
+    )
 
 
 @pytest.mark.parametrize(
-    "decided_by",
+    "listed",
     [
         [],
         [OWN],
         [OWN, OWN],
+        [OWN, f"not {OWN}"],
         [OWN, OWN.replace("own", "OWN")],
         {OWN: [], SPOUSE: []},
         f"{OWN} {SPOUSE}",
         [OWN, None],
+        [OWN, ""],
         [f"{OTHER}#output_{n}" for n in range(13)],
+        # Words of the page beside an address.
+        [OWN, "the taxpayer is married"],
         *(
             [OWN, address]
             for address in (
+                f"not not {SPOUSE}",
+                f"Not {SPOUSE}",
+                f"not  {SPOUSE}",
                 f"{MODULE}#barred",
                 f"{MODULE.replace('/a', '/A')}#barred",
                 f"{MODULE}.yaml#barred",
@@ -250,24 +271,88 @@ def test_one_broken_line_makes_the_list_unreadable(finding):
                 "us-nyc:statutes/7#wed",
             )
         ),
+        # The items of a list on the page.
+        ["the taxpayer is married"],
+        ["the taxpayer is married", ""],
+        ["the taxpayer is married", " the spouse is not"],
+        ["the taxpayer is married", "the spouse\nis not"],
+        [f"item {n}" for n in range(13)],
     ],
 )
-def test_a_broken_list_of_addresses_is_refused(decided_by):
-    questions = asked([decided_by] if isinstance(decided_by, str) else list(decided_by))
+def test_a_broken_list_is_refused(listed):
+    row = entry() | {"decided_by": decided(listed)}
+    assert not decided_elsewhere.valid(row)
     with pytest.raises(ValueError):
-        rr.parse(
-            json.dumps(entry(decided_by=decided_by, reviewer_must_verify=questions))
-        )
+        rr.parse(json.dumps(row))
 
 
-def test_other_addresses_are_read():
+@pytest.mark.parametrize(
+    "decided_by",
+    [
+        None,
+        LISTED,
+        {},
+        {"any": LISTED},
+        {"lowers": f"{MODULE}#{CREDIT}"},
+        {"any": LISTED, "all": LISTED},
+        decided() | {"all": LISTED},
+        decided() | {"raises": f"{MODULE}#{BARRED}"},
+        decided() | {"note": "x"},
+        {"one": LISTED, "lowers": f"{MODULE}#{CREDIT}"},
+        {"any": LISTED, "changes": f"{MODULE}#{CREDIT}"},
+        *(
+            {"any": LISTED, "lowers": result}
+            for result in (
+                None,
+                CREDIT,
+                [f"{MODULE}#{CREDIT}"],
+                f"{OTHER}#{CREDIT}",
+                f"{MODULE}/b#{CREDIT}",
+                f"{MODULE}.yaml#{CREDIT}",
+                f"{MODULE.replace('/a', '/A')}#{CREDIT}",
+                f"{MODULE}#",
+                f"not {MODULE}#{CREDIT}",
+            )
+        ),
+    ],
+)
+def test_an_entry_has_one_list_and_one_result_of_its_own_module(decided_by):
+    row = entry() | {"decided_by": decided_by}
+    assert not decided_elsewhere.valid(row)
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(row))
+
+
+def test_other_addresses_and_words_are_read():
     good = [
         "us-co:regulations/99-ccr-1--edition-2026-10/4.207.3#wed",
-        "us:regulations/99-cfr/1/b/iii#wed",
+        "not us:regulations/99-cfr/1/b/iii#wed",
         "us-sd:policies/dss/snap-policy-procedure-manual--edition-2026-12/10620#wed",
         *(f"{OTHER}/a/38#output_{n}" for n in range(9)),
     ]
-    assert len(good) == 12 and rr.parse(json.dumps(entry(decided_by=good)))
+    assert len(good) == 12
+    for listed in (good, [f"item {n}" for n in range(12)]):
+        for join in ("any", "all"):
+            for way in ("raises", "lowers"):
+                row = entry(decided_by=decided(listed, join, way))
+                assert rr.parse(json.dumps(row))
+
+
+def test_the_questions_are_these():
+    assert decided_elsewhere.questions(entry()) == asked()
+    result = f"{MODULE}#{CREDIT}"
+    words = ["the taxpayer is married", "the spouse has no number"]
+    row = entry(decided_by=decided(words, "all", "raises"))
+    assert decided_elsewhere.questions(row) == [
+        "Is each item of the page's list named once, and nothing that is no item?",
+        "The words between the items and behind the last one: is there an item among"
+        " them, and which rule holds the rest?",
+        "Does each item's rule say yes exactly when the item, as printed, is met?",
+        'Does the page join them by "and"? Name one case for each of them alone.',
+        asked()[5],
+        f"If the condition is met and nothing else changes, does that raise {result}?",
+        *asked()[7:],
+    ]
 
 
 @pytest.mark.parametrize(
@@ -277,11 +362,11 @@ def test_other_addresses_are_read():
         {"citation_path": 7},
         {"citation_path": "us"},
         {"operand_words": [["number"]]},
-        {"decided_by": [OWN, SPOUSE], "reviewer_must_verify": asked([OWN, SPOUSE])[1:]},
-        *(
-            {"reviewer_must_verify": [q for q in asked(ADDRESSES) if q != one]}
-            for one in asked(ADDRESSES)
-        ),
+        {"decided_by": decided(LISTED[:2]), "reviewer_must_verify": asked()[1:]},
+        {"decided_by": decided(join="all")},
+        {"decided_by": decided(way="raises")},
+        {"decided_by": decided(result=BARRED)},
+        *({"reviewer_must_verify": [q for q in asked() if q != o]} for o in asked()),
     ],
 )
 def test_a_broken_entry_is_refused(change):
@@ -352,8 +437,8 @@ def formula(text, name=BARRED):
     "text",
     [
         FORMULA,
-        f"({NO_OWN}) or {WED} and {NO_SPOUSE}",
-        f"not (not {NO_OWN} and not ({NO_SPOUSE} and {WED}))",
+        f"({NO_OWN}) or ({WED} or {NO_SPOUSE})",
+        f"not (not {NO_OWN} and not {NO_SPOUSE} and not {WED})",
     ],
 )
 def test_the_condition_may_be_written_in_other_ways(text):
@@ -370,28 +455,33 @@ def test_the_condition_may_be_written_in_other_ways(text):
         f"{NO_OWN} or {NO_SPOUSE}  # {WED}",
         f'{NO_OWN} or {NO_SPOUSE} or "{WED}" == "x"',
         # One of them never turns the answer.
-        f"{NO_OWN} or ({NO_SPOUSE} and ({WED} or not {WED}))",
+        f"{NO_OWN} or {NO_SPOUSE} or ({WED} and not {WED})",
+        # They are joined in another way.
+        f"{NO_OWN} and {NO_SPOUSE} and {WED}",
+        f"{NO_OWN} or ({NO_SPOUSE} and {WED})",
+        f"not ({FORMULA})",
+        f"{NO_OWN} or {NO_SPOUSE} or not {WED}",
         # Something else than yes or no.
         f"({FORMULA}) and {LATE}",
         f"({FORMULA}) and own_number",
         f"({FORMULA}) == true",
-        f"{NO_OWN} == {NO_SPOUSE} or {WED}",
-        f"if {NO_OWN}: true else: {WED} and {NO_SPOUSE}",
-        f"count_where(members, {NO_OWN}) > 0 or ({WED} and {NO_SPOUSE})",
+        f"{NO_OWN} == {NO_SPOUSE} or {NO_SPOUSE} or {WED}",
+        f"if {NO_OWN}: true else: {WED} or {NO_SPOUSE}",
+        f"count_where(members, {NO_OWN}) > 0 or {WED} or {NO_SPOUSE}",
         f"len(members) > 0 and ({FORMULA})",
         f"({FORMULA}) or price > 100",
-        f"{NO_OWN} or ({WED} and {NO_SPOUSE}) or {CREDIT}",
-        f"holds({NO_OWN}) or ({WED} and {NO_SPOUSE})",
+        f"{FORMULA} or {CREDIT}",
+        f"holds({NO_OWN}) or {WED} or {NO_SPOUSE}",
         f'"""x""" {FORMULA}',
-        f"{NO_OWN} or ({WED} and",
+        f"{NO_OWN} or ({WED} or",
         # Plain words that join these rules in another way.
         f"{NO_OWN} if {WED} else {NO_SPOUSE}",
         f"{NO_OWN} or {WED} is {NO_SPOUSE}",
         f"{FORMULA} or 1",
         # RuleSpec could read each of these otherwise than Python does.
         f"{FORMULA}  # in both",
-        f"{NO_OWN} # one\r or ({WED} and {NO_SPOUSE})",
-        f"{NO_OWN}\nor ({WED} and {NO_SPOUSE})",
+        f"{NO_OWN} # one\r or {WED} or {NO_SPOUSE}",
+        f"{NO_OWN}\nor {WED} or {NO_SPOUSE}",
         f"{FORMULA} or false",
         f"{FORMULA}\n",
         # Python reads this wide letter as another way to write the name.
@@ -440,8 +530,6 @@ def test_each_of_these_rules_has_one_version(name):
 
 
 def test_one_rule_hands_on_each_output():
-    row = entry(decided_by=[OWN, SPOUSE])
-    # "not (barred or copy_barred)" only turns one output round.
     for copied in (
         "not own_number",
         "own_number",
@@ -449,15 +537,13 @@ def test_one_rule_hands_on_each_output():
         "(own_number)",
     ):
         copy = made("copy", copied)
-        assert not shown(formula(f"not ({NO_OWN} or copy)"), [copy], row=row)
-        assert not shown(
-            formula(f"{NO_OWN} or copy or ({WED} and {NO_SPOUSE})"), [copy]
-        )
+        assert not shown(formula(f"copy or {FORMULA}"), [copy])
+        assert not shown(formula(f"not copy or {FORMULA}"), [copy])
         # A second one is too many, also if nothing reads it.
         assert not shown(rules=[copy])
     # A copy of a rule here isn't the output itself.
     again = made("copy", NO_OWN)
-    assert not shown(formula(f"copy or ({WED} and {NO_SPOUSE})"), [again])
+    assert not shown(formula(f"copy or {WED} or {NO_SPOUSE}"), [again])
 
 
 def test_two_rules_for_one_output_dont_count_with_their_own_pairs():
@@ -476,7 +562,7 @@ def test_two_rules_for_one_output_dont_count_with_their_own_pairs():
         stated = {n: n == true for n in names} | {BARRED: true is not None}
         output = {f"{MODULE}#{n}": ("not_holds", "holds")[v] for n, v in stated.items()}
         cases.append({"period": "2021-01", "input": {}, "output": output})
-    row = entry(decided_by=[OWN, SPOUSE])
+    row = entry(decided_by=decided(LISTED[:2], way="raises", result=BARRED))
     assert not decided_elsewhere.shown(row, LAW, file, cases)
     # Without the second rule, the other cases are enough.
     del file["rules"][1], cases[2]
@@ -487,25 +573,43 @@ def test_two_rules_for_one_output_dont_count_with_their_own_pairs():
 
 
 @pytest.mark.parametrize("name", [NO_OWN, WED])
-def test_a_rule_hands_an_output_on_with_one_not_at_most(name):
+def test_a_rule_hands_an_output_on_as_the_entry_turns_it(name):
     word = RULES[name].split()[-1]
-    assert shown(formula(f"not ({word})", name)) and shown(formula(f"({word})", name))
+    other = [m.removeprefix("not ") if word in m else m for m in LISTED]
+    if name == WED:
+        other = [*LISTED[:2], f"not {MARRIED}"]
+    turned, plain = f"not ({word})", f"({word})"
+    right, wrong = (turned, plain) if name == NO_OWN else (plain, turned)
+    assert shown(formula(right, name)) and not shown(formula(wrong, name))
+    row = entry(decided_by=decided(other))
+    assert shown(formula(wrong, name), row=row)
+    assert not shown(formula(right, name), row=row)
     for text in (
         f"not not {word}",
         f"not (not {word})",
+        f"not not not {word}",
         f"{word} # x",
         f"{word} and {word}",
+        f"{word}\n",
+        f"({word}",
+        f"not\n{word}",
+        f"not  {word}",
+        f"{word} not",
     ):
-        assert not shown(formula(text, name))
+        assert not shown(formula(text, name)) and not shown(
+            formula(text, name), row=row
+        )
 
 
 def test_the_addresses_are_the_ones_of_the_entry():
-    assert not shown(row=entry(decided_by=[OWN, SPOUSE]))
-    assert not shown(row=entry(decided_by=[*ADDRESSES, f"{OTHER}#fourth"]))
+    assert not shown(row=entry(decided_by=decided(LISTED[:2])))
+    assert not shown(row=entry(decided_by=decided([*LISTED, f"{OTHER}#fourth"])))
     elsewhere = [OWN.replace("9998", "9997"), SPOUSE, MARRIED]
-    assert not shown(imports=elsewhere) and shown(
-        imports=elsewhere, row=entry(decided_by=elsewhere)
-    )
+    listed = [LISTED[0].replace("9998", "9997"), *LISTED[1:]]
+    assert not shown(imports=elsewhere)
+    assert shown(imports=elsewhere, row=entry(decided_by=decided(listed)))
+    # In another order it is the same list.
+    assert shown(row=entry(decided_by=decided(LISTED[::-1])))
 
 
 def test_a_name_that_could_come_from_elsewhere_counts_for_nothing():
@@ -518,23 +622,23 @@ def test_a_name_that_could_come_from_elsewhere_counts_for_nothing():
 
 def test_exactly_one_rule_quotes_the_whole_condition():
     part = "unless the taxpayer has no number"
-    assert shown(rules=[made("other", f"not {BARRED}", part)])
+    assert shown(rules=[made("other", f"not {CREDIT}", part)])
     assert shown(rules=[made("limit", "50", BAR, kind="parameter")])
     # A rule that only hands an output on doesn't count.
     assert shown({WED: {"metadata": made(WED, "married", BAR)["metadata"]}})
     nobody = {BARRED: {"metadata": made(BARRED, "", part)["metadata"]}}
     assert not shown(nobody)
     for quote in (BAR, LAW, BAR.replace(" ", "\n")):
-        assert not shown(rules=[made("other", f"not {BARRED}", quote)])
+        assert not shown(rules=[made("other", f"not {CREDIT}", quote)])
         # A quote counts under each of its two names.
-        other = made("other", f"not {BARRED}")
+        other = made("other", f"not {CREDIT}")
         source = other["metadata"]["proof"]["atoms"][0]["source"]
         source["quote"] = quote
         assert not shown(rules=[other])
         del source["corpus_citation_path"]
         assert not shown(rules=[other])
     # A quote of the text above the unit can begin before the unit's own words.
-    above = made("other", f"not {BARRED}", f"(a) Credit. {LAW}")
+    above = made("other", f"not {CREDIT}", f"(a) Credit. {LAW}")
     source = above["metadata"]["proof"]["atoms"][0]["source"]
     for path in ("us/statute/7/9999", "us/statute/7/9999/a"):
         source["corpus_citation_path"] = path
@@ -549,13 +653,13 @@ def test_exactly_one_rule_quotes_the_whole_condition():
     late = made("late_there", "late", BAR)
     assert not shown(rules=[late], imports=[*ADDRESSES, f"{OTHER}#late"])
     # The same words of another text are no quote of this one.
-    elsewhere = made("other", f"not {BARRED}", BAR)
+    elsewhere = made("other", f"not {CREDIT}", BAR)
     source = elsewhere["metadata"]["proof"]["atoms"][0]["source"]
     source["corpus_citation_path"] = "us/statute/9/1"
     assert shown(rules=[elsewhere])
     assert not shown({BARRED: {"metadata": elsewhere["metadata"]}})
     # The one that quotes it has to be the one that holds it.
-    assert not shown(nobody, [made("other", f"not {BARRED}", BAR)])
+    assert not shown(nobody, [made("other", f"not {CREDIT}", BAR)])
     assert not shown(nobody, [made("other", "100", BAR, dtype="Money")])
 
 
@@ -581,7 +685,7 @@ def test_no_relation_sets_a_value_or_names_these_rules():
     for target in (f"{MODULE}#{BARRED}", OWN, f"{MODULE}#another", "us:statutes/7/1#x"):
         assert not shown(rules=relation("sets", target))
     assert shown(rules=relation("cites", f"{MODULE}#another"))
-    for name in (BARRED, WED):
+    for name in (BARRED, WED, CREDIT):
         for module in (MODULE, OTHER):
             assert not shown(rules=relation("cites", f"{module}#{name}"))
 
@@ -649,7 +753,7 @@ def test_the_outputs_have_their_complete_address():
     for prefix in ("#", "", "us:statutes/7/9997#", f"{MODULE}.yaml#"):
         assert not shown(state=renamed(prefix))
     assert not shown(state=lambda _n, output: output | {f"{OTHER}#married": "holds"})
-    for name in (BARRED, NO_OWN, NO_SPOUSE, WED):
+    for name in (BARRED, NO_OWN, NO_SPOUSE, WED, CREDIT):
         left_out = {f"{MODULE}#{name}"}
         assert not shown(
             state=lambda _n, output, left_out=left_out: {
@@ -670,12 +774,11 @@ def test_each_output_can_turn_the_answer():
 
     def stated(number, output):
         own, spouse, _married = every[number]
-        return output | {
-            f"{MODULE}#{BARRED}": "holds" if own or spouse else "not_holds"
-        }
+        words = ["not_holds", "holds"][:: -1 if own or spouse else 1]
+        return output | dict(zip((f"{MODULE}#{BARRED}", f"{MODULE}#{CREDIT}"), words))
 
     # Being married is read here, but no case can show that it counts.
-    text = f"{NO_OWN} or ({NO_SPOUSE} and ({WED} or not {WED}))"
+    text = f"{NO_OWN} or {NO_SPOUSE} or ({WED} and not {WED})"
     assert not shown(formula(text), cases=every, state=stated)
     assert shown(cases=every)
 
@@ -690,7 +793,10 @@ def test_a_pair_agrees_with_the_formula():
 
 
 def test_a_state_regulation_has_its_own_module_path():
-    row = entry(citation_path="us/regulation/7/273/1/b")
+    path = "us:regulations/7-cfr/273/1/b"
+    row = entry(
+        citation_path="us/regulation/7/273/1/b", decided_by=decided(module=path)
+    )
     changes = {}
     for name in RULES:
         rule = made(name, "", BAR if name == BARRED else "credit is allowed")
@@ -698,7 +804,7 @@ def test_a_state_regulation_has_its_own_module_path():
             "citation_path"
         ]
         changes[name] = {"metadata": rule["metadata"]}
-    assert shown(changes, row=row, module="us:regulations/7-cfr/273/1/b")
+    assert shown(changes, row=row, module=path)
     assert not shown(changes, row=row, module="us:regulations/7/273/1/b")
 
 
@@ -723,45 +829,20 @@ def test_a_text_of_definitions_keeps_every_demand():
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "kept"),
+    "before",
     [
-        # In the words, or before them in their sentence or item.
-        ("", "", False),
-        ("Eligible worker means a person,", "", True),
-        ("Eligible worker\nmeans a person,", "", True),
-        ("The terms here mean this:", "", True),
-        ("(a) Eligible worker MEANS a person with a permit.", "", True),
-        ("(a) Eligible worker means a person. A permit is needed", "", True),
-        ("Eligible worker means a member of a U.S. Force", "", True),
-        ("(1) Worker means a person\n(A) who works, or\n(B) who is paid,", "", True),
-        (
-            "(1) Worker means one of a U.S. Force\n(A) who works, or\n(B) paid,",
-            "",
-            True,
-        ),
-        ("(1) Worker means one under No. 5\n(A) who works, or\n(B) paid,", "", True),
-        ("a\nWorker means a person.\nb\nEmployer means a firm,", "", True),
-        # In another item, or after them.
-        ("(1) Worker means a person.\n(2) A credit is allowed,", "", False),
-        ("(1) A credit is allowed,", "\n(2) Worker means a person.", False),
-        ("(1) Worker means a person.\n(A) A credit is allowed,", "", False),
+        "",
+        "Eligible worker means a person,",
+        "(a) Eligible worker MEANS a person with a permit.",
+        "(1) Worker means a person\n(A) who works, or\n(B) who is paid,",
+        "(1) Worker means a person.\n(2) A credit is allowed,",
     ],
 )
-def test_words_that_define_a_term_keep_their_demand(before, after, kept):
-    words = (
-        "unless the taxpayer has no number or, if married, the spouse has no number."
-    )
-    law = f"{before} {words}{after}".strip()
+def test_a_term_in_the_sentence_changes_nothing_as_the_entry_names_the_result(before):
+    words = "unless one of the two has no number or the taxpayer is married."
+    law = f"{before} {words}".strip()
     held = {BARRED: {"metadata": made(BARRED, "", words)["metadata"]}}
-    assert shown(held, law=law, row=entry(words, law=law)) == (not kept)
-
-
-def test_a_word_for_a_definition_in_the_condition_itself():
-    words = "Eligible worker means a person only if the person is active and insured."
-    held = {BARRED: {"metadata": made(BARRED, "", words)["metadata"]}}
-    law = f"{words}\nqualified employer means a firm unless its license has expired."
-    for text in (law, f"a\n{words}\nb\n{law}", words):
-        assert not shown(held, law=text, row=entry(words, law=text))
+    assert shown(held, law=law, row=entry(words, law=law))
 
 
 def test_the_rows_of_a_list_are_no_result():
@@ -810,7 +891,7 @@ def test_twelve_outputs_are_joined():
         return {"period": "2021-01", "input": {}, "output": stated | answer}
 
     cases = [one(), *(one(n) for n in range(12))]
-    row = entry(decided_by=addresses)
+    row = entry(decided_by=decided(addresses, way="raises", result="any_of_them"))
     assert decided_elsewhere.shown(row, LAW, file, cases)
     assert not decided_elsewhere.shown(row, LAW, file, cases[:-1])
 
@@ -831,10 +912,10 @@ def test_the_formula_is_worked_out_as_main_does():
             ) == sc._evaluate_rulespec_formula(text, environment=given)
 
 
-def test_the_reviewer_of_a_module_reads_the_addresses_and_the_questions(monkeypatch):
+def test_the_reviewer_of_a_module_reads_the_list_and_the_questions(monkeypatch):
     monkeypatch.setattr(rr, "load", lambda: rr.parse(json.dumps(entry())))
     shown_to_the_reviewer = rr.for_the_reviewer(CITATION, LAW)
-    for words in (*ADDRESSES, *asked(ADDRESSES)):
+    for words in (*LISTED, *asked(), decided()):
         assert json.dumps(words) in shown_to_the_reviewer
 
 
@@ -853,7 +934,8 @@ def test_the_numbers_of_the_text_are_read_as_without_the_entry(monkeypatch):
     before = rr.numeric(rr.lookup(cite, law))
     assert before == ((start, start + len("28-percent rate gain")),)
     for text in (law, "28-percent rate gain"):
-        row = entry(text, law=law, citation_path=cite)
+        own = decided(module="us:statutes/26/1/h/4")
+        row = entry(text, own, law=law, citation_path=cite)
         monkeypatch.setattr(rr, "load", lambda row=row: rr.parse(json.dumps(row)))
         rows = rr.lookup(cite, law)
         assert rr.numeric(rows) == before and len(rows) == 2
