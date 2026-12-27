@@ -897,35 +897,91 @@ that kit's result is posted.
 ## Reviewer cases and their record
 
 A replay of the reviewer on a stored module makes no encoder attempt, so the
-local-attempt record does not fit it. The second record form is
-`axiom-encode/encodebench-reviewer-replay/v1`, one line per call:
+local-attempt record does not fit it. The known cases stand by digest in
+`benchmarks/encodebench_reviewer_cases.yaml`
+(`axiom-encode/encodebench-reviewer-cases/v1`). A unit of a kit is a case when its
+module, tests and source have the digests of that case. The text around the unit is
+no part of the case, because two reviewers can see different text.
+
+The record form is `axiom-encode/encodebench-reviewer-replay/v1`, one line per call:
 
 | Field | Content |
 |---|---|
-| `case` | id, citation, `known_bad` or `known_good`, label source |
-| `inputs` | digests of the module, tests, source and surrounding text |
-| `reviewer` | digest of the prompt template, model, CLI version and digest |
-| `run_id`, `arm`, `rep` | as in the local-attempt record |
+| `case` | id, citation, `known_bad` or `known_good`, how it was found, its readers |
+| `inputs` | digests of the module, tests and source, of the stored surrounding text, and of the part of it that this arm showed; was the view cut off? |
+| `reviewer` | backend, model, the kit's digest of the reviewer's source, digest of the prompt that was sent, CLI version and digest |
+| `run_id`, `arm`, `rep`, `attempt` | the kit and backend, and the call |
 | `verdict` | `yes`, `no`, `error` or `void` (a cut-off view), and the score |
-| `reason_match` | for a `no` on a known-bad case: does it name the known fault? |
-| `tokens`, `timing` | as in the local-attempt record |
+| `reason_match` | for a `no` on a known-bad case: does it name the known fault? `true`, `false`, `unclear`, or null while nobody read it |
+| `tokens`, `timing` | tokens can be null: the first kits did not keep them |
 
-`kit-records` (#2990) then reads reviewer kits too, with this form as output.
-The rates are the known-bad cases found, with and without the right reason, and
-the known-good cases refused.
+The prompt template is code, so the kit's digest of the reviewer's source
+(`src.sha256`) stands for it.
 
-First cases: the 17 modules with a formula fault behind a reviewer yes (9, 7 and
-1, the core unit's stored module included) and the 14 modules of the first read with two
-votes for `RIGHT` that the start-date check accepts.
+```bash
+python -m axiom_encode.harness.encodebench_cli kit-records --kit <folder> \
+  --reviewer-cases benchmarks/encodebench_reviewer_cases.yaml \
+  --reason-column <column of SCORES.tsv> --out-dir <folder>
+```
 
-Four landed modules with a formula fault join them. In three, two readers name
-the same fault; in the fourth, two of three do. They are reviewer cases only: a
-unit whose module is on main is not a new unit for the encoder. Their test
-cases have not run in the engine either.
+It reads the form of the heading kits and prints, for each arm, the known-bad cases
+refused, those refused for the right reason, and the known-good cases refused, with
+their intervals. A case counts once: it is refused when more than half of its answers
+say `no`. Only an error can be repeated, and the last attempt counts. An error or a
+void view is no answer; a planned case without an answer is listed and stands in no
+rate. An `unclear` reason is not the right reason. While one `no` on a known-bad case
+has no read reason, the rate of right reasons stays empty. With two arms it also lists
+the cases that only one arm refuses. The verdicts on units that are no case are shown,
+so nothing drops out unseen.
 
-**The modules of the first read were chosen because the reviewer said yes, and
-the landed ones passed the gates of their day.** They can compare two
-reviewers on the same cases. They give neither the catch rate nor the rate of
+**First cases: 203 modules, 78 known-bad and 125 known-good.**
+
+| Source | Known-bad | Known-good |
+|---|---:|---:|
+| Random sample of stored manual modules: the newest reviewer-yes pass of each unit | 33 | 66 |
+| First weekly read: a random draw of reviewer-yes passes, and the core | 26 | 44 |
+| Stored faults behind a reviewer yes | 19 | 0 |
+| First heading kit | 0 (its one case is among the stored faults) | 15 |
+
+Every label comes from two or three readers, and two of them agree. For a fault they
+name the same error; whether two errors are the same was decided by the intake owner,
+not by a reader. The readers saw the whole page or section, with one exception: for the
+13 Nebraska regulation cases (8 known-good, 5 known-bad) the packet does not show the
+whole section, only the paragraph and the units near it. Eight of the stored faults
+were read under the brief of the encoding queue, the others under the brief of the
+content read.
+
+- **Most faults are close readings.** In 57 of the 70 known-bad cases from the content
+  read, both readers who name the fault call the case close. A reviewer that passes
+  them is not careless.
+- **Six known-good cases have no rule at all.** They are right without any computation.
+- **The index does not say which fault is the known one.** The readers' words stay in
+  the local archive, and the reader of the reasons needs them.
+
+The first index had 98 cases, most of them with labels from a short packet. All 98 were
+read again with the whole-page packet: 85 labels stayed, 5 changed from known-good to
+known-bad, none changed the other way, and 8 cases left the index: 5 that the readers
+did not settle and 3 with a wrong start. A short packet hides faults, so no label rests
+on one.
+
+Left out:
+
+- modules with a right rule and a wrong start: 17 of the weekly read, 12 of the random
+  sample and the 3 above;
+- 9 modules that the readers did not settle, one stored fault with an open question and
+  one on which the readers disagree;
+- 12 stored faults without two votes in the form of these reads: 7 faults of content and
+  5 of the start alone;
+- 4 units of a kit without a posted result.
+
+Two units of the first heading kit have a disputed label in that kit: on one of them two
+readers say `RIGHT`, and the reviewer that sees the heading refuses it 3 of 3 times. The
+cases of the second heading kit follow when its result is posted, and the landed modules
+with a formula fault follow too.
+
+**All of them were found behind a reviewer yes** (`found_by: reviewer_answer`). They
+can compare two reviewers on the same cases, and the summary says so
+(`rates_describe_the_reviewer: false`). They give neither the catch rate nor the rate of
 false refusals. The catch rate needs known-bad cases that nobody chose by the
 reviewer's answer: the recorded real defects of the verifier track. The rate
 of false refusals needs a random sample of gate passes with a reviewer `no`,
@@ -987,7 +1043,7 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases. **Built**, with the start
    cases first.
-5. Reviewer replay record and its reader in `kit-records`.
+5. Reviewer replay record and its reader in `kit-records`. **Built**, with 203 cases.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its
