@@ -34463,12 +34463,18 @@ def _companion_test_issues(
     }
     from .handed_on_amounts import amount_pairs, with_amounts_as_facts
 
-    handed_on = with_amounts_as_facts(
+    amount_view = with_amounts_as_facts(
         principal_rules,
-        (module_payload or {}).get("rules") or (),
+        parameter_rules,
+        module_payload or {},
         asserted_by_rule,
         local_module,
     )
+    amount_rule_paths = {
+        name: paths
+        for name, paths in principal_rule_paths.items()
+        if name in amount_view.rules
+    }
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
@@ -34605,11 +34611,7 @@ def _companion_test_issues(
                 boundary,
                 place_context=place_context,
                 principal_rules=rules,
-                principal_rule_paths={
-                    name: paths
-                    for name, paths in principal_rule_paths.items()
-                    if name in rules
-                },
+                principal_rule_paths=paths,
                 asserted_by_rule=views,
                 numeric_value_is_grounded=numeric_value_is_grounded,
                 formula_environment=formula_environment,
@@ -34619,9 +34621,9 @@ def _companion_test_issues(
                     (id(branch), boundary.start, boundary.end)
                 ),
             )
-            for rules, views in (
-                (principal_rules, row_cases_by_rule),
-                (handed_on.rules, handed_on.cases),
+            for rules, paths, views in (
+                (principal_rules, principal_rule_paths, row_cases_by_rule),
+                (amount_view.rules, amount_rule_paths, amount_view.cases),
             )
         ):
             continue
@@ -34847,15 +34849,6 @@ def _companion_test_issues(
                 and not bare_outline(
                     source_text, corpus_citation_path=corpus_citation_path
                 )
-            ),
-        )
-        _add_pairs(
-            toggled_exception_selectors,
-            amount_pairs(
-                handed_on,
-                principal_rules.keys() - handed_on.rules.keys(),
-                parameter_rules=parameter_rules,
-                formula_environment=formula_environment,
             ),
         )
         (
@@ -35377,6 +35370,26 @@ def _companion_test_issues(
                 missing_exception_branches = row_allocation.unmatched(
                     missing_exception_branches
                 )
+        if missing_exception_branches and any(amount_view.pair_cases.values()):
+            # Last, so that these pairs only fill what every other one leaves open.
+            missing_exception_branches = _unwitnessed_exception_branches(
+                missing_exception_branches,
+                source_text=source_text,
+                input_declarations=input_declarations,
+                formula_environment=formula_environment,
+                parameter_rules=parameter_rules,
+                corpus_citation_path=corpus_citation_path,
+                principal_rules=principal_rules,
+                principal_rule_paths=principal_rule_paths,
+                asserted_by_rule=asserted_by_rule,
+                toggled_exception_selectors=amount_pairs(
+                    amount_view,
+                    parameter_rules=parameter_rules,
+                    formula_environment=formula_environment,
+                )
+                - toggled_exception_selectors,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
         if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "

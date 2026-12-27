@@ -2075,22 +2075,32 @@ printed limit (`complete-source-unit:tests/boundary-unexercised`) and a pair of 
 amount. For these two checks, `harness/handed_on_amounts.py` takes the asserted value as
 a given fact if all of this holds:
 
-- A rule of this file has the bare name of the import as its whole formula, in every
-  version, and its proof names the import. A second term, a number, a function, quotes
-  or a comment beside it makes it another formula.
-- The file lists that rule once, and no `sets` record of the file gives the rule or the
-  import its versions.
+- One rule of this file has a number for its result and the bare name of the import for
+  its formula, the same in every version. Its proof names this one import by its full
+  address, and `imports` has that address.
+- The file lists that rule once, no other rule, parameter or input of the file has the
+  name of the import, and no `sets` record of the file gives either its versions.
 - The case asserts that rule under this file's address, with one number and not a list.
-  It has no `tables`, its period doesn't end before it starts, and none of its inputs,
-  those of its rows included, has the name of the rule or of the import.
-- For a pair, the changed rule compares a named amount with the imported one by `<`,
-  `<=`, `>` or `>=`, or reads a rule that does. The imported side may be worked out from
-  the import, as in a total that contains it.
+  It has no `tables`, its period is a month or has a start and a later or equal end (a
+  bare year such as "2026" doesn't count), and none of its inputs, those of its rows
+  included, has the name of the rule or of the import.
 
-So give each imported amount a rule of its own, read that rule in the formula, and
-assert it in every case. The engine works its value out from the other module, so a
-wrong assertion fails there. An imported yes or no is no fact here and is read as
-before, also when a rule hands it on. Every other check reads the module as written.
+A pair needs more:
+
+- Exactly one value differs between the two cases, an input of this file or a handed-on
+  amount, and both are of the same day.
+- Both cases assert every import of the file through such a rule, a yes or no too. Only
+  an imported parameter whose versions are printed numbers needs no assertion.
+- A comparison (`<`, `<=`, `>`, `>=`) of a named amount with one other name comes out
+  differently in the two cases. It stands in the formula that the day and the case reach,
+  in the changed rule or in a rule that it reads.
+- Such a pair comes last. It only counts for a condition that all other pairs leave open.
+
+So name each import with its output after `#`, give each one a rule of its own, and
+assert all of these rules in every case. Give a total that is compared a rule of its own
+too. The engine works the values out from the other modules, so a wrong assertion fails
+there. An imported yes or no is no fact here and is read as before. Every other check
+reads the module as written.
 
 A reviewer looks at whether the import is the amount that the sentence means, whether a
 total has every item that the law names, and whether the printed limit itself belongs to

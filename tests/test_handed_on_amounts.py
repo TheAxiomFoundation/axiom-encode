@@ -13,6 +13,7 @@ import os
 import pytest
 import yaml
 
+from axiom_encode.harness import source_completeness
 from axiom_encode.harness.handed_on_amounts import with_amounts_as_facts
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.rules_engine_compat import run_rulespec_compile
@@ -53,11 +54,17 @@ def fact(name, dtype):
 PROVIDER = yaml.safe_dump(
     {
         "format": "rulespec/v1",
-        "inputs": [fact("income_after_deductions", "Money")],
+        "inputs": [
+            fact("income_after_deductions", "Money"),
+            fact("household_is_away", "Boolean"),
+        ],
         "rules": [
             rule("net_income", "Money", "income_after_deductions"),
             rule("yearly_income_limit", "Money", "35"),
             rule("income_is_over", "Judgment", "income_after_deductions > 35"),
+            rule("household_left", "Judgment", "household_is_away"),
+            rule("household_left_in_time", "Boolean", "household_is_away"),
+            rule("other_net_income", "Money", "income_after_deductions"),
         ],
     },
     sort_keys=False,
@@ -245,6 +252,145 @@ def test_an_imported_yes_or_no_is_no_fact():
     assert PAIR in findings(NONE, *build(NONE, results, cases))
 
 
+def with_another_import(payload, cases, output, *, changes=False, asserted=True):
+    """Hand on a yes or no whose input changes, or not, with the income."""
+    name = f"{output}_read_here"
+    dtype = "Boolean" if output.endswith("in_time") else "Judgment"
+    added = rule(name, dtype, output, NONE)
+    added["metadata"]["proof"]["atoms"].append(imported(output))
+    payload["rules"].append(added)
+    payload["imports"].append(f"{OTHER}#{output}")
+    for case in cases:
+        above = case["input"][f"{OTHER}#input.income_after_deductions"] > 35
+        case["input"][f"{OTHER}#input.household_is_away"] = away = above and changes
+        value = away if dtype == "Boolean" else ("not_holds", "holds")[away]
+        if asserted:
+            case["output"][f"{PREFIX}#{name}"] = value
+
+
+@pytest.mark.parametrize("output", ["household_left", "household_left_in_time"])
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, []),
+        ({"changes": True}, [PAIR]),
+        ({"changes": True, "asserted": False}, [PAIR]),
+        ({"asserted": False}, [PAIR]),
+    ],
+)
+def test_every_other_import_is_asserted_with_one_value(output, options, expected):
+    payload, cases = build(NONE, *made(allowance))
+    with_another_import(payload, cases, output, **options)
+    checks = findings(NONE, payload, cases)
+    assert [check for check in checks if check in (PAIR, BOUNDARY)] == expected
+
+
+@pytest.mark.parametrize("given", [True, False])
+@pytest.mark.parametrize("place", ["input", "output"])
+def test_a_second_difference_leaves_no_pair(place, given):
+    """Another input of the file, or an assertion that one of two cases has."""
+    payload, cases = build(NONE, *made(allowance), given=given)
+    payload["inputs"].append(fact("rooms", "Integer"))
+    for case, income in zip(cases, INCOMES, strict=True):
+        if place == "input":
+            case["input"][f"{PREFIX}#input.rooms"] = int(above(income))
+        elif above(income):
+            case["output"][f"{PREFIX}#income_limit"] = 35
+    assert findings(NONE, payload, cases) == [PAIR]
+
+
+def dated(payload, name, *formulas):
+    """Versions of one year each, the last one from 2026."""
+    item = next(rule for rule in payload["rules"] if rule["name"] == name)
+    item["versions"] = [
+        {
+            "effective_from": f"{2027 - number}-01-01",
+            **({"effective_to": f"{2027 - number}-12-31"} if number > 1 else {}),
+            "formula": formula,
+        }
+        for number, formula in zip(range(len(formulas), 0, -1), formulas, strict=True)
+    ]
+    item["metadata"]["proof"]["atoms"] = [
+        atom | {"path": f"versions[{number}].formula"}
+        for number, _formula in enumerate(formulas)
+        for atom in item["metadata"]["proof"]["atoms"]
+    ]
+
+
+def test_the_pairs_fill_only_what_every_other_one_leaves_open(monkeypatch):
+    """The last step gets the open conditions and no pair of the steps before."""
+    first = "No deduction is allowed if a member left or the net income exceeds $35."
+    second = "No benefit is allowed if the net income of the household exceeds $35."
+    third = "No credit is allowed if a member left."
+    law = f"(1) {first}\n(2) {second}\n(3) {third}"
+    results = {
+        "income_exceeds_limit": ("Judgment", f"{INCOME} > income_limit"),
+        "benefit_is_allowed": ("Judgment", "not income_exceeds_limit"),
+        "credit_is_allowed": ("Judgment", "true"),
+    }
+    cases = [
+        (income, {"member_left": left}, [income > 35, income <= 35, not left])
+        for income, left in ((35, False), (35, True), (36, False))
+    ]
+    payload, tests = build(law, results, cases)
+    for item in payload["rules"]:
+        for atom in item["metadata"]["proof"]["atoms"]:
+            if "source" in atom:
+                credit = item["name"] == "credit_is_allowed"
+                atom["source"]["excerpt"] = third if credit else second
+    dated(payload, "credit_is_allowed", "true", "not member_left")
+
+    matching = source_completeness._unwitnessed_exception_branches
+    steps = []
+
+    def recorded(branches, **options):
+        left_open = matching(branches, **options)
+        steps.append((branches, options["toggled_exception_selectors"], left_open))
+        return left_open
+
+    monkeypatch.setattr(
+        source_completeness, "_unwitnessed_exception_branches", recorded
+    )
+    assert findings(law, payload, tests) == [PAIR]
+    (_branches, pairs, left_open), (asked, amounts, still_open) = steps
+    assert [branch.path for branch in left_open] == [("1",), ("2",)]
+    assert asked == left_open and amounts and not amounts & pairs
+    assert [branch.path for branch in still_open] == [("1",)]
+
+
+@pytest.mark.parametrize(
+    "formulas",
+    [
+        (f"{INCOME} > income_limit", f"{INCOME} > 35"),
+        (f"(false and {INCOME} > income_limit) or {INCOME} > 35",),
+    ],
+)
+def test_the_comparison_stands_where_the_day_reaches_it(formulas):
+    payload, cases = build(NONE, *made(allowance))
+    dated(payload, "income_exceeds_limit", *formulas)
+    if len(formulas) > 1:
+        cases.append(copy.deepcopy(cases[0]) | {"name": "before", "period": "2025-05"})
+    assert findings(NONE, payload, cases) == [PAIR]
+
+
+@pytest.mark.parametrize(
+    ("compared", "expected"),
+    [
+        (f"{INCOME} > (income_limit)", []),
+        (f"({INCOME}) > income_limit", []),
+        (f"(wages + {INCOME}) > income_limit", [PAIR]),
+    ],
+)
+def test_the_compared_amount_is_a_name(compared, expected):
+    """A total needs a rule of its own."""
+    payload, cases = build(NONE, *made(allowance))
+    payload["inputs"].append(fact("wages", "Money"))
+    for case in cases:
+        case["input"][f"{PREFIX}#input.wages"] = 0
+    dated(payload, "income_exceeds_limit", compared)
+    assert findings(NONE, payload, cases) == expected
+
+
 def without_the_assertion(payload, cases):
     for case in cases:
         if case["input"][f"{OTHER}#input.income_after_deductions"] >= 35:
@@ -254,6 +400,13 @@ def without_the_assertion(payload, cases):
 def asserted_for_another_module(payload, cases):
     for case in cases:
         case["output"][f"{OTHER}#{INCOME}"] = case["output"].pop(f"{PREFIX}#{INCOME}")
+
+
+def asserted_without_an_address(payload, cases):
+    for case in cases:
+        case["output"] = {
+            key.rsplit("#", 1)[-1]: value for key, value in case["output"].items()
+        }
 
 
 def with_rows(payload, cases):
@@ -321,6 +474,27 @@ def import_set_by_an_entry(payload, cases):
     set_by_another_entry(payload, cases, f"{OTHER}#net_income")
 
 
+def import_not_declared(payload, cases):
+    payload["imports"] = []
+
+
+def import_named_like_a_parameter(payload, cases):
+    law = handing_on(payload)["metadata"]["proof"]["atoms"][0]["source"]["excerpt"]
+    payload["rules"].append(rule("net_income", "Money", "35", law))
+
+
+def import_named_like_an_input(payload, cases):
+    payload["inputs"].append(fact("net_income", "Money"))
+
+
+def another_import_in_the_next_version(payload, cases):
+    dated(payload, INCOME, "net_income", "other_net_income")
+    handing_on(payload)["metadata"]["proof"]["atoms"].append(
+        imported("other_net_income") | {"path": "versions[1].formula"}
+    )
+    payload["imports"].append(f"{OTHER}#other_net_income")
+
+
 def read_directly(payload, cases):
     for item in payload["rules"]:
         text = item["versions"][0]["formula"]
@@ -334,6 +508,7 @@ def read_directly(payload, cases):
     [
         without_the_assertion,
         asserted_for_another_module,
+        asserted_without_an_address,
         with_rows,
         asserted_as_a_list,
         given_by_an_owner,
@@ -346,6 +521,10 @@ def read_directly(payload, cases):
         listed_twice,
         set_by_another_entry,
         import_set_by_an_entry,
+        import_not_declared,
+        import_named_like_a_parameter,
+        import_named_like_an_input,
+        another_import_in_the_next_version,
         read_directly,
     ],
 )
@@ -374,11 +553,12 @@ def test_only_the_bare_name_hands_an_amount_on(formula, output):
     payload, _cases = build(GETS, *made(deduction))
     item = handing_on(payload)
     derived = {r["name"]: r for r in payload["rules"] if r["kind"] == "derived"}
-    listed = payload["rules"]
-    assert INCOME not in with_amounts_as_facts(derived, listed, {}, None).rules
+    view = with_amounts_as_facts(derived, {}, payload, {}, PREFIX)
+    assert INCOME not in view.rules
     item["versions"][0]["formula"] = formula
     item["metadata"]["proof"]["atoms"][-1]["import"]["output"] = output
-    assert with_amounts_as_facts(derived, listed, {}, None).rules == derived
+    payload["imports"] = [f"{OTHER}#{output}"]
+    assert with_amounts_as_facts(derived, {}, payload, {}, PREFIX).rules == derived
 
 
 def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine):
