@@ -998,10 +998,13 @@ no start (`replacement_carry_refusal`). All of these hold:
   earlier start, but only when the date is 2017-01-01, the first day that eCFR
   serves. When the date is later, eCFR showed another text, or no such paragraph,
   before it, and an earlier start is refused. A start after the date is refused,
-  because the text was already in force. The check sees the date in neither case
-  when the text above the unit prints one or when the unit is composed of more
-  rows; such a unit is judged as a row without the field. A field that
-  is no proof stays a barrier.
+  because the text was already in force. When the text above the unit prints a
+  date, or when the unit is composed of more rows, only the refusal of an earlier
+  start holds, for the latest date of the rows: a rule under a dated text can
+  start later than its text. A unit that is a slice of a stored row takes the
+  date of that row. That can be too strict, because another part of the row can
+  have changed; a corpus row for the paragraph itself gives it its own date. A
+  field that is no proof stays a barrier.
 - The text above the unit was read, and it prints no start word with a date after
   the carried start, also when the unit itself prints a date. The reader is the
   one of the `snapshot` basis: headings and own texts of the stored rows above. A

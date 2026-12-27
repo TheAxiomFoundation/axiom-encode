@@ -340,13 +340,17 @@ class MetadataStartDates:
     date takes the place of the snapshot. So is a field that is no proof, for
     any reason of form. A proof that gives this unit no date, because of the
     text above it, says nothing against the snapshot and is not one of them
-    (:func:`candidate_start_date_evidence`).
+    (:func:`candidate_start_date_evidence`). ``text_changed_on`` is the latest
+    proved date of the unit's rows, also under a dated text above and in a
+    composed unit, unless it is the publisher's first day: before it, the
+    publisher showed another text, or none.
     """
 
     dates: tuple[tuple[str, date], ...] = ()
     unreadable_fields: tuple[str, ...] = ()
     yearly_edition: bool = False
     unchanged_since: date | None = None
+    text_changed_on: date | None = None
 
     @property
     def states_a_date(self) -> bool:
@@ -3336,8 +3340,9 @@ def replacement_carry_refusal(
     (``unchanged_since``) is not a date that the source states. A start on it is
     judged as on a row without the field. So is an earlier start, but only when
     the date is the publisher's first day, before which nothing can be compared;
-    else the publisher showed another text, or none, before it. A later start is
-    refused, because the text was already in force.
+    else the publisher showed another text, or none, before it
+    (``text_changed_on``, which a dated text above the unit does not hide). A
+    later start is refused, because the text was already in force.
 
     One barrier of (2) can be lifted, by a second decision of the same day:
     a date that the unit text prints, when a reviewed record says of every
@@ -3381,16 +3386,18 @@ def replacement_carry_refusal(
         )
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
-    proved = (evidence.stated_metadata or MetadataStartDates()).unchanged_since
+    stated_metadata = evidence.stated_metadata or MetadataStartDates()
+    proved = stated_metadata.unchanged_since
     if proved is not None and start > proved:
         return (
             f"the corpus proves this text unchanged since `{proved}`, which is "
             "before this start"
         )
-    if proved not in (None, start, UNCHANGED_SINCE_FIRST_SERVED):
+    changed_on = stated_metadata.text_changed_on
+    if changed_on is not None and start < changed_on:
         return (
-            f"before `{proved}` the publisher's text, the text above it or its "
-            "place was different, or the unit was not there"
+            f"before `{changed_on}` the publisher's text of the unit's corpus row, "
+            "the text above it or its place was different, or it was not there"
         )
     # On the publisher's first day no earlier text can be compared, so the proof
     # says nothing against an earlier start.
@@ -4266,6 +4273,9 @@ def candidate_start_date_evidence(
             if UNCHANGED_SINCE_FIELD in (record.metadata or {})
         ]
         if None not in proofs:
+            changed_on = max(proofs)
+            if changed_on != UNCHANGED_SINCE_FIRST_SERVED:
+                stated = replace(stated, text_changed_on=changed_on)
             # A composed text has no proved date: a row that was removed between
             # its rows shows in none of them.
             if not components and _text_above_is_dateless(
