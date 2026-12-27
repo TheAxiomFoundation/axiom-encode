@@ -23,7 +23,8 @@ ROUND = "If the third digit is five or more, increase the second digit by one."
 REST = f"the income is above $875 a month. {ROUND}"
 BODIES = {BEFORE: LEAD, UNIT: OWN, AFTER: REST}
 OTHER = f"{DOCUMENT}/page-17"
-TEXTS = BODIES | {OTHER: "The limit is $925.", DOCUMENT: "\n\n".join(BODIES.values())}
+TEXTS = BODIES | {OTHER: "The limit is $925."}
+TEXTS[DOCUMENT] = "\n\n".join(TEXTS.values())
 GIVEN = {"neighbour_pages": {AFTER: REST}}
 
 
@@ -79,6 +80,10 @@ ABOVE = "the income is above $875 a month."
         [(AFTER, "")],
         # The same words under the path of the document that holds the page.
         [(DOCUMENT, ABOVE)],
+        # A quote over the page break holds words of both pages.
+        [(DOCUMENT, f"20 dollars if\n\n{ABOVE}")],
+        [(DOCUMENT, f"20 dollars if\n\n{ABOVE[:24]}")],
+        [(DOCUMENT, "\n\n".join((OWN, REST, "The limit is $925.")))],
     ],
 )
 def test_an_amount_of_the_neighbour_page_proves_no_number(atoms):
@@ -89,6 +94,18 @@ def test_an_amount_of_the_neighbour_page_proves_no_number(atoms):
     assert _numbers(20, *atoms, **GIVEN) == []
     # The check of a stored module keeps the evidence that it had.
     assert _numbers(875, *atoms) == []
+
+
+def test_a_quote_over_the_break_before_the_unit_proves_no_number():
+    before = "The worker adds $615"
+    quote = [(DOCUMENT, "adds $615\n\nThe home is owned.")]
+    texts = {"proof_source_texts": TEXTS | {DOCUMENT: f"{before}\n\n{OWN}"}}
+    assert _numbers(615, *quote, **texts) == []
+    assert _numbers(615, *quote, **texts, neighbour_pages={BEFORE: before}) != []
+
+
+def test_the_document_still_proves_a_number_of_a_third_page():
+    assert _numbers(925, (DOCUMENT, "The limit is $925."), **GIVEN) == []
 
 
 def test_a_quote_of_the_neighbour_page_opens_no_other_way():

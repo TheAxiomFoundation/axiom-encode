@@ -31,6 +31,7 @@ from axiom_encode.corpus_resolver import (
     LocalCorpusRelease,
     resolve_local_corpus_source,
 )
+from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.admission import (
     COMPLETE_SOURCE_UNIT_CATEGORIES,
     admission_identity,
@@ -338,6 +339,38 @@ def test_admission_differential_production_fixtures(
         assert score.missing_authoritative_occurrences == 0
     if "complete-source-unit:numeric-recall" in score.refusal_categories:
         assert score.missing_authoritative_occurrences > 0
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_the_check_before_an_apply_knows_the_neighbour_pages(
+    context, monkeypatch, refresh
+):
+    """An apply can go on after a failed gate, so its own check has the rule too.
+
+    A refresh of a manifest keeps the module; it is checked as a stored one.
+    """
+
+    pages = {"us/manual/fixture/page-2": "The limit is $875."}
+    asked, seen = [], []
+    monkeypatch.setattr(
+        cli._surrounding_context,
+        "neighbour_page_texts",
+        lambda path, _release: asked.append(path) or pages,
+    )
+    numbers = validator_pipeline.find_ungrounded_numeric_issues_scoped
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs["neighbour_pages"])
+        return numbers(*args, **kwargs)
+
+    monkeypatch.setattr(
+        validator_pipeline, "find_ungrounded_numeric_issues_scoped", spy
+    )
+    result, options = context()
+    setattr(result, cli._MANIFEST_ONLY_REFRESH_ATTR, refresh)
+    cli._validate_generated_encoding_in_policy_overlay_with_release(result, **options)
+    assert set(asked) == (set() if refresh else {"us/statute/26/1"})
+    assert seen and all(given_to == ({} if refresh else pages) for given_to in seen)
 
 
 _DIFFERENTIAL_SENTENCES = (

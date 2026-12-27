@@ -11652,20 +11652,33 @@ def _contains_a_unit(citation_path: str, unit_paths: Iterable[str]) -> bool:
     return any(path.startswith(above) for path in unit_paths)
 
 
+def _quotes_text_of(words: str, page: str) -> bool:
+    """Whether a quote holds text of ``page``: it stands on that page, it runs over
+    a page break and starts or ends with the page's own end or start, or it holds
+    the whole page."""
+
+    if _source_evidence_fragment_is_body_bound(words, page):
+        return True
+    quote, text = (re.findall(r"\w+", side.casefold()) for side in (words, page))
+    if not text:
+        return False
+    return f" {' '.join(text)} " in f" {' '.join(quote)} " or any(
+        quote[-size:] == text[:size] or quote[:size] == text[-size:]
+        for size in range(1, min(len(quote), len(text)) + 1)
+    )
+
+
 def _from_neighbour_page(
     citation_path: str, words: str, neighbour_pages: Mapping[str, str] | None
 ) -> bool:
     """Whether an atom rests on a page that the encoder got only to read a cut
     sentence or list (#2813): it names that page, or it names a text that holds the
-    page and quotes words that the page prints. Such words ground no number."""
+    page and quotes words of the page, also together with words of the unit. Such
+    words ground no number."""
 
     cited = citation_path.strip("/")
     return any(
-        cited == path
-        or (
-            path.startswith(cited + "/")
-            and _source_evidence_fragment_is_body_bound(words, text)
-        )
+        cited == path or (path.startswith(cited + "/") and _quotes_text_of(words, text))
         for path, text in (neighbour_pages or {}).items()
     )
 
@@ -20630,8 +20643,9 @@ def find_ungrounded_numeric_issues_scoped(
     grounding when the content cannot be parsed per rule.
 
     ``neighbour_pages`` are the pages, by path, that the encoder got only to read a
-    cut sentence or list; no number rests on them. Only the encode's own gate knows
-    them. A check of a stored module doesn't, and stays as it was.
+    cut sentence or list; no number rests on them. Only the encode's own gate and
+    the check before an apply know them. A check of a stored module doesn't, and
+    stays as it was.
     """
     module_source = (module_source_text or "").strip()
     try:
@@ -40288,6 +40302,7 @@ class ValidatorPipeline:
         source_citation_path: str | None = None,
         amendment_source_texts: Mapping[str, str] | None = None,
         amendment_documents: Sequence[object] = (),
+        neighbour_pages: Mapping[str, str] | None = None,
         rulespec_dependency_roots: Iterable[Path] = (),
         validation_staging_root: Path | None = None,
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
@@ -40431,6 +40446,7 @@ class ValidatorPipeline:
         # Keep the authenticated metadata as well as the bodies: source text
         # alone cannot establish the legal start of amendment-backed behavior.
         self.amendment_documents = copy.deepcopy(tuple(amendment_documents))
+        self.neighbour_pages = dict(neighbour_pages or {})
         self.amendment_source_texts: dict[str, str] = {}
         for raw_citation_path, raw_source_text in amendment_source_texts.items():
             if not isinstance(raw_citation_path, str):
@@ -43799,6 +43815,7 @@ class ValidatorPipeline:
                     proof_source_texts=numeric_source_texts,
                     require_complete_source_unit=self.require_complete_source_unit,
                     amendment_source_texts=self.amendment_source_texts,
+                    neighbour_pages=self.neighbour_pages,
                 )
             )
         issues.extend(find_deprecated_source_url_issues(content))

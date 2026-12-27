@@ -952,10 +952,10 @@ _NEIGHBOUR_PAGE_USE = """\
   exception, a direction, or an item of the cut list that the rule needs ("all of
   the following", "any of", "unless"). Use an input that names the real fact.
 - All else on the neighbour page belongs to that page: an item of the cut list
-  that is a rule of its own, every other sentence, and every amount. Never state
-  such an amount in this unit's module, also when the cut sentence leads to it:
-  import that page's rule when the workspace has it, or else use an input that
-  names the amount."""
+  that is a rule of its own, every other sentence, and every number: an amount, a
+  percent, an age, a number of days. Never state such a number in this unit's
+  module, also when the cut sentence leads to it: import that page's rule when the
+  workspace has it, or else use an input that names the fact or the amount."""
 _NEIGHBOUR_PAGE_SCOPE = """\
 - The unit to encode is still `./source.txt` alone. Encode no rule, amount or
   result of the neighbour page; the next line says which limits count."""
