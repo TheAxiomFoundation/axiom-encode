@@ -12050,15 +12050,21 @@ def _review_surrounding_context(
     release: LocalCorpusRelease,
     source_unit: CorpusSourceUnit | None = None,
 ) -> _surrounding_context.SurroundingContext:
-    """The text around the attested unit, as the encoder input holds it."""
+    """The text around the attested unit, as the encoder input holds it.
+
+    The encode's own review also gives ``source_unit``, the unit that it encoded.
+    Its heading comes along then. A review that runs apart from the encode knows
+    the unit's path alone, which doesn't say what the encoder was shown.
+    """
 
     from .harness import evals
 
     requested = source_attestation.get("requested_corpus_citation_path")
-    if not isinstance(requested, str):
-        return evals.review_surrounding_context(None, release, None)
-    shown_heading = evals.encoder_shown_heading(requested, release, source_unit)
-    return evals.review_surrounding_context(requested, release, shown_heading)
+    return evals.review_surrounding_context(
+        requested if isinstance(requested, str) else None,
+        release,
+        None if source_unit is None else evals.encoder_shown_heading(source_unit),
+    )
 
 
 def _promotion_generalist_review_record(
@@ -16890,7 +16896,7 @@ def _create_review_record(args) -> int:
             rulespec_relative=relative,
             advisory_context="" if replacement is None else replacement["context"],
             surrounding_context=_review_surrounding_context(
-                source_unit.source_attestation, corpus_release, source_unit
+                source_unit.source_attestation, corpus_release
             ),
         )
         issues = review.issues if isinstance(review.issues, list) else []
@@ -82898,9 +82904,7 @@ def _cmd_eval_suite_revalidate_with_signer(args, evidence_signing_key):
                 Path(result.context_manifest_file),
                 expected_manifest_sha256=result.context_manifest_sha256 or "",
             ),
-            shown_heading=encoder_shown_heading(
-                source_unit.requested, corpus_release, source_unit
-            ),
+            shown_heading=encoder_shown_heading(source_unit),
         )
         validation_error = _eval_artifact_validation_error(
             result.metrics,

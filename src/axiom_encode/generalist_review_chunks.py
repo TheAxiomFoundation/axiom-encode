@@ -615,17 +615,19 @@ class ReviewSource:
 
     ``single_call_context`` is the review context of the one call that shows
     the start of the excerpt; a chunked call puts one chunk of ``text``
-    between the same two context strings.
+    between the same two context strings. ``heading_guidance`` follows them. It
+    is apart, because a review goes without it when it makes a call too long.
     """
 
     text: str
     context_before: str = ""
     context_after: str = ""
+    heading_guidance: str = ""
 
     def single_call_context(self) -> str:
         return (
             f"{self.context_before}{self.text[:SINGLE_CALL_SOURCE_CHARS]}"
-            f"{self.context_after}"
+            f"{self.context_after}{self.heading_guidance}"
         )
 
 
@@ -1060,7 +1062,7 @@ def chunked_review_prompts(
             sections += (
                 "\n## Review Context\n"
                 f"{review_source.context_before}{shown}"
-                f"{review_source.context_after}\n"
+                f"{review_source.context_after}{review_source.heading_guidance}\n"
             )
         elif review_context:
             sections += f"\n## Review Context\n{review_context}\n"

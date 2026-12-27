@@ -12065,28 +12065,24 @@ GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
 GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
 
 
-def encoder_shown_heading(
-    citation_path: str,
-    release: _corpus_resolver.LocalCorpusRelease,
-    source_unit: CorpusSourceUnit | None = None,
-) -> str | None:
-    """The heading that the encoder input of a unit shows, for a later review.
+def encoder_shown_heading(source_unit: CorpusSourceUnit) -> str | None:
+    """The heading that the encoder input of a unit shows, for its review.
 
-    An encode hands ``EvalWorkspace.shown_heading`` on. A review that runs apart
-    from the encode has no workspace; it renders the input of the same unit and
-    keeps the heading in the same way. Give ``source_unit`` where it is known: a
-    unit that an amending section asked for prints that request, and its
-    citation path alone doesn't say so.
+    An encode hands ``EvalWorkspace.shown_heading`` on. The encode's review of the
+    applied files and the re-check of a suite have the unit and no workspace; they
+    render the same input again. A unit that an amending section asked for has
+    none: the heading stands over the unit, and the request is about the change.
     """
 
-    unit = source_unit or resolve_corpus_source_unit(citation_path, release)
-    if unit.publisher_heading is None:
+    if source_unit.publisher_heading is None or source_unit.amendment_request:
         return None
     rendered = _render_injected_context(
-        unit.provision_metadata, unit.amendment_documents
+        source_unit.provision_metadata, source_unit.amendment_documents
     )
     return _shown_publisher_heading(
-        unit.publisher_heading, unit.provision_metadata, rendered.provision_text
+        source_unit.publisher_heading,
+        source_unit.provision_metadata,
+        rendered.provision_text,
     )
 
 
@@ -12140,6 +12136,9 @@ def generalist_review_source(
             "Judge citation fidelity against the embedded source-text docstring and this authoritative source excerpt:\n\n"
         ),
         context_after=context_after,
+        heading_guidance=_surrounding_context.reviewer_heading_guidance(
+            surrounding_context
+        ),
     )
 
 
@@ -13997,7 +13996,9 @@ def _run_single_eval_once(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=workspace.amendment_documents,
-            shown_heading=workspace.shown_heading,
+            shown_heading=workspace.shown_heading
+            if source_unit.amendment_request is None
+            else None,
             protected_review_excerpts=_workspace_quoted_review_finding_excerpts(
                 workspace
             ),
@@ -14374,7 +14375,9 @@ def _run_single_source_eval(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=workspace.amendment_documents,
-            shown_heading=workspace.shown_heading,
+            shown_heading=workspace.shown_heading
+            if amendment_request is None
+            else None,
             protected_review_excerpts=_workspace_quoted_review_finding_excerpts(
                 workspace
             ),

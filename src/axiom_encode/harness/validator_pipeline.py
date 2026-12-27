@@ -836,6 +836,12 @@ NON_BLOCKING_ISSUE_PREFIX = "[non-blocking] "
 REVIEW_CALLS_DETAIL = "review_calls"
 
 
+HEADING_NOT_SHOWN = (
+    "The reviewer did not see the publisher heading of the source slice: with it a "
+    f"call would need more than {MAX_PROMPT_BYTES} bytes."
+)
+
+
 def non_blocking_issue_text(issue: str) -> str:
     """Mark one issue as non-blocking. A blocking issue carries no mark."""
 
@@ -45947,7 +45953,43 @@ class ValidatorPipeline:
         call passes. When the calls cannot show the whole candidate, no call
         is made: the result has no score and its error starts with
         ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
+
+        A unit's heading (``ReviewSource.heading_guidance``) never costs it a
+        review: when no call can be made with it, the same calls are made
+        without it, and a non-blocking issue says so.
         """
+
+        def review(context: str | None, source: ReviewSource | None):
+            return self._run_reviewer_calls(
+                reviewer_type, rulespec_file, oracle_context, context, source
+            )
+
+        def no_call_was_made(result: ValidationResult) -> bool:
+            return (result.error or "").startswith(REVIEW_INCOMPLETE)
+
+        result = review(review_context, review_source)
+        if (
+            review_source is None
+            or not review_source.heading_guidance
+            or not no_call_was_made(result)
+        ):
+            return result
+        review_source = dataclass_replace(review_source, heading_guidance="")
+        result = review(review_source.single_call_context(), review_source)
+        if not no_call_was_made(result):
+            result.issues.append(non_blocking_issue_text(HEADING_NOT_SHOWN))
+        return result
+
+    def _run_reviewer_calls(
+        self,
+        reviewer_type: str,
+        rulespec_file: Path,
+        oracle_context: Optional[dict],
+        review_context: str | None,
+        review_source: ReviewSource | None,
+    ) -> ValidationResult:
+        """The calls of one review (see :meth:`_run_reviewer`)."""
+
         start = time.time()
 
         # Read RuleSpec file content
@@ -46081,6 +46123,14 @@ Output ONLY valid JSON:
 
 {_REVIEW_REPLY_SHAPE}
 """
+        if (
+            review_source is not None
+            and review_source.heading_guidance
+            and len(prompt.encode("utf-8", "surrogatepass")) > MAX_PROMPT_BYTES
+        ):
+            return self._incomplete_review_result(
+                f"the call would need more than {MAX_PROMPT_BYTES} bytes", start=start
+            )
         prompt_sha256 = _sha256_text(prompt)
         # The prompt quotes a bounded prefix of each file; record whether the
         # reviewer was shown the whole of what the digests above name.

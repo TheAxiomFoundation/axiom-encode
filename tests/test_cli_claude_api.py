@@ -1,6 +1,7 @@
 """CLI policy and reviewer switches for the prompt-only Messages runner."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from tests.test_evals import (
     _fake_source_runner,
     _strict_eval_suite_manifest_payload,
     _write_test_corpus_provision,
+    _write_test_corpus_release,
 )
 
 
@@ -364,6 +366,62 @@ def test_revalidation_preserves_verified_reviewer_setting_in_signed_evidence(
                     "skip_reviewers", False
                 )
         assert effective_settings == [skip_reviewers] * revalidation_count
+
+
+def test_revalidation_gives_the_reviewer_the_heading_of_the_unit(monkeypatch, tmp_path):
+    """The heading that the encoder input shows, and none for an amendment request."""
+
+    install_test_eval_evidence_keys(monkeypatch)
+    path = "us/statute/7/2017"
+    release = _write_test_corpus_release(
+        tmp_path,
+        [
+            {
+                "citation_path": path,
+                "heading": "Renters only",
+                "body": "authoritative source text",
+                "metadata": {"title": "Food stamps"},
+            },
+            {"citation_path": "us/statute/7", "heading": "Agriculture", "body": "All."},
+        ],
+    )
+    manifest_path = tmp_path / "suite.yaml"
+    manifest_path.write_text(json.dumps(_strict_eval_suite_manifest_payload()))
+    engine, output = tmp_path / "engine", tmp_path / "out"
+    engine.mkdir()
+    result = _fake_eval_result("openai-gpt-5.4", "fixture")
+    with patch.object(
+        evals, "run_source_eval", side_effect=_fake_source_runner([result])
+    ):
+        evals.run_eval_suite(
+            manifest=evals.load_eval_suite_manifest(manifest_path),
+            output_root=output,
+            axiom_rules_path=engine,
+            policy_repo_path=tmp_path / "rulespec-us",
+            corpus_release=release,
+        )
+    args = SimpleNamespace(
+        source_output=output,
+        manifest=manifest_path,
+        axiom_rules_path=engine,
+        policy_repo_path=tmp_path / "rulespec-us",
+        corpus_path=release.root,
+        json=True,
+    )
+    unit = evals.resolve_corpus_source_unit(path, release)
+    assert unit.publisher_heading == "Renters only"
+    evaluate = Mock(return_value=result.metrics)
+    monkeypatch.setattr(cli, "evaluate_artifact", evaluate)
+    for request in (None, "us/statute/pl-1/2"):
+        asked = replace(unit, amendment_request=request)
+        monkeypatch.setattr(cli, "resolve_corpus_source_unit", lambda *_: asked)
+        with pytest.raises(SystemExit) as stopped:
+            cli.cmd_eval_suite_revalidate(args)
+        assert stopped.value.code == 0
+    assert [call.kwargs["shown_heading"] for call in evaluate.call_args_list] == [
+        "Renters only",
+        None,
+    ]
 
 
 def test_eval_suite_verification_receives_current_reviewer_state(monkeypatch, tmp_path):
