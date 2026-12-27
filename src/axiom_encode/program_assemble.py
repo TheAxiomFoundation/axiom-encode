@@ -100,7 +100,8 @@ passes only when all of these hold, and lists every reason otherwise:
 ``programs/<program>/<period>.yaml`` has its slot map at
 ``.axiom/composer/<program>/<period>.slot-map.yaml``, because ``programs/`` holds
 program files only. It fails on a slot map in another place and on a generated
-program file without its slot map. It names every other file
+program file without its slot map. A slot map whose program file isn't there yet
+passes, and is named; it fails if ``--base-ref`` has that file. It names every other file
 under ``programs/`` that it does not check. With ``--base-ref``
 it also fails when a slot map of the base was removed while its program
 file stays. Both refuse a checkout whose ``.axiom/workflow-toolchain.toml``
@@ -3032,6 +3033,10 @@ def not_checked(root: Path) -> list[str]:
     )
 
 
+#: What ``--check-all`` says about a request whose program file isn't there.
+NOT_BUILT = "asked for, not built yet"
+
+
 def check_all(
     root: Path,
     verifier: Any,
@@ -3046,6 +3051,9 @@ def check_all(
     pass ``--check``. A program file with the generated header must have its
     slot map, so a generated file is never left unchecked. Hand-written
     program files without a slot map are not this check's subject.
+
+    A slot map comes first, and a job writes its program file later. Until then the
+    slot map passes with ``NOT_BUILT``, but not if the base has the program file.
     """
 
     results: dict[str, list[str]] = {}
@@ -3066,6 +3074,12 @@ def check_all(
         results[str(root)] = [pin]
     try:
         records = _base_records(root, base_ref)
+        built = {
+            path
+            for _, path in (
+                _base_files(root, base_ref, PROGRAMS_ROOT) if base_ref else ()
+            )
+        }
     except (AssembleError, OSError, ValueError) as exc:
         return {**results, f"{PROGRAMS_ROOT}@{base_ref}": [str(exc)]}
     # rglob does not enter a symlinked directory: refuse every symlink in both
@@ -3125,9 +3139,16 @@ def check_all(
                 f"slot map names program_file {named!r}; it must be {sibling!r}"
             )
         if not failures and not results.get(label):
-            failures, report = check_one(root, path, verifier, records)
+            if (root / sibling).exists():
+                failures, report = check_one(root, path, verifier, records)
+                lines = _said(report)
+            elif sibling in built:
+                failures = [f"{sibling} is gone, and its slot map still asks for it"]
+                lines = []
+            else:
+                lines = [NOT_BUILT]
             if said is not None:
-                said[label] = _said(report)
+                said[label] = lines
         # Merge: a symlink failure recorded above must never be overwritten.
         results.setdefault(label, []).extend(failures)
     for path in sorted(base.rglob(f"*{RULESPEC_FILE_SUFFIX}")):
@@ -3227,8 +3248,9 @@ def _run_check(options: argparse.Namespace) -> int:
             for failure in items:
                 print(f"  - {failure}", file=sys.stderr)
         return 1
+    checked = len(results) - list(said.values()).count([NOT_BUILT])
     print(
-        f"programs assemble --check: pass ({len(results)} checked, "
+        f"programs assemble --check: pass ({checked} checked, "
         f"{payload['generator']}, axiom-encode {payload['axiom_encode_version']})"
     )
     return 0

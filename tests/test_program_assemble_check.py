@@ -604,6 +604,35 @@ def test_check_all_fails_when_a_slot_map_names_another_file(tmp_path) -> None:
     assert "it must be 'programs/us-xx/snap/fy-2027.yaml'" in results[name][0]
 
 
+def test_a_request_passes_before_its_program_is_built(tmp_path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    (root / PROGRAM_FILE).unlink()
+    assert pa.run_programs(argv) == 0
+    said = capsys.readouterr().out
+    assert f"{SLOT_MAP_FILE}: asked for, not built yet" in said
+    assert "pass (0 checked" in said
+    # One that can't be read is no request.
+    slots = root / SLOT_MAP_FILE
+    slots.write_text(slots.read_text() + "more: 1\n")
+    assert pa.run_programs(argv) == 1
+    assert "slot map does not load" in capsys.readouterr().err
+
+
+def test_a_built_program_does_not_go_while_it_is_asked_for(tmp_path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
+    argv = ["assemble", "--root", str(root), "--check-all", "--base-ref", "HEAD", *KEY]
+    (root / PROGRAM_FILE).unlink()
+    assert pa.run_programs(argv) == 1
+    said = capsys.readouterr().err
+    assert f"{PROGRAM_FILE} is gone, and its slot map still asks for it" in said
+    (root / SLOT_MAP_FILE).unlink()
+    assert pa.run_programs(argv) == 0
+
+
 def test_a_slot_map_stands_at_the_path_of_its_program() -> None:
     assert pa.slot_map_of(PROGRAM_FILE) == SLOT_MAP_FILE
     for name in ("x/programs/a.yaml", "programs/a.json", SLOT_MAP_FILE):
