@@ -51,7 +51,7 @@ CHECK_STATED_RESULT = declare_check(
     ),
     cause="encoder_output",
     gate="ci",
-    site="axiom_encode/harness/stated_results.py:StatedResults.for_the_reviewer",
+    site="axiom_encode/harness/stated_results.py:for_the_reviewer",
     severity="info",
     enforcement="advisory",
 )

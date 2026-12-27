@@ -577,7 +577,7 @@
       "id": "complete-source-unit:tests/stated-imported-result",
       "requires": "The named rule reads the named imported result as the page says: it is the result that the page means, for the same person or household and the same time, and the rule reads it the right way round. No other result that the page takes from elsewhere is missing in the rule.",
       "severity": "info",
-      "site": "axiom_encode/harness/stated_results.py:StatedResults.for_the_reviewer",
+      "site": "axiom_encode/harness/stated_results.py:for_the_reviewer",
       "title": "Test cases rest on a stated imported result",
       "why": "The named cases show a condition of the rule by a result of another file. Only a reader of both pages can tell whether it is the right one."
     },

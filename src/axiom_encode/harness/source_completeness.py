@@ -199,21 +199,18 @@ from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
-from .stated_results import (
-    StatedResults,
-    known_facts,
-    states_a_result,
-)
+from .stated_results import StatedResults, known_facts, states_a_result
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
 if TYPE_CHECKING:
-    from .import_reads import ImportedProgram
     from axiom_encode.harness.worksheet_composition_evidence import (
         BoundWorksheetComposition,
     )
     from axiom_encode.harness.worksheet_replacement_evidence import (
         BoundWorksheetReplacement,
     )
+
+    from .import_reads import ImportedProgram
 
 _UNBOUND_FORMULA_DIAGNOSTIC_RULE_LIMIT = 32
 _UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT = 8
