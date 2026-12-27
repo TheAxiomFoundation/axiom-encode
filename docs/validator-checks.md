@@ -2090,7 +2090,7 @@ other filing statuses:
 Any other form is refused, also a right one. With an imported earned income the changed
 input belongs to another module, named by its plain address without `.yaml`, and neither of
 its two values is a date without quotes. The form of the formula is as strict as with a local
-input. A reviewer looks at whether the changed input is part of the earned income, and
+input. A reviewer should check whether the changed input is part of the earned income, and
 whether the earned income is below the adjusted gross income in the case that doesn't meet
 the amount.
 No other section can use this route, and neither can these two after a change of their
