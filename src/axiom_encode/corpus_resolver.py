@@ -3202,10 +3202,13 @@ def _end_statute_slice_at_sibling(
         settled = (
             # A token that is also a Roman one may open a list of its own.
             token not in {"i", "I"}
-            # ``(hh); (ii)`` continues a list of items, and a second marker of
-            # the unit's own kind and number opens another list.
+            # ``(hh); (ii)`` continues a list of items. A second marker with the
+            # number of the unit, or of the ancestor whose sibling this would
+            # be, opens another list.
             and "hh" not in listed
-            and fragments[-1] not in listed
+            and not any(fragments[item] in listed for item in sibling_levels)
+            # ``(2) of section 5`` can be a citation after any punctuation.
+            and re.match(r"\s+of\b", body[match.end("marker") :][:16]) is None
             and before.count("“") == before.count("”")
             and before.count('"') % 2 == 0
             and (
@@ -3245,6 +3248,7 @@ def _statute_marker_is_reference(
         return True  # ``section 1715 l (d)(3)`` as the corpus prints 1715l(d)(3)
     window = body[max(0, marker_start - _MAX_REFERENCE_LIST_CHARS) : marker_start]
     same_kind = 0
+    conjunctions = 0
     has_separator = has_comma = False
     while True:
         window = window.rstrip()
@@ -3262,12 +3266,15 @@ def _statute_marker_is_reference(
                 return True
             # ``under paragraph (1), and (ii) files`` leaves the citation.
             plural = label.group("plural") or label.group("short_plural")
+            if has_comma and conjunctions > 1:
+                return False  # ``subparagraphs (A) and (B), and (D) files``
             return bool(same_kind and (plural or not has_comma or same_kind > 1))
         separator = _REFERENCE_SEPARATOR.search(tail)
         if separator is None:
             return False
         has_separator = True
         has_comma = has_comma or separator.group() == ","
+        conjunctions += separator.group().lower() in {"and", "or"}
         window = window[: len(window) - len(separator.group())]
 
 
@@ -3340,21 +3347,28 @@ def _refuse_unplaced_statute_paragraph(
         return dict(_legal_marker_kind_ordinals(marker.group("token"))).get(kind, 0)
 
     paragraphs = _SLICE_BLANK_LINE.split(body.strip())
-    sibling_follows = ordinal(text[end:], own_kind) > ordinal(body, own_kind)
+    own = ordinal(body, own_kind)
+    sibling_follows = ordinal(text[end:], own_kind) == own + 1
+    children = [ordinal(paragraph, child_kind) for paragraph in paragraphs]
+    next_children = [0] * len(paragraphs)
+    for index in range(len(paragraphs) - 2, -1, -1):
+        next_children[index] = children[index + 1] or next_children[index + 1]
     last_child = 0
     for index, paragraph in enumerate(paragraphs[1:], start=1):
-        if _SLICE_LEADING_MARKER.match(paragraph) is not None:
-            last_child = ordinal(paragraph, child_kind) or last_child
+        marker = _SLICE_LEADING_MARKER.match(paragraph)
+        if marker is not None:
+            if ordinal(paragraph, own_kind) == own + 1 and re.match(
+                r"\s*[,–—-]", paragraph[marker.end() :][:4]
+            ):
+                raise CorpusSourceSliceError(
+                    f"Statute paragraph {'/'.join(fragments)!r} is followed by "
+                    "a range of its next siblings"
+                )
+            last_child = children[index] or last_child
             continue
-        next_child = next(
-            (
-                found
-                for later in paragraphs[index + 1 :]
-                if (found := ordinal(later, child_kind))
-            ),
-            0,
-        )
-        if not last_child or not (sibling_follows or next_child == last_child + 1):
+        if not last_child or not (
+            sibling_follows or next_children[index] == last_child + 1
+        ):
             raise CorpusSourceSliceError(
                 f"Statute paragraph {'/'.join(fragments)!r} is followed by "
                 "unlabelled text that may belong to its parent"

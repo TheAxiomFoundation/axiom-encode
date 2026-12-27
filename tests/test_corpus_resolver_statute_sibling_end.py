@@ -146,6 +146,48 @@ def test_statute_unit_ends_at_its_next_sibling(tmp_path, row, body, path, expect
             "19/1401a/h/2/I",
             "first item of a Roman list",
         ),
+        (
+            "7/9999/a/1",
+            "(A) In general The term “plan” means a plan that (1) is in writing; (2) "
+            "is approved; and (3) is public.\n\n(B) Next.",
+            "7/9999/a/1/A",
+            "level the text does not settle",
+        ),
+        (
+            "7/9999/a/1",
+            "(A) Rule\n\n(i) one.\n\n(ii) a person who (A) is aged; (B) is blind; or "
+            "(C) is disabled.\n\n(B) Next.",
+            "7/9999/a/1/A/ii",
+            "level the text does not settle",
+        ),
+        (
+            "7/9999/a/1",
+            "(A) Rule A person described in paragraph (2)(A); (B) of paragraph (3) "
+            "applies.\n\n(B) Next.",
+            "7/9999/a/1/A",
+            "level the text does not settle",
+        ),
+        (
+            "7/9999",
+            "(b) X\n\n(1) Y\n\n(A) if a person—\n\n(i) is aged; or\n\n(ii) is—\n\n"
+            "(I) blind; or\n\n(II) disabled,\n\nthe Secretary shall pay $100.\n\n"
+            "(c) Next.",
+            "7/9999/b/1/A/ii",
+            "may belong to its parent",
+        ),
+        (
+            "7/9999/a",
+            "(1) Rule applies.\n\n(2), (3) Repealed. Pub. L. 100–1.\n\n(4) End.",
+            "7/9999/a/1",
+            "range of its next siblings",
+        ),
+        (
+            "7/9999/a/1",
+            "(C) meets the requirements of subparagraphs (A) and (B), and (D) files "
+            "an application.",
+            "7/9999/a/1/C",
+            "level the text does not settle",
+        ),
     ],
     ids=[
         "closing-words",
@@ -154,6 +196,12 @@ def test_statute_unit_ends_at_its_next_sibling(tmp_path, row, body, path, expect
         "quoted-marker",
         "footnote-before-marker",
         "roman-item-asked-as-letter",
+        "inner-list-with-paragraph-numbers",
+        "inner-list-with-parent-letters",
+        "citation-after-semicolon",
+        "closing-words-before-letter-c",
+        "repealed-range",
+        "sibling-after-citation-list",
     ],
 )
 def test_statute_unit_with_an_open_end_is_refused(tmp_path, row, body, path, reason):
