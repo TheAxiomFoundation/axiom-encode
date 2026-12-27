@@ -1,4 +1,4 @@
-"""An import that a rule hands on, asserted by the cases, counts like a given fact.
+"""An imported amount that a rule hands on and the cases assert counts like a given one.
 
 A case can't set another module's output. Every file here is built twice: once with the
 amount imported and handed on, once with the same amount given. Both must get the same
@@ -56,6 +56,7 @@ PROVIDER = yaml.safe_dump(
         "rules": [
             rule("net_income", "Money", "income_after_deductions"),
             rule("yearly_income_limit", "Money", "35"),
+            rule("income_is_over", "Judgment", "income_after_deductions > 35"),
         ],
     },
     sort_keys=False,
@@ -73,7 +74,7 @@ def build(law, results, cases, *, given=False):
 
     formulas = " ".join(text for _dtype, text in results.values())
     named = {"net_income"} - ({"net_income"} if given else set())
-    named |= {"yearly_income_limit"} & set(formulas.split())
+    named |= {"yearly_income_limit", "income_is_over"} & set(formulas.split())
     rules = [
         rule("income_limit", "Money", "35", law),
         rule("standard_deduction", "Money", "175", law),
@@ -208,11 +209,13 @@ def made(kind, sign=">", holds=above, limit="income_limit"):
 def test_a_handed_on_amount_counts_like_a_given_one(law, kind, limit):
     """A limit in this file or in another one, compared with an imported amount."""
     results, cases = made(kind, limit=limit)
-    for given in (True, False):
-        payload, tests = build(law, results, cases, given=given)
-        assert PAIR not in findings(law, payload, tests)
-        if limit == "income_limit":
-            assert findings(law, payload, tests) == []
+    given, handed_on = (
+        findings(law, *build(law, results, cases, given=given))
+        for given in (True, False)
+    )
+    assert handed_on == given
+    assert PAIR not in given
+    assert given == [] or limit == "yearly_income_limit"
 
 
 @pytest.mark.parametrize(
@@ -229,6 +232,16 @@ def test_a_wrong_comparison_gets_the_same_finding(law, kind, sign, holds, findin
     results, cases = made(kind, sign, holds)
     for given in (True, False):
         assert findings(law, *build(law, results, cases, given=given)) == [finding]
+
+
+def test_an_imported_yes_or_no_is_no_fact():
+    """Handed on and asserted, it still leaves the condition without its pair."""
+    results = {
+        "income_exceeds_limit": ("Judgment", "income_is_over"),
+        "deduction_is_allowed": ("Judgment", "not income_exceeds_limit"),
+    }
+    cases = [(income, {}, [above(income), not above(income)]) for income in INCOMES]
+    assert PAIR in findings(NONE, *build(NONE, results, cases))
 
 
 def without_the_assertion(payload, cases):

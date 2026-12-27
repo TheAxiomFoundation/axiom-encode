@@ -1,4 +1,4 @@
-"""Let an asserted import count as a fact for printed limits and pairs of cases.
+"""Let an imported amount that a case asserts count for limits and pairs of cases.
 
 A case can't set another module's output. The check on printed limits works a rule out
 again with the next amount, and the check on pairs compares what one change does. An
@@ -6,8 +6,9 @@ imported amount had no value in either, also where every case asserts it.
 
 A rule whose whole formula is one import hands that import on and works nothing out. The
 engine checks the value that a case asserts for it. So here each such rule leaves the
-module, and its asserted value stands in the case as a given fact. The two checks then ask
-what they ask of any other fact. Every other check reads the module as written.
+module, and its asserted amount stands in the case as a given fact. The two checks then
+ask what they ask of any other fact. Every other check reads the module as written, and
+an imported yes or no is no fact here.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ _COMPARISON = re.compile(r"([A-Za-z_]\w*)\s*[<>]=?\s*([A-Za-z_]\w*)")
 
 
 class HandedOn(NamedTuple):
-    """The rules and cases with the handed-on imports as facts."""
+    """The rules and cases with the handed-on amounts as facts."""
 
     rules: dict[str, dict[str, Any]]
     cases: dict[str, list[dict[str, Any]]]
@@ -47,19 +48,20 @@ def _with_other_versions(listed_rules: Sequence[object]) -> set[str]:
     }
 
 
-def with_imports_as_facts(
+def with_amounts_as_facts(
     rules: Mapping[str, dict[str, Any]],
     listed_rules: Sequence[object],
     asserted_by_rule: Mapping[str, list[dict[str, Any]]],
     local_module: str | None,
 ) -> HandedOn:
-    """Leave out a case that doesn't assert every handed-on import that it needs."""
+    """Leave out a case that doesn't assert every handed-on amount that it needs."""
 
     unclear = _with_other_versions(listed_rules)
     kept = {
         name: rule
         for name, rule in rules.items()
         if name in unclear
+        or rule.get("dtype") == "Judgment"
         or not set(rule) <= sc.PLAIN_RULE_FIELDS
         or not {line.strip() for line in sc._rule_formula_text(rule).split("\n")}
         <= sc._rule_external_import_output_names(rule) - rules.keys()
@@ -75,16 +77,12 @@ def with_imports_as_facts(
         ) or not sc._case_outputs_belong_to_local_module(case, rules, local_module):
             return None
         facts = {
-            key: {"holds": True, "not_holds": False}.get(value)
-            if isinstance(value, str)
-            else value
+            key: value
             for key, value in case["output"].items()
             if _name(key) in rules.keys() - kept.keys()
         }
-        # Rows have a stricter check of their own, and an open answer is no fact.
-        if case.get("tables") or any(
-            isinstance(v, list | None) for v in facts.values()
-        ):
+        # Rows have a stricter check of their own.
+        if case.get("tables") or not {int, float}.issuperset(map(type, facts.values())):
             return None
         inputs = {
             key: value

@@ -34461,9 +34461,9 @@ def _companion_test_issues(
         name: [case for case in rule_cases if id(case) in row_case_originals]
         for name, rule_cases in row_asserted_by_rule.items()
     }
-    from .handed_on_amounts import amount_pairs, with_imports_as_facts
+    from .handed_on_amounts import amount_pairs, with_amounts_as_facts
 
-    handed_on = with_imports_as_facts(
+    handed_on = with_amounts_as_facts(
         principal_rules,
         (module_payload or {}).get("rules") or (),
         asserted_by_rule,
