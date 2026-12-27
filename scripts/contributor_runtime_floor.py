@@ -109,6 +109,7 @@ ENCODE_INPUT_PATHS = (
     "src/axiom_encode/harness/importer_interface.py",
     "src/axiom_encode/harness/dependency_stubs.py",
     "src/axiom_encode/harness/start_date_evidence.py",
+    "src/axiom_encode/harness/named_year_starts.py",
     "src/axiom_encode/harness/text_number_forms.py",
     "src/axiom_encode/harness/text_unchanged_since.py",
     "src/axiom_encode/harness/publisher_history_notes.py",

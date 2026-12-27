@@ -711,6 +711,21 @@ versions), in this order (`start_basis`):
   and is refused beside an "effective" date; an end ("no longer effective June
   30, 2024") and a date in an example count as an effective date. A slice is
   read alone: an "effective" date in the parent's lead-in is not seen.
+- `named_year`: it is the first day of a year that the unit text names in one of the
+  forms of [`harness/named_year_starts.py`](../src/axiom_encode/harness/named_year_starts.py).
+  The list is closed. In a codified title of the United States Code or in the CFR it is
+  October 1 before the fiscal year (31 U.S.C. 1102): an amount for a fiscal year
+  ("$283,000,000 for fiscal year 2006") or for a period of fiscal years (only its first
+  year), "Beginning with fiscal year 2021" at the start of a clause, "for fiscal year 2027
+  and each fiscal year thereafter", and "for fiscal year 1985 and thereafter". In a
+  codified State title it is January 1 of the income tax year in "For the 2023 income tax
+  year and each income tax year thereafter". An amount dates only a version whose formula
+  is that amount. Every other form dates only a rule whose own proof quotes the words from
+  the unit. Fiscal years before 1977 began on July 1 and are not read. Not in the list: a
+  rate for one fiscal year, an amount behind the year ("for fiscal year 1994, $1.67"), a
+  fiscal year of a State, a plain "tax year" or "taxable year", and a public law, bill or
+  session law, which also prints text that it strikes. The check reads the start only: that
+  the version also ends with its period is not checked here.
 - `unchanged_since`: it is exactly the date since which the corpus proves the
   row's text unchanged
   ([`harness/text_unchanged_since.py`](../src/axiom_encode/harness/text_unchanged_since.py)).
