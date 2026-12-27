@@ -265,6 +265,7 @@ from .proof_validator import (
 )
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
+from .reviewed_result_entities import reviewed_result_entities
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -23316,6 +23317,7 @@ def build_existing_target_oracle_contract(
         )
         for name in surface_names
     }
+    reviewed_entities = reviewed_result_entities(target, content)
     surfaces = tuple(
         ExistingTargetSurfaceContract(
             name=surface.name,
@@ -23330,6 +23332,8 @@ def build_existing_target_oracle_contract(
                 inferred_entities_by_name[name][0]
                 if len(inferred_entities_by_name[name]) == 1
                 and inferred_entities_by_name[name][0].lower() != surface.entity.lower()
+                # The order of a relation's names doesn't say which side counts.
+                and reviewed_entities.get(name) != surface.entity
                 else ""
             ),
         )
