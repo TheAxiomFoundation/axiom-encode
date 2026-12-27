@@ -9,8 +9,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -607,10 +605,31 @@ def test_check_all_fails_when_a_slot_map_names_another_file(tmp_path) -> None:
 
 
 CHECK_ALL = ["assemble", "--check-all", *KEY]
+PAGES = "us-xx/policies/agency/manual"
 
 
-def _based(root: Path) -> list[str]:
-    """Commit the checkout as the base, and give the command that compares with it."""
+def _request(root: Path, file: str = PROGRAM_FILE, **change) -> Path:
+    """The slot map of ``file``: the first one's, with ``change``. ``None`` drops a key."""
+
+    data = yaml.safe_load((root / SLOT_MAP_FILE).read_text())
+    data = {**data, "program_file": file, "pending": True} | change
+    path = root / pa.slot_map_of(file)
+    kept = {key: value for key, value in data.items() if value is not None}
+    path.write_text(yaml.safe_dump(kept, sort_keys=False))
+    return path
+
+
+def _pending(tmp_path: Path) -> Path:
+    """A checkout whose only program is asked for and not built yet."""
+
+    root = _check_all_tree(tmp_path)
+    (root / PROGRAM_FILE).unlink()
+    _request(root)
+    return root
+
+
+def _base(root: Path) -> list[str]:
+    """Commit the checkout, and give the command that compares with that base."""
 
     _git(root, "init", "-q")
     _git(root, "add", "-A")
@@ -618,155 +637,200 @@ def _based(root: Path) -> list[str]:
     return [*CHECK_ALL, "--root", str(root), "--base-ref", "HEAD"]
 
 
-def _request(root: Path, name: str, **change) -> None:
-    """A request beside the first one, for another file of the same program."""
-
-    data = yaml.safe_load((root / SLOT_MAP_FILE).read_text())
-    data["program_file"] = PROGRAM_FILE.replace("fy-2026", name)
-    path = root / SLOT_MAP_FILE.replace("fy-2026", name)
-    path.write_text(yaml.safe_dump(data | change, sort_keys=False))
-
-
-def test_a_request_passes_before_its_program_is_built(tmp_path, capsys) -> None:
+def test_a_program_that_is_asked_for_passes_before_it_is_built(tmp_path, capsys):
     root = _check_all_tree(tmp_path)
-    _request(root, "from-march", period="2026-03")
-    new = SLOT_MAP_FILE.replace("fy-2026", "from-march")
-    for argv in (_based(root), [*CHECK_ALL, "--root", str(root)]):
-        assert pa.run_programs(argv) == 0
+    argv = _base(root)
+    later = PROGRAM_FILE.replace("fy-2026", "from-march")
+    slots = _request(root, later, period="2026-03")
+    label = slots.relative_to(root).as_posix()
+    for command in (argv, argv[:-2]):
+        assert pa.run_programs(command) == 0
         said = capsys.readouterr().out
-        assert f"{new}: asked for, not built yet" in said
+        assert f"{label}: asked for, not built yet" in said
         assert f"{SLOT_MAP_FILE}: asked for" not in said
         assert "pass (1 checked" in said
-    # Built later, it's one more that is checked. By itself it always needs the file.
-    one = ["assemble", "--root", str(root), "--check", "--slot-map", str(root / new)]
-    assert pa.run_programs([*one, *KEY]) == 1
-    assert "unreadable: [Errno 2]" in capsys.readouterr().err
-    built = root / PROGRAM_FILE.replace("fy-2026", "from-march")
-    built.write_bytes(_assemble(root, root / new).text)
-    assert pa.run_programs([*CHECK_ALL, "--root", str(root)]) == 0
-    assert "pass (2 checked" in capsys.readouterr().out
+    one = ["assemble", "--root", str(root), "--check", "--slot-map", str(slots), *KEY]
+    assert pa.run_programs(one) == 0
+    said = capsys.readouterr().out
+    assert "asked for, not built yet" in said and "pass (0 checked" in said
+    # Whoever builds it takes the line out first.
+    slots = _request(root, later, period="2026-03", pending=None)
+    (root / later).write_bytes(_assemble(root, slots).text)
+    assert pa.run_programs(argv) == 0
+    said = capsys.readouterr().out
+    assert "asked for" not in said and "pass (2 checked" in said
+
+
+def test_a_missing_program_that_is_not_pending_fails(tmp_path, capsys) -> None:
+    root = _pending(tmp_path)
+    _request(root, pending=None)
+    assert pa.run_programs([*CHECK_ALL, "--root", str(root)]) == 1
+    said = capsys.readouterr()
+    assert f"{PROGRAM_FILE} unreadable: [Errno 2]" in said.err
+    assert "asked for" not in said.out
 
 
 @pytest.mark.parametrize(
     ("change", "why"),
     [
+        ({"pending": False}, "pending can only be true"),
+        ({"pending": "true"}, "pending can only be true"),
         ({"more": 1}, "slot map does not load"),
         ({"program": "us-xx/tanf"}, "directly under programs/us-xx/tanf/"),
-        ({"period": "banana"}, "is no year, month or day"),
-        (
-            {"roots": ["us-xx:policies/agency/manual/none"]},
-            "policies/agency/manual/none",
-        ),
+        ({"period": "winter"}, "is no year, month or day"),
+        ({"period": "2028-13"}, "is no year, month or day"),
+        ({"period": "2028-02-30"}, "is no year, month or day"),
+        ({"roots": ["us-xx:policies/agency/manual/none"]}, "agency/manual/none"),
         ({"outputs": ["no_such_output"]}, "no_such_output"),
     ],
 )
-def test_a_request_is_checked_before_its_program_is_built(
+def test_a_pending_request_is_checked_like_any_other(
     tmp_path, capsys, change: dict, why: str
 ) -> None:
-    root = _check_all_tree(tmp_path)
-    (root / PROGRAM_FILE).unlink()
-    _request(root, "fy-2026", **change)
+    root = _pending(tmp_path)
+    assert pa.run_programs([*CHECK_ALL, "--root", str(root)]) == 0
+    _request(root, **change)
+    capsys.readouterr()
     assert pa.run_programs([*CHECK_ALL, "--root", str(root)]) == 1
     said = capsys.readouterr()
     assert why in said.err
-    assert f"{PROGRAM_FILE} unreadable" not in said.err
+    assert "asked for" not in said.out
 
 
-def test_a_request_needs_signed_pages_before_its_program_is_built(tmp_path) -> None:
-    root = _check_all_tree(tmp_path)
-    (root / PROGRAM_FILE).unlink()
-    results = pa.check_all(root, None)
-    assert "is not signed" in " ".join(results[SLOT_MAP_FILE])
+@pytest.mark.parametrize("period", ["2028-13", "2028-02-30"])
+def test_a_period_is_a_real_day_for_every_request(passing, period: str) -> None:
+    root, slots = passing
+    slots.write_text(slots.read_text().replace("2026-01", f"'{period}'"))
+    _only(_check(root, slots), "is no year, month or day")
 
 
-def test_only_a_missing_file_is_not_built_yet(tmp_path) -> None:
-    root = _check_all_tree(tmp_path)
-    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-    (root / PROGRAM_FILE).unlink()
-    (root / PROGRAM_FILE).mkdir()
-    _only(pa.check_all(root, verifier)[SLOT_MAP_FILE], "unreadable: [Errno 21]")
-    (root / PROGRAM_FILE).rmdir()
-    (root / PROGRAM_FILE).parent.rmdir()
-    assert pa.check_all(root, verifier) == {SLOT_MAP_FILE: []}
-    (root / PROGRAM_FILE).parent.write_text("in the way")
-    _only(pa.check_all(root, verifier)[SLOT_MAP_FILE], "unreadable: [Errno 20]")
+def test_a_program_file_has_no_name_of_a_slot_map(passing) -> None:
+    root, slots = passing
+    slots.write_text(slots.read_text().replace("fy-2026.yaml", "fy.slot-map.yaml"))
+    _only(_check(root, slots), "under programs/us-xx/snap/, and no .slot-map.yaml")
 
 
-def test_a_built_program_does_not_go_while_it_is_asked_for(tmp_path, capsys) -> None:
-    root = _check_all_tree(tmp_path)
-    argv = _based(root)
-    (root / PROGRAM_FILE).unlink()
-    gone = f"{PROGRAM_FILE} is gone, and a slot map still asks for it"
-    assert pa.run_programs(argv) == 1
-    assert gone in capsys.readouterr().err
-    # Another name for the request of the same program and first day hides nothing.
-    _request(root, "again", period="2026-01-01")
-    slots = root / SLOT_MAP_FILE
-    slots.unlink()
-    assert pa.run_programs(argv) == 1
-    assert gone in capsys.readouterr().err
-    # With its program written again it's a new pair.
-    again = root / SLOT_MAP_FILE.replace("fy-2026", "again")
-    file = root / PROGRAM_FILE.replace("fy-2026", "again")
-    file.write_bytes(_assemble(root, again).text)
-    assert pa.run_programs(argv) == 0
-    # The program may go with its request, and another first day is another program.
-    file.unlink()
-    slots.write_text(again.read_text())
-    again.unlink()
-    _request(root, "again", period="2026-02")
-    slots.unlink()
-    assert pa.run_programs(argv) == 0
-    again.unlink()
-    assert pa.run_programs(argv) == 0
+def _forged(root: Path, monkeypatch) -> None:
+    """A manifest that was changed after it was signed."""
+
+    rel = f"{PAGES}/eligibility.yaml"
+    _sign(root, skip=(rel,))
+    digest = hashlib.sha256((root / rel).read_bytes()).hexdigest()
+    payload = _manifest(root, [{"path": "x.yaml", "sha256": "0" * 64}])
+    cli._sign_applied_encoding_manifest(payload, BROKER)
+    payload["applied_files"] = [{"path": rel, "sha256": digest}]
+    path = root / ".axiom" / "encoding-manifests" / "forged.json"
+    path.write_text(json.dumps(payload))
+
+
+def _import_of_nothing(root: Path, monkeypatch) -> None:
+    path = root / PAGES / "root.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["imports"].append("us:regulations/7-cfr/999/404")
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    _sign(root)
+
+
+def _broken_assembler(root: Path, monkeypatch) -> None:
+    def broken(*_args, **_options):
+        raise RuntimeError("nobody expected this")
+
+    monkeypatch.setattr(pa, "assemble", broken)
 
 
 @pytest.mark.parametrize(
-    ("text", "place", "goes"),
+    ("harm", "why"),
     [
-        ("program: us-xx/snap\nperiod: 2026\n", "us-xx/old/by-hand", False),
-        ("program: us-xx/snap\nperiod: 2025\n", "us-xx/snap/by-hand", True),
-        ("program: us-xx/tanf\nperiod: 2026-01\n", "us-xx/snap/by-hand", True),
-        ("period: [", "us-xx/snap/by-hand", False),
-        ("- 1", "us-xx/snap/by-hand", False),
-        ("period: [", "us-xx/old/by-hand", True),
+        (_forged, "invalid encoder apply manifest signature"),
+        (_import_of_nothing, "us:regulations/7-cfr/999/404"),
+        (_broken_assembler, "RuntimeError: nobody expected this"),
     ],
 )
-def test_a_program_written_by_hand_does_not_go_for_a_request(
-    tmp_path, text: str, place: str, goes: bool
+def test_a_pending_request_passes_nothing_else(
+    tmp_path, capsys, monkeypatch, harm, why: str
+) -> None:
+    root = _pending(tmp_path)
+    harm(root, monkeypatch)
+    assert pa.run_programs([*CHECK_ALL, "--root", str(root)]) == 1
+    said = capsys.readouterr()
+    assert why in said.err
+    assert "asked for" not in said.out
+
+
+def test_only_a_missing_file_is_pending(tmp_path) -> None:
+    root = _pending(tmp_path)
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    file = root / PROGRAM_FILE
+    file.write_bytes(_assemble(root, root / SLOT_MAP_FILE).text)
+    [why] = pa.check_all(root, verifier)[SLOT_MAP_FILE]
+    assert why == f"{PROGRAM_FILE} is there, so it isn't pending"
+    file.unlink()
+    file.mkdir()
+    _only(pa.check_all(root, verifier)[SLOT_MAP_FILE], "unreadable: [Errno 21]")
+    file.rmdir()
+    file.parent.rmdir()
+    assert pa.check_all(root, verifier) == {SLOT_MAP_FILE: []}
+    file.parent.write_text("in the way")
+    _only(pa.check_all(root, verifier)[SLOT_MAP_FILE], "unreadable: [Errno 20]")
+
+
+def test_a_request_of_the_base_does_not_become_pending(tmp_path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    argv = _base(root)
+    (root / PROGRAM_FILE).unlink()
+    slots = _request(root)
+    one = ["assemble", "--root", str(root), "--check", "--slot-map", str(slots), *KEY]
+    for command in (argv, [*one, "--base-ref", "HEAD"]):
+        assert pa.run_programs(command) == 1
+        said = capsys.readouterr()
+        assert f"{SLOT_MAP_FILE} at HEAD isn't pending" in said.err
+        assert "asked for" not in said.out
+    # It was pending at the base already.
+    _git(root, "commit", "-q", "--no-verify", "-a", "-m", "pending")
+    assert pa.run_programs(argv) == 0
+
+
+@pytest.mark.parametrize("text", ["", "- 1", "pending: [", "pending: 1"])
+def test_a_request_of_the_base_in_another_form_was_not_pending(tmp_path, text) -> None:
+    root = _pending(tmp_path)
+    slots = root / SLOT_MAP_FILE
+    good = slots.read_text()
+    slots.write_text(text)
+    argv = _base(root)
+    slots.write_text(good)
+    assert pa.run_programs(argv) == 1
+
+
+@pytest.mark.parametrize("fails", ["ls-tree", "cat-file"])
+def test_a_base_that_can_not_be_read_fails_a_pending_request(
+    tmp_path, capsys, monkeypatch, fails: str
+) -> None:
+    root = _pending(tmp_path)
+    argv, git = _base(root), pa._git
+
+    def broken(root, *args, **options):
+        # The manifests and the list of all slot maps are read as before.
+        ours = args[-1] == SLOT_MAP_FILE or args[:2] == ("cat-file", "blob")
+        return None if ours and args[0] == fails else git(root, *args, **options)
+
+    monkeypatch.setattr(pa, "_git", broken)
+    assert pa.run_programs(argv) == 1
+    assert "at HEAD" in capsys.readouterr().err
+
+
+def test_without_a_pending_request_the_base_is_read_as_before(
+    tmp_path, monkeypatch
 ) -> None:
     root = _check_all_tree(tmp_path)
-    by_hand = root / "programs" / f"{place}.yaml"
-    by_hand.parent.mkdir(exist_ok=True)
-    by_hand.write_text(text)
-    (root / PROGRAM_FILE).unlink()
-    _based(root)
-    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-    assert pa.check_all(root, verifier, "HEAD") == {SLOT_MAP_FILE: []}
-    by_hand.unlink()
-    said = " ".join(pa.check_all(root, verifier, "HEAD")[SLOT_MAP_FILE])
-    assert said.startswith("" if goes else f"programs/{place}.yaml is gone")
-    assert bool(said) is not goes
+    argv, listed, asked = _base(root), pa._base_files, []
 
+    def files(root, base_ref, folder):
+        asked.append(folder)
+        return listed(root, base_ref, folder)
 
-def test_no_program_goes_from_the_path_that_a_request_names(tmp_path) -> None:
-    root = _check_all_tree(tmp_path)
-    (root / PROGRAM_FILE).write_text("program: us-xx/other\nperiod: 2020\n")
-    _based(root)
-    (root / PROGRAM_FILE).unlink()
-    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-    found = pa.check_all(root, verifier, "HEAD")[SLOT_MAP_FILE]
-    _only(found, f"{PROGRAM_FILE} is gone")
-
-
-def test_a_name_that_is_no_utf_8_stays_the_name_of_the_file(tmp_path) -> None:
-    _git(tmp_path, "init", "-q")
-    blob = _git(tmp_path, "hash-object", "-w", "--stdin")
-    line = f"100644 {blob}\tprograms/a/".encode() + b"\xff.yaml\0"
-    _git(tmp_path, "update-index", "-z", "--index-info", stdin=line)
-    _git(tmp_path, "commit", "-q", "--no-verify", "-m", "base")
-    [(_, path)] = pa._base_files(tmp_path, "HEAD", "programs")
-    assert os.fsencode(path) == b"programs/a/\xff.yaml"
+    monkeypatch.setattr(pa, "_base_files", files)
+    assert pa.run_programs(argv) == 0
+    assert asked == [".axiom/encoding-manifests", pa.SLOT_MAPS_ROOT]
 
 
 def test_a_slot_map_stands_at_the_path_of_its_program() -> None:
@@ -881,7 +945,10 @@ def test_check_all_fails_on_a_slot_map_that_does_not_load(tmp_path: Path) -> Non
     _only(results[SLOT_MAP_FILE], "slot map does not load")
 
 
-def _git(root: Path, *args: str, stdin: bytes = b"") -> str:
+def _git(root: Path, *args: str) -> str:
+    import os
+    import subprocess
+
     # A minimal environment: no GIT_* variable, no global or system config.
     env = {
         "PATH": os.environ.get("PATH", ""),
@@ -889,30 +956,26 @@ def _git(root: Path, *args: str, stdin: bytes = b"") -> str:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
     }
-    return (
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-                *args,
-            ],
-            env=env,
-            check=True,
-            capture_output=True,
-            input=stdin,
-        )
-        .stdout.decode()
-        .strip()
-    )
+    return subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            *args,
+        ],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
 
 
 def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
