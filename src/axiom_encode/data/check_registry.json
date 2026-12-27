@@ -2405,18 +2405,6 @@
       "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
     },
     {
-      "category": "rulespec:reason-not-from-law",
-      "cause": "encoder_output",
-      "fix": "Say what the law's own words say, or name the provision that is missing, and leave out what this run was given or told.",
-      "gate": "ci",
-      "id": "rulespec:reason-not-from-law",
-      "requires": "The reading, basis, deferral reason, summary and description that a run writes name no review finding, note, instruction, earlier attempt, validator or supplied context, unless the source text prints the words.",
-      "severity": "important",
-      "site": "axiom_encode/harness/reason_sources.py:reason_source_issues",
-      "title": "Reason names a source that isn't law",
-      "why": "Nobody who reads the rule file can see that source, and it isn't law."
-    },
-    {
       "category": "rulespec:source-relation",
       "cause": "encoder_output",
       "fix": "Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",

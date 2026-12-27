@@ -121,8 +121,9 @@ Interpretations:
   `alternatives` (`id`, `reading`, optional `effect`), `basis`, and non-empty `affects`
   naming local `rules[].name`; never name deferred outputs.
 - A `reading`, a `basis`, a deferral's `reason`, `module.summary` and a rule's
-  `description` rest on the law's own words and never name a review finding, a
-  note, an instruction, an earlier attempt, a validator or the supplied context.
+  `description` rest on the law's own words. They name no note, instruction,
+  finding or review from the drafting of this file. Where the law itself speaks
+  of a review finding or a note, quote it as printed.
 - Every alternative requires a non-blank string `id` matching
   `^[a-z0-9]+(-[a-z0-9]+)*$`, unique within its interpretation. Its only allowed
   keys are `id`, `reading`, and `effect`; all strings must be non-blank.
