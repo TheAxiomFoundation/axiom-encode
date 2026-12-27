@@ -157,6 +157,7 @@ from axiom_encode.generalist_review_chunks import (
     plan_chunked_review,
     prefix_chunks,
     review_coverage_evidence,
+    with_heading,
 )
 from axiom_encode.generalist_review_record import (
     EVIDENCE_EXPLICIT_PASSED,
@@ -834,6 +835,23 @@ _REVIEWER_UNAVAILABLE = "reviewer_unavailable"
 # and ``candidate_review_record.parse_issue_text`` reads exactly them back.
 NON_BLOCKING_ISSUE_PREFIX = "[non-blocking] "
 REVIEW_CALLS_DETAIL = "review_calls"
+
+
+def _heading_detail(review_source: ReviewSource | None, shown: bool) -> dict[str, bool]:
+    """Whether the reviewer saw the unit's heading, for the ``details`` of a result.
+
+    It is no finding of the reviewer, so it never stands among the ``issues``.
+    The command line says it when a heading was left out.
+    """
+
+    if review_source is None or not review_source.heading_guidance:
+        return {}
+    if not shown:
+        logger.warning(
+            "The reviewer did not get the publisher heading: no single call shows "
+            "it with the whole source, module and companion test."
+        )
+    return {"publisher_heading_shown": shown}
 
 
 def non_blocking_issue_text(issue: str) -> str:
@@ -46081,6 +46099,11 @@ Output ONLY valid JSON:
 
 {_REVIEW_REPLY_SHAPE}
 """
+        heading_detail: dict[str, bool] = {}
+        if reviewer_type == GENERALIST_REVIEWER_NAME:
+            [headed] = with_heading((prompt,), review_source, oracle_section)
+            heading_detail = _heading_detail(review_source, headed != prompt)
+            prompt = headed
         prompt_sha256 = _sha256_text(prompt)
         # The prompt quotes a bounded prefix of each file; record whether the
         # reviewer was shown the whole of what the digests above name.
@@ -46103,13 +46126,15 @@ Output ONLY valid JSON:
                 calls_planned=1,
                 calls_made=1,
             )
-        return self._reviewer_call_result(
+        result = self._reviewer_call_result(
             reviewer_type,
             prompt,
             prompt_sha256=prompt_sha256,
             review_evidence=review_evidence,
             start=start,
         )
+        result.details.update(heading_detail)
+        return result
 
     def _reviewer_call_result(
         self,
@@ -46322,6 +46347,9 @@ Output ONLY valid JSON:
             return self._incomplete_review_result(
                 "a text of the review is not valid UTF-8 text", start=start
             )
+        headed = with_heading(prompts, review_source, oracle_section)
+        heading_detail = _heading_detail(review_source, headed != prompts)
+        prompts = headed
         prompt_sha256s = tuple(str(_sha256_text(prompt)) for prompt in prompts)
         prompt_sha256 = chunked_prompt_sha256(prompt_sha256s)
 
@@ -46387,7 +46415,7 @@ Output ONLY valid JSON:
                 raw_output="\n".join(result.raw_output or "" for result in results),
                 error=f"{number}: {stopped.error or 'no verdict'}",
                 prompt_sha256=prompt_sha256,
-                details={REVIEW_CALLS_DETAIL: review_calls},
+                details={REVIEW_CALLS_DETAIL: review_calls, **heading_detail},
                 codex_fallback_kill=stopped.codex_fallback_kill,
             )
 
@@ -46417,6 +46445,7 @@ Output ONLY valid JSON:
             details={
                 "review_evidence": review_evidence,
                 REVIEW_CALLS_DETAIL: review_calls,
+                **heading_detail,
             },
         )
 

@@ -294,6 +294,7 @@ from .harness.evals import (
     REPAIR_ANSWER_REFUSED,
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     CodexLoginLinkError,
+    CorpusSourceUnit,
     ValidationRetryCandidate,
     _amendment_documents_visible_in_context_manifest,
     _bind_eval_result_payload,
@@ -324,6 +325,7 @@ from .harness.evals import (
     _validate_eval_result_artifacts,
     _validate_eval_suite_run_identity,
     _validate_signed_eval_result_verdict_evidence,
+    encoder_shown_heading,
     evaluate_artifact,
     is_rulemaking_source_identifier,
     load_eval_suite_manifest,
@@ -12044,15 +12046,24 @@ def _promotion_batch_review_cwd(
 
 
 def _review_surrounding_context(
-    source_attestation: Mapping[str, object], release: LocalCorpusRelease
+    source_attestation: Mapping[str, object],
+    release: LocalCorpusRelease,
+    source_unit: CorpusSourceUnit | None = None,
 ) -> _surrounding_context.SurroundingContext:
-    """The text around the attested unit, as the encoder input holds it."""
+    """The text around the attested unit, as the encoder input holds it.
 
-    from .harness.evals import review_surrounding_context
+    The encode's own review also gives ``source_unit``, the unit that it encoded.
+    Its heading comes along then. A review that runs apart from the encode knows
+    the unit's path alone, which doesn't say what the encoder was shown.
+    """
+
+    from .harness import evals
 
     requested = source_attestation.get("requested_corpus_citation_path")
-    return review_surrounding_context(
-        requested if isinstance(requested, str) else None, release
+    return evals.review_surrounding_context(
+        requested if isinstance(requested, str) else None,
+        release,
+        None if source_unit is None else evals.encoder_shown_heading(source_unit),
     )
 
 
@@ -52624,7 +52635,9 @@ def _run_encode_attempt(
                             source_text=source_unit.body,
                             cwd=policy_repo_path,
                             surrounding_context=_review_surrounding_context(
-                                source_unit.source_attestation, corpus_release
+                                source_unit.source_attestation,
+                                corpus_release,
+                                source_unit,
                             ),
                         )
                     (
@@ -82891,6 +82904,7 @@ def _cmd_eval_suite_revalidate_with_signer(args, evidence_signing_key):
                 Path(result.context_manifest_file),
                 expected_manifest_sha256=result.context_manifest_sha256 or "",
             ),
+            shown_heading=encoder_shown_heading(source_unit),
         )
         validation_error = _eval_artifact_validation_error(
             result.metrics,

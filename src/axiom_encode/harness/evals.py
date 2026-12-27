@@ -1387,6 +1387,9 @@ class EvalWorkspace:
     # The witnessed publisher heading that `provision-metadata.txt` shows
     # (`CorpusSourceUnit.publisher_heading`); the start-date rule names it.
     publisher_heading: str | None = None
+    # The same heading for the reviewer, kept when the file is written
+    # (`_shown_publisher_heading`): the value as the file prints it.
+    shown_heading: str | None = None
     # The witnessed publisher heading whether or not the file shows it
     # (`CorpusSourceUnit.witnessed_heading`): when it looks dated, the
     # start-date check refuses the evidence floor, so the start rule does not
@@ -2482,18 +2485,39 @@ def _with_recorded_heading(
     return {**provision_metadata, "heading": publisher_heading}, publisher_heading
 
 
-def _heading_in_rendered_metadata(
-    publisher_heading: str | None, provision_metadata_text: str | None
+def _shown_publisher_heading(
+    publisher_heading: str | None,
+    provision_metadata: Mapping[str, object] | None,
+    provision_text: str,
 ) -> str | None:
-    """The heading when ``provision-metadata.txt`` shows it, or ``None``.
+    """The unit's witnessed heading as the encoder input prints it.
 
-    The metadata render is bounded and can be truncated.
+    ``provision_text`` is the text of ``provision-metadata.txt``: the metadata as
+    JSON, cut at its end when it is too long. The heading is the value of the
+    top-level ``heading`` or ``title`` that reads as the witnessed one. It is
+    returned only when the text runs to the end of that value. So neither a cut
+    value nor the same words in another field count.
     """
 
-    if publisher_heading is None:
+    if publisher_heading is None or not provision_metadata:
         return None
-    shown = json.dumps(publisher_heading, ensure_ascii=False)
-    return publisher_heading if shown in (provision_metadata_text or "") else None
+    witnessed = " ".join(publisher_heading.split()).casefold()
+    printed = _printed_provision_metadata(provision_metadata)
+    for name in ("heading", "title"):
+        value = printed.get(name)
+        if (
+            not isinstance(value, str)
+            or " ".join(value.split()).casefold() != witnessed
+        ):
+            continue
+        # The fields stand in the order of their names, so this is the start of
+        # the text up to the end of the value.
+        through = _metadata_json(
+            {key: item for key, item in printed.items() if key <= name}
+        ).removesuffix("\n}")
+        if provision_text.startswith(through):
+            return value
+    return None
 
 
 def _drop_mechanical_metadata(value: object) -> object:
@@ -2508,17 +2532,24 @@ def _drop_mechanical_metadata(value: object) -> object:
     return value
 
 
+def _printed_provision_metadata(metadata: Mapping[str, object]) -> dict[str, object]:
+    return {key: value for key, value in metadata.items() if key != HISTORY_NOTES_KEY}
+
+
 def _render_provision_metadata(metadata: dict[str, object]) -> str:
     return _render_bounded_metadata(
-        {key: value for key, value in metadata.items() if key != HISTORY_NOTES_KEY},
-        label="provision",
+        _printed_provision_metadata(metadata), label="provision"
     )
+
+
+def _metadata_json(metadata: Mapping[str, object]) -> str:
+    return json.dumps(metadata, indent=2, sort_keys=True, ensure_ascii=False)
 
 
 def _render_bounded_metadata(metadata: dict[str, object], *, label: str) -> str:
     if not metadata:
         return ""
-    rendered = json.dumps(metadata, indent=2, sort_keys=True, ensure_ascii=False)
+    rendered = _metadata_json(metadata)
     if len(rendered) <= _PROVISION_METADATA_LIMIT:
         return rendered
     marker = f"\n... [{label} metadata truncated at 6000 characters]"
@@ -7687,6 +7718,9 @@ def prepare_eval_workspace(
         provision_metadata_file = workspace_root / "provision-metadata.txt"
         provision_metadata_file.write_text(provision_metadata_text + "\n")
         workspace_inputs.append(("provision-metadata.txt", "required"))
+    shown_heading = _shown_publisher_heading(
+        publisher_heading, provision_metadata, provision_metadata_text
+    )
     publisher_history_notes_text = (provision_metadata or {}).get(HISTORY_NOTES_KEY)
     history_notes_file = workspace_root / "publisher-history-notes.txt"
     if publisher_history_notes_text:
@@ -8131,10 +8165,16 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
-        # Named by the start-date rule only when the written file shows it.
-        publisher_heading=_heading_in_rendered_metadata(
-            publisher_heading, provision_metadata_text
+        # Named by the start-date rule only when the written file shows it
+        # (the metadata render is bounded and can be truncated).
+        publisher_heading=(
+            publisher_heading
+            if publisher_heading is not None
+            and json.dumps(publisher_heading, ensure_ascii=False)
+            in (provision_metadata_text or "")
+            else None
         ),
+        shown_heading=shown_heading,
         witnessed_heading=(
             witnessed_heading if witnessed_heading is not None else publisher_heading
         ),
@@ -10812,8 +10852,13 @@ def evaluate_artifact(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    shown_heading: str | None = None,
 ) -> EvalArtifactMetrics:
-    """Evaluate an artifact inside one exact named corpus release."""
+    """Evaluate an artifact inside one exact named corpus release.
+
+    ``shown_heading`` is the unit's heading that the encoder input showed
+    (``EvalWorkspace.shown_heading``); the reviewer gets it.
+    """
 
     if oracle not in {"none", "policyengine"}:
         raise ValueError(f"Unsupported eval oracle '{oracle}'")
@@ -10864,6 +10909,7 @@ def evaluate_artifact(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=amendment_documents,
+            shown_heading=shown_heading,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
             **(
@@ -11504,6 +11550,7 @@ def _evaluate_artifact_in_scope(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    shown_heading: str | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
@@ -11630,7 +11677,9 @@ def _evaluate_artifact_in_scope(
             source_text,
             advisory_context=advisory_context,
             surrounding_context=(
-                review_surrounding_context(source_citation_path, local_corpus_release)
+                review_surrounding_context(
+                    source_citation_path, local_corpus_release, shown_heading
+                )
                 if reviewer_runs
                 else None
             ),
@@ -12016,36 +12065,36 @@ GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
 GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
 
 
-def encoder_shown_heading(
-    citation_path: str, release: _corpus_resolver.LocalCorpusRelease
-) -> str | None:
-    """The unit's witnessed heading, when the encoder input shows it.
+def encoder_shown_heading(source_unit: CorpusSourceUnit) -> str | None:
+    """The heading that the encoder input of a unit shows, for its review.
 
-    It comes from the resolver and the bounded render of the encoder input
-    itself, so a reviewer never judges a heading that the input does not show.
+    An encode hands ``EvalWorkspace.shown_heading`` on. The encode's review of the
+    applied files and the re-check of a suite have the unit and no workspace; they
+    render the same input again. A unit that an amending section asked for has
+    none: the heading stands over the unit, and the request is about the change.
     """
 
-    unit = resolve_corpus_source_unit(citation_path, release)
-    if unit.publisher_heading is None:
+    if source_unit.publisher_heading is None or source_unit.amendment_request:
         return None
     rendered = _render_injected_context(
-        unit.provision_metadata, unit.amendment_documents
+        source_unit.provision_metadata, source_unit.amendment_documents
     )
-    return _heading_in_rendered_metadata(
-        unit.publisher_heading, rendered.provision_text
+    return _shown_publisher_heading(
+        source_unit.publisher_heading,
+        source_unit.provision_metadata,
+        rendered.provision_text,
     )
 
 
 def review_surrounding_context(
-    citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
+    citation_path: str | None,
+    release: _corpus_resolver.LocalCorpusRelease,
+    shown_heading: str | None,
 ) -> _surrounding_context.SurroundingContext:
-    """The text around a unit and the unit's heading, for the reviewer."""
+    """The text around a unit and the heading that the encoder saw."""
 
     context = _surrounding_context.surrounding_context(citation_path, release)
-    if citation_path is None:
-        return context
-    heading = encoder_shown_heading(citation_path, release)
-    return replace(context, unit_heading=heading) if heading else context
+    return replace(context, unit_heading=shown_heading) if shown_heading else context
 
 
 def generalist_review_source(
@@ -12087,6 +12136,9 @@ def generalist_review_source(
             "Judge citation fidelity against the embedded source-text docstring and this authoritative source excerpt:\n\n"
         ),
         context_after=context_after,
+        heading_guidance=_surrounding_context.reviewer_heading_guidance(
+            surrounding_context
+        ),
     )
 
 
@@ -12271,6 +12323,7 @@ def _evaluate_generated_artifact_with_repairs(
     rulespec_dependency_roots: Sequence[Path] = (),
     require_complete_source_unit: bool = False,
     amendment_documents: Sequence[CorpusAmendmentDocument] = (),
+    shown_heading: str | None = None,
     protected_review_excerpts: frozenset[str] = frozenset(),
     legacy_replacement: LegacyReplacementContract | None = None,
     replacement_overlay_scope: bool = False,
@@ -12315,6 +12368,7 @@ def _evaluate_generated_artifact_with_repairs(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=amendment_documents,
+            shown_heading=shown_heading,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
         )
@@ -13942,6 +13996,9 @@ def _run_single_eval_once(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=workspace.amendment_documents,
+            shown_heading=workspace.shown_heading
+            if source_unit.amendment_request is None
+            else None,
             protected_review_excerpts=_workspace_quoted_review_finding_excerpts(
                 workspace
             ),
@@ -14318,6 +14375,9 @@ def _run_single_source_eval(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=workspace.amendment_documents,
+            shown_heading=workspace.shown_heading
+            if amendment_request is None
+            else None,
             protected_review_excerpts=_workspace_quoted_review_finding_excerpts(
                 workspace
             ),

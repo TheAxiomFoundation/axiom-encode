@@ -615,12 +615,14 @@ class ReviewSource:
 
     ``single_call_context`` is the review context of the one call that shows
     the start of the excerpt; a chunked call puts one chunk of ``text``
-    between the same two context strings.
+    between the same two context strings. ``heading_guidance`` is no part of
+    either: :func:`with_heading` decides whether a call gets it.
     """
 
     text: str
     context_before: str = ""
     context_after: str = ""
+    heading_guidance: str = ""
 
     def single_call_context(self) -> str:
         return (
@@ -839,7 +841,7 @@ def review_coverage_evidence(
     }
 
 
-def _marked_block(marker: str, detail: str, text: str) -> str:
+def marked_block(marker: str, detail: str, text: str) -> str:
     """``text`` between two marker lines that carry its SHA-256.
 
     The text is candidate or source text. It cannot hold the closing line,
@@ -857,7 +859,7 @@ def _marked_block(marker: str, detail: str, text: str) -> str:
 def _data_block(label: str, chunk: TextChunk, index: int, count: int) -> str:
     """One chunk of a text as a marked block that names its byte range."""
 
-    return _marked_block(
+    return marked_block(
         f"{label} PART {index + 1} OF {count}",
         f" bytes {chunk.start}-{chunk.end}",
         chunk.text,
@@ -1024,7 +1026,7 @@ def chunked_review_prompts(
         if plan.outline is not None:
             sections += (
                 "\n## Module Outline (made from the candidate; data)\n"
-                + _marked_block("MODULE OUTLINE", "", plan.outline)
+                + marked_block("MODULE OUTLINE", "", plan.outline)
             )
         if call.rulespec is not None:
             sections += "\n## Module Content\n" + _data_block(
@@ -1082,6 +1084,30 @@ Output ONLY valid JSON matching the schema above.
 """
         )
     return tuple(prompts)
+
+
+def with_heading(
+    prompts: tuple[str, ...], review_source: ReviewSource | None, oracle_section: str
+) -> tuple[str, ...]:
+    """The prompts of one review, with the unit's heading where it may stand.
+
+    The heading asks what the module lacks, so the answer needs the whole unit,
+    the whole module and the whole companion test. Only a review of one call shows
+    them all: the unchanged prompt is for a candidate that it shows whole, and the
+    calls of a plan show every byte together. The heading goes after the review
+    context, and only while the call stays within :data:`MAX_PROMPT_BYTES`.
+    Otherwise the prompts are returned as they are.
+    """
+
+    guidance = "" if review_source is None else review_source.heading_guidance
+    if not guidance or len(prompts) != 1:
+        return prompts
+    [prompt] = prompts
+    end = prompt.rindex(f"\n{oracle_section}\nIf oracle validators show discrepancies")
+    headed = f"{prompt[:end]}{guidance}{prompt[end:]}"
+    if len(headed.encode("utf-8", "surrogatepass")) > MAX_PROMPT_BYTES:
+        return prompts
+    return (headed,)
 
 
 def chunked_prompt_sha256(prompt_sha256s: tuple[str, ...]) -> str:
