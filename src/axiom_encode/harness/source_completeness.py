@@ -195,6 +195,7 @@ from .dated_poverty_share import (
     quotes_own_words,
     without_slash_dates,
 )
+from .joint_return_pairs import paired_names, printed_pairs
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -34166,6 +34167,7 @@ def _companion_test_issues(
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
         local_module=local_module,
+        local_rules=local_rules,
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -34357,6 +34359,10 @@ def _companion_test_issues(
                 "including every overlapping operand and alias version; a valid "
                 "case cannot excuse an invalid alternative."
             )
+        if pairs := printed_pairs(
+            branch.text, corpus_citation_path=corpus_citation_path
+        ):
+            witness_requirement += pairs.advice
         if _dated_poverty_share(branch) is not None:
             witness_requirement += DATED_POVERTY_SHARE_ADVICE
         observed_periods = sorted(
@@ -37047,6 +37053,81 @@ class _MissingFormulaNumbers:
         )
 
 
+@dataclass(frozen=True)
+class _JointReturnReadings:
+    """A clause with an amount for a joint return, read once for each kind of return."""
+
+    joint: SourceStructureBranch
+    other: SourceStructureBranch
+    names: dict[str, str]
+
+    def shown(
+        self, witnesses: Mapping[SourceStructureBranch, set[tuple[str, str]]]
+    ) -> dict[SourceStructureBranch, set[tuple[str, str]]]:
+        """The evidence of the results that show both readings."""
+
+        joint = {name for name, _ in witnesses[self.joint]}
+        other = {name for name, _ in witnesses[self.other]}
+        both = {j: o for j, o in self.names.items() if j in joint and o in other}
+        return {
+            reading: {item for item in witnesses[reading] if item[0] in names}
+            for reading, names in (
+                (self.joint, {*both}),
+                (self.other, {*both.values()}),
+            )
+            if both
+        }
+
+
+def _joint_return_readings(
+    branches: Sequence[SourceStructureBranch],
+    *,
+    corpus_citation_path: str,
+    local_rules: Mapping[str, Mapping[str, Any]],
+    clause_rules: Mapping[SourceStructureBranch, set[str]],
+) -> dict[SourceStructureBranch, _JointReturnReadings]:
+    """The clauses that two results can show together (``joint_return_pairs``)."""
+
+    printed = {
+        branch: pairs
+        for branch in branches
+        if not allocation_subject(branch.text)
+        and (
+            pairs := printed_pairs(
+                branch.text, corpus_citation_path=corpus_citation_path
+            )
+        )
+    }
+    if not printed:
+        return {}
+    names = paired_names(
+        {
+            name: "\n".join(
+                _mask_formula_comments(str(version.get("formula") or ""))
+                for version in _rule_version_mappings(rule)
+            )
+            for name, rule in local_rules.items()
+        }
+    )
+    readings = {}
+    for branch, pairs in printed.items():
+        quoting = clause_rules[branch]
+        own = {j: o for j, o in names.items() if j in quoting and o in quoting}
+        if own:
+            joint, other = (
+                replace(
+                    branch,
+                    structural_numeric_spans=(
+                        *branch.structural_numeric_spans,
+                        *left_out,
+                    ),
+                )
+                for left_out in (pairs.other, pairs.joint)
+            )
+            readings[branch] = _JointReturnReadings(joint, other, own)
+    return readings
+
+
 def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
     *,
@@ -37077,9 +37158,27 @@ def _unwitnessed_formula_branches(
     local_relation_context: object | None = None,
     execution_content: str | None = None,
     local_module: str | None = None,
+    local_rules: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
+    paired = _joint_return_readings(
+        branches,
+        corpus_citation_path=corpus_citation_path,
+        local_rules=local_rules or {},
+        clause_rules=principal_formula_clause_rules,
+    )
+    clause_of = {
+        reading: branch
+        for branch, readings in paired.items()
+        for reading in (readings.joint, readings.other)
+    }
+    if paired:
+        branches = (*branches, *clause_of)
+        principal_formula_clause_rules = {**principal_formula_clause_rules}
+        for readings in paired.values():
+            principal_formula_clause_rules[readings.joint] = {*readings.names}
+            principal_formula_clause_rules[readings.other] = {*readings.names.values()}
     candidate_witnesses = {
         branch: _formula_branch_test_witnesses(
             branch,
@@ -37196,6 +37295,13 @@ def _unwitnessed_formula_branches(
             # A case that shows the subtraction may be used up by another sentence.
             if allocation_gaps is not None and not witnesses:
                 allocation_gaps[branch] = missing
+    for branch, readings in paired.items():
+        shown = readings.shown(candidate_witnesses)
+        del candidate_witnesses[readings.joint], candidate_witnesses[readings.other]
+        if shown and not candidate_witnesses[branch]:
+            # Each kind of return needs evidence of its own.
+            del candidate_witnesses[branch]
+            candidate_witnesses.update(shown)
     holders: dict[tuple[str, str], SourceStructureBranch] = {}
     missing_branches = _unmatched_evidence_obligations(
         candidate_witnesses,
@@ -37206,8 +37312,12 @@ def _unwitnessed_formula_branches(
         # Each piece of evidence that fits a missing clause is assigned to another one.
         for branch in missing_branches:
             if pieces := candidate_witnesses[branch]:
-                used_evidence[branch] = {piece: holders[piece] for piece in pieces}
-    return missing_branches
+                used_evidence.setdefault(clause_of.get(branch, branch), {}).update(
+                    {piece: holders[piece] for piece in pieces}
+                )
+    return tuple(
+        dict.fromkeys(clause_of.get(branch, branch) for branch in missing_branches)
+    )
 
 
 def _evidence_order(

@@ -2226,6 +2226,28 @@ words around it. It names no number if
 - a formula fits, but the evidence is assigned to other clauses
   ("Evidence that another clause needs").
 
+## One amount for a joint return, one for every other return
+
+A clause of title 26 can print two amounts for one place of a formula: "6 percent of so
+much of the taxpayer's modified adjusted gross income as exceeds $75,000 ($150,000 in
+the case of a joint return)". No return has both. So for
+`complete-source-unit:tests/formula-branch-unwitnessed` two results can show such a clause
+together ([`joint_return_pairs.py`](../src/axiom_encode/harness/joint_return_pairs.py)):
+
+- Their names differ in one word: `joint` in one, `other` in the other, such as
+  `amount_joint_return` and `amount_other_return`.
+- Both are rules for this clause, and each is asserted in a case.
+- The one with `joint` uses the amount in the brackets, the other one the amount before
+  them. Each uses all other numbers of the clause. If the clause prints two such pairs, each
+  result uses its own amount of both.
+- A rule that reads a name with one of the two words has the same word in its own name, and
+  not the other one. That holds for each two names of the module that differ in this way,
+  thresholds included.
+
+The two results don't show the clause if the amounts are swapped, if both use the same one,
+or if one of them is missing or has another name. A clause in other words, such as "$90,000
+($180,000 for joint returns)", is read as before.
+
 ## Printed last days in poverty tables
 
 `complete-source-unit:tests/formula-branch-unwitnessed` takes a rate in a
