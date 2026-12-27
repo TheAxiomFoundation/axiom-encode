@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -91,6 +92,28 @@ def test_unavailable(monkeypatch):
 def test_invalid(change):
     with pytest.raises(ValueError):
         rr.parse(json.dumps(entry(CLASS) | change))
+
+
+@pytest.mark.parametrize(
+    "moment,readable",
+    [("2026-12-26T23:59:59+00:00", False), ("2026-12-27T00:00:00+00:00", True)],
+)
+def test_the_review_day_is_a_utc_day(monkeypatch, moment, readable):
+    """A machine in New York, where December 27 begins five hours later."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            here = timezone(timedelta(hours=-5))
+            return cls.fromisoformat(moment).astimezone(tz or here)
+
+    monkeypatch.setattr(rr.registry, "datetime", Clock)
+    raw = json.dumps(entry(CLASS) | dict(reviewed_at="2026-12-27"))
+    if readable:
+        assert len(rr.parse(raw)) == 1
+    else:
+        with pytest.raises(ValueError):
+            rr.parse(raw)
 
 
 @pytest.mark.parametrize(
