@@ -53046,6 +53046,8 @@ def _source_owned_greater_alternative_witness(
 ) -> bool:
     """Bind an operand switch to one clause on the exercised principal formula."""
 
+    from . import greater_in_excess
+
     indexed = {id(case): case for case in asserted_cases}
     if len(witness.case_pair_identity) != 2 or any(
         identity not in indexed for identity in witness.case_pair_identity
@@ -53097,6 +53099,13 @@ def _source_owned_greater_alternative_witness(
     ]
     if len(matching) != 1:
         return False
+    if greater_in_excess.takes_excess_of_the_greater(branch.text):
+        return greater_in_excess.greater_amount_is_shown(
+            rule=rule,
+            witness=witness,
+            principal_rules=principal_rules,
+            cases=cases,
+        )
     return _greater_alternative_definition_comparison_is_executed(
         branch,
         corpus_citation_path=corpus_citation_path,
@@ -56467,16 +56476,23 @@ def _source_or_if_greater_relation_matches(
     if relation != ">":
         return False
 
+    # "the A (or, if greater, the B) of the taxpayer": the last words belong to both
+    # names, and a rule can carry them.
+    owner = "_of_taxpayer"
+    names = [_normalized_selector_name(name) for name in (right_name, left_name)]
+    owned = any(name.endswith(owner) for name in names)
+
     def operand_pattern(name: str) -> str:
         return r"\s+".join(
-            re.escape(token) for token in _normalized_selector_name(name).split("_")
+            re.escape(token) for token in name.removesuffix(owner).split("_")
         )
 
     return bool(
         re.search(
-            rf"\b{operand_pattern(right_name)}\s*"
-            rf"\(\s*or\s*,\s*if\s+greater\s*,\s*"
-            rf"{operand_pattern(left_name)}\s*\)",
+            rf"\b{operand_pattern(names[0])}\s*"
+            rf"\(\s*or\s*,\s*if\s+greater\s*,\s*(?:the\s+)?"
+            rf"{operand_pattern(names[1])}\s*\)"
+            + (r"\s+of\s+the\s+taxpayer\b" if owned else ""),
             _collapse_text(text),
             flags=re.IGNORECASE,
         )

@@ -2087,6 +2087,24 @@ the check doesn't know whether the changed input belongs to the earned income. S
 pair shows less than one with a local input; the form of the formula is as strict as there.
 No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
 
+**The greater of two amounts, and its excess.** 26 U.S.C. 32(a)(2)(B) takes a percentage of
+"so much of the adjusted gross income (or, if greater, the earned income) of the taxpayer
+for the taxable year as exceeds the phaseout amount". No fact switches "if greater", so for
+`complete-source-unit:tests/exception-pair-missing` such a sentence counts as shown
+(`harness/greater_in_excess.py`) when all of this holds:
+
+- one rule that quotes the sentence is exactly `max(A, B)`, with the two printed names, or
+  with `_of_taxpayer` behind a name where the sentence says "of the taxpayer";
+- another rule takes the excess from it, `max(0, <that rule> - ...)`, and reads neither `A`
+  nor `B`;
+- two cases that differ in one input assert the rule. `A` is the greater one in one case
+  and `B` in the other. If they are equal in one of them, the pair shows nothing.
+
+An imported amount can be the one that stays the same, through a rule that hands it on and
+that both cases assert. An imported amount that moves can't be shown yet. An `if` in place
+of `max` is refused, also a right one. The check doesn't know whether the excess is taken
+over the right amount, and any other sentence with "(or, if greater, ...)" is read as before.
+
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
 counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
