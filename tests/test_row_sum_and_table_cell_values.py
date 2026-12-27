@@ -275,7 +275,7 @@ def denial(amount, *, wrong=False, **more):
     )
 
 
-def findings(source, payload, cases):
+def issues(source, payload, cases):
     result = replay_case(
         ReplayCase(
             case_id="opaque-amounts",
@@ -290,12 +290,13 @@ def findings(source, payload, cases):
         )
     )
     assert result["error"] is None, result
+    return result["issues"]
+
+
+def findings(source, payload, cases):
+    checks = {issue.check for issue in issues(source, payload, cases)}
     return sorted(
-        {
-            issue.check
-            for issue in result["issues"]
-            if issue.check.startswith("complete-source-unit:tests/")
-        }
+        check for check in checks if check.startswith("complete-source-unit:tests/")
     )
 
 
@@ -343,6 +344,253 @@ def test_a_count_of_rows_takes_its_asserted_value():
             for known in [True] * elderly + [False]
         ]
     assert findings(source, payload, cases) == []
+
+
+def with_a_person_rule(built, *, asserted=(True, False), **changed):
+    """The same file, with a rule of its own for who is elderly."""
+    source, payload, cases = copy.deepcopy(built)
+    fact, name = f"{PREFIX}#input.person_is_young", "person_is_elderly"
+    next(i for i in payload["inputs"] if i["name"] == name)["name"] = "person_is_young"
+    condition = rule(name, "Judgment", "not person_is_young", source[:1])
+    payload["rules"].insert(
+        1, condition | {"entity": "Person", "period": "Month"} | changed
+    )
+    for item in cases:
+        for row in item["input"][f"{PREFIX}#relation.member_of_household"]:
+            row[fact] = not row.pop(f"{PREFIX}#input.{name}")
+    people = [
+        case(f"a person {elderly}", {"person_is_young": not elderly}, {name: elderly})
+        for elderly in asserted
+    ]
+    return source, payload, [*cases, *people]
+
+
+def test_the_condition_may_be_a_rule_of_the_person():
+    assert findings(*with_a_person_rule(allotment(SUM))) == []
+
+
+def test_the_condition_of_a_count_may_be_a_rule_of_the_person():
+    source, payload, cases = allotment(SUM)
+    amount = next(item for item in payload["rules"] if item["name"] == AMOUNT)
+    amount["dtype"] = "Count"
+    del amount["unit"]
+    amount["versions"][0]["formula"] = (
+        "count_where(member_of_household, person_is_elderly)"
+    )
+    rows = f"{PREFIX}#relation.member_of_household"
+    for elderly, item in enumerate(cases):
+        member, other = item["input"][rows]
+        item["input"][rows] = [dict(member) for _ in range(elderly)] + [other]
+        item["output"][f"{PREFIX}#{AMOUNT}"] = elderly
+        item["output"][f"{PREFIX}#allotment"] = float(1000 - Decimal("0.3") * elderly)
+    assert findings(source, payload, cases) == []
+    assert findings(*with_a_person_rule((source, payload, cases))) == []
+
+
+CONDITION = f"{PREFIX}#person_is_elderly"
+
+
+def two_persons(second="not_holds"):
+    """One case that asserts the rule of the person for two rows of a table."""
+    young = f"{PREFIX}#input.person_is_young"
+    return {
+        "name": "both persons",
+        "period": "2026-05",
+        "input": {},
+        "tables": {"Person": [{young: False}, {young: True}]},
+        "output": {CONDITION: ["holds", second]},
+    }
+
+
+def test_one_case_may_show_the_condition_for_two_persons():
+    source, payload, cases = with_a_person_rule(allotment(SUM), asserted=())
+    assert findings(source, payload, [*cases, two_persons()]) == []
+
+
+@pytest.mark.parametrize("asserted", [(True, False), (True,)])
+def test_an_undetermined_answer_shows_neither(asserted):
+    source, payload, cases = with_a_person_rule(allotment(SUM), asserted=asserted)
+    unknown = copy.deepcopy(cases[-1])
+    unknown |= {"name": "nobody knows", "output": {CONDITION: "undetermined"}}
+    expected = [] if len(asserted) == 2 else [FORMULA]
+    assert findings(source, payload, [*cases, unknown]) == expected
+
+
+@pytest.mark.parametrize("odd", ["maybe", "false", True])
+def test_an_answer_that_the_runner_refuses_spoils_the_evidence(odd):
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    more = copy.deepcopy(cases[-1]) | {"name": "odd", "output": {CONDITION: odd}}
+    assert findings(source, payload, [*cases, more]) == [FORMULA]
+    cases[-1]["output"][CONDITION] = odd
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+OTHER = "us:policies/fns/synthetic-handbook/page-8"
+
+
+def test_the_answer_of_another_module_shows_nothing():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    answer = cases[-1]["output"].pop(CONDITION)
+    cases[-1]["output"][f"{OTHER}#person_is_elderly"] = answer
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+def test_the_sum_of_another_module_is_no_value_of_this_one():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    for item in cases[:-2]:
+        item["output"][f"{OTHER}#{AMOUNT}"] = item["output"].pop(f"{PREFIX}#{AMOUNT}")
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+def versions(count, formula):
+    """Versions with this formula and with its opposite by turns, one a year."""
+    return [
+        {
+            "effective_from": f"{2027 - number}-01-01",
+            **({"effective_to": f"{2027 - number}-12-31"} if number > 1 else {}),
+            "formula": formula if number % 2 else f"not {formula}",
+        }
+        for number in range(count, 0, -1)
+    ]
+
+
+@pytest.mark.parametrize("count", [1, 2, 9])
+@pytest.mark.parametrize("hops", [0, 1, 2])
+def test_a_condition_with_a_second_version_stays_refused(hops, count):
+    """Its own second version, or that of a rule one or two steps further down."""
+    chain = ["person_is_elderly", "is_of_age", "is_past_the_limit"][: hops + 1]
+    formulas = {
+        name: versions(count if read == "is_grown_up" else 1, read)
+        for name, read in zip(chain, [*chain[1:], "is_grown_up"], strict=True)
+    }
+    source, payload, cases = with_a_person_rule(
+        allotment(SUM), versions=formulas.pop(chain[0])
+    )
+    formulas["is_grown_up"] = versions(1, "not person_is_young")
+    for name, dated in formulas.items():
+        more = rule(name, "Judgment", "", source[:1], versions=dated)
+        payload["rules"].insert(1, more | {"entity": "Person", "period": "Month"})
+        for item in cases[-2:]:
+            item["output"][f"{PREFIX}#{name}"] = item["output"][CONDITION]
+    assert findings(source, payload, cases) == ([] if count == 1 else [FORMULA])
+
+
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("alias", [False, True])
+def test_a_condition_that_reads_a_limit_with_a_second_version_stays_refused(
+    alias, count
+):
+    source, payload, cases = with_a_person_rule(
+        allotment(SUM), versions=versions(1, "person_age >= older_age")
+    )
+    young, age = f"{PREFIX}#input.person_is_young", f"{PREFIX}#input.person_age"
+    fact = next(i for i in payload["inputs"] if i["name"] == "person_is_young")
+    fact |= {"name": "person_age", "dtype": "Integer"}
+    for item in cases:
+        rows = item["input"].get(f"{PREFIX}#relation.member_of_household")
+        for row in rows or [item["input"]]:
+            row[age] = 20 if row.pop(young) else 70
+    dated = [
+        version | {"formula": str(60 + number)}
+        for number, version in enumerate(versions(count, ""))
+    ]
+    limits = {"older_age": dated}
+    if alias:
+        limits = {"older_age": versions(1, "cutoff"), "cutoff": dated}
+    for name, dates in limits.items():
+        limit = rule(name, "Integer", "", source[:1], kind="parameter", versions=dates)
+        payload["rules"].insert(1, limit)
+    assert findings(source, payload, cases) == ([] if count == 1 else [FORMULA])
+
+
+def test_a_share_taken_off_twice_stays_refused():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    share = f" - income_share * {AMOUNT}"
+    payload["rules"][-1]["versions"][0]["formula"] = f"maximum{share}{share}"
+    for item in cases[:-2]:
+        income = item["output"][f"{PREFIX}#{AMOUNT}"]
+        item["output"][f"{PREFIX}#allotment"] = float(1000 - Decimal("0.6") * income)
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+@pytest.mark.parametrize("asserted", [(True, False), (True,)])
+def test_the_year_of_the_shown_clause_is_no_open_number(asserted):
+    """The year in the heading stays open. The first open year is the one reported."""
+    clause = "The credit is total foreign taxes paid for 2026 divided by 2."
+    heading = "Use this form to calculate the foreign tax credit for 2026."
+    credit = ("credit", "Money", f"{AMOUNT} / divisor")
+    payload = module((INCOME, clause), SUM, [("divisor", "Integer", 2)], [credit], (1,))
+    credit = payload["rules"][-1]
+    credit["versions"][0]["effective_to"] = "2026-12-31"
+    credit["metadata"]["proof"]["atoms"] += [
+        {
+            "path": f"versions[0].{field}",
+            "kind": "definition",
+            "source": {"corpus_citation_path": CITATION, "excerpt": heading},
+        }
+        for field in ("effective_from", "effective_to")
+    ]
+    cases = [
+        case(
+            f"income {income}",
+            income_inputs(SUM, income, 1),
+            {AMOUNT: income, "credit": income / 2},
+        )
+        for income in (0, 100, 502)
+    ]
+    source = INCOME, f"{clause}\n{heading}"
+    built = with_a_person_rule((source, payload, cases), asserted=asserted)
+    shown = len(asserted) == 2
+    text = " ".join(source)
+    year = text.rindex("2026") if shown else text.index("2026")
+    *unwitnessed, number = sorted(issues(*built), key=lambda issue: issue.check)[::-1]
+    assert [issue.check for issue in unwitnessed] == ([] if shown else [FORMULA])
+    assert number.check == "complete-source-unit:numeric-recall/value-unnamed"
+    assert f"First source location of 2026: character (code point) offsets {year}:" in (
+        str(number)
+    )
+
+
+def test_a_condition_that_is_also_added_up_stays_refused():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    amount = next(item for item in payload["rules"] if item["name"] == AMOUNT)
+    amount["versions"][0]["formula"] = (
+        "sum_where(member_of_household, person_is_elderly, person_is_elderly)"
+    )
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+@pytest.mark.parametrize("asserted", [(True,), (False,), (True, True)])
+def test_a_condition_shown_one_way_stays_refused(asserted):
+    built = with_a_person_rule(allotment(SUM), asserted=asserted)
+    assert findings(*built) == [FORMULA]
+
+
+def test_a_condition_that_no_case_asserts_stays_refused():
+    assert FORMULA in findings(*with_a_person_rule(allotment(SUM), asserted=()))
+
+
+@pytest.mark.parametrize("changed", [{"entity": "Household"}, {"dtype": "Boolean"}])
+def test_a_condition_that_is_no_judgment_of_a_person_stays_refused(changed):
+    built = with_a_person_rule(allotment(SUM), **changed)
+    assert FORMULA in findings(*built)
+
+
+def test_a_wrong_rule_stays_refused_beside_a_rule_of_the_person():
+    assert findings(*with_a_person_rule(allotment(SUM, wrong=True))) == [FORMULA]
+
+
+def test_the_amount_added_up_still_needs_a_value_of_its_own():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    names = [item["name"] for item in payload["rules"]]
+    counted = rule("person_counted_income", "Money", "person_income", source[:1])
+    payload["rules"].insert(1, counted | {"entity": "Person", "period": "Month"})
+    amount = payload["rules"][names.index(AMOUNT) + 1]["versions"][0]
+    amount["formula"] = SUM.replace("person_income", "person_counted_income")
+    person = case(
+        "a person's income", {"person_income": 5}, {"person_counted_income": 5}
+    )
+    assert findings(source, payload, [*cases, person]) == [FORMULA]
 
 
 @pytest.mark.parametrize(
@@ -404,16 +652,8 @@ def test_the_key_of_a_cell_needs_a_value_of_its_own(known):
     assert findings(source, payload, [*cases, sized]) == ([] if known else [FORMULA])
 
 
-@pytest.mark.parametrize("amount", [SUM, CELL])
-def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine, amount):
-    """The one thing that the asserted value rests on: the engine works it out."""
-    source, payload, cases = allotment(amount)
-    wrong = copy.deepcopy(cases)
-    for item in wrong:
-        item["output"][f"{PREFIX}#{AMOUNT}"] += 10
-    # The source check alone can't tell.
-    assert findings(source, payload, wrong) == []
-
+def engine_run(tmp_path, real_engine, payload):
+    """Compile the file and return what the engine says of a list of cases."""
     root = tmp_path / "rulespec-us"
     path = root / "us" / f"{MODULE}.yaml"
     path.parent.mkdir(parents=True)
@@ -444,7 +684,42 @@ def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine, amoun
             cases=yaml.safe_load(yaml.safe_dump(tests)),
         )
 
+    return run
+
+
+@pytest.mark.parametrize("amount", [SUM, CELL])
+def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine, amount):
+    """The one thing that the asserted value rests on: the engine works it out."""
+    source, payload, cases = allotment(amount)
+    wrong = copy.deepcopy(cases)
+    for item in wrong:
+        item["output"][f"{PREFIX}#{AMOUNT}"] += 10
+    # The source check alone can't tell.
+    assert findings(source, payload, wrong) == []
+
+    run = engine_run(tmp_path, real_engine, payload)
     assert run(cases) == []
     failures = run(wrong)
     assert len(failures) == len(wrong)
     assert all(f"#{AMOUNT}`" in str(failure) for failure in failures)
+
+
+def test_the_engine_refuses_a_wrong_answer_about_a_person(tmp_path, real_engine):
+    source, payload, cases = with_a_person_rule(allotment(SUM), asserted=(True, True))
+    wrong = copy.deepcopy(cases)
+    wrong[-1]["output"][CONDITION] = "not_holds"
+    # The source check alone can't tell.
+    assert findings(source, payload, wrong) == []
+
+    run = engine_run(tmp_path, real_engine, payload)
+    assert run(cases) == []
+    (failure,) = run(wrong)
+    assert f"{CONDITION}`" in str(failure)
+
+
+def test_the_engine_reads_the_answers_of_two_persons(tmp_path, real_engine):
+    _source, payload, cases = with_a_person_rule(allotment(SUM), asserted=())
+    run = engine_run(tmp_path, real_engine, payload)
+    assert run([*cases, two_persons()]) == []
+    (failure,) = run([*cases, two_persons("holds")])
+    assert f"{CONDITION}`" in str(failure) and "row #2" in str(failure)
