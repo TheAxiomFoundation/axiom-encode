@@ -1,0 +1,1 @@
+`axiom-encode programs assemble` refuses an output that reads a list of things: payments, assets or months of coverage. That holds until an assembled program can stop when nobody gives such a list, and can ask whether there are none, as it does for people.

@@ -62,7 +62,8 @@ whether it holds everybody or only some of the people, and which other relations
 hold the same people. Some counts have no stop at all, and are refused: in a
 relation that the reader's own file doesn't declare, where the engine may find
 nobody; of a person's household, unless that person was counted in it; of the
-people of somebody else than the answer is about.
+people of somebody else than the answer is about; and of things, such as payments,
+because a list that nobody gave looks like an empty one.
 
 The command never writes into the checkout. ``--dry-run`` or ``--check`` is
 required. ``--dry-run`` prints the report (slots, fills, unfilled slots, landed modules that no
@@ -1548,8 +1549,8 @@ def _base_relation(
     return relation, ""
 
 
-#: What a household, a unit or a person can have none of. A count of zero is an
-#: answer there. Everything else that is counted is people, or has people.
+#: What a household, a unit or a person can have none of. The engine counts none too if
+#: nobody gave the list, so a count of zero says nothing until a program can ask.
 _THINGS = frozenset({"Asset", "CoverageMonth", "Payment"})
 
 
@@ -1566,8 +1567,14 @@ def _count_misfit(
         return f"{reader.ref} is about {own}, and {base.ref} relates {pair}"
     if member != PERSON:
         # Somebody who is counted in this relation has at least that household.
-        if member in _THINGS or through == base:
+        if through == base:
             return None
+        if member in _THINGS:
+            return (
+                f"{reader.ref} reads a list of {member} of a {own}. The engine takes a "
+                "list that nobody gave for an empty one, and the program has no stop "
+                "for that yet"
+            )
         way_out = (
             f"ask about the {member} instead, with a rule that counts the {own} in "
             f"{base.ref}"

@@ -296,14 +296,50 @@ def test_an_answer_without_a_stop_for_its_kind_is_refused(program: Program) -> N
     ]
 
 
-def test_a_count_of_payments_needs_no_stop(program: Program) -> None:
-    bills = _of("bill_of_home", "Payment", "Household")
-    program.file("root", bills, _usd("out", "sum(bill_of_home.price)"))
+@pytest.mark.parametrize("thing", ["Asset", "CoverageMonth", "Payment"])
+@pytest.mark.parametrize("formula", ["sum({}.price)", "len({}) * 10"])
+def test_a_list_of_things_is_refused(program: Program, thing: str, formula) -> None:
+    bills = _of("bill_of_home", thing, "Household")
+    program.file("root", bills, _usd("out", formula.format("bill_of_home")))
+    program.map()
+    write_facts(program.root, {"price": (thing, "amount")})
+    assert program.reasons() == [
+        f"people bill_of_home: {MANUAL}/root#out reads a list of {thing} of a "
+        "Household. The engine takes a list that nobody gave for an empty one, and the "
+        "program has no stop for that yet"
+    ]
+
+
+def test_a_list_of_things_is_refused_wherever_it_is_read(program: Program) -> None:
+    # The list of a person, behind a filter, two files away from the output.
+    bills = _of("bill_of_person", "Payment", "Person")
+    late = {
+        "name": "late_bill",
+        "kind": "derived_relation",
+        "derived_relation": {
+            "arity": 2,
+            "source_relation": "bill_of_person",
+            "slot_entities": ["Payment", "Person"],
+        },
+        "versions": [{"effective_from": "2026-01-01", "formula": "price > 10"}],
+    }
+    owes = _yes("owes", "len(late_bill) > 0", entity="Person")
+    program.file("bills", bills, late, owes)
+    out = _yes("out", "count_where(member_of_home, owes) > 0")
+    program.file("root", RELATION, out, imports=("bills",))
+    program.map()
+    write_facts(program.root, {"price": ("Payment", "amount")}, program.lists())
+    [reason] = program.reasons()
+    assert reason.startswith(
+        f"people late_bill: {MANUAL}/bills#owes reads a list of Payment of a Person."
+    )
+
+
+def test_an_answer_about_one_thing_reads_no_list(program: Program) -> None:
+    program.file("root", _usd("out", "price * 2", entity="Payment"))
     program.map()
     write_facts(program.root, {"price": ("Payment", "amount")})
-    result = program.assemble()
-    assert result.refusals == []
-    assert result.report["lists"] == []
+    assert program.reasons() == []
 
 
 def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) -> None:
