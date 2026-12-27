@@ -3315,7 +3315,7 @@ def replacement_carry_refusal(
         return "the replaced module is on the list of doubtful starts"
     if evidence.texts_above is None:
         return "the text above the unit was not read"
-    later = _start_phrases_after_in(evidence.texts_above, start)
+    later = _start_phrases_after_in(evidence.texts_above, start, month_as_day=1)
     if later:
         return (
             f"the text above the unit prints a start after `{start}` ("
@@ -3845,11 +3845,15 @@ _START_WORD_DATE = re.compile(
 )
 
 
-def start_phrases_after(text: str, day: date) -> tuple[str, ...]:
+def start_phrases_after(
+    text: str, day: date, *, month_as_day: int = 31
+) -> tuple[str, ...]:
     """The places where ``text`` prints a start word with a date after ``day``.
 
     A month with its year counts as its last day, so "beginning April 2026" is
-    after 17 April 2026.
+    after 17 April 2026, a capture day. A carried start is a stated start, so
+    ``month_as_day`` is 1 there: "beginning October 2020" is not after
+    1 October 2020.
     """
 
     text = " ".join(text.split())
@@ -3863,7 +3867,11 @@ def start_phrases_after(text: str, day: date) -> tuple[str, ...]:
         month = parts["month"]
         number = int(month) if month.isdigit() else _MONTH_NUMBERS[month[:3].lower()]
         year = int(parts["year"]) + (2000 if len(parts["year"]) == 2 else 0)
-        printed = int(re.match(r"\d+", parts["day"]).group()) if "day" in parts else 31
+        printed = (
+            int(re.match(r"\d+", parts["day"]).group())
+            if "day" in parts
+            else month_as_day
+        )
         if (year, number, printed) > (day.year, day.month, day.day):
             found.append(match.group())
     return tuple(dict.fromkeys(found))
@@ -3883,9 +3891,15 @@ def _starts_above_after(
     return None if texts is None else _start_phrases_after_in(texts, day)
 
 
-def _start_phrases_after_in(texts: Sequence[str], day: date) -> tuple[str, ...]:
+def _start_phrases_after_in(
+    texts: Sequence[str], day: date, *, month_as_day: int = 31
+) -> tuple[str, ...]:
     return tuple(
-        dict.fromkeys(p for text in texts for p in start_phrases_after(text, day))
+        dict.fromkeys(
+            phrase
+            for text in texts
+            for phrase in start_phrases_after(text, day, month_as_day=month_as_day)
+        )
     )
 
 

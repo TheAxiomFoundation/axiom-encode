@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pytest
 import yaml
 
 from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.start_date_evidence import start_phrases_after
 from tests import test_reviewed_date_readings as readings
 from tests.test_start_date_basis import (
@@ -227,6 +229,10 @@ def test_a_date_in_the_unit_does_not_hide_the_later_start_above(tmp_path, monkey
         ("Beginning October 1, 2020, the following apply:", "2009-10-01", False),
         ("Beginning October 1, 2020, the following apply:", "2020-10-01", True),
         ("Beginning October 1, 2020, the following apply:", "2021-10-01", True),
+        # A month counts from its first day here, and not from its last.
+        ("Beginning October 2020, the following apply:", "2020-10-01", True),
+        ("Effective 10/2020, the following apply:", "2020-10-01", True),
+        ("Beginning October 2020, the following apply:", "2020-09-01", False),
         ("The agency reports by October 1, 2020. As follows:", "2009-10-01", True),
     ],
 )
@@ -248,3 +254,29 @@ def test_a_new_module_does_not_read_the_text_above_for_a_carry(tmp_path):
     rows = [_row(SECTION, body="As follows:"), _row(UNIT)]
     _release, _attestation, _body, ev = _candidate(tmp_path, rows, UNIT)
     assert ev.texts_above is None and ev.starts_above == ()
+    # Not read is the default: a new caller that forgets the text carries nothing.
+    assert sde.StartDateEvidence.__dataclass_fields__["texts_above"].default is None
+
+
+def test_the_validation_reads_the_text_above_a_replacement(tmp_path):
+    lead_in = "Beginning October 1, 2020, the following apply:"
+    rows = [_row(SECTION, body=lead_in), _row(UNIT)]
+    release, attestation, _body, _ev = _candidate(tmp_path, rows, UNIT)
+
+    def texts(**fields):
+        return (
+            vp.ValidatorPipeline(
+                Path("rulespec-us/us"),
+                Path("unused"),
+                enable_oracles=False,
+                local_corpus_release=release,
+                source_metadata={"source_attestation": attestation},
+                **fields,
+            )
+            ._complete_source_start_date_evidence(UNIT)
+            .texts_above
+        )
+
+    replaced = sde.ReplacedModule("us/regulations/7-cfr/273/9/d.yaml", "rules: []")
+    assert lead_in in " ".join(texts(replaced_module=replaced))
+    assert texts() is None
