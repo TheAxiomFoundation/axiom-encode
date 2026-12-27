@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from ..generalist_review_chunks import _marked_block
-from . import decided_elsewhere, proven_readings
+from . import arithmetic_step, decided_elsewhere, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
@@ -31,6 +31,7 @@ FIELDS = set(
 EXTRA = {
     "names_a_class": "",
     "hypothetical": "",
+    "arithmetic_step": "step",
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
@@ -39,8 +40,8 @@ EXTRA = {
     "amount_row": "signs",
     "no_amount": "numbers",
 }
-# These settle one whole condition and hold a question for the reviewer.
-ASKS = {"decided_by": decided_elsewhere}
+# These settle one condition and hold questions for the reviewer.
+ASKS = {"decided_by": decided_elsewhere, "step": arithmetic_step}
 
 
 def require(ok):
@@ -642,7 +643,11 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
+        [
+            span(r)
+            for r in rows
+            if r["reading"] in ("arithmetic_step", "hypothetical", "joint_condition")
+        ],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -1032,8 +1037,12 @@ def evaluate(
 ):
     from . import source_completeness as sc
 
-    accepted = []
-    for row in lookup(cite, text):
+    found = lookup(cite, text)
+    steps = [row for row in found if row["reading"] == "arithmetic_step"]
+    accepted = arithmetic_step.settled(steps, text, branches, payload)
+    for row in found:
+        if row in steps:
+            continue
         if "fixed_by" in row and not stands_alone(row, text):
             # No evidence can meet such an entry, so it gives no steps either.
             continue
@@ -1237,6 +1246,8 @@ def needs_pair(branch, text, rows):
         # that a reviewer named for it.
         return False
     remaining = residual(branch, text, rows)
-    return remaining == branch.text or bool(
-        sc._source_exception_or_applicability_matches(remaining)
+    return (
+        remaining == branch.text
+        or arithmetic_step.leaves_more(rows, text, branch.start, branch.text)
+        or bool(sc._source_exception_or_applicability_matches(remaining))
     )
