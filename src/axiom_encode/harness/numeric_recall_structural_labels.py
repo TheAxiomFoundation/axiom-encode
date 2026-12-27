@@ -237,6 +237,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from axiom_encode.harness import excluded_income_addition
 from axiom_encode.harness.numeric_recall_closed_forms import (
     CLOSED_FORM_RULES,
     RULE_ENGLISH_ARTICLE,
@@ -1084,6 +1085,13 @@ def us_code_discharges(
     return (
         *_us_code_notes(text, corpus_citation_path=corpus_citation_path),
         *_us_section_lists(text),
+        *(
+            StructuralLabelDischarge(RULE_US_SECTION_LIST, number, phrase)
+            for phrase, numbers in excluded_income_addition.additions(
+                text, corpus_citation_path=corpus_citation_path
+            )
+            for number in numbers
+        ),
     )
 
 

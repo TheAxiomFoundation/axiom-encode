@@ -2160,6 +2160,25 @@ The number is left out only in that place. When a part is missing, the check goe
 `October 1, 2026 $616`, `360.01 Basic Grant`, `provided at 360.01 a month`, `four (4) visits
 per year`.
 
+**Income that sections 911, 931 and 933 exclude.** Many sections of title 26 say "adjusted
+gross income increased by any amount excluded from gross income under section 911, 931, or
+933". In exactly these words, before a stop, semicolon, comma or closing bracket, the three
+numbers name sections. No check asks for a value for them
+([`excluded_income_addition.py`](../src/axiom_encode/harness/excluded_income_addition.py)).
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) asks for the sum
+that the words state instead:
+
+- one plain sum of different names, none of them an amount that the module fixes;
+- one name holds `adjusted_gross_income`, and each other one the word `excluded` or
+  `exclusion`;
+- the excluded income is one amount, or one for each of the three sections. If a name holds
+  the number of one section, all three have to be there.
+
+So a minus sign, the income alone, two of the three amounts and `+ 933` don't show the clause.
+If the clause states another operation as well, in words that the check doesn't read, it's
+read as before. The same goes for the list in other words, and the same number elsewhere in
+the unit is still asked for.
+
 **A date that decides.** The year before an amount stays when
 
 - the text has a second, different date behind `Effective` or directly before a dollar sign,
