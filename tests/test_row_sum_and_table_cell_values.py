@@ -78,7 +78,7 @@ def rule(name, dtype, formula, sentences, *, kind="derived", **extra):
     }
 
 
-def module(source, amount, constants, results, incomes, *, facts=(), more=()):
+def module(source, amount, constants, results, incomes, *, facts=()):
     """A file whose amount has the formula ``amount``, and one table for ``incomes``."""
     inputs = [
         {"name": "person_income", "entity": "Person", "period": "Month"}
@@ -121,7 +121,6 @@ def module(source, amount, constants, results, incomes, *, facts=(), more=()):
                 for name, dtype, value in constants
             ),
             rule(AMOUNT, "Money", amount, source[:1]),
-            *more,
             *(rule(name, dtype, text, source[1:]) for name, dtype, text in results),
         ],
     }
@@ -159,7 +158,7 @@ def case(name, given, result):
 SIZE = (("household_size", "Integer"),)
 
 
-def limit(amount, *, wrong=False, **more):
+def limit(amount, *, wrong=False):
     incomes = (0, 34, 35, 36, 100)
     sign = ">=" if wrong else ">"
     return (
@@ -177,7 +176,6 @@ def limit(amount, *, wrong=False, **more):
             ],
             incomes,
             facts=SIZE,
-            **more,
         ),
         [
             case(
@@ -193,7 +191,7 @@ def limit(amount, *, wrong=False, **more):
     )
 
 
-def allotment(amount, *, source=SHARE, wrong=False, facts=(), **more):
+def allotment(amount, *, source=SHARE, wrong=False, facts=()):
     """1000 less 30 percent of the income, rounded down if the source says so."""
     incomes = (0, 100, 501, 903, 555)
     rounded = source == ROUNDED
@@ -225,17 +223,16 @@ def allotment(amount, *, source=SHARE, wrong=False, facts=(), **more):
             [("allotment", "Money", text)],
             incomes,
             facts=(*SIZE, *facts),
-            **more,
         ),
         cases,
     )
 
 
-def rounded(amount, **more):
-    return allotment(amount, source=ROUNDED, **more)
+def rounded(amount, *, wrong=False):
+    return allotment(amount, source=ROUNDED, wrong=wrong)
 
 
-def denial(amount, *, wrong=False, **more):
+def denial(amount, *, wrong=False):
     incomes = (0, 50, 100)
     initial = "" if wrong else "not "
     return (
@@ -254,7 +251,6 @@ def denial(amount, *, wrong=False, **more):
             ],
             incomes,
             facts=(*SIZE, ("members", "Integer"), ("initial_month", "Boolean")),
-            **more,
         ),
         [
             case(
