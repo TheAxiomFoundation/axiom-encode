@@ -258,6 +258,7 @@ REACHING_TEXTS = [
     "7 U.S.C. 2015 through and including 2018 are amended.",
     "Chapters 50 and 51 of title 7, United States Code, are amended.",
     "Chapter 51 of such title is amended.",
+    "Subtitle A of the Internal Revenue Code of 1986 ends.",
     "Title 7, United States Code, is amended by striking x each place it appears.",
     "The Food and Nutrition Act of 2008 is amended by striking x.",
     "Section 8(a) of the Food and Nutrition Act of 2008 is amended.",

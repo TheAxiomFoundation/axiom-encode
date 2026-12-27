@@ -45,8 +45,8 @@ _RANGE = re.compile(
 _WHOLE_PART = re.compile(
     r"\bet\.?\s+seq|\band\s+(?:the\s+)?following\s+sections?\b|\d\)*\s+and\s+following\b"
     r"|\bU\.?\s*S\.?\s*C\.?\s*(?:ch|pt|subch)"
-    r"|\b(?:chapter|part)s?\s+[^.;]{1,60}?\s+of\s+(?:such\s+)?(?:title|Code|Act)\b"
-    r"|\b(?:chapter|part)s?\s+[^.;]{1,60}?\s+of\s+the\s+Internal\s+Revenue\s+Code\b"
+    r"|\b(?:chapter|part|subtitle)s?\s+[^.;]{1,60}?\s+of\s+(?:such\s+)?(?:title|Code|Act)\b"
+    r"|\b(?:chapter|part|subtitle)s?\s+[^.;]{1,60}?\s+of\s+the\s+Internal\s+Revenue\s+Code\b"
     r"|\bsub(?:chapter|part)s?\s+[0-9IVXA-Z]+\s+of\b"
     r"|\b(?:Act|Code|title)(?:\s+of\s+\d{4})?,?\s+(?:is|are)\s+(?:further\s+)?amended",
     re.I,
