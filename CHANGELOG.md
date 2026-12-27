@@ -1,3 +1,10 @@
+## 0.2.2563
+
+- Compare the day of a review with the UTC day (#3322)
+- Let a reviewed entry say that a printed number is no amount (#3315)
+- Remember a checkout's identity only when every Git input can be watched (#3313)
+- Mark the rules that nobody gets SNAP without passing (#3236)
+
 ## 0.2.2562
 
 - Count the numbers on lines that begin with a heading word (#3289)
