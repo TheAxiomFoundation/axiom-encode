@@ -136,7 +136,6 @@ from axiom_encode.retry_feedback import (
 )
 from axiom_encode.reviewed_replacement_review import CONTEXT_SCHEMA, with_marked_quotes
 
-
 # Re-exports. These path helpers lived in this module until
 # ``rulespec_citation_paths`` took them, so that the content-bound merge guard
 # can resolve a RuleSpec path without importing this module (axiom-encode#2257;
