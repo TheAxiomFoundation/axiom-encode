@@ -12181,7 +12181,7 @@ def test_da_unary_sign_scan_stops_at_mask_walls(source_text, expected_span):
 
 
 def test_da_equal_length_heading_mask_cannot_transfer_rate_context():
-    source_text = "CHAPTER x 42 pct.\nx 42\nCHAPTER x 42 pct."
+    source_text = "TABLE 1: 42 pct.\nx 42\nTABLE 1: 42 pct."
     grounding = extract_typed_numeric_occurrences_from_text(
         source_text,
         profile="da-DK",
@@ -12189,7 +12189,7 @@ def test_da_equal_length_heading_mask_cannot_transfer_rate_context():
 
     assert [
         (item.value, item.raw, item.span, item.has_rate_context) for item in grounding
-    ] == [(42.0, "42", (20, 22), False)]
+    ] == [(42.0, "42", (19, 21), False)]
     assert find_ungrounded_numeric_issues(
         _danish_numeric_rulespec(
             "0.42",

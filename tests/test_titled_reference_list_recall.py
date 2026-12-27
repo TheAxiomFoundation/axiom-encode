@@ -24,8 +24,8 @@ Invariants pinned here:
   parenthesis, and one that runs past 300 characters;
 * a number on the same line or a listed unit right after the last title keeps
   the whole list out of the pass;
-* a list on a line the extractor reads as a heading changes nothing, because
-  the keyword that makes the line a heading stays;
+* a list on a line that opens with "Part", "Chapter" or "Schedule" is read as
+  on any other line;
 * on generated lists, including lists right after another reference, the pass
   adds no demand. One intended limit: when a later reference pattern reads
   across the blank an earlier one left and takes numbers after the list, the
@@ -46,8 +46,6 @@ from hypothesis import strategies as st
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
-    _STRUCTURAL_SOURCE_HEADING_PATTERN,
-    _STRUCTURAL_SOURCE_QUOTE_CHARS,
     _numeric_profile_for_citation_path,
     extract_typed_numeric_inventory_occurrences_from_text,
 )
@@ -734,92 +732,109 @@ def test_a_title_after_any_line_break_is_no_title(line_break: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "expected"),
     [
         pytest.param(
             "Part 9 (applications) or 10 (decisions) applies to 7 persons.",
+            [7.0],
             id="opens-with-part",
         ),
         pytest.param(
             "Part 9 (applications), 10 (decisions) and 11",
+            [11.0],
             id="untitled-last-item",
         ),
         pytest.param(
             "Schedule 1 (persons aged 65 or over) and 2 (students) apply.",
+            [65.0],
             id="title-amount-on-a-heading-line",
         ),
         pytest.param(
             "Chapter 1 (persons aged 65 or over) and 2 (students) apply.",
+            [65.0],
             id="opens-with-chapter",
         ),
         pytest.param(
             "Part 5 (paragraph 21 & 22), Part 12 (chapter 3, paragraph 105), Part "
             "14 (except paragraph 112)",
+            [22.0],
             id="repeated-keyword",
         ),
         pytest.param(
             "(1) Part 9 (applications) and 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="behind-a-paragraph-marker",
         ),
         pytest.param(
             "(1) 1. Chapter 9 (applications) and 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="behind-a-marker-and-a-number",
         ),
         pytest.param(
             "(1) bis (2) Part 9 (applications) and 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="behind-a-marker-range",
         ),
         pytest.param(
             "A person to whom regulation 15 (absentees) or\nPart 19 (persons) "
             "applies for 5 weeks.",
+            [5.0, 35.0],
             id="wrapped-onto-a-heading",
         ),
         pytest.param(
             "A person to whom regulation 15 (absentees) or\nPART 19 (persons) "
             "applies and 21 others.",
+            [21.0],
             id="wrapped-onto-an-upper-case-heading",
         ),
         pytest.param(
             "page one\x0cPart 9 (applications) or 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="after-a-form-feed",
         ),
         pytest.param(
             "A person to whom regulation 15 (absentees) or\x0cPart 19 (persons) "
             "applies for 5 weeks.",
+            [5.0, 35.0],
             id="wrapped-onto-a-heading-by-a-form-feed",
         ),
         pytest.param(
             "Section 5 Part 9 (applications) or 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="behind-a-citation",
         ),
         pytest.param(
             "Regulation 3 Part 9 (applications), 10 (decisions) and 11",
+            [11.0],
             id="behind-a-citation-with-an-untitled-last-item",
         ),
         pytest.param(
             "Paragraph 12 Schedule 1 (students) or 2 (persons) apply to 7 persons.",
+            [7.0],
             id="behind-a-paragraph-citation",
         ),
         pytest.param(
             "Art. 3 Part 9 (applications) or 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="behind-an-abbreviated-citation",
         ),
         pytest.param(
             "Absatz 2 Part 9 (applications) or 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="behind-a-german-citation",
         ),
         pytest.param(
             "foo\\n Part 9 (applications) or 10 (decisions) apply to 7 persons.",
+            [7.0],
             id="behind-an-escaped-line-break",
         ),
     ],
 )
-def test_a_heading_line_stays_as_it_was(text: str) -> None:
-    with titled_list_pass_disabled():
-        before = recall_values(text)
-
+def test_a_list_on_a_line_that_opens_with_a_keyword(
+    text: str, expected: list[float]
+) -> None:
     assert sc._ENGLISH_TITLED_REFERENCE_LIST.search(text) is not None
-    assert recall_values(text) == before
+    assert recall_values(text) == expected
 
 
 def test_a_list_on_the_line_after_a_heading_leaves_recall() -> None:
@@ -878,26 +893,15 @@ _HEADING_KEYWORDS = ("Part", "PART", "part", "Chapter", "Schedule")
     st.lists(st.sampled_from(_LINE_OPENINGS), max_size=3).map("".join),
     st.sampled_from(_HEADING_KEYWORDS),
 )
-def test_a_line_the_extractor_reads_as_a_heading_changes_nothing(
+def test_a_line_that_opens_with_a_keyword_gains_no_demand(
     opening: str, keyword: str
 ) -> None:
     text = f"{opening}{keyword} 9 (applications) or 10 (decisions) apply to 7 persons."
     assert sc._ENGLISH_TITLED_REFERENCE_LIST.search(text) is not None
     with titled_list_pass_disabled():
         before = recall_values(text)
-        recall = sc.authoritative_numeric_recall_text(
-            text, corpus_citation_path=CITATION
-        )
-    reads_as_heading = bool(
-        _STRUCTURAL_SOURCE_HEADING_PATTERN.match(
-            recall.strip().strip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
-        )
-    )
 
-    if reads_as_heading:
-        assert recall_values(text) == before
-    else:
-        assert not Counter(recall_values(text)) - Counter(before)
+    assert not Counter(recall_values(text)) - Counter(before)
 
 
 def test_an_unclosed_title_changes_nothing() -> None:
@@ -1012,8 +1016,8 @@ def titled_lists(draw: st.DrawFn) -> TitledList:
             blanked.append(f"{keyword} {item}")
         else:
             separator = draw(st.sampled_from(_SEPARATORS))
-            # A singular Part, Chapter or Schedule that opens a line reads as
-            # a heading, which test_a_heading_line_stays_as_it_was covers.
+            # test_a_list_on_a_line_that_opens_with_a_keyword covers a singular
+            # Part, Chapter or Schedule that opens a line.
             may_repeat = not (
                 separator.endswith("\n") and keyword.lower() in _LINE_HEADING_KEYWORDS
             )
