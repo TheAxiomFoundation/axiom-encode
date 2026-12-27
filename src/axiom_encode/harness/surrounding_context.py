@@ -75,11 +75,13 @@ limit. ``evals.review_surrounding_context`` gives the reviewer the same heading
 in ``unit_heading``. It is no part of ``text``, so the encoder input and its
 record do not change.
 
-The reviewer gets the heading only together with all other text of the page. Another part can say that the rule covers more than the heading suggests ("follow
-the verification requirements in application"). Without that part, a reviewer
-could refuse a right module. So the heading stays out for a page that is too long
-to show, for a page of one block (its manual can be stored in sections), for a page
-with text outside its blocks, and for a unit outside a manual.
+The reviewer gets the heading only together with all other text of the page.
+Another part can say that the rule covers more than the heading suggests
+("follow the verification requirements in application"). Without that part, a
+reviewer could refuse a right module. So the heading stays out for a page that
+is too long to show, for a page of one block (its manual can be stored in
+sections), for a page with text outside its blocks, and for a unit outside a
+manual.
 """
 
 from __future__ import annotations
