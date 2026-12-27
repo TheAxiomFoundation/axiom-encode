@@ -1,0 +1,1 @@
+Read "No individual may participate ... unless ..." and "may not participate ... unless ..." as bans that the exception lifts, in the check for paired exception cases. An output named or described as "barred" or "prohibited" counts as stating the ban.

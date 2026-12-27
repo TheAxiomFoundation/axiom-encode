@@ -1,0 +1,21 @@
+- name: one_household_may_take_part
+  period: 2026-05
+  input:
+    us:regulations/7/9999/3#input.member_participates_in_another_household: false
+    us:regulations/7/9999/3#input.member_is_resident_of_shelter: false
+  output:
+    us:regulations/7/9999/3#member_may_take_part: holds
+- name: second_household_may_not_take_part
+  period: 2026-05
+  input:
+    us:regulations/7/9999/3#input.member_participates_in_another_household: true
+    us:regulations/7/9999/3#input.member_is_resident_of_shelter: false
+  output:
+    us:regulations/7/9999/3#member_may_take_part: not_holds
+- name: second_household_from_a_shelter_may_take_part
+  period: 2026-05
+  input:
+    us:regulations/7/9999/3#input.member_participates_in_another_household: true
+    us:regulations/7/9999/3#input.member_is_resident_of_shelter: true
+  output:
+    us:regulations/7/9999/3#member_may_take_part: holds

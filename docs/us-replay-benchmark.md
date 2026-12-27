@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 84 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 85 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -166,6 +166,12 @@ to a member who had to provide information and didn't, and dates that amount wit
 fixture has none. The current one also takes its pairs on the duty and its breach
 (`docs/validator-checks.md`, "One sentence on a duty and its breach").
 
+`local-made-up-one-household-ban-20261226` is made up too. Its sentence shortens the third
+sentence of 7 CFR 273.3(a): "No individual may participate as a member of more than one
+household, unless the individual is a resident of a shelter." The rule and its cases are
+right, and the current analyzer reports nothing (`docs/validator-checks.md`, "A ban that an
+exception lifts").
+
 ### Advisory findings
 
 A finding of a check declared `enforcement="advisory"`
@@ -255,13 +261,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 69 distinct citations, including federal
+The fixture inventory covers 70 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 84 fixtures include
-two units with a made-up law and one Arizona control whose candidate passed validation before a provenance
+Canadian guidance and forms, and one Israeli statute. Its 85 fixtures include
+three units with a made-up law and one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 30 clean fixtures and 54 refused fixtures, with 2,799
+The snapshot pins 31 clean fixtures and 54 refused fixtures, with 2,799
 blocking findings, 16 advisory findings, no replay errors and no regression
 allowances.
 
@@ -306,11 +312,12 @@ separately:
 | `local-us-az-snap-200-percent-fpl-slash-date-20261225` | 32,270 | 65,536 |
 | `local-mn-fpg-3162` | 8,035 | 65,536 |
 | `local-made-up-information-duty-20261226` | 7,367 | 65,536 |
+| `local-made-up-one-household-ban-20261226` | 4,785 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
 blocks. All other fixture directories total 5,242,827 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 7,040,753 bytes
-under 7,667,712. The test checks each named fixture and the shared subtotal;
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 7,045,538 bytes
+under 7,733,248. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 

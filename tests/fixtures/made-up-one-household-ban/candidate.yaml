@@ -1,0 +1,34 @@
+# Made up for a test. The sentence shortens 7 CFR 273.3(a). No encoder wrote this, and it states no real law.
+format: rulespec/v1
+module:
+  summary: A person takes part in one household only, or lives in a shelter (made up).
+  source_verification:
+    corpus_citation_path: us/regulation/7/9999/3
+inputs:
+- name: member_participates_in_another_household
+  entity: Person
+  dtype: Boolean
+  period: Month
+- name: member_is_resident_of_shelter
+  entity: Person
+  dtype: Boolean
+  period: Month
+rules:
+- name: member_may_take_part
+  kind: derived
+  entity: Person
+  dtype: Judgment
+  period: Month
+  description: The person may take part in this household.
+  source: 7 CFR 9999.3
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/regulation/7/9999/3
+          excerpt: No individual may participate as a member of more than one household, unless the individual is a resident of a shelter.
+  versions:
+  - effective_from: '0001-01-01'
+    formula: not member_participates_in_another_household or member_is_resident_of_shelter

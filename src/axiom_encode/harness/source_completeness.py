@@ -195,6 +195,15 @@ from .dated_poverty_share import (
     quotes_own_words,
     without_slash_dates,
 )
+from .lifted_ban import (
+    LiftedBan,
+    StatusExclusion,
+    banned_act,
+    output_states_denial,
+    says_barred_name,
+    says_barred_output,
+    states_only_eligibility,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -32012,9 +32021,10 @@ def _opaque_same_source_condition_input_issues(
                     gate_clause_texts[clause_key] = clause.text
                     if _direct_exception_reverses_negative_proposition(
                         clause.text
-                    ) and _rule_has_negative_output_semantics(
+                    ) and output_states_denial(
                         rule,
                         fallback_name=rule_name,
+                        requirement=_source_exception_effect_requirement(clause.text),
                     ):
                         reversed_negative_gate_keys.add(clause_key)
                 ambiguous_ownership |= ambiguous and excerpt_has_gates
@@ -55629,6 +55639,8 @@ def _source_exception_effect_requirement(text: str) -> str:
 
     collapsed = _collapse_text(text)
     requirement = _clause_effect_requirement(collapsed)
+    if isinstance(requirement, LiftedBan):
+        return _nz_lifted_bar(text) or requirement
     if requirement != "exclude":
         return requirement
     lead = _BARE_REFERENCE_LEAD.match(collapsed)
@@ -55673,8 +55685,14 @@ def _clause_effect_requirement(collapsed: str) -> str:
     )
     if notwithstanding_requirement is not None:
         return notwithstanding_requirement
-    if _exception_reverses_negative_proposition(collapsed):
-        return "enable"
+    reversal = _negative_proposition_reversal_match(collapsed)
+    if reversal is not None:
+        proposition = collapsed[: reversal.start()]
+        if _source_has_negative_proposition(proposition):
+            return "enable"
+        lifted = LiftedBan("enable")
+        lifted.act = banned_act(proposition) or ""
+        return lifted
     conditions = tuple(_source_exception_or_applicability_matches(collapsed))
     effect_end = max(
         (
@@ -55718,7 +55736,7 @@ def _clause_effect_requirement(collapsed: str) -> str:
                 flags=re.IGNORECASE,
             )
         ):
-            return "exclude"
+            return _exclusion(collapsed)
         if (
             not negative_proposition
             and not positive_proposition
@@ -55744,7 +55762,7 @@ def _clause_effect_requirement(collapsed: str) -> str:
             if latest_positive > latest_negative:
                 return "enable"
             if latest_negative > latest_positive:
-                return "exclude"
+                return _exclusion(collapsed)
         if _source_qualification_exception_idiom(collapsed, condition):
             return "enable"
     if re.search(
@@ -55772,8 +55790,14 @@ def _clause_effect_requirement(collapsed: str) -> str:
         collapsed,
         flags=re.IGNORECASE,
     ):
-        return "exclude"
+        return _exclusion(collapsed)
     return "change"
+
+
+def _exclusion(collapsed: str) -> str:
+    return (
+        StatusExclusion("exclude") if states_only_eligibility(collapsed) else "exclude"
+    )
 
 
 def _source_states_negative_refund_effect(text: str) -> bool:
@@ -55900,18 +55924,26 @@ def _rule_has_negative_output_semantics(
     rule: Mapping[str, Any] | None,
     *,
     fallback_name: str,
+    bar_words: bool = True,
 ) -> bool:
-    """Infer polarity from the described output, or a predicate-shaped name."""
+    """Infer polarity from the described output, or a predicate-shaped name.
+
+    ``bar_words`` lets "barred" and "prohibited" count (``harness/lifted_ban.py``).
+    """
 
     description = str(rule.get("description") or "").strip() if rule else ""
     if description:
         output_clause = _described_output_clause(description)
-        negative_output = bool(_source_negative_output_predicate_matches(output_clause))
+        negative_output = bool(
+            _source_negative_output_predicate_matches(output_clause)
+        ) or (bar_words and says_barred_output(output_clause))
         positive_output = bool(_source_positive_effect_matches(output_clause))
         if negative_output or positive_output:
             return negative_output and not positive_output
     name = str(rule.get("name") or fallback_name) if rule else fallback_name
     normalized_name = re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_")
+    if bar_words and says_barred_name(normalized_name):
+        return True
     name_tokens = normalized_name.split("_")
     negative_predicates = {"disqualified", "excluded", "ineligible", "unqualified"}
     return any(
@@ -55922,10 +55954,6 @@ def _rule_has_negative_output_semantics(
         )
         for index, token in enumerate(name_tokens)
     )
-
-
-def _exception_reverses_negative_proposition(text: str) -> bool:
-    return _negative_proposition_reversal_match(text) is not None
 
 
 def _negative_proposition_reversal_match(text: str) -> re.Match[str] | None:
@@ -55943,6 +55971,10 @@ def _negative_proposition_reversal_match(text: str) -> re.Match[str] | None:
             reversal
             for reversal in reversed(reversals)
             if _source_has_negative_proposition(text[: reversal.start()])
+            or (
+                reversal.group().lower() == "unless"
+                and banned_act(text[: reversal.start()]) is not None
+            )
         ),
         None,
     )
@@ -55977,11 +56009,11 @@ def _source_has_negative_proposition(text: str) -> bool:
     return latest_negative > latest_positive
 
 
-def _no_subject_eligibility_negative_proposition(text: str) -> bool:
-    """Recognize a bounded ``No <subject> ... eligible`` main proposition."""
+def _without_bounded_introduction(text: str) -> str:
+    """Drop a clause marker and a short opening such as "Under this section,"."""
 
     text = _strip_source_clause_marker(text).lstrip()
-    text = re.sub(
+    return re.sub(
         r"^(?:"
         r"under\s+(?:this|the)\s+(?:section|subsection|paragraph|clause)|"
         r"for\s+purposes\s+of\s+(?:this|the)\s+"
@@ -55994,6 +56026,12 @@ def _no_subject_eligibility_negative_proposition(text: str) -> bool:
         count=1,
         flags=re.IGNORECASE,
     )
+
+
+def _no_subject_eligibility_negative_proposition(text: str) -> bool:
+    """Recognize a bounded ``No <subject> ... eligible`` main proposition."""
+
+    text = _without_bounded_introduction(text)
     effects = tuple(
         re.finditer(
             r"\b(?:is|are|shall\s+be)\s+(?:eligible|qualified|entitled)\b",
@@ -56016,35 +56054,41 @@ def _no_subject_eligibility_negative_proposition(text: str) -> bool:
         )
         if no_match is None:
             continue
-        subject_region = text[clause_start + no_match.end() : effect.start()].strip()
-        if re.match(
-            r"(?:later|fewer|more|less)\s+than\b",
-            subject_region,
-            flags=re.IGNORECASE,
+        if _is_bounded_subject(
+            text[clause_start + no_match.end() : effect.start()].strip()
         ):
-            continue
-        relative = re.search(
-            r"\b(?:who|that|which)\b",
-            subject_region,
-            flags=re.IGNORECASE,
-        )
-        noun_phrase = (
-            subject_region[: relative.start()] if relative else subject_region
-        ).strip()
-        if not noun_phrase or re.search(
-            r"[,;:]|\b(?:and|before|but|if|is|need|needs|or|where|when)\b",
-            noun_phrase,
-            flags=re.IGNORECASE,
-        ):
-            continue
-        if relative is not None and re.search(
-            r",\s*(?:and|but|or|however)\b",
-            subject_region[relative.end() :],
-            flags=re.IGNORECASE,
-        ):
-            continue
-        return True
+            return True
     return False
+
+
+def _is_bounded_subject(subject_region: str) -> bool:
+    """Whether the words before a verb are one subject, without a second clause."""
+
+    if re.match(
+        r"(?:later|fewer|more|less)\s+than\b",
+        subject_region,
+        flags=re.IGNORECASE,
+    ):
+        return False
+    relative = re.search(
+        r"\b(?:who|that|which)\b",
+        subject_region,
+        flags=re.IGNORECASE,
+    )
+    noun_phrase = (
+        subject_region[: relative.start()] if relative else subject_region
+    ).strip()
+    if not noun_phrase or re.search(
+        r"[,;:]|\b(?:and|before|but|if|is|need|needs|or|where|when)\b",
+        noun_phrase,
+        flags=re.IGNORECASE,
+    ):
+        return False
+    return relative is None or not re.search(
+        r",\s*(?:and|but|or|however)\b",
+        subject_region[relative.end() :],
+        flags=re.IGNORECASE,
+    )
 
 
 def _direct_exception_reverses_negative_proposition(text: str) -> bool:
@@ -56860,7 +56904,7 @@ def _relational_exception_witness_has_source_effect(
         requirement = "exclude"
     else:
         requirement = _source_exception_effect_requirement(effect_text)
-        if isinstance(requirement, _LiftedBar):
+        if isinstance(requirement, (_LiftedBar, LiftedBan)):
             # The relation brings the bar about. The exception is another condition.
             requirement = "exclude"
     if requirement == "zero":
@@ -57151,9 +57195,10 @@ def _exception_witness_satisfies_requirement(
         if requirement.is_stated_by(witness, rule):
             return not (witness.boolean_effect and witness.blocks)
         requirement = "exclude"
-    negative_output = _rule_has_negative_output_semantics(
+    negative_output = output_states_denial(
         rule,
         fallback_name=witness.rule_name,
+        requirement=requirement,
     )
     effective_blocks = witness.blocks != negative_output
     if requirement == "zero":

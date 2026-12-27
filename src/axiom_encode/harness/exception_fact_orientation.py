@@ -17,6 +17,8 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from .lifted_ban import LiftedBan, banned_act, output_states_denial
+
 _CUE = re.compile(
     r"\b(?:unless|except)\b(?!\s+(?:that|as)\b)(?:\s+(?:if|when|where)\b)?",
     flags=re.IGNORECASE,
@@ -88,6 +90,8 @@ def exception_part(text: str, *, requirement: str) -> tuple[str, bool] | None:
     if requirement == "exclude" and _NEGATED_VERB.search(before):
         # A negative main clause that the effect patterns don't read as one.
         return None
+    if isinstance(requirement, LiftedBan) and banned_act(before) is not None:
+        return exception, False
     if requirement == "exclude" or sc._source_has_negative_proposition(before):
         return exception, requirement == "exclude"
     if sc._source_positive_effect_matches(before):
@@ -252,8 +256,8 @@ def required_exception_fact(
     ):
         # "No agreement is valid, except": the output must state the denial too.
         return None
-    wanted = main_effect != sc._rule_has_negative_output_semantics(
-        rule, fallback_name=rule_name
+    wanted = main_effect != output_states_denial(
+        rule, fallback_name=rule_name, requirement=requirement
     )
     for name in sorted(sc._rule_transitive_read_names(rule_name, principal_rules)):
         if names_exception(name, exception, clause) and not any(

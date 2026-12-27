@@ -163,6 +163,9 @@ SLASH_DATE_FIXTURE_ALLOWANCE = 64 * 1024
 # took the "when" that dates an amount for the condition.
 INFORMATION_DUTY_FIXTURE = "local-made-up-information-duty-20261226"
 INFORMATION_DUTY_FIXTURE_ALLOWANCE = 64 * 1024
+# A made-up right rule for "No individual may participate ..., unless ...".
+LIFTED_BAN_FIXTURE = "local-made-up-one-household-ban-20261226"
+LIFTED_BAN_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -184,6 +187,7 @@ MAX_FIXTURE_BYTES = (
     + TAX_TABLES_FIXTURE_ALLOWANCE
     + SLASH_DATE_FIXTURE_ALLOWANCE
     + INFORMATION_DUTY_FIXTURE_ALLOWANCE
+    + LIFTED_BAN_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -543,6 +547,12 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert INFORMATION_DUTY_FIXTURE_ALLOWANCE == (
         (information_duty_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    lifted_ban_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / LIFTED_BAN_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < lifted_ban_bytes <= LIFTED_BAN_FIXTURE_ALLOWANCE
     assert (
         total
         - raw_merge_bytes
@@ -564,6 +574,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - tax_tables_bytes
         - slash_date_bytes
         - information_duty_bytes
+        - lifted_ban_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 

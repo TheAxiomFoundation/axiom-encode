@@ -2435,6 +2435,41 @@ Limits:
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
 
+## A ban that an exception lifts
+
+`complete-source-unit:tests/exception-pair-missing` reads which way an exception
+works. In "No individual may participate as a member of more than one household, unless
+the individual is a resident of a shelter", living in a shelter lifts the ban. So a rule
+under which the shelter resident may take part passes, and one that shuts the shelter
+resident out is refused (issue #3213). The check reads both sides of such a sentence
+(`harness/lifted_ban.py`):
+
+- **The sentence.** "No \<subject\> may, shall, can or will \<verb\> ... unless" and
+  "\<subject\> may not, shall not, must not, will not or cannot \<verb\> ... unless" are
+  bans that the exception lifts, like "No individual is eligible ... unless".
+- **The output.** Beside a ban, a word of denial in the output's name means that the
+  output states the ban, as in `member_barred`, `dual_participation_denied` or
+  `second_household_limit_applies`. It must become false with the exception. Otherwise a
+  word such as "may" or "allowed" in the name means that it states the act, and it must
+  become true. Only for a name with neither does the description count, up to its first
+  "if", "when" or "unless": it often repeats the sentence. If nothing denies, the output
+  states the act.
+- **"Barred" and "prohibited" beside other sentences.** They make an output negative, as
+  "ineligible" does, in a name (`person_barred_from_program`, not
+  `prohibited_transfer_made`) or in a description ("is barred from"). Beside a sentence
+  that the check reads as `[exclude]`, they count only if it says who is or isn't
+  eligible; beside "Use is prohibited, except if ..." they don't.
+
+These sentences aren't read as such a ban: a ban with "except", a sentence that opens
+with "Unless", a subject with a comma, "and" or "or" ("If it rains, no person may ..."),
+a second statement before the exception, and a ban on a refusal ("No household shall be
+denied benefits unless"), where both `benefits_denied` and `household_eligible` are plain
+outputs.
+
+An output that says the opposite of the act without a word of denial, such as
+`household_keeps_full_benefits` for "may not reduce benefits unless", is taken for the
+act. A right rule with such an output is refused; name the act or the ban instead.
+
 ## "Falls" and a lifted bar in New Zealand conditions
 
 `complete-source-unit:tests/exception-pair-missing` asks for a pair of cases for each
