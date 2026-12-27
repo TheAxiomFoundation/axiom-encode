@@ -2468,14 +2468,14 @@
     {
       "category": "tests:borrowed-facts",
       "cause": "encoder_output",
-      "fix": "Name values that a case in the companion of the imported file asserts, or let one case here give all facts under `input` and assert the imported result too.",
+      "fix": "Give the facts under `input`, or name a value that a case with the same facts asserts.",
       "gate": "tests",
       "id": "tests:borrowed-facts/refused",
-      "requires": "One case asserts all values that stand under `given` for the same imported file and agrees with the facts given here. A fact that the case's own results also read is given here. For a person's row, that case stands in this file and has the same period. A finished companion never has the key.",
+      "requires": "A finished companion gives every fact itself, under `input`.",
       "severity": "important",
-      "site": "axiom_encode/borrowed_facts.py:finished",
-      "title": "A companion case has `given`, and the encoder couldn't replace it",
-      "why": "Without a case that has them, the facts behind the named result are missing."
+      "site": "axiom_encode/harness/validator_pipeline.py:given_key_issues",
+      "title": "A companion case has `given`",
+      "why": "`given` names an imported result only in a draft. The encoder writes out the facts behind it before the first check."
     },
     {
       "category": "tests:period",

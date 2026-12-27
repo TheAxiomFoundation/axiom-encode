@@ -5,6 +5,7 @@ The rules are made up. Where a case runs, it runs on the real engine, as main ru
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -12,13 +13,14 @@ from typing import Any
 import pytest
 import yaml
 
-from axiom_encode import borrowed_facts, cli
+from axiom_encode import borrowed_facts, cli, yaml_anchor_limit
 from axiom_encode.harness import evals
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.prompts import encoder
 from axiom_encode.rules_engine_compat import run_rulespec_compile
 from tests.release_object_fixtures import bind_test_corpus_release
-from tests.test_long_companion_retry import answer, encode  # noqa: F401
+from tests.test_claude_api_context import _prompt_workspace
+from tests.test_long_companion_retry import encode  # noqa: F401
+from tests.test_try_records import ci_metrics
 
 PLACE = "policies/made-up"
 WORK, STAY, PAY, WHO, HELP, HOME = (
@@ -209,41 +211,45 @@ class Checkout:
     def pipeline(self, release: Any = None) -> vp.ValidatorPipeline:
         return vp.ValidatorPipeline(
             policy_repo_path=self.root / "us",
-            axiom_rules_path=self.engine.root,
+            axiom_rules_path=self.engine.root if self.engine else self.root,
             local_corpus_release=release,
             enable_oracles=False,
             enforce_repository_layout=False,
         )
 
-    def written(self, *cases: Any, file: str = "who") -> list[dict]:
+    def written(self, *cases: Any, file: str = "who", roots: tuple = ()) -> list[dict]:
         """The cases of a draft, as they stand in the file that is checked."""
 
         self.companions[file] = list(cases)
         self.write()
         test_file = self.path(file).with_name(f"{file}.test.yaml")
-        self.drafts = borrowed_facts.write_facts(
+        before = test_file.read_bytes()
+        count, self.why = borrowed_facts.write_facts(
+            f"us:{PLACE}/{file}",
             self.path(file),
             test_file,
-            content_root=self.root / "us",
-            relative=Path(PLACE, f"{file}.yaml"),
+            policy_repo_path=self.root / "us",
+            axiom_rules_path=self.root,
+            rulespec_dependency_roots=roots,
         )
+        assert count or test_file.read_bytes() == before
         return yaml.safe_load(test_file.read_text())
+
+    def program(self, file: str) -> borrowed_facts._Program:
+        address = f"us:{PLACE}/{file}"
+        return borrowed_facts._Program(self.pipeline(), address, self.path(file))
 
     def run(self, *cases: Any, file: str = "who") -> list[str]:
         """What the validator says about the written cases. The command agrees."""
 
         self.companions[file] = self.written(*cases, file=file)
         artifact, compiled = self.compiled(file)
-        finished, refused = borrowed_facts.finished(
-            self.companions[file],
-            rules_file=self.path(file),
-            content_root=self.root / "us",
-        )
-        issues = refused + self.pipeline()._run_rulespec_test_cases(
+        keys = vp.given_key_issues(self.companions[file])
+        issues = self.pipeline()._run_rulespec_test_cases(
             rules_file=self.path(file),
             compiled_path=artifact,
             compiled_payload=compiled,
-            cases=finished,
+            cases=self.companions[file],
         )
         command = cli._execute_rulespec_test_file(
             self.path(file).with_name(f"{file}.test.yaml"),
@@ -256,20 +262,14 @@ class Checkout:
             policy_repo_path=self.root / "us",
         )
         said = [failure["message"] for failure in command["failures"]]
-        assert said[: len(refused)] == refused and len(said) == len(issues)
+        assert said[: len(keys)] == keys and len(said) == len(keys) + len(issues)
         return list(map(str, issues))
 
-    def refused(self, *cases: Any, file: str = "who") -> str:
-        """Why the one case that keeps the key does."""
+    def refused(self, *cases: Any, file: str = "who", roots: tuple = ()) -> str:
+        """Why the last case stays as it is."""
 
-        finished, [message] = borrowed_facts.finished(
-            self.written(*cases, file=file),
-            rules_file=self.path(file),
-            content_root=self.root / "us",
-        )
-        assert len(finished) == len(cases) - 1 and not borrowed_facts.used(finished)
-        assert message.startswith("[tests:borrowed-facts] Test case `")
-        return str(message)
+        assert self.written(*cases, file=file, roots=roots)[-1] == cases[-1]
+        return self.why[-1]
 
 
 @pytest.fixture
@@ -277,22 +277,25 @@ def checkout(tmp_path, real_engine) -> Checkout:
     return Checkout(tmp_path, real_engine)
 
 
+@pytest.fixture
+def files(tmp_path) -> Checkout:
+    return Checkout(tmp_path, None)
+
+
 # --- what the encoder writes ---------------------------------------------------------
 
 
-def test_the_facts_and_the_named_results_stand_in_the_finished_case(checkout):
+def test_the_facts_and_the_named_results_stand_in_the_finished_case(files):
     """Of the facts that the lender has, only those behind the results."""
 
-    checkout.companions["work"][1]["input"] |= {WAGES: 5, f"{WORK}#input.tall": True}
+    files.companions["work"][1]["input"] |= {WAGES: 5, f"{WORK}#input.tall": True}
     typed = _case("typed", {**FACTS, IN_HOSPITAL: True}, {TAKES_PART: NO})
-    assert checkout.written(NO_WORK, typed) == [
-        _case(
-            "no work",
-            {**FACTS, IN_HOSPITAL: False, HOURS: 0},
-            {TAKES_PART: NO, **NEITHER},
-        ),
+    facts = {**FACTS, IN_HOSPITAL: False, HOURS: 0}
+    assert files.written(NO_WORK, typed) == [
+        _case("no work", facts, {TAKES_PART: NO, **NEITHER}),
         typed,
     ]
+    assert files.why == []
 
 
 def test_the_program_works_out_the_named_result_too(checkout):
@@ -312,47 +315,58 @@ def test_the_named_result_has_to_hold_on_the_day_of_the_case(checkout):
     assert any(f"`{WORKS}` expected holds" in text for text in checkout.run(MAY))
 
 
-def test_a_person_of_a_list_takes_the_facts_of_a_case_beside_it(checkout):
-    """A household's case can't assert a person's result. The person's own case does."""
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"output": [{TAKES_PART: NO}]},
+        {"output": {}},
+        {"output": None},
+        {"input": [IN_HOSPITAL]},
+        {"tables": {"Person": []}},
+        {"given": [WORKS]},
+        {"given": {}},
+        {"given": None},
+        {"given": WORKS},
+    ],
+)
+def test_another_shape_is_left_to_the_checks(files, changes):
+    """The encoder changes nothing, so no assertion of the case gets lost."""
 
-    person = {**FACTS, IN_HOSPITAL: False}
-    works = _case("works", person, {TAKES_PART: YES, **BOTH})
-    idle = _case("idle", {**person, HOURS: 0}, {TAKES_PART: NO, **NEITHER})
-    rows = [{IN_HOSPITAL: False, "given": given} for given in (BOTH, NEITHER)]
+    case = {**MAY, "input": FACTS | {IN_HOSPITAL: True}, **changes}
+    assert files.written(case) == [case] and files.why == []
+    [message] = vp.given_key_issues([case, {"name": "typed"}, "no case"])
+    assert "`may` has `given`" in message
+    assert message.check == "tests:borrowed-facts/refused"
+
+
+def test_the_runner_refuses_an_output_that_is_no_mapping(checkout):
+    message = "Test case `may` output must be a mapping."
+    assert message in checkout.run({**MAY, "output": [{TAKES_PART: NO}]})
+
+
+def test_a_row_of_a_list_can_not_name_a_result(files):
+    rows = [{IN_HOSPITAL: False, "given": BOTH}]
     size = _case("size", {MEMBERS: rows}, {f"{WHO}#size": 1})
-    assert checkout.run(works, idle, size) == []
-    found = checkout.written(works, idle, size)[2]
-    assert found["input"][MEMBERS] == [person, {**person, HOURS: 0}]
-    assert found["output"] == size["output"]
-    for cases in ([size], [works, idle, {**size, "period": "2026-11"}]):
-        message = checkout.refused(*cases)
-        assert "no case of this file and its period shows" in message
-    del idle["input"][AGE]
-    rows[1][AGE] = 40
-    assert "it doesn't give `age`" in checkout.refused(works, idle, size)
-
-
-def test_a_result_about_another_kind_belongs_in_a_row(checkout):
-    size = _case("size", {MEMBERS: []}, {f"{WHO}#size": 0}, {WORKS: YES})
-    message = checkout.refused(size)
-    assert "is about a Person" in message and "results about a Household" in message
+    assert files.written(size) == [size] and files.why == []
 
 
 # --- which case lends ----------------------------------------------------------------
 
 
-def test_the_first_case_that_agrees_lends(checkout):
-    assert checkout.written(MAY)[0]["input"][HOURS] == 30
+def test_the_first_case_that_agrees_lends(files):
+    assert files.written(MAY)[0]["input"][HOURS] == 30
     older = {**MAY, "input": {IN_HOSPITAL: False, AGE: 60}}
-    assert checkout.written(older)[0]["input"][HOURS] == 0
-    assert checkout.run(older) == []
+    assert files.written(older)[0]["input"][HOURS] == 0
+    message = files.refused({**MAY, "input": {AGE: 41}})
+    assert "`age` is 40 in the case `thirty hours` and 41 here" in message
 
 
-def test_one_case_lends_for_all_results_of_a_file(checkout):
+def test_one_case_lends_for_all_results_of_a_file(files):
     both = {**MAY, "given": {**BOTH, EXEMPT: YES}}
-    assert f"no case shows `{WORKS}` as holds and `{EXEMPT}`" in checkout.refused(both)
-    checkout.companions["work"][2]["output"][EXEMPT] = YES
-    assert checkout.written(both)[0]["input"][AGE] == 60
+    message = files.refused(both)
+    assert f"no case asserts `{WORKS}` as holds and `{EXEMPT}` as holds" in message
+    files.companions["work"][2]["output"][EXEMPT] = YES
+    assert files.written(both)[0]["input"][AGE] == 60
 
 
 def test_a_case_of_the_draft_lends_first(checkout):
@@ -360,11 +374,12 @@ def test_a_case_of_the_draft_lends_first(checkout):
 
     facts = {**FACTS, AGE: 50, HOURS: 0, IN_HOSPITAL: False}
     whole = _case("whole", facts, {TAKES_PART: NO, WORKS: NO, MAY_STAY: YES})
-    names = _case("names", {}, {WORKS: NO}, {EXEMPT: NO})
-    found = checkout.written(names, whole, NO_WORK)
-    assert found[2]["input"] == {**facts} and "given" in found[0]
+    assert checkout.written(whole, NO_WORK)[1]["input"] == facts
     checkout.companions |= {"work": [], "stay": []}
     assert checkout.run(whole, NO_WORK) == []
+    assert "no case asserts" in checkout.refused(
+        {**whole, "given": {EXEMPT: NO}}, NO_WORK
+    )
 
 
 def _ages(checkout: Checkout, *lent: int) -> dict[str, Any]:
@@ -387,10 +402,14 @@ def _ages(checkout: Checkout, *lent: int) -> dict[str, Any]:
     return _case("child", {}, output, no_adult | is_child)
 
 
-def test_the_lenders_of_two_files_agree_by_the_name_that_the_engine_reads(checkout):
+def test_the_lenders_of_two_files_agree_by_the_name_that_the_engine_reads(
+    checkout, monkeypatch
+):
     assert checkout.run(_ages(checkout, 16, 5), file="rate") == []
     message = checkout.refused(_ages(checkout, 16, 17), file="rate")
-    assert "`age` is 5 there and 16 here" in message
+    assert "`age` is 5 in the case `aged 5` and 16 here" in message
+    monkeypatch.setattr(borrowed_facts, "MOST_TRIES", 1)
+    assert "`age` is 5" in checkout.refused(_ages(checkout, 16, 5), file="rate")
 
 
 def test_a_fact_that_is_not_behind_the_result_may_differ(checkout):
@@ -399,119 +418,128 @@ def test_a_fact_that_is_not_behind_the_result_may_differ(checkout):
     assert checkout.run({**NO_WORK, "input": facts}) == []
 
 
-def test_not_every_set_of_cases_is_tried(checkout, monkeypatch):
-    monkeypatch.setattr(borrowed_facts, "MOST_TRIES", 1)
-    assert "no case after 1 tries" in checkout.refused(MAY)
+@pytest.mark.parametrize(
+    ("address", "hours", "same"),
+    [
+        (f"{WORK}#works.input.hours", 30, True),
+        (f"{WHO}#input.hours", "30.0", True),
+        (f"{WORK}#works.input.hours", 10, False),
+        (HOURS, True, False),
+    ],
+)
+def test_facts_agree_as_the_runner_reads_them(files, address, hours, same):
+    """By the last part of the address, and a number by its value."""
+
+    case = {**MAY, "input": {IN_HOSPITAL: False, address: hours}}
+    [found] = files.written(case)
+    assert ("given" not in found) is same
+    if same:
+        rest = {key: value for key, value in FACTS.items() if key != HOURS}
+        assert found["input"] == {**case["input"], **rest}
 
 
-# --- what the case has to give itself --------------------------------------------------
+def test_a_lender_with_two_values_for_a_fact_does_not_lend(files):
+    files.companions["work"][0]["input"][f"{WORK}#works.input.hours"] = 10
+    assert files.written(MAY)[0]["input"][AGE] == 60
+    del files.companions["work"][2]
+    assert "`hours` has two values in one case" in files.refused(MAY)
 
 
-def test_a_fact_that_the_case_itself_reads_has_to_stand_in_it(checkout):
-    """Otherwise its answer would hang on the case that lends."""
-
-    card = _case("card", {}, {f"{WHO}#has_a_card": NO}, {WORKS: YES})
-    assert "own results also read" in checkout.refused(card)
-    facts = {UNFIT: False, AGE: 60}
-    assert f"also read `{AGE}`" in checkout.refused({**card, "input": {UNFIT: False}})
-    assert (
-        checkout.run({**card, "input": facts, "output": {f"{WHO}#has_a_card": YES}})
-        == []
-    )
-
-
-def test_the_index_of_a_table_is_such_a_fact(checkout):
-    band = {"name": "band", "kind": "parameter", "dtype": "Money", "unit": "USD"}
-    values = [{"effective_from": "2026-01-01", "values": {40: 8, 50: 12}}]
-    band |= {"indexed_by": "age", "source": "made up", "versions": values}
-    checkout.files["who"]["rules"].append(band)
-    case = _case("band", {}, {f"{WHO}#band": 8}, {WORKS: YES})
-    assert f"also read `{AGE}`" in checkout.refused(case)
-
-
-@pytest.mark.parametrize("here", [True, False])
-def test_a_fact_with_the_name_of_the_result_is_not_forgotten(tmp_path, here):
-    """In the file itself, or two files down. The engine allows both."""
-
-    checkout = Checkout(tmp_path, None)
-    a, b = f"us:{PLACE}/a", f"us:{PLACE}/b"
-    checkout.files["a"] = _file([_rule("income", "wages")], [_input("wages")])
-    checkout.files["b"] = _file([_rule("tax", "income * 2")], [_input("income")])
-    checkout.files["c"] = _file(
-        [_rule("payment", "income + 1" if here else "income + tax")],
-        [_input("income")] if here else [],
-        (f"{a}#income", *(() if here else (f"{b}#tax",))),
-    )
-    checkout.write()
-    payment, income = [f"us:{PLACE}/c#payment"], [f"{a}#income"]
-    program = borrowed_facts._Program(
-        checkout.root, f"us:{PLACE}/c", checkout.files["c"]
-    )
-    assert {"income", "wages"} <= program.reads(payment, past=income)
-
-
-def test_a_list_is_taken_whole(checkout):
+def test_a_list_is_taken_whole_and_a_list_that_is_there_is_the_same(checkout):
     aid = _case("aid", {ASKS: True}, {f"{WHO}#gets_aid": YES}, {SMALL: YES})
-    more = _case("more", {}, {f"{WHO}#gets_more": YES}, {SMALL: YES})
     assert checkout.run(aid) == []
-    assert checkout.written(aid)[0]["input"][LIVING] == _present(True, False, True)
-    assert f"also read `{LIVING}`" in checkout.refused(more)
-    assert checkout.run({**more, "input": {LIVING: _present(True, False, True)}}) == []
-    for other in (_present(True, True), _present(True, True, False)):
-        message = checkout.refused({**more, "input": {LIVING: other}})
-        assert "is [{" in message and "`two of three`" in message
-    rows = {MEMBERS: [{IN_HOSPITAL: False, "given": {SMALL: YES}}]}
-    message = checkout.refused(_case("row", rows, {f"{WHO}#size": 0}))
-    assert "a row can't hold the list" in message
+    three = _present(True, False, True)
+    assert checkout.written(aid)[0]["input"][LIVING] == three
+    assert checkout.run({**aid, "input": {ASKS: True, LIVING: three}}) == []
+
+
+@pytest.mark.parametrize("change", ["none", "name", "other fact", "order", "row"])
+def test_two_lists_are_the_same_in_every_row_and_field(files, change):
+    age = f"{HOME}#input.age"
+    rows = [
+        {"id": "Mary", PRESENT: True, age: 40},
+        {"id": "Lou", PRESENT: True, age: 4},
+    ]
+    files.companions["home"] = [_case("two", {LIVING: rows}, {SMALL: YES})]
+    here = [dict(row) for row in rows]
+    if change == "name":
+        here[0]["id"] = "Ann"
+    elif change == "other fact":
+        here[0][age] = 41
+    elif change == "order":
+        here.reverse()
+    elif change == "row":
+        here.pop()
+    case = _case("aid", {ASKS: True, LIVING: here}, {f"{WHO}#gets_aid": YES})
+    case["given"] = {SMALL: YES}
+    if change == "none":
+        assert files.written(case)[0]["input"] == case["input"]
+    else:
+        assert "`member_of_home` is [{" in files.refused(case)
 
 
 @pytest.mark.parametrize(
     ("changes", "why"),
     [
-        ({"given": {WORKS: NO, MAY_STAY: True}}, f"shows `{MAY_STAY}` as True"),
-        ({"given": {PAID: 79.99}}, f"shows `{PAID}` as 79.99"),
-        ({"given": {PAID: -80}}, f"shows `{PAID}` as -80"),
-        ({"given": {PAID: [80, 8.04]}}, "needs one value"),
-        ({"given": {f"{WORK}#nothing": None}}, "needs one value"),
-        ({"given": {f"{WORK}#nothing": YES}}, "no case shows"),
-        ({"given": {f"us:{PLACE}/gone#rule": YES}}, "no case shows"),
-        ({"given": {f"us:../us/{PLACE}/work#works": YES}}, "no case shows"),
-        ({"given": {CARD: YES}}, "this file has a rule `has_a_card` itself"),
+        ({"given": {WORKS: NO, MAY_STAY: True}}, f"asserts `{MAY_STAY}` as True"),
+        ({"given": {PAID: 79.99}}, f"asserts `{PAID}` as 79.99"),
+        ({"given": {PAID: [80, 8.04]}}, f"no case asserts `{PAID}` as [80, 8.04]"),
+        ({"given": {WORKS: None}}, "needs one value"),
+        ({"given": {f"{WORK}#nothing": YES}}, "isn't a rule of an imported file"),
+        ({"given": {f"us:{PLACE}/gone#rule": YES}}, "isn't a rule of an imported"),
+        ({"given": {f"us:../us/{PLACE}/work#works": YES}}, "isn't a rule of an"),
+        ({"given": {CARD: YES}}, "isn't a rule of an imported file"),
         ({"given": {f"{WORK}#size": 0}}, "this file has a rule `size` itself"),
-        ({"output": {TAKES_PART: YES, WORKS: NO}}, "has another value for"),
-        ({"given": [WORKS]}, "names no result"),
-        ({"given": None}, "names no result"),
-        ({"input": [IN_HOSPITAL]}, "isn't a mapping"),
-        ({"input": {AGE: 41, IN_HOSPITAL: False}}, "`age` is 40 there and 41 here"),
-        ({"tables": {"Person": []}}, "can't have `tables`"),
+        ({"output": {TAKES_PART: YES, WORKS: NO}}, "the same as under `output`"),
     ],
 )
-def test_what_cannot_be_replaced_stays_and_is_refused(tmp_path, changes, why):
-    checkout = Checkout(tmp_path, None)
-    case = {**MAY, "given": BOTH, **changes}
-    assert why in checkout.refused(case)
-    assert checkout.written(case) == [case] and checkout.drafts == {}
+def test_a_result_that_can_not_be_written_out(files, changes, why):
+    files.files["work"]["rules"].append(_rule("size", "1"))
+    assert why in files.refused({**MAY, "given": BOTH, **changes})
 
 
-@pytest.mark.parametrize("change", ["composition", "missing", "two keys"])
-def test_a_program_that_the_rule_files_do_not_show_whole_is_refused(tmp_path, change):
-    checkout = Checkout(tmp_path, None)
-    if change == "composition":
-        checkout.files["stay"]["module"]["kind"] = "composition"
-    elif change == "missing":
-        checkout.files["who"]["imports"].append(f"us:{PLACE}/gone#rule")
-    if change != "two keys":
-        assert "can't be followed from here" in checkout.refused(MAY)
-        return
-    checkout.written(MAY)
-    lender = checkout.path("work").with_name("work.test.yaml")
-    lender.write_text(
-        lender.read_text().replace(f"{HOURS}: 30", f"{HOURS}: 30\n    {HOURS}: 7")
+# --- the program behind a result -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"imports": [{"target": WORK, "symbols": ["works"]}]}, "can't be followed"),
+        ({"imports": {WORK: ["works"]}}, "can't be followed"),
+        ({"module": {"kind": "composition"}}, "can't be followed"),
+        ({"rules": None}, "can't be followed"),
+        ({"rules": ["works"]}, "can't be followed"),
+        ({"module": 5}, "can't be followed"),
+        ({"imports": [f"us:{PLACE}/gone#rule"]}, "isn't there"),
+    ],
+)
+def test_a_program_that_can_not_be_followed(files, change, why):
+    files.files["who"] |= change
+    assert why in files.refused(MAY)
+
+
+def test_an_import_is_found_where_the_validator_finds_it(files, tmp_path):
+    """Here in a second checkout, which the validator is told of."""
+
+    files.write()
+    checkout = tmp_path / "rulespec-uk"
+    rules = checkout / "uk" / PLACE / "ok.yaml"
+    rules.parent.mkdir(parents=True)
+    rules.write_text(yaml.safe_dump(_file([_rule("ok", "works")], [], (WORKS,))))
+    companion = rules.with_name("ok.test.yaml")
+    ok = f"uk:{PLACE}/ok"
+    companion.write_text(
+        yaml.safe_dump([_case("ok", {}, {f"{ok}#ok": YES}, {WORKS: YES})])
     )
-    _, [message] = borrowed_facts.finished(
-        [MAY], rules_file=checkout.path("who"), content_root=checkout.root / "us"
-    )
-    assert "no case shows" in message
+    paths = {"policy_repo_path": checkout / "uk", "axiom_rules_path": tmp_path}
+    found = [
+        borrowed_facts.write_facts(
+            ok, rules, companion, rulespec_dependency_roots=roots, **paths
+        )
+        for roots in ((), (files.root,))
+    ]
+    assert found[0][0] == 0 and "isn't there" in found[0][1][0]
+    assert found[1] == (1, [])
 
 
 def _read_by(program: dict, name: str) -> set[str]:
@@ -541,16 +569,33 @@ def _read_by(program: dict, name: str) -> set[str]:
 def test_the_rule_files_name_every_fact_that_the_program_reads(checkout):
     for file in ("who", "help"):
         compiled = checkout.compiled(file)[1]["program"]
-        program = borrowed_facts._Program(
-            checkout.root, f"us:{PLACE}/{file}", checkout.files[file]
-        )
+        program = checkout.program(file)
         for rule in compiled["derived"]:
             read = _read_by(compiled, rule["name"])
-            assert read and read <= program.reads([rule["id"]])
-    who = [f"{WHO}#may_take_part"]
-    facts = {"unfit", "age", "hours", "citizen", "years", "in_hospital"}
-    assert facts <= program.reads(who) and "wages" not in program.reads(who)
-    assert program.reads(who, past=BOTH) & facts == {"in_hospital"}
+            assert read and read <= program.behind([rule["id"]])
+    behind = checkout.program("who").behind([WORKS])
+    assert {"unfit", "age", "hours"} <= behind and not {"years", "wages"} & behind
+
+
+# --- the size of the companion ---------------------------------------------------------
+
+
+def test_the_cases_are_measured_before_they_are_written(files, monkeypatch):
+    """Each case gets the whole list. Written once and repeated, it would be short."""
+
+    rows = [{PRESENT: False, f"{HOME}#input.note": "x" * 1000} for _ in range(40)]
+    files.companions["home"] = [_case("many", {LIVING: rows}, {SMALL: YES})]
+    aid = _case("aid", {ASKS: True}, {f"{WHO}#gets_aid": YES}, {SMALL: YES})
+    cases = [{**aid, "name": f"aid {number}"} for number in range(5)]
+    found = files.written(*cases)
+    text = files.path("who").with_name("who.test.yaml").read_text()
+    assert [case["input"][LIVING] for case in found] == [rows] * 5
+    assert len(text) > 200_000 and "*id" not in text
+    for limit in (len(text) - 1, 100_000):
+        for module in (borrowed_facts, yaml_anchor_limit):
+            monkeypatch.setattr(module, "MAX_WRITTEN_OUT_BYTES", limit)
+        assert files.written(*cases) == cases
+        assert "the cases have more than" in files.why[-1]
 
 
 # --- a finished file never has the key -------------------------------------------------
@@ -577,133 +622,160 @@ def _release(checkout: Checkout) -> Any:
     )
 
 
-def test_a_finished_companion_can_not_have_the_key(checkout):
-    """Not even a case that the encoder could still replace."""
+def test_a_finished_companion_can_not_have_the_key(checkout, monkeypatch):
+    """Not even in a case that the encoder could write out. Nobody looks for facts."""
 
-    place = {"rules_file": checkout.path("who"), "content_root": checkout.root / "us"}
+    monkeypatch.setattr(borrowed_facts, "_Draft", None)
     checkout.companions["who"] = [MAY, NO_WORK]
-    artifact, compiled = checkout.compiled("who")
-    cases, [refusal] = borrowed_facts.finished([MAY, {"name": "typed"}], **place)
-    assert cases == [{"name": "typed"}]
-    assert "Only the encoder's draft can have it" in refusal
-    assert refusal.check == "tests:borrowed-facts/refused"
+    checkout.compiled("who")
     result = checkout.pipeline(_release(checkout))._run_rulespec_ci(
         checkout.path("who")
     )
-    assert sum("Only the encoder's draft" in issue for issue in result.issues) == 2
+    found = [issue for issue in result.issues if "has `given`" in issue]
+    assert [issue.check for issue in found] == ["tests:borrowed-facts/refused"] * 2
 
 
-def test_a_companion_without_the_key_is_left_alone(tmp_path, monkeypatch):
-    checkout = Checkout(tmp_path, None)
+def test_a_companion_without_the_key_keeps_its_bytes(files, monkeypatch):
     monkeypatch.setattr(borrowed_facts, "_Draft", None)
-    cases = [_case("typed", {"input": [{"a": 1}]}, {TAKES_PART: YES}), "no case"]
-    checkout.companions["who"] = cases
-    checkout.write()
-    test_file = checkout.path("who").with_name("who.test.yaml")
-    before = test_file.read_bytes()
-    place = {"content_root": checkout.root / "us"}
-    relative = Path(PLACE, "who.yaml")
-    assert (
-        borrowed_facts.write_facts(
-            checkout.path("who"), test_file, relative=relative, **place
-        )
-        == {}
-    )
-    assert test_file.read_bytes() == before
-    found = borrowed_facts.finished(cases, rules_file=checkout.path("who"), **place)
-    assert found[0] is cases and found[1] == []
+    typed = _case("given by hand", {IN_HOSPITAL: True}, {TAKES_PART: NO})
+    assert files.written(typed, "no case") == [typed, "no case"] and files.why == []
+    assert vp.given_key_issues([typed, "no case"]) == []
 
 
 # --- the encoder's run -----------------------------------------------------------------
 
-
-def test_both_ways_to_run_the_encoder_replace_the_key():
-    for run in (evals._run_single_eval_once, evals._run_single_source_eval):
-        assert "_write_borrowed_facts" in run.__code__.co_names
+LAW, OTHER = "us:statutes/26/1/j/2", "us:statutes/26/1/b"
 
 
-def test_an_answer_without_a_companion_changes_nothing(tmp_path):
-    place = (tmp_path / "who.yaml", Path("who.yaml"), tmp_path / "us")
-    assert evals._write_borrowed_facts(*place, {tmp_path / "who.yaml"}) == {}
+def _pair(note: str, *cases: dict) -> str:
+    """An answer of the model: a file that imports a result, and its cases."""
+
+    module = _file([_rule("ok", "works and asked")], [], (f"{OTHER}#works",))
+    module["module"]["summary"] = note
+    tests = yaml.safe_dump(list(cases), sort_keys=False)
+    return (
+        f"=== FILE: 2.yaml ===\n{yaml.safe_dump(module, sort_keys=False)}"
+        f"=== FILE: 2.test.yaml ===\n{tests}"
+    )
 
 
-def test_staging_keeps_the_key_in_a_row():
-    rows = {"input": {MEMBERS: [{"given": {WORKS: YES}, IN_HOSPITAL: False}]}}
-    text = yaml.safe_dump([_case("row", rows["input"], {f"{WHO}#size": 0})])
-    staged = yaml.safe_load(evals._normalize_test_periods_to_effective_dates(text))
-    assert staged[0]["input"] == rows["input"]
+def _other(content_root: Path) -> None:
+    path = content_root / "statutes" / "26" / "1" / "b.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rule = _file([_rule("works", "hours >= 30")], [_input("hours", dtype="Count")])
+    path.write_text(yaml.safe_dump(rule))
+    lends = _case("thirty", {f"{OTHER}#input.hours": 30}, {f"{OTHER}#works": YES})
+    path.with_name("b.test.yaml").write_text(yaml.safe_dump([lends]))
 
 
-def test_the_model_sees_its_short_case_and_every_check_the_whole_one(
+ASKED_HERE, OK = {f"{LAW}#input.asked": True}, {f"{LAW}#ok": YES}
+SHORT = _case("first", ASKED_HERE, OK, {f"{OTHER}#works": YES})
+WHOLE = _case(
+    "first",
+    {**ASKED_HERE, f"{OTHER}#input.hours": 30},
+    {**OK, f"{OTHER}#works": YES},
+)
+
+
+def _last_hash(repairs: list[dict]) -> str:
+    return [one for one in repairs if one["file"] == "2.test.yaml"][-1]["after_sha256"]
+
+
+def test_every_check_and_the_next_prompt_have_the_whole_case(
     encode,  # noqa: F811
     tmp_path,
 ):
-    other, this = "us:statutes/26/1/b", "us:statutes/26/1/j/2"
-    works, answers_yes = f"{other}#works", {f"{this}#cancelled": YES}
-    path = tmp_path / "rulespec-us" / "us" / "statutes" / "26" / "1" / "b.yaml"
-    path.parent.mkdir(parents=True)
-    rule = _file([_rule("works", "hours >= 30")], [_input("hours", dtype="Count")])
-    path.write_text(yaml.safe_dump(rule))
-    lends = _case("thirty", {f"{other}#input.hours": 30}, {works: YES})
-    path.with_name("b.test.yaml").write_text(yaml.safe_dump([lends]))
-    asked = {f"{this}#input.asked": True}
-    first = _case("first", asked, answers_yes, {works: YES})
-    second = {**first, "name": "second", "period": "2026-11"}
-    whole = {
-        "input": {**asked, f"{other}#input.hours": 30},
-        "output": {**answers_yes, works: YES},
-    }
-
-    def draft(note: str, *cases: dict) -> str:
-        rule = _file(
-            [_rule("cancelled", "works and asked")], [_input("asked")], (works,)
-        )
-        return answer(note, yaml.safe_dump(list(cases), sort_keys=False)).replace(
-            answer(note, "").partition("\n")[2].partition("===")[0],
-            yaml.safe_dump({**rule, "module": {"summary": note}}, sort_keys=False),
-        )
-
-    def repair(number: int, output_file: Path) -> None:
-        """A step of the encoder changes the second case after the second try."""
-
-        if number == 2:
-            tests = output_file.with_suffix(".test.yaml")
-            tests.write_text(tests.read_text().replace("2026-11", "2026-12"))
-
-    answers = [draft("one", first, second), draft("two", {**first, "input": asked})]
+    _other(tmp_path / "rulespec-us" / "us")
+    unknown = {**SHORT, "name": "second", "given": {f"{OTHER}#works": NO}}
     findings = [("the first finding",), ("the second finding",), ()]
-    run = encode([*answers, draft("three")], findings, after_try=repair)
+    second = {**SHORT, "name": "second"}
+    answers = [
+        _pair("one", SHORT, unknown),
+        _pair("two", second),
+        _pair("three", second),
+    ]
+    run = encode(answers, findings)
 
     assert run.exit_code == 0
-    for number in (1, 2, 3):
-        assert b"given" not in run.checked[number - 1]
-        assert {**run.cases(number)["first"], **whole} == run.cases(number)["first"]
-    assert yaml.safe_load(run.shown(2)) == [first, second]
-    assert borrowed_facts.PROMPT_NOTE in run.prompts[1]
-    assert yaml.safe_load(run.shown(3)) == [first, run.cases(3)["second"]]
-    assert run.cases(3)["second"]["period"] == "2026-12"
-    assert run.cases(3)["second"]["output"] == whole["output"]
+    assert run.cases(1) == {"first": WHOLE, "second": unknown}
+    assert "keeps `given`: no case asserts" in run.prompts[1]
+    assert yaml.safe_load(run.shown(2)) == [WHOLE, unknown]
+    assert run.cases(2) == {"first": WHOLE, "second": {**WHOLE, "name": "second"}}
+    assert run.cases(3) == run.cases(2)
+    assert "borrowed_facts" in str(run.outcome["pipeline_repairs"])
+    last = hashlib.sha256(run.checked[-1]).hexdigest()
+    assert _last_hash(run.outcome["pipeline_repairs"]) == last
 
 
-def test_a_shorter_text_is_shown_only_for_the_same_case():
-    long = _case("a", {AGE: 40}, {TAKES_PART: YES, WORKS: YES})
-    draft = _case("a", {}, {TAKES_PART: YES}, {WORKS: YES})
-    drafts = {borrowed_facts._mark(long): draft}
-    tests = yaml.safe_dump([long], sort_keys=False)
-    short = borrowed_facts.shown(tests, drafts)
-    assert yaml.safe_load(short) == [draft]
-    candidate = evals.ValidationRetryCandidate(
-        "rules: []", tests, prompt_tests=short, companion_drafts=drafts
+@pytest.mark.parametrize("draft", [SHORT, WHOLE])
+def test_the_record_of_a_source_run_ends_with_the_checked_file(
+    tmp_path, monkeypatch, draft
+):
+    """With `given` and without it. Staging writes out the row that stands twice."""
+
+    content = tmp_path / "rulespec-us" / "us"
+    _other(content)
+    row = {f"{LAW}#input.note": 1}
+    rows = {f"{LAW}#relation.rows": [row, row]}
+    text = _pair("one", {**draft, "input": rows | draft["input"]})
+    assert "*id001" in text
+    monkeypatch.setattr(evals, "_context_import_probe", lambda *a, **k: None)
+    monkeypatch.setattr(
+        evals._surrounding_context, "surrounding_context", lambda *a: None
     )
-    assert "prompt_tests" not in repr(candidate)
-    with pytest.raises(ValueError, match="short form is not the one of its tests"):
-        evals.ValidationRetryCandidate("rules: []", tests, prompt_tests=short)
-    other = yaml.safe_dump([{**long, "input": {AGE: 40.0}}])
-    assert borrowed_facts.shown(other, drafts) is None
-    assert borrowed_facts.shown(None, drafts) is None
+    monkeypatch.setattr(
+        evals,
+        "_run_prompt_eval",
+        lambda *a, **k: evals.EvalPromptResponse(text=text, duration_ms=1),
+    )
+    monkeypatch.setattr(evals, "evaluate_artifact", lambda **k: ci_metrics([]))
+    result = evals._run_single_source_eval(
+        source_identifier="us/statute/26/1/j/2",
+        source_text="Made up.",
+        runner=evals.parse_runner_spec("codex:gpt-6.2-sol"),
+        output_root=tmp_path / "out",
+        policy_path=content,
+        source_metadata_payload=None,
+        provision_metadata={},
+        amendment_documents=(),
+        runtime_axiom_rules_path=content,
+        mode="repo-augmented",
+        extra_context_paths=[],
+        oracle="none",
+        policyengine_runtime=None,
+        policyengine_rule_hint=None,
+        local_corpus_release=None,
+    )
+    checked = Path(result.output_file).with_name("2.test.yaml").read_bytes()
+    [case] = yaml.safe_load(checked)
+    assert case == {**WHOLE, "input": rows | WHOLE["input"]}
+    assert _last_hash(result.pipeline_repairs) == hashlib.sha256(checked).hexdigest()
 
 
-def test_both_prompts_say_how_to_name_a_result():
-    assert borrowed_facts.INSTRUCTION in encoder._TESTS_PROTOCOL
-    assert evals.BORROWED_FACTS_INSTRUCTION is borrowed_facts.INSTRUCTION
-    assert "or name the output under `given`" in encoder.ENCODER_PROMPT
+def test_only_a_prompt_for_free_cases_says_how_to_name_a_result(tmp_path):
+    workspace, items = _prompt_workspace(tmp_path, ["Made up.\n"])
+    candidate = evals.ValidationRetryCandidate("rules: []\n", "[]\n")
+    contract = {"name": "wanted", "period": "2026-10", "input": {}}
+    contract["required_output"] = OK
+
+    def prompt(**route: Any) -> str:
+        return evals._build_eval_prompt(
+            "uk/statute/2020/1/section/1",
+            "cold",
+            workspace,
+            items,
+            "statutes/2020/1/1.yaml",
+            include_tests=True,
+            runner_backend="codex",
+            **route,
+        )
+
+    exact = {"required_test_case_contracts": (contract,)}
+    only = {
+        "validation_retry_candidate": candidate,
+        "repair_candidate_tests_only": True,
+    }
+    assert borrowed_facts.INSTRUCTION in prompt()
+    assert borrowed_facts.INSTRUCTION in prompt(validation_retry_candidate=candidate)
+    assert "`given`" not in prompt(**exact)
+    assert "`given`" not in prompt(**only) + prompt(**only, **exact)

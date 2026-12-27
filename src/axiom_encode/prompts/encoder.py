@@ -10,9 +10,7 @@ reword guarded content only with a benchmark run.
 
 import re
 
-from axiom_encode.borrowed_facts import INSTRUCTION as _BORROWED_FACTS_INSTRUCTION
-
-__version__ = 15
+__version__ = 14
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -1038,8 +1036,7 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   `implements`.
 """
 
-_TESTS_PROTOCOL = (
-    """- Emit only RuleSpec YAML; use `.test.yaml` companions when tests are requested.
+_TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when tests are requested.
 - Top-level `imports:` entries must be scalar strings, never map entries like
   `- target:` plus `symbols:`. Import a copied export as one exact string such
   as `<jurisdiction>:<repo-path>#<exported_symbol>`.
@@ -1086,9 +1083,7 @@ _TESTS_PROTOCOL = (
   imported output true, false, or equal a value, mirror the imported file's
   companion test pattern by setting its underlying `#input.<fact>` and
   `#relation.<name>` keys.
-"""
-    + _BORROWED_FACTS_INSTRUCTION
-    + """- When a test is meant to exercise a threshold, cap, or boundary on an imported
+- When a test is meant to exercise a threshold, cap, or boundary on an imported
   derived output, do not assume one upstream raw input equals that imported
   output. First compute the imported formula from the upstream inputs you set;
   if the upstream formula has deductions, rates, or offsets that make the exact
@@ -1339,7 +1334,6 @@ _TESTS_PROTOCOL = (
   Do not add a state-residency input unless the provision itself is encoding a
   residency eligibility test.
 """
-)
 
 _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
 - A formula that holds `: ` (every `if condition: value else: other`) must be a
@@ -1605,8 +1599,7 @@ _SELF_CHECK = """- Before finalizing, do this self-check:
      imported test inputs from copied files. Do not stub imported derived
      outputs as test inputs; imported derived outputs are computed. If the downstream
      rule depends on an imported output, assign all current upstream factual
-     inputs and relations needed by that imported output, including false facts,
-     or name the output under `given`.
+     inputs and relations needed by that imported output, including false facts.
      This does not override no-input guardrails: never assign prohibited derived
      classifications such as any imported or local `#input.filing_status` or
      `#input.tax_filing_status`. This prohibition is absolute even when the

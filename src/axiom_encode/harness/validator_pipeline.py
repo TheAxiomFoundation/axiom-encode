@@ -71,7 +71,6 @@ from axiom_oracles.bridges.registry import (
     load_policyengine_registry,
 )
 
-from axiom_encode import borrowed_facts
 from axiom_encode.bare_structure import bare_outline, mask_bare_labels
 from axiom_encode.checks import (
     IssueSubject,
@@ -362,6 +361,22 @@ CHECK_SCOPED_REFUSAL_CONTEXT = declare_check(
     cause="encoder_output",
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
+)
+CHECK_GIVEN_KEY = declare_check(
+    "tests:borrowed-facts/refused",
+    title="A companion case has `given`",
+    requires="A finished companion gives every fact itself, under `input`.",
+    why=(
+        "`given` names an imported result only in a draft. The encoder writes out the "
+        "facts behind it before the first check."
+    ),
+    fix=(
+        "Give the facts under `input`, or name a value that a case with the same facts "
+        "asserts."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site="axiom_encode/harness/validator_pipeline.py:given_key_issues",
 )
 CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
     "tests:table-cell/unevaluable",
@@ -36457,6 +36472,20 @@ def _input_names_from_mapping(inputs: dict[Any, Any]) -> set[str]:
     return names
 
 
+def given_key_issues(cases: Iterable[Any]) -> list[str]:
+    """Refuse the key that names an imported result in a draft."""
+
+    return [
+        ValidationIssue(
+            f"[tests:borrowed-facts] Test case `{case.get('name')}` has `given`: give "
+            "the facts under `input`.",
+            check=CHECK_GIVEN_KEY,
+        )
+        for case in cases
+        if isinstance(case, dict) and "given" in case
+    ]
+
+
 def find_exception_test_coverage_issues(
     content: str,
     test_cases: Any,
@@ -44005,12 +44034,9 @@ class ValidatorPipeline:
                     else:
                         issues.append("RuleSpec tests must be a YAML list of cases.")
                         payload = None
-                payload, refused = borrowed_facts.finished(
-                    payload, rules_file=rules_file, content_root=self.policy_repo_path
-                )
-                issues.extend(refused)
                 if isinstance(payload, list):
                     complete_source_unit_test_cases = payload
+                    issues.extend(given_key_issues(payload))
                 if isinstance(payload, list) and compiled_payload and compiled_path:
                     pre_test_issue_count = len(issues)
                     issues.extend(
