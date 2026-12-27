@@ -110,18 +110,19 @@ MAX_PARALLEL = 4
 #: The reader command runs Claude models, so no maker may be one, by any name.
 _CLAUDE_NAME = re.compile(r"claude|anthropic|opus|sonnet|haiku|fable", re.IGNORECASE)
 VERDICTS = ("RIGHT", "FAULT", "UNSURE")
-START_ANSWERS = ("right", "wrong", "unsure")
-#: The first four can show a start, the others can't.
+START_ANSWERS = ("right", "wrong", "no_basis", "unsure")
+#: The first five can show a start, the others can't.
 START_BASES = (
     "quoted",
     "row-field",
+    "revision-date",
     "unchanged-since",
     "snapshot",
     "edition-line",
     "person-or-deadline-date",
     "none",
 )
-_SHOWS_NO_START = START_BASES[4:]
+_SHOWS_NO_START = START_BASES[5:]
 FAULT_CLASSES = (
     "missing_condition",
     "extra_condition",
@@ -394,6 +395,11 @@ class CaseState:
         return sum(v["start"] == "wrong" for v in self.votes.values()) >= 2
 
     @property
+    def start_no_basis(self) -> bool:
+        """Two readers find only a date of a kind that starts nothing."""
+        return sum(v["start"] == "no_basis" for v in self.votes.values()) >= 2
+
+    @property
     def start_not_shown(self) -> bool:
         """Two readers do not find that the text starts the rule on its date."""
         return sum(v["start"] != "right" for v in self.votes.values()) >= 2
@@ -650,6 +656,7 @@ def _count(cases: Sequence[CaseState]) -> dict[str, Any]:
         "unsettled": sum(c.result == UNSETTLED for c in cases),
         "close": sum(c.close for c in cases),
         "start_wrong": sum(c.start_wrong for c in cases),
+        "start_no_basis": sum(c.start_no_basis for c in cases),
         "start_not_shown": sum(c.start_not_shown for c in cases),
         # Votes for a right start on a basis that shows no start.
         "start_contradicts": sum(
@@ -796,6 +803,7 @@ def case_results(state: ReadState) -> list[dict[str, Any]]:
             "engine": c.engine,
             "close": c.close,
             "start_wrong": c.start_wrong,
+            "start_no_basis": c.start_no_basis,
             "start_not_shown": c.start_not_shown,
             "votes": c.votes,
         }
@@ -917,13 +925,14 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             return (
                 f"| {name} | {passed} | {fault} | {total['fault']} of {total['read']} "
                 f"| {total['fault_run']} | {total['close']} | {total['unsettled']} "
-                f"| {total['start_wrong']} | {total['start_not_shown']} |"
+                f"| {total['start_wrong']} | {total['start_no_basis']} "
+                f"| {total['start_not_shown']} |"
             )
 
         out += [
             "| Program and source | Pass rate of the queue | Fault rate behind a yes "
-            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start not shown |",
-            "|---|---|---|---:|---:|---:|---:|---:|---:|",
+            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start without basis | Start not shown |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
             table_row("**All, as run**" if mixed else "**All**", everything),
             *(
                 table_row(f"Demanded numbers: {name}", groups[name])

@@ -725,7 +725,23 @@ def test_a_reader_can_name_each_start_basis_of_the_brief():
     parsed = parse_verdicts(answer, len(lines))
     assert [v["start_basis"] for v in parsed] == list(reads.START_BASES)
     assert "unchanged-since" in reads.START_BASES
+    assert "revision-date" in reads.START_BASES
     assert reads._SHOWS_NO_START == ("edition-line", "person-or-deadline-date", "none")
+
+
+def test_the_brief_names_each_start_answer():
+    text = packets.brief().split("Then answer in `start`:", 1)[1]
+    text = text.split("`0001-01-01` is a placeholder", 1)[0]
+    named = re.findall(r"^- `([a-z_]+)`: ", text, re.MULTILINE)
+    assert tuple(named) == reads.START_ANSWERS
+
+
+def test_a_change_of_the_brief_needs_a_new_version():
+    """Update the number in the brief and the digest here together."""
+    assert packets.brief().split("\n")[2] == "Brief version 5."
+    assert packets.sha256(packets.brief()) == (
+        "0a80164b3d9b0b7caa54cd7630755d8433f3c0010ff700ed4dcdf0f5a877258f"
+    )
 
 
 def test_the_brief_names_each_fault_class():
@@ -1155,12 +1171,12 @@ def test_a_whole_read(build, tmp_path):
         (two, "B"): {"close": True, "start_basis": "unchanged-since"},
         (two, "C"): {"verdict": F, "fault_class": "outside_rule"},
         (three, "A"): F,
-        (three, "B"): F,
+        (three, "B"): {"verdict": F, "start": "unsure"},
         (three, "D"): R,
         (four, "A"): {"start": "wrong", "close": True},
         (four, "B"): {"start": "wrong", "program": "ssi"},
-        (five, "A"): {"start": "wrong"},
-        (five, "B"): {"start": "unsure", "start_basis": "edition-line"},
+        (five, "A"): {"start": "no_basis", "start_basis": "snapshot"},
+        (five, "B"): {"start": "no_basis", "start_basis": "edition-line"},
         (one, "A"): {"verdict": F, "start_basis": "none"},
         (controls[0], "A"): F,
         (controls[0], "B"): F,
@@ -1200,6 +1216,7 @@ def test_a_whole_read(build, tmp_path):
         # Case 2 is a fault; the close vote stood on the losing side.
         "close": 1,
         "start_wrong": 1,
+        "start_no_basis": 1,
         "start_not_shown": 2,
         "start_contradicts": 1,
     }
@@ -1210,11 +1227,12 @@ def test_a_whole_read(build, tmp_path):
         "missing_condition/outside_rule": 1,
     }
     # Verdicts: 4 of 5 the same; A has 3 faults, B has 2: chance 12 of 25.
-    # Starts: 4 of 5 the same; A has 2 wrong, B 1 wrong and 1 unsure: 11 of 25.
+    # Starts: 4 of 5 the same; each has 1 wrong and 1 without a basis, B also
+    # has 1 unsure: chance 8 of 25.
     assert block["agreement"] == {
         "cases": 5,
         "verdict": {"same": 0.8, "kappa": 0.6154},
-        "start": {"same": 0.8, "kappa": 0.6429},
+        "start": {"same": 0.8, "kappa": 0.7059},
     }
     assert row["controls"] == {
         "attention": {"shown": 2, "found": 1},

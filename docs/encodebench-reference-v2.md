@@ -221,7 +221,8 @@ the `reference_run_id`. The block of each stream holds:
 | `unsettled` | not in the rate, always shown |
 | `close` | right or fault, and a reader whose vote decided calls it a close reading; it changes no verdict and no rate |
 | `start_wrong` | two votes for a wrong start date |
-| `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
+| `start_no_basis` | two votes that the only date of the section is of a kind that starts nothing. It is no fault of the module and no right start |
+| `start_not_shown` | two votes that the packet does not show the start: wrong, without a basis or unsure |
 | `start_contradicts` | votes for a right start on a basis that shows none |
 | `fault_classes` | the class of each fault that its readers name, such as a missing condition, one answer for several items (`per_item`) or an output name that is too wide; two names for one error stand joined |
 | `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
@@ -274,8 +275,19 @@ lower bound.
    votes and 0.84 for formulas. The brief defines `0001-01-01` as a
    placeholder, which is never right. For each start the reader copies the words
    that make it a start and names its basis: words of the text, a row field that
-   states an effective date, the capture of the text, an edition line, a date of
-   a person or a deadline, or nothing. An edition line alone shows no start.
+   states an effective date, a revision date of the section, a proof that the
+   text stood unchanged, the capture of the text, an edition line, a date of a
+   person or a deadline, or nothing. An edition line alone shows no start.
+
+   Brief version 5 has one standard for the dates of a source.
+   `expression_date` is not the day of the copy (that is `source_as_of`), and
+   its kind differs from source to source. The effective or revision date of
+   the section itself is a basis, and a start at the capture beside it is
+   `wrong`. The day of a file on a server, a date in a file name, a date of the
+   whole manual, a "Reviewed" line and a list of transmittals are no basis: when
+   the section has only such a date, the answer is `no_basis`. A start at the
+   capture stays right when neither the row, the page nor the text prints any
+   date for the section. A read under an older brief is another series.
 7. **Program.** Each reader names the program of the unit from the text. This
    checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
