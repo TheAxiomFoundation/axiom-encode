@@ -345,6 +345,79 @@ def test_a_count_of_rows_takes_its_asserted_value():
     assert findings(source, payload, cases) == []
 
 
+def with_a_person_rule(built, *, asserted=(True, False), **changed):
+    """The same file, with a rule of its own for who is elderly."""
+    source, payload, cases = copy.deepcopy(built)
+    fact, name = f"{PREFIX}#input.person_is_young", "person_is_elderly"
+    next(i for i in payload["inputs"] if i["name"] == name)["name"] = "person_is_young"
+    condition = rule(name, "Judgment", "not person_is_young", source[:1])
+    payload["rules"].insert(
+        1, condition | {"entity": "Person", "period": "Month"} | changed
+    )
+    for item in cases:
+        for row in item["input"][f"{PREFIX}#relation.member_of_household"]:
+            row[fact] = not row.pop(f"{PREFIX}#input.{name}")
+    people = [
+        case(f"a person {elderly}", {"person_is_young": not elderly}, {name: elderly})
+        for elderly in asserted
+    ]
+    return source, payload, [*cases, *people]
+
+
+def test_the_condition_may_be_a_rule_of_the_person():
+    assert findings(*with_a_person_rule(allotment(SUM))) == []
+
+
+def test_the_condition_of_a_count_may_be_a_rule_of_the_person():
+    source, payload, cases = allotment(SUM)
+    amount = next(item for item in payload["rules"] if item["name"] == AMOUNT)
+    amount["dtype"] = "Count"
+    del amount["unit"]
+    amount["versions"][0]["formula"] = (
+        "count_where(member_of_household, person_is_elderly)"
+    )
+    rows = f"{PREFIX}#relation.member_of_household"
+    for elderly, item in enumerate(cases):
+        member, other = item["input"][rows]
+        item["input"][rows] = [dict(member) for _ in range(elderly)] + [other]
+        item["output"][f"{PREFIX}#{AMOUNT}"] = elderly
+        item["output"][f"{PREFIX}#allotment"] = float(1000 - Decimal("0.3") * elderly)
+    assert findings(source, payload, cases) == []
+    assert findings(*with_a_person_rule((source, payload, cases))) == []
+
+
+@pytest.mark.parametrize("asserted", [(True,), (False,), (True, True)])
+def test_a_condition_shown_one_way_stays_refused(asserted):
+    built = with_a_person_rule(allotment(SUM), asserted=asserted)
+    assert findings(*built) == [FORMULA]
+
+
+def test_a_condition_that_no_case_asserts_stays_refused():
+    assert FORMULA in findings(*with_a_person_rule(allotment(SUM), asserted=()))
+
+
+def test_a_condition_that_is_no_rule_of_a_person_stays_refused():
+    built = with_a_person_rule(allotment(SUM), entity="Household")
+    assert FORMULA in findings(*built)
+
+
+def test_a_wrong_rule_stays_refused_beside_a_rule_of_the_person():
+    assert findings(*with_a_person_rule(allotment(SUM, wrong=True))) == [FORMULA]
+
+
+def test_the_amount_added_up_still_needs_a_value_of_its_own():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    names = [item["name"] for item in payload["rules"]]
+    counted = rule("person_counted_income", "Money", "person_income", source[:1])
+    payload["rules"].insert(1, counted | {"entity": "Person", "period": "Month"})
+    amount = payload["rules"][names.index(AMOUNT) + 1]["versions"][0]
+    amount["formula"] = SUM.replace("person_income", "person_counted_income")
+    person = case(
+        "a person's income", {"person_income": 5}, {"person_counted_income": 5}
+    )
+    assert findings(source, payload, [*cases, person]) == [FORMULA]
+
+
 @pytest.mark.parametrize(
     "amount",
     [

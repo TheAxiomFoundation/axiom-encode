@@ -2017,7 +2017,8 @@ reads neither the rows of a case nor a table, so such an amount has no value the
 a case asserts it, the check takes the asserted value, as for an imported amount. This
 holds only for an amount whose whole formula is one `sum_where(rows, amount, condition)`,
 one `count_where(rows, condition)` or one `table[key]`, with a name for each argument and a
-key that has a value of its own. With a branch, a second term, a number or a `rounding`
+key that has a value of its own. The condition may be a rule on the person in the same file
+if the cases assert that rule with a yes for one person and a no for another. With a branch, a second term, a number or a `rounding`
 field beside it, the amount has no value, as before. So give the sum or the cell a rule of
 its own and assert that rule in each case. The engine works out the amount of every case,
 so a wrong asserted amount fails there. What a reader loses: the check doesn't see which

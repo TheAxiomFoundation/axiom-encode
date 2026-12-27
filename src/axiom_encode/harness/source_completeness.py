@@ -37943,6 +37943,7 @@ def _formula_branch_test_witnesses(
         extract_numeric_occurrences=extract_numeric_occurrences,
     )
     witnesses: set[tuple[str, str]] = set()
+    row_conditions = _row_conditions_shown_both_ways(principal_rules, asserted_by_rule)
     for rule_name in sorted(rule_names):
         rule = principal_rules[rule_name]
         has_branching_formula = _rule_has_branching_formula(rule)
@@ -38032,6 +38033,7 @@ def _formula_branch_test_witnesses(
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
                 recorded_counts=recorded_counts,
+                row_conditions=row_conditions,
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -39448,11 +39450,13 @@ def _formula_execution_is_source_branch_witness(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     recorded_counts: Mapping[str, int] | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> bool:
     """Return whether one resolved execution proves the exact source branch.
 
     ``recorded_counts`` holds the numbers of rows that the engine counted in this
     case. The case need not assert them, and their row rules have no one value.
+    ``row_conditions`` are rules of a person that other cases assert both ways.
     """
 
     from .local_relation_source_evidence import (
@@ -39489,6 +39493,7 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=dependency_environment,
             recorded_counts=recorded_counts,
+            row_conditions=row_conditions,
         )
     ):
         return False
@@ -40074,8 +40079,13 @@ def _reached_local_formula_dependency_names(
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
     recorded_counts: Mapping[str, int] | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> set[str]:
-    """Return every local derived rule reached by one formula execution."""
+    """Return every local derived rule reached by one formula execution.
+
+    An amount that is one sum or count over rows ends there with its condition, if
+    that is one of ``row_conditions``: a rule of each row has no one value here.
+    """
 
     selector_environment = _case_formula_identifier_environment(
         case,
@@ -40122,6 +40132,7 @@ def _reached_local_formula_dependency_names(
                 dependency_execution.leaf,
                 environment=selector_environment,
             )
+            - _row_condition(dependency_rule, dependency_execution, row_conditions)
         )
         if selector_environment is not None:
             pending.update(
@@ -43029,6 +43040,38 @@ def _one_row_sum_or_table_cell_names(
         if match["table"]
         else set(_FORMULA_IDENTIFIER.findall(match["rows"]))
     )
+
+
+def _row_condition(
+    rule: dict[str, Any], execution: _FormulaExecution, conditions: frozenset[str]
+) -> set[str]:
+    """The condition of an amount that is one sum or count over rows, if listed."""
+
+    if not conditions or not _one_row_sum_or_table_cell_names(rule, execution):
+        return set()
+    match = _ONE_ROW_SUM_OR_TABLE_CELL.fullmatch(execution.leaf)
+    names = _FORMULA_IDENTIFIER.findall(match["rows"] or "") if match else []
+    return set(names[-1:]) & conditions
+
+
+def _row_conditions_shown_both_ways(
+    principal_rules: Mapping[str, dict[str, Any]],
+    asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
+) -> frozenset[str]:
+    """Judgments of a person that the cases assert as a yes and as a no."""
+
+    shown = set()
+    for name, rule in principal_rules.items():
+        if rule.get("dtype") != "Judgment" or rule.get("entity") != "Person":
+            continue
+        values = set()
+        for case in asserted_by_rule.get(name, ()):
+            asserted = _test_case_asserted_output_value(case, name)
+            rows = asserted if isinstance(asserted, list) else [asserted]
+            values.update(_boolean_value(value) for value in rows)
+        if values == {True, False}:
+            shown.add(name)
+    return frozenset(shown)
 
 
 def _formula_execution_reached_names(
