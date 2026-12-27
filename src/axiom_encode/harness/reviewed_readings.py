@@ -182,13 +182,18 @@ _MONTHS = (
 _FULL_DATE = re.compile(rf"\b({'|'.join(_MONTHS)}) ([0-9]{{1,2}}), ([0-9]{{4}})\b")
 # Words that make an amount of a table a part of a computation.
 _TABLE_COMPUTES = re.compile(
-    r"\b(?:each|every|per|first|additional|extra|less|plus|minus|half|shared?)\b", re.I
+    r"\b(?:each|every|per|first|additional|extra|less|plus|minus|times|x|half|shared?)\b",
+    re.I,
 )
 
 
 def joined_slashes(text):
-    """Read both sides of every slash, including overlapping pairs in a chain."""
-    for match in re.finditer(r"(?<=[^\W\d_])/(?: |\r?\n)?(?=[^\W\d_])", text):
+    """Read both sides of every slash, including overlapping pairs in a chain.
+
+    A line break may stand behind a slash, and a blank only in a text with a table.
+    """
+    blank = " |" if _TABLE.search(text) else ""
+    for match in re.finditer(rf"(?<=[^\W\d_])/(?:{blank}\r?\n)?(?=[^\W\d_])", text):
         a, b = match.span()
         left, right = a, b
         while left and text[left - 1].isalpha():
@@ -203,20 +208,24 @@ def joined_slashes(text):
 
 
 def _is_table_clause(text):
-    """Is this one table whose head line holds every slash, and no other number?"""
+    """Is this one table with every slash in its head line, and no other number or sign?"""
     table = _TABLE.search(text)
     if table is None or _TABLE_COMPUTES.search(text):
         return False
-    if any(not table.start() <= i < table.end("head") for i, _ in joined_slashes(text)):
-        return False
-    rest = text[: table.start("rows")] + "\n" + text[table.end() :]
+    words = list(text)
+    for i, _ in joined_slashes(text):
+        if not table.start() <= i < table.end("head"):
+            return False
+        words[i] = " "
+    words[table.start("rows") : table.end()] = "\n"
+    rest = "".join(words)
     for found in _FULL_DATE.finditer(rest):
         try:
             date(int(found[3]), _MONTHS.index(found[1]) + 1, int(found[2]))
         except ValueError:
             return False
     rest = _FULL_DATE.sub(" ", rest)
-    return not any(c == "$" or c.isnumeric() for c in rest)
+    return all(c.isalpha() or c.isspace() or c in "(),.:" for c in rest)
 
 
 def validate_joined(row):
@@ -281,7 +290,7 @@ _BEFORE_NUMBER = re.compile(r"\b(?:USD|EUR|GBP|kr\.?)$", re.I)
 _POINT_BEFORE = re.compile(r"\d(?=\s+\.\s*$)")
 _POINT_AFTER = re.compile(r"\s+\.\s*(?=\d)")
 _AFTER_NUMBER = re.compile(
-    r"%|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
+    r"[%％﹪٪‰‱]|[A-Z]{1,3}\$|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
     r"|dollars?|cents?|euros?|pounds?|kroner|kr|USD|EUR|GBP"
     r"|minutes?|hours?|days?|weeks?|months?|years?|persons?|people|members?|child(?:ren)?"
     r"|hundred|thousand|million|billion)\b",

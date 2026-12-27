@@ -92,7 +92,8 @@ The amounts of the other columns in October 2026 are $536 (HCS), $342 (NHCS), $9
 
 ## What this entry doesn't prove
 
-- **That an amount stands with its own size.** Somebody has to compare each amount with the page.
+- **That an amount stands with its own size.** The entry doesn't show that a module gives $229 to four people and not to five, or that it takes $769 as the cap and $205.66 as the amount for homeless groups. Somebody has to compare each amount with the page.
 - **That $308 counts for 6, for 7 and for 20 people.** A module has to show the three amounts with separate cases.
 - **The days.** The row prints a month, no day and no end. The first day comes from the list of changes and the federal memo, the last day from the memo.
 - **Who is counted.** The manual counts an assistance group, the federal rule a household. Who belongs to it, and which group gets which allowance or cap, stands elsewhere in the manual.
+- **The rest of the page.** The entry says nothing about the column numbers 1 to 7, the dash of "1-3 AG" or any other number.

@@ -1,6 +1,6 @@
 # Nassau/Suffolk in New York's notice of the October 2026 utility allowances
 
-Not reviewed yet. Offsets count characters from zero and exclude the end. The quoted text equals characters 0–467 of the stored row, which has 625 characters and the SHA-256 `428bda2c181e32c630e927731f78544d851f0a4ebe9773d0b5995e2667070a80`.
+Read on 2026-12-27 by GPT-6 (Codex), an independent reviewer. Offsets count characters from zero and exclude the end. The quoted text equals characters 0–467 of the stored row, which has 625 characters and the SHA-256 `428bda2c181e32c630e927731f78544d851f0a4ebe9773d0b5995e2667070a80`.
 
 ## `us-ny/guidance/otda/ldss-5006/2026-10/standard-utility-allowance`
 
@@ -19,7 +19,7 @@ Phone $32 $33 $32 $33 $32 $33
 These changes may affect the amount of SNAP benefits you get.
 ~~~
 
-Finding: open
+Finding: The October 1, 2026 date, row labels and every old and new amount agree with the stored quotation and the local State Register fixture. Both slashes join county names, and neither the note nor the following sentence instructs the reader to calculate an amount.
 
 **The two words and their places.** "Nassau" and "Suffolk", twice: at 80 to 95, printed "Nassau/ Suffolk" with a line break behind the slash, which the stored row holds as a space; and at 104 to 118, "Nassau/Suffolk".
 

@@ -193,7 +193,7 @@ replace each open finding during review.
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
 case pair. Copy the entire formula clause, including punctuation and literal
 square brackets. List each occurrence in order and in its printed case, omitting
-a blank or a line break after the slash. Only `heating/cooling`, `elderly/disabled`,
+a line break after the slash, and in a table a blank too. Only `heating/cooling`, `elderly/disabled`,
 `emergency/proposed` and `nassau/suffolk` qualify. Leave out `and/or`.
 
 The parser rejects percentages and digits except for parenthesized labels,
@@ -202,8 +202,9 @@ such as “is [$1,062] $1,100;”. A clause may also print one table of amounts,
 slashes stand in the head line right above the rows. Each row begins with one of the
 listed labels, “Heat & Air Conditioning”, “Basic Utility” or “Phone”, and has two or
 more amounts in whole dollars behind it and nothing else. Outside the rows only full
-dates that exist have digits: no label, section number or fiscal year. And no word such
-as “each”, “first” or “additional” stands in the clause. That
+dates that exist have digits: no label, section number or fiscal year. Beside the listed
+slashes, no marks but `(`, `)`, `,`, `.` and `:` stand there, so also no “÷” or “=”. And no
+word such as “each”, “first” or “additional” stands in the clause. That
 list of words is short and can't be complete, so the reader checks every sentence
 outside the table. Only the listed slashes disappear from the computation check, and
 only if no computation remains in that clause.

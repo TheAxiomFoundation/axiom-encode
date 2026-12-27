@@ -391,6 +391,15 @@ def test_a_table_loses_only_the_slashes_of_its_head(monkeypatch):
         ("These changes", "It is for FFY 2026. These changes"),
         ("These changes", "Pay ½ of the listed amount. These changes"),
         ("These changes", "Pay it in US$. These changes"),
+        *(
+            ("These changes", f"Award: Phone {sign} household size. These changes")
+            for sign in "÷ × * = + - − % / · x".split()
+        ),
+        ("These changes", "Each of these changes"),
+        ("Phone $32 $33 $32 $33", "Phone $32$33 $32 $33"),
+        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $1,06"),
+        ("October 1, 2026", "October 1, 2026USD"),
+        ("These changes", "Heating and/or cooling. These changes"),
         ("These changes", "The first $50 is disregarded. These changes"),
         ("These changes", "The basic amount is $900. These changes"),
         ("These changes", "It is 3 percent. These changes"),
@@ -411,7 +420,8 @@ def test_a_table_of_another_form_is_refused(old, new):
 
 @pytest.mark.parametrize(
     "word",
-    "each every per first additional extra less plus minus half share shared".split(),
+    "each every per first additional extra less plus minus times x half share "
+    "shared".split(),
 )
 def test_a_word_that_may_compute_refuses_a_table(word):
     text = TABLE.replace("These changes", f"They name {word} change. These changes")
@@ -419,6 +429,17 @@ def test_a_word_that_may_compute_refuses_a_table(word):
         rr.parse(json.dumps(entry(text, pairs=COUNTIES)))
     text = text.replace(word, "one")
     assert rr.parse(json.dumps(entry(text, pairs=COUNTIES)))
+
+
+def test_a_blank_behind_a_slash_makes_a_pair_only_with_a_table(monkeypatch):
+    # Without a table, such a slash is no part of the entry, as it was.
+    text = "The heating/cooling allowance covers rent/ mortgage payments."
+    assert list(rr.joined_slashes(text)) == [(text.index("/"), PAIR)]
+    install(monkeypatch, entry(FIRST), entry(text) | dict(citation_path=CITE + "b"))
+    assert formulas(FIRST) == ()
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry("heating/ cooling")))
+    assert len(list(rr.joined_slashes(TABLE))) == 2
 
 
 def test_two_blanks_behind_a_slash_make_no_pair():
