@@ -375,6 +375,48 @@ def test_no_output_rests_on_a_rule_about_a_thing(
     assert program.reasons() == []
 
 
+def test_each_list_and_each_rule_about_a_thing_is_named(program: Program) -> None:
+    # Three lists of one name, and two rules on the way to one output.
+    pairs = {"one": "Payment", "two": "Asset", "root": "CoverageMonth"}
+    for name in ("one", "two"):
+        program.file(name, _of("bills", pairs[name], "Household"))
+    program.file(
+        "root",
+        _of("bills", pairs["root"], "Household"),
+        _usd("fee", "3", entity="Payment"),
+        _usd("worth", "7", entity="Asset"),
+        _usd("out", "fee + worth"),
+        imports=("one", "two"),
+    )
+    program.map()
+    reasons = program.reasons()
+    lists = [
+        f"list bills: {MANUAL}/{name}#bills is a list with {thing}{ONLY}"
+        for name, thing in pairs.items()
+    ]
+    rules = [
+        f"rule {name}: {MANUAL}/root#{name} is about {entity}, "
+        f"and an output rests on it{ONLY}"
+        for name, entity in (("fee", "Payment"), ("worth", "Asset"))
+    ]
+    assert set(reasons) >= {*lists, *rules}
+
+
+def test_a_field_inside_len_is_no_read(program: Program) -> None:
+    # The engine only counts the members there.
+    worth = _usd("worth", "100", entity="Asset")
+    count = _rule("out", "Household", "Integer", "len(member_of_home.worth)")
+    program.file("root", RELATION, worth, count)
+    program.map()
+    assert program.reasons() == []
+    [answer] = [
+        entry
+        for entry in program.assemble().spec["transformations"]
+        if entry["name"] == "answer_out"
+    ]
+    assert "member_of_home_is_stated == 1" in answer["formula"]
+
+
 def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) -> None:
     # Nobody left after the filter is an answer; nobody stated is none.
     adults = {

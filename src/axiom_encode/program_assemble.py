@@ -1550,8 +1550,10 @@ def _thing_refusals(
     """What the program has to do with things that are neither people nor their units.
 
     The engine takes a list that nobody gave for an empty one. And it works out a rule
-    about a payment on the record of the household whose rule reads it. So no loaded
-    file may have a list with such a thing, and no output may rest on a rule about one.
+    about a payment on the record of the household whose rule reads it. So two things are
+    refused: a list with such a thing among the indexed declarations of the loaded files,
+    in the forms that the assembler follows, and a rule about one that the walk from the
+    outputs finds. An unused scalar adds no refusal of its own.
     """
 
     found = []
