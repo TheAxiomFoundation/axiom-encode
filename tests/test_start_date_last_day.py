@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+import yaml
 
 from axiom_encode.harness import start_date_evidence as sde
 from tests.test_start_date_basis import WITHOUT, _candidate, _row, found, module
@@ -40,6 +41,16 @@ LAST = [
     ("The section ceases to be effective on February 29, 2028.", "2028-02-29"),
     ("The pilot ends no later than 12/31/2027.", "2027-12-31"),
     ("It ends December 31, 2027. Until then, through December 31, 2027,", "2027-12-31"),
+    ("This part sunsets December 31, 2027.", "2027-12-31"),
+    ("This section sunset on\nDecember 31, 2027.", "2027-12-31"),
+    ("It ceases to have effect by June 30, 2027.", "2027-06-30"),
+    ("It ceases to apply on or before June 30, 2027.", "2027-06-30"),
+    ("beginning January 1, 2024 and ending December 31, 2025, $5.", "2025-12-31"),
+    ("commencing on 1/1/2024, and ending on 12/31/2025, $5.", "2025-12-31"),
+    ("It is not paid through July 1, 2024.", "2024-07-01"),
+    ("available through September 30, 2009, and each year thereafter", "2009-09-30"),
+    ("The waiver expires June 30, 2027 and all later months count.", "2027-06-30"),
+    ("It ends December 31, 9999.", "9999-12-31"),
 ]
 START = [
     # The first day of the next rule.
@@ -49,6 +60,15 @@ START = [
     # A year that ends on a day, and what holds from then on.
     ("For tax years ending December 31, 1995 and thereafter, $5.", "1995-12-31"),
     ("For taxable years ending on or after December 31, 2021, $5.", "2021-12-31"),
+    ("For years that end Dec. 31, 1995 (and thereafter), $5.", "1995-12-31"),
+    ("For years that end December\n31, 1995, and beyond, $5.", "1995-12-31"),
+    ("Years that end 31 December 1995 and afterwards: $5.", "1995-12-31"),
+    ("Years that end December 31, 1995 and subsequent years: $5.", "1995-12-31"),
+    ("Years that end 1995-12-31 or for any following tax year: $5.", "1995-12-31"),
+    # A day of each year.
+    ("On each July 1 beginning in 2023 through July 1, 2027, it rises.", "2027-07-01"),
+    ("On July 1 of each year through July 1, 2027, it rises.", "2027-07-01"),
+    ("It rises annually on July 1 through July 1, 2027.", "2027-07-01"),
     ("For tax years that end December 31, 1995 and thereafter, $5.", "1995-12-31"),
     ("for each year that ends on 12/31/1995 or later, $5.", "1995-12-31"),
     ("Years that end December 31, 1995 and all later tax years: $5.", "1995-12-31"),
@@ -57,6 +77,13 @@ START = [
     ("beginning no later than October 31, 2015, a family", "2015-10-31"),
     ("This rule is effective December 31, 2028.", "2028-12-31"),
     ("The grant does not expire December 31, 2028.", "2028-12-31"),
+    ("The grant cannot expire December 31, 2028.", "2028-12-31"),
+    ("It does not automatically expire December 31, 2028.", "2028-12-31"),
+    ("The grant shall never expire on December 31, 2028.", "2028-12-31"),
+    ("Paid from, not through December 31, 2028.", "2028-12-31"),
+    ("A year ending December 31, 2028.", "2028-12-31"),
+    # A blank line parts the words from the date.
+    ("The rates run through\n\nJuly 1, 2024", "2024-07-01"),
     # One other place keeps the date.
     ("The old rule ends June 30, 2027. The new one: June 30, 2027.", "2027-06-30"),
 ]
@@ -71,6 +98,23 @@ def test_the_words_in_front_of_the_day(text, start, last):
     assert sde.text_prints_date(text, day)
     assert sde._prints_last_days_only(text, day) is last
     assert sde._prints_start(text, day, prefixes=(), manual=False) is not last
+
+
+def test_the_issue_names_the_last_day(tmp_path):
+    _release, _attestation, body, ev = _candidate(
+        tmp_path, [_row(UNIT, body=EXEMPTION)], UNIT
+    )
+    payload = module("2028-12-31", cite=UNIT)
+    (issue,) = sde.date_silent_start_issues(
+        payload,
+        body,
+        corpus_citation_path=UNIT,
+        evidence=ev,
+        imported_symbol_contents=(),
+        raw_content=yaml.safe_dump(payload, sort_keys=False),
+    )
+    assert "the last day of something in the unit text" in str(issue)
+    assert "It is not printed" not in str(issue)
 
 
 def test_a_day_that_the_text_does_not_print_is_no_last_day():

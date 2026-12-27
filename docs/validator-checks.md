@@ -625,7 +625,8 @@ distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
 - `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
-  where the words around it deny a start, see the limits below; nowhere as the
+  where the words around it deny a start, see the limits below; nowhere only as the
+  last day of something, see the limits below, or as the
   date of a register issue that the text cites, `13 DE Reg. 1335 (04/01/10)`,
   or `62 FR 61344, November 17, 1997`, see `_REGISTER_CITATION_DATE`; so a rule
   that "took effect on publication" at such a citation has no printed start,
@@ -1150,10 +1151,14 @@ Known limits of the rule:
 - In every document class a date is no printed start when each place that prints it
   makes it the last day of something (`_prints_last_days_only`): "through September
   30, 2009", or an end verb with the last day of a month ("shall expire not later than
-  December 31, 2028"). The rule behind it starts on the next day. Not read, because
-  the day can be the first day of the next rule: "before January 1, 2026" and "expires
-  July 1, 2025". Limits: a deadline ("shall, not later than September 30, 2006,
-  establish"), and words between the verb and the date ("expires at midnight on").
+  December 31, 2028", "beginning January 1, 2024 and ending December 31, 2025"). The
+  rule behind it starts on the next day. Not read, because the day can be the first
+  day of the next rule: "before January 1, 2026" and "expires July 1, 2025"; because it
+  begins something: "tax years that end December 31, 1995 and thereafter" and "each
+  July 1 through July 1, 2027". Limits, where the date still counts: a deadline ("shall,
+  not later than September 30, 2006, establish"), words between the verb and the date
+  ("expires at midnight on"), and "until", "to", a dash, "expired", "ended" and "through
+  the close of" in front of the day.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
