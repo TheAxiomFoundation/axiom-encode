@@ -12065,10 +12065,10 @@ def encoder_shown_heading(
 def review_surrounding_context(
     citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
 ) -> _surrounding_context.SurroundingContext:
-    """The text around a unit and the unit's heading, for the reviewer."""
+    """The text around a unit, for the reviewer, and its heading beside its page."""
 
     context = _surrounding_context.surrounding_context(citation_path, release)
-    if citation_path is None:
+    if citation_path is None or not context.shows_other_page_blocks:
         return context
     heading = encoder_shown_heading(citation_path, release)
     return replace(context, unit_heading=heading) if heading else context

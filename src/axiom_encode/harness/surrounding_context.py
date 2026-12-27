@@ -74,6 +74,13 @@ unit ("... Simplified SNAP work requirements") although no block states the
 limit. ``evals.review_surrounding_context`` gives the reviewer the same heading
 in ``unit_heading``. It is no part of ``text``, so the encoder input and its
 record do not change.
+
+The reviewer gets the heading only together with every other block of the page.
+Another part can say that the rule covers more than the heading suggests ("follow
+the verification requirements in application"). Without that part, a reviewer
+could refuse a right module. So the heading stays out for a page that is too long
+to show, for a page of one block (its manual can be stored in sections), and for a
+unit outside a manual.
 """
 
 from __future__ import annotations
@@ -212,6 +219,12 @@ class SurroundingContext:
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
+
+    @property
+    def shows_other_page_blocks(self) -> bool:
+        """Whether every other block of the unit's manual page is given."""
+
+        return bool(self.page_blocks) and self.incomplete is None
 
     @property
     def text(self) -> str:

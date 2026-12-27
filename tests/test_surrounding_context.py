@@ -1265,6 +1265,36 @@ def test_the_reviewer_gets_no_heading_that_is_not_the_witnessed_one_shown(
     assert "Publisher heading" not in review.context_after
 
 
+def _one_block_page() -> list[dict]:
+    rows = _headed_page(LIMIT_HEADING, {"title": "The page"})
+    return [rows[0], rows[2], rows[-1]]
+
+
+def _long_page() -> list[dict]:
+    rows = _headed_page(LIMIT_HEADING, {"title": "The page"})
+    rows[1] |= {"body": "a" * (sc.PAGE_BLOCK_TEXT_LIMIT + 1)}
+    return rows
+
+
+@pytest.mark.parametrize("rows", [_one_block_page(), _long_page()])
+def test_the_heading_stays_out_without_the_other_blocks_of_the_page(
+    tmp_path, monkeypatch, rows
+):
+    """A part that is not shown can widen the rule beyond the heading."""
+
+    release = _release(tmp_path, rows, MANUAL)
+    path = f"{PAGE}/block-2"
+    # The encoder reads the heading; only the reviewer does not get it.
+    assert evals.encoder_shown_heading(path, release) == LIMIT_HEADING
+    context = evals.review_surrounding_context(path, release)
+    assert context == sc.surrounding_context(path, release)
+    assert not context.shows_other_page_blocks
+    unit = evals.resolve_corpus_source_unit(path, release)
+    assert context == cli._review_surrounding_context(unit.source_attestation, release)
+    source = _eval_review(tmp_path, monkeypatch, release, path)
+    assert "Publisher heading" not in source.context_after
+
+
 def test_every_review_path_gets_the_heading(tmp_path, monkeypatch):
     release = _release(
         tmp_path, _headed_page(LIMIT_HEADING, {"title": "The page"}), MANUAL
