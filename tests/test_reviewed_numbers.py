@@ -413,22 +413,37 @@ def _words(page):
     return page["words"]
 
 
+def _passed_by(page):
+    """Why a listed number under "not_counted" is not asked for, from the entries' words."""
+    text, spans = "", []
+    for words, (a, _, items) in zip(_words(page), page["entries"], strict=True):
+        text = text.ljust(a) + words
+        spans += [(a + i, a + i + len(p)) for i, p, _, _ in items]
+    uncounted = {(a, a + len(p)) for a, p in page.get("not_counted", [])}
+    assert uncounted <= set(spans)
+    return _why_uncounted(text, spans, uncounted)
+
+
 @pytest.mark.parametrize(
-    "path,sha,words,items",
+    "page,words,start,items",
     [
-        (page["citation_path"], page["sha256"], words, items)
+        (page, words, start, items)
         for page in _FIXTURES
         if "text" not in page
-        for words, (_, _, items) in zip(_words(page), page["entries"], strict=True)
+        for words, (start, _, items) in zip(_words(page), page["entries"], strict=True)
     ],
 )
-def test_an_entry_whose_page_is_not_held(monkeypatch, path, sha, words, items):
+def test_an_entry_whose_page_is_not_held(monkeypatch, page, words, start, items):
+    path = page["citation_path"]
     (row,) = [
         r
         for r in rr.load()
-        if (r["citation_path"], r["source_text_sha256"], r["text"])
-        == (path, sha, words)
+        if (r["citation_path"], r["source_text_sha256"], r["physical_start"])
+        == (path, page["sha256"], start)
     ]
+    assert row["text"] == words
+    # On its page the line goes on after these words.
+    words += " Example"
     monkeypatch.setattr(rr, "load", lambda: ())
     before, named = demands(words, path)
     alone = dict(row, source_text_sha256=rr.text_sha256(words), physical_start=0)
@@ -436,7 +451,8 @@ def test_an_entry_whose_page_is_not_held(monkeypatch, path, sha, words, items):
     places = [(at, at + len(printed)) for at, printed, _, _ in items]
     assert [d.span for d in rr.number_discharges(path, words)] == places
     after, still = demands(words, path)
-    listed = _listed_values(words, places)
+    passed_by = {(a - start, b - start) for a, b in _passed_by(page)}
+    listed = _listed_values(words, set(places) - passed_by)
     assert Counter(before) - listed == Counter(after)
     assert Counter(before) - Counter(after) == listed
     assert (named, still) == (sorted(set(before)), sorted(set(after)))
@@ -535,7 +551,8 @@ def test_real_numbers_and_evidence(monkeypatch):
     assert len(pages) == len(_FIXTURES)
     assert all(("text" in p) != ("stored" in p) for p in _FIXTURES)
     reasons = {
-        key: _check_page(monkeypatch, p) for key, p in pages.items() if "text" in p
+        key: _check_page(monkeypatch, p) if "text" in p else _passed_by(p)
+        for key, p in pages.items()
     }
     stored = {key: p["stored"] for key, p in pages.items() if "stored" in p}
     files = {

@@ -29,6 +29,7 @@ EXTRA = {
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
     "joined_words": "pairs",
+    "amount_row": "signs",
     "no_amount": "numbers",
 }
 
@@ -159,10 +160,36 @@ _LABEL_OR_DATE = re.compile(
     r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
     r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
 )
+# New York's notice of its SNAP utility allowances, whole. From one year to the next
+# only its date and its amounts can differ.
+_MONTHS = (
+    "January February March April May June July August September October November "
+    "December"
+).split()
+_WHOLE_DOLLARS = r"\$[1-9](?:[0-9]{0,2}(?:,[0-9]{3})+|[0-9]*)"
+_SIX_AMOUNTS = rf"(?: {_WHOLE_DOLLARS}){{6}}\n"
+_ALLOWANCE_NOTICE = re.compile(
+    rf"Standard Utility Allowance ({'|'.join(_MONTHS)}) ([0-9]{{1,2}}), ([0-9]{{4}})\n\n"
+    r"Type of SUA NYC Old SUA NYC New SUA Nassau/ Suffolk Old SUA Nassau/Suffolk New SUA "
+    r"Rest of State Old SUA Rest of State New SUA\n"
+    rf"Heat & Air Conditioning{_SIX_AMOUNTS}"
+    rf"Basic Utility{_SIX_AMOUNTS}"
+    rf"Phone{_SIX_AMOUNTS}\n"
+    r"\(Note: SUA values other than the Phone SUA include amounts for water, sewage and "
+    r"trash collection\.\)\n\n"
+    r"These changes may affect the amount of SNAP benefits you get\."
+)
 
 
 def joined_slashes(text):
     """Read both sides of every slash, including overlapping pairs in a chain."""
+    if notice := _ALLOWANCE_NOTICE.fullmatch(text):
+        month, day, year = notice.groups()
+        date(int(year), _MONTHS.index(month) + 1, int(day))  # it has to exist
+        # Two column headings name the same two counties, once with a blank.
+        for match in re.finditer("/", text):
+            yield match.start(), "Nassau/Suffolk"
+        return
     for match in re.finditer(r"(?<=[^\W\d_])/(?:\r?\n)?(?=[^\W\d_])", text):
         a, b = match.span()
         left, right = a, b
@@ -182,10 +209,45 @@ def validate_joined(row):
     require(isinstance(text, str) and text.strip())
     printed = [pair for _, pair in joined_slashes(text)]
     require(printed and printed == row["pairs"])
+    if _ALLOWANCE_NOTICE.fullmatch(text):
+        return
     require(not re.search(r"%|per\s*cent", text, re.I))
     rest, count = _STATED.subn(" ", text)
     require(count <= 1 and "$" not in rest)
     require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
+
+
+# One stored row of a table of SNAP amounts, whole: the numbers of the columns, the
+# month and its year, the amounts by group size up to "or more", three allowances
+# with their names, and the amounts of two more columns.
+_AMOUNT_ROW = re.compile(
+    r"1 2 3 4 5 6 7\n\n(?P<month>(?:[1-9]|1[0-2])/[0-9]{2})\n\n"
+    rf"(?P<sizes>(?:[1-9](?:-[1-9])? AG = {_WHOLE_DOLLARS}\n\n)+)"
+    rf"(?P<last>[1-9]\+ AG) = {_WHOLE_DOLLARS}\n\n"
+    rf"HCS = {_WHOLE_DOLLARS}\n\nNHCS = {_WHOLE_DOLLARS}\n\nOUS = {_WHOLE_DOLLARS}\n\n"
+    rf"{_WHOLE_DOLLARS}\n\n{_WHOLE_DOLLARS}(?:\.[0-9]{{2}})?"
+)
+
+
+def validate_amount_row(row):
+    """The sizes start at 1 and leave none out, and "or more" goes on from them."""
+    text = row["text"]
+    form = _AMOUNT_ROW.fullmatch(text) if isinstance(text, str) else None
+    require(form and row["physical_start"] == 0)
+    require(text_sha256(text) == row["source_text_sha256"])
+    require(row["signs"] == [form["month"], form["last"]])
+    size = 1
+    for low, high in re.findall(r"([1-9])(?:-([1-9]))? AG", form["sizes"]):
+        require(int(low) == size and (not high or size < int(high)))
+        size = int(high or low) + 1
+    require(form["last"] == f"{size}+ AG")
+
+
+def signs(row):
+    """The places of an entry's signs that stand for no computation."""
+    if row["reading"] == "amount_row":
+        return {row["text"].index("/"), row["text"].index("+")}
+    return {i for i, _ in joined_slashes(row["text"])}
 
 
 _NUMBER_KINDS = (
@@ -296,6 +358,13 @@ def number_discharges(cite, text) -> tuple[StructuralLabelDischarge, ...]:
                 StructuralLabelDischarge(RULE_NO_AMOUNT, place, clause)
                 for place in places
             )
+    for row in matching(cite, text, joined=True):
+        if row["reading"] == "amount_row":
+            # The line breaks around the month count to its number.
+            a, b = _AMOUNT_ROW.fullmatch(row["text"]).span("month")
+            result.append(
+                StructuralLabelDischarge(RULE_NO_AMOUNT, (a - 2, b + 2), span(row))
+            )
     return tuple(result)
 
 
@@ -315,10 +384,12 @@ def parse(raw):
         )
         extra = EXTRA[row["reading"]]
         fields = FIELDS | ({extra} if extra else set())
-        if extra in ("pairs", "numbers"):
+        if extra in ("pairs", "signs", "numbers"):
             require(set(row) == fields - {"operand_words"})
             if extra == "pairs":
                 validate_joined(row)
+            elif extra == "signs":
+                validate_amount_row(row)
             else:
                 validate_numbers(row)
         else:
@@ -437,7 +508,7 @@ def matching(cite, text, *, joined=False, numbers=False):
     return tuple(
         r
         for r in applying(cite, text)
-        if (r["reading"] == "joined_words") == joined
+        if (r["reading"] in ("joined_words", "amount_row")) == joined
         and (r["reading"] == "no_amount") == numbers
     )
 

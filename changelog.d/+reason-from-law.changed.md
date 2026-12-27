@@ -1,0 +1,1 @@
+Tell the encoder that a reading, basis, deferral reason, summary or description rests on the law's own words and names nothing from the drafting of the file, and ask the reviewer of a file whether one does.

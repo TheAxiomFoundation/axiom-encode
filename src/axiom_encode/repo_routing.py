@@ -1001,11 +1001,81 @@ def _run_git_probe(command: list[str]) -> subprocess.CompletedProcess[str]:
         )
 
 
+@dataclass
+class _GitAnswers:
+    """Git's successful answers for one block, by checkout and question."""
+
+    by_checkout: dict[str, dict[tuple[str, ...], subprocess.CompletedProcess[str]]] = (
+        field(default_factory=dict)
+    )
+    closed: bool = False
+
+
+# Git's answers for the length of one ``_one_git_answer_per_checkout`` block.
+_GIT_ANSWERS: ContextVar[_GitAnswers | None] = ContextVar(
+    "axiom_git_answers", default=None
+)
+
+
+@contextmanager
+def _one_git_answer_per_checkout() -> Iterator[None]:
+    """Ask Git once for a checkout's top level and once for its origin.
+
+    For one short pass over the files of a directory. Only Git's own answers
+    are kept, and only until the block ends: every check of a path, link or
+    folder runs each time. So a change of what Git would answer is seen by the
+    next pass, not by this one. A task that inherited the block's context asks
+    Git itself after the block.
+    """
+
+    answers = _GitAnswers()
+    token = _GIT_ANSWERS.set(answers)
+    try:
+        yield
+    finally:
+        answers.closed = True
+        answers.by_checkout.clear()
+        _GIT_ANSWERS.reset(token)
+
+
+def _ask_git(command: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run one of the two identity probes, or return its answer in this block.
+
+    After a failed call nothing is kept for that checkout, so the next look-up
+    asks both questions again. An open routing cache or identity memo outlives
+    the block and compares Git's answers before and after, so it always gets a
+    new one.
+    """
+
+    answers = _GIT_ANSWERS.get()
+    if (
+        answers is None
+        or answers.closed
+        or _RULESPEC_ROUTING_CACHE.get() is not None
+        or _CHECKOUT_IDENTITY_MEMO.get() is not None
+    ):
+        return _run_git_probe(command)
+    checkout, question = command[2], tuple(command[3:])
+    kept = answers.by_checkout.get(checkout, {}).get(question)
+    if kept is not None:
+        return kept
+    try:
+        completed = _run_git_probe(command)
+    except BaseException:
+        answers.by_checkout.pop(checkout, None)
+        raise
+    if completed.returncode == 0:
+        answers.by_checkout.setdefault(checkout, {})[question] = completed
+    else:
+        answers.by_checkout.pop(checkout, None)
+    return completed
+
+
 def _git_top_level(root: str) -> Path | None:
     """Return the exact Git worktree root containing ``root``, when present."""
 
     try:
-        completed = _run_git_probe(
+        completed = _ask_git(
             ["git", "-C", root, "rev-parse", "--show-toplevel"],
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -1024,7 +1094,7 @@ def _git_top_level(root: str) -> Path | None:
 def _git_origin_repo_name(root: str) -> str | None:
     """Best-effort repository basename from Git origin."""
     try:
-        completed = _run_git_probe(
+        completed = _ask_git(
             ["git", "-C", root, "remote", "get-url", "origin"],
         )
     except (OSError, subprocess.SubprocessError) as exc:
