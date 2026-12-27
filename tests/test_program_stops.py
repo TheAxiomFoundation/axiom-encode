@@ -7,6 +7,7 @@ the program answers through a stop of the script's own.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -110,7 +111,8 @@ def test_an_entry_that_is_no_stop_is_refused(program: Program) -> None:
     assert program.check() == []
     path = program.root / PROGRAM_FILE
     text = path.read_text()
-    path.write_text(text.replace("1900-01-01", "1901-01-01", 1))
+    changed = re.sub("(effective_from: .?)2026", r"\g<1>2025", text, count=1)
+    path.write_text(changed)
     failures = program.checked()
     assert any("a rule of its own, 'person_is_stated'" in f for f in failures)
 
@@ -119,7 +121,7 @@ MONTH = {"start": "2026-01-01", "end": "2026-01-31"}
 
 
 @pytest.fixture
-def ask(program: Program, tmp_path: Path, real_engine, real_composer):
+def ask(program: Program, tmp_path: Path, real_engine, real_assembled_composer):
     """Build the program, then ask it: (output, inputs, members of relations)."""
 
     def run(*command, text: str | None = None) -> subprocess.CompletedProcess:
@@ -138,9 +140,8 @@ def ask(program: Program, tmp_path: Path, real_engine, real_composer):
     def answer(output: str, inputs=(), members=()) -> str:
         if not artifact.exists():
             assert program.check() == []
-            made = run(
-                real_composer, program.root / PROGRAM_FILE, "-o", composed, *root
-            )
+            options = (program.root / PROGRAM_FILE, "-o", composed, *root)
+            made = run(real_assembled_composer, *options)
             assert made.returncode == 0, made.stderr
             options = ("--program", composed, *root, "--output", artifact)
             made = run(real_engine.binary, "compile-composed", *options)
@@ -367,9 +368,8 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
 
 def test_a_list_of_two_relations_has_one_stop_more() -> None:
     people = People("people", "TaxUnit", ("x:one#relation.a", "x:two#relation.b"))
-    answer = Answer(
-        "out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes", (people,)
-    )
+    about = ("out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes")
+    answer = Answer(*about, (people,), "2026-01-01", "2026-01-01", "2026-12-31")
     entries = {entry["name"]: entry for entry in program_entries([answer])}
     assert entries["stated_in_people_1"]["source_relation"] == "x:one#relation.a"
     assert entries["stated_in_people_2"]["source_relation"] == "x:two#relation.b"
@@ -380,4 +380,19 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
     assert entries["answer_out"]["formula"] == (
         "people_is_stated == 1 and people_is_one_list == 1 and out"
     )
-    assert "state_the_people_of_this_tax_unit_also_if_there_are_no_children" in entries
+    stop = "state_the_people_of_this_tax_unit_also_if_there_are_no_children"
+    days = {
+        name: (entry["effective_from"], entry["effective_to"])
+        for name, entry in entries.items()
+        if entry["pattern"] == "derived_formula"
+    }
+    # Each has two days, so that no engine reads it at any time.
+    year, never = ("2026-01-01", "2026-12-31"), ("9999-12-31", "9999-12-31")
+    assert days == {
+        "person_is_stated": year,
+        "people_is_stated": year,
+        "people_is_one_list": year,
+        "answer_out": ("2026-01-01", "2026-01-01"),
+        stop: never,
+        "state_the_same_people_in_every_relation_of_people": never,
+    }

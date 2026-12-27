@@ -173,6 +173,7 @@ def _slot_map(path: Path, unfilled=None) -> Path:
         "schema": pa.SLOT_MAP_SCHEMA,
         "program": "us-xx/snap",
         "period": "2026-01",
+        "until": "2026-12-31",
         "program_file": "programs/us-xx/snap/fy-2026.yaml",
         "outputs": ["program_benefit"],
         "roots": ["us-xx:policies/agency/manual/root"],
@@ -345,6 +346,18 @@ def test_slot_map_schema_is_closed(tmp_path: Path) -> None:
         pa.load_slot_map(path)
 
 
+@pytest.mark.parametrize("note", [["a"], {"a": "b"}, 7, None, " "])
+def test_a_note_is_a_text(tmp_path: Path, note) -> None:
+    unfilled = {"slot": "rent", "unit": "us-xx/manual/rent"}
+    path = _slot_map(tmp_path / "slots.yaml", [{**unfilled, "note": note}])
+    with pytest.raises(pa.AssembleError, match=r"unfilled\[0\]\.note must be"):
+        pa.load_slot_map(path)
+    path = _slot_map(
+        tmp_path / "slots.yaml", [{**unfilled, "note": "a page"}, unfilled]
+    )
+    assert [item.note for item in pa.load_slot_map(path).unfilled] == ["a page", ""]
+
+
 def test_cli_is_dry_run_only_and_never_writes_into_the_checkout(
     repo: Path, tmp_path: Path, capsys
 ) -> None:
@@ -471,6 +484,7 @@ def _probe_slots(path: Path) -> Path:
                 "schema": pa.SLOT_MAP_SCHEMA,
                 "program": "us-xx/snap",
                 "period": "2026-01",
+                "until": "2026-12-31",
                 "program_file": "programs/us-xx/snap/fy-2026.yaml",
                 "outputs": ["out"],
                 "roots": ["us-xx:policies/agency/manual/root"],
