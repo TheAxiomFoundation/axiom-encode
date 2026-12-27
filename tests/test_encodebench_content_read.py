@@ -619,7 +619,7 @@ def _dotted(place="us-ne/regulation", section=True):
 
 
 def _parts(page):
-    return re.findall(r"^\[us-ne/regulation/t/c-1/([\w.]+)\]", page, re.MULTILINE)
+    return re.findall(r"^\[us-\w+/regulation/t/c-1/([\w.]+)\]", page, re.MULTILINE)
 
 
 def test_a_part_that_is_numbered_by_dots_is_read_with_the_other_parts(
@@ -640,13 +640,46 @@ def test_a_part_that_is_numbered_by_dots_is_read_with_the_other_parts(
     assert "[not shown, too long: us-ne/regulation/t/c-1/004.02 (" in page
 
 
-def test_the_texts_that_a_dotted_part_stands_under_come_first(tmp_path, monkeypatch):
-    names = ["002", "002.01", "002.09", "002.09.a", "002.09.b", "002.09.c"]
-    view = _view(tmp_path, _long(f"us-ne/regulation/t/c-1/{n}" for n in names))
+@pytest.mark.parametrize(
+    "state, names, shown",
+    [
+        (
+            "us-ne",
+            ["002", "002.01", "002.09", "002.09.a", "002.09.b", "002.09.c"],
+            ["002", "002.09", "002.09.b"],
+        ),
+        # The digits go down a level too.
+        *(
+            (
+                state,
+                ["3.5", "3.5.7", "3.5.71", "3.5.72", "3.5.73"],
+                ["3.5", "3.5.7", "3.5.72"],
+            )
+            for state in ("us-co", "us-ca")
+        ),
+        # They do not: 9.10 comes after 9.9.
+        ("us-de", ["9", "9.1", "9.7", "9.8", "9.9", "9.10"], ["9", "9.8", "9.9"]),
+    ],
+)
+def test_the_texts_that_a_dotted_part_stands_under_come_first(
+    tmp_path, monkeypatch, state, names, shown
+):
+    place = f"{state}/regulation/t/c-1"
+    view = _view(tmp_path, _long(f"{place}/{n}" for n in names))
     _room(monkeypatch, 10_000)
-    unit = "us-ne/regulation/t/c-1/002.09.c"
-    _, page, _ = _shown(tmp_path, view, unit, PARTS)
-    assert _parts(page) == ["002", "002.09", "002.09.b"]
+    _, page, _ = _shown(tmp_path, view, f"{place}/{names[-1]}", PARTS)
+    assert _parts(page) == shown
+
+
+def test_a_long_text_above_a_dotted_part_hides_no_near_part(tmp_path, monkeypatch):
+    place = "us-ne/regulation/t/c-1"
+    rows = _long([f"{place}/002"], 9_000) + _long(
+        [f"{place}/002.01", f"{place}/002.02"]
+    )
+    _room(monkeypatch, 5_000)
+    _, page, _ = _shown(tmp_path, _view(tmp_path, rows), f"{place}/002.02", PARTS)
+    assert _parts(page) == ["002.01"]
+    assert f"[not shown, too long: {place}/002 (" in page
 
 
 @pytest.mark.parametrize(

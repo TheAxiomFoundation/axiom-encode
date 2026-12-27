@@ -69,6 +69,9 @@ _PAGED = frozenset({"manual", "policy", "guidance"})
 #: Whose regulations number the parts of a section by dots. Elsewhere such a number
 #: can be a section of its own: Oklahoma put 340:50-5-7.1 in after 340:50-5-7.
 _DOTTED = frozenset({"us-ca", "us-co", "us-de", "us-ne"})
+#: Of these, whose digits go down a level too: 3.520.71 stands under 3.520.7. In
+#: Delaware 9093.10 comes after 9093.9.
+_BY_DIGIT = frozenset({"us-ca", "us-co"})
 #: Tried in order until a case fits: rows below, characters of each, units near
 #: it, characters of each, characters of an imported module, of the unit text, of
 #: the page or section around it. The unit's own text is cut last.
@@ -514,10 +517,11 @@ class CorpusView:
         # Before all of them the texts that a part stands under: they can say when
         # and for whom it applies.
         may_cut = is_page and not is_block
+        dot = "" if citation.split("/")[0] in _BY_DIGIT else "."
         above = {
             i
             for i in others
-            if not is_page and citation.startswith(f"{units[i].row.citation_path}.")
+            if not is_page and citation.startswith(units[i].row.citation_path + dot)
         }
         order = sorted(
             others,
@@ -530,6 +534,8 @@ class CorpusView:
         for i in order:
             text = texts[i]
             if len(text) > room:
+                if i in above:
+                    continue
                 if not may_cut or not room:
                     break
                 # The end of the unit before, or the beginning of the one after.
