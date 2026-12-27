@@ -172,7 +172,8 @@ def test_a_carried_start_must_be_of_the_title_months(tmp_path, start, basis):
     ev = _candidate(tmp_path, rows, unit)[3]
     payload = module(start, cite=unit)
     raw = yaml.safe_dump(payload, sort_keys=False)
-    ev = replace(ev, replaced_module=sde.ReplacedModule(f"{unit}.yaml", raw))
+    replaced = sde.ReplacedModule(f"{unit}.yaml", raw)
+    ev = replace(ev, replaced_module=replaced, texts_above=())
     record = sde.module_start_bases(payload, SILENT, evidence=ev, raw_content=raw)[0]
     assert record.basis == basis
     if basis is None:
