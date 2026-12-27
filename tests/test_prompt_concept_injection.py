@@ -276,3 +276,17 @@ def test_build_rulespec_eval_prompt_scopes_multi_column_tables_to_hint(
     assert "encode only the column" in prompt
     assert "Do not create executable rules for unrelated sibling" in prompt
     assert "deemed-income amounts" in prompt
+
+
+def test_household_size_prompt_line_names_no_producer(tmp_path: Path):
+    source_text = "The amount for household_size persons."
+    workspace = _minimal_workspace(tmp_path, source_text)
+
+    section = _format_canonical_concept_registry_guidance(
+        source_text,
+        workspace,
+        context_files=[],
+        target_anchor="us-az:policies/des/faa5/example/block-2",
+    )
+
+    assert section.rstrip().endswith("- `household_size`")

@@ -1,0 +1,1 @@
+Registered `household_size` as the canonical name of the SNAP household count, without a locked producer. The encoder prompt lists the name when the source or a copied context file already contains it.
