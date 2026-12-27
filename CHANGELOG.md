@@ -1,3 +1,13 @@
+## 0.2.2562
+
+- Count the numbers on lines that begin with a heading word (#3289)
+
+## 0.2.2561
+
+- Program check: give each composer request one place (#3286)
+- Leave Ohio's rule numbers, a repeated federal title and Michigan's bulletin numbers out of numeric recall (#3242)
+- List places where the U.S. outline may leave out a paragraph (#3221)
+
 ## 0.2.2560
 
 - Program check: pins of a signed replacement, programs by content (#3262)

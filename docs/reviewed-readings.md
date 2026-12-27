@@ -10,7 +10,7 @@ Add one JSON object on one line of
 `citation_path`, `source_text_sha256`, `physical_start`, `text`, `reading` and
 `operand_words` such as `[["blue","gain"]]`. Each alternative needs at least two
 words, all present among the underscore-separated parts of a name, in the same
-upper or lower case. Two entries can't start at the same offset.
+upper or lower case. Only a `no_amount` entry can share a start with another kind.
 
 A covering output must read the operand in both cases, possibly through local
 rules. Two assertions for one period must differ and agree with replay. The
@@ -145,6 +145,47 @@ Check the exact source and proof, add positive and negative tests and run
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
+
+## Numbers that only name something
+
+A `no_amount` entry quotes the exact clause, including any square brackets.
+Replace `operand_words` with a nonempty list called `numbers`. For example,
+in the clause “(i) Ineligible aliens and students as specified in §§ 273.4 and
+273.5, respectively;” of 7 CFR 273.1(b), the last section number has this entry
+in the list.
+
+```json
+{"at": 64, "print": "273.5", "kind": "section_number", "names": "7 CFR 273.5, students"}
+```
+
+Count characters from zero in the clause. List whole numbers in order, without
+overlap. Two such clauses in one edition of a path cannot overlap either.
+Use `section_number`, `form_number`, `label`, `page_number`, `telephone_number`,
+`year_in_name` (only in a law or form name), or `public_law`. Give each a
+one-line description. A section number can include a whole state rule number
+such as `340:50-5-10.1`. Look it up, give its title and add a third review
+question to `reviewer_must_verify`: “Each whole rule number was looked up and is
+a rule of the State's code, and its last group is no age, amount or end of a
+range.” Keep a year in which a rule begins, changes or ends out of the list.
+
+Both numeric checks record the listed places under `reviewed-number/no-amount`.
+Nothing else changes: formula clauses keep their operands and operations, and
+threshold cases, grounding, tables, rates, years and the recall text stay as before.
+Currency before or after a number, a percent sign or known unit or multiplier
+after it, or part of a number left outside the list cancels the entire entry. These
+checks read beyond the clause. List every part of a chain like “Steps 1–10” and of
+a number that is printed with blanks round its point, like “1 1 . 1”.
+
+Only an independent reader can reject 18 in “aged 18 to 21 years”, “933 Tage”,
+an age range in “340:50-16-18” or a date listed as three numbers in “8-22-1996”,
+so the exact text and place and the fixture test bind that judgment to one edition.
+Add the page, entries and remaining demands to `tests/fixtures/reviewed_numbers/texts.jsonl`.
+For a page that the fixture can't hold, add only the entry's own words and the stored
+row with which you compared the fingerprint, the place and each print. The evidence
+page gives that comparison, and the tests then check the entry on its own words alone.
+Record a listed place absent from both counts in `not_counted` only if it stands
+beside another listed number. Include the reason under its evidence table and
+replace each open finding during review.
 
 ## Slashes that join words
 
