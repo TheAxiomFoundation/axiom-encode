@@ -391,7 +391,7 @@ def test_the_encoder_and_the_reviewer_get_the_same_page(tmp_path, monkeypatch):
         rows[3]["body"], surrounding_context=context
     )
     assert context.text.rstrip() in review.context_after
-    assert "an amount that only the neighbour page prints" in review.context_after
+    assert "a number that only the neighbour page prints" in review.context_after
     assert "contain this source slice" not in review.context_after
 
 
