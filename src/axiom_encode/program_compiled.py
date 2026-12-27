@@ -382,11 +382,18 @@ class Program:
         ]
         return max(in_force)[1] if in_force else None
 
-    def reached(self, output: str, day: str) -> dict[Item, int | None]:
-        """What ``output`` rests on that day, each with the version that holds."""
+    def reached(
+        self, output: str, day: str, version: int | None = None
+    ) -> dict[Item, int | None]:
+        """What ``output`` rests on that day, each with the version that holds.
+
+        ``version`` is the place of the output's own version, if it isn't that day's."""
 
         found: dict[Item, int | None] = {}
         left = [self.output(output)]
+        if version is not None:
+            found[left[0]] = version
+            left += self.versions(left.pop())[version].reads
         while left:
             if (item := left.pop()) not in found:
                 found[item] = place = self.on(item, day)

@@ -21,7 +21,7 @@ from axiom_encode.corpus_materialize import remote_fetch_is_disabled
 from axiom_encode.corpus_resolver import CorpusSourceNotFoundError
 from axiom_encode.program_amounts import numbers_reached
 from axiom_encode.program_compiled import Number
-from axiom_encode.program_stops import Answer, People, program_entries
+from axiom_encode.program_stops import AN_ANSWER, Answer, People, program_entries
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
 from tests.test_corpus_resolver import _release, _scope, _write_rows, _write_selector
 from tests.test_program_amounts import (
@@ -182,11 +182,11 @@ class Case:
     def check(self, days=YEAR) -> int:
         return self.run("check", days)
 
-    def open(self, days=YEAR) -> dict[str, str]:
+    def open(self, days=YEAR, output="out") -> dict[str, str]:
         """The older numbers without an entry that holds, and why."""
 
         program = self.compiled()
-        found = numbers_reached(program, ["out"], *days)
+        found = numbers_reached(program, [output], *days)
         listed = entries.load_entries(self.root)
         asked = entries.Asked(program, self.name, *days)
         sources = entries.Sources(self.root, self.laws)
@@ -609,6 +609,18 @@ def test_an_amount_until_a_day(case: Case, capsys) -> None:
     case.propose()
     assert case.join(case.agree(UNTIL)) == 1
     assert why in capsys.readouterr().out
+
+
+def test_an_entry_has_to_hold_until_the_answered_year_ends(case: Case) -> None:
+    case.out = _derived("out", (_row("limit"), YEAR[0]), (_asked("a"), "2027-07-01"))
+    case.enter(change=UNTIL)
+    # The assembler's yearly answer has only January 1, and its year goes on.
+    case.out = _derived("out", (_row("limit"), YEAR[0]))
+    answer = _derived("answer_out", (_rule("out"), YEAR[0], YEAR[0]), id=None)
+    source = f"{AN_ANSWER}{PAGES}/page#out"
+    case.more = [answer | {"source": source, "period": "Year"}]
+    why = f"its entry ends on 2027-06-30, and it's read until {YEAR[1]}"
+    assert case.open(output="answer_out") == {"limit": why}
 
 
 def test_an_entry_has_to_hold_for_each_named_program(

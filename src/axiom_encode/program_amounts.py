@@ -90,6 +90,24 @@ class Reached:
         return f"{where} {since}: {numbers} <- {', '.join(self.read_by)}"
 
 
+def _on_the_way(program: Program, output: str, day: str) -> dict[Item, int | None]:
+    """What an output rests on that day, each with the version that holds.
+
+    The assembler ends an answer with the last day on which its month or year can begin.
+    The month or the year itself goes on, so what the answer read then still counts.
+    """
+
+    item, version = program.output(output), None
+    if program.on(item, day) is None and _is_an_answer(program, item):
+        begun = [
+            (one.begins, place)
+            for place, one in enumerate(program.versions(item))
+            if one.begins is not None and one.begins <= day
+        ]
+        version = max(begun)[1] if begun else None
+    return program.reached(output, day, version)
+
+
 def numbers_reached(
     program: Program, outputs: Sequence[str], first: str, last: str
 ) -> list[Reached]:
@@ -102,7 +120,7 @@ def numbers_reached(
     ends = [str(date.fromisoformat(day) - timedelta(days=1)) for day in turns[1:]]
     for day, end in zip(turns, [*ends, last], strict=True):
         for output in outputs:
-            for item, place in program.reached(output, day).items():
+            for item, place in _on_the_way(program, output, day).items():
                 if place is not None and program.versions(item)[place].numbers:
                     found.setdefault((item, place), set()).add(output)
                     until[item, place] = end
@@ -142,18 +160,25 @@ def versions_missing(
 ) -> list[tuple[str, str, str]]:
     """(output, first day, rule) for each rule that an output lacks on some day.
 
-    Two kinds of the assembler's own rules are left out: the numbers without a value by
-    which it stops a program, and an answer that has ended."""
+    The numbers without a value by which the assembler stops a program are left out. So
+    is an answer of the assembler that is asked itself, after the last day on which its
+    month or year can begin."""
 
     found: dict[tuple[str, str], str] = {}
+    starts = {"Month": f"{last[:7]}-01", "Year": first}
     for day in program.turns(first, last):
         for output in outputs:
-            for item, place in program.reached(output, day).items():
-                if place is not None or item[0] == RELATION:
-                    continue
-                # An answer ends with the last day on which its period can begin.
-                ended = day > first and _is_an_answer(program, item)
-                if not ended and not _is_a_stop(program, item):
+            asked = program.output(output)
+            lacks = [
+                item
+                for item, place in _on_the_way(program, output, day).items()
+                if place is None and item[0] != RELATION
+            ]
+            if program.on(asked, day) is None and asked not in lacks:
+                start = starts.get(str(program.rule(asked).get("period")))
+                lacks += [asked] if start is None or day <= start else []
+            for item in lacks:
+                if not _is_a_stop(program, item):
                     rule = program.address(item) or item[1]
                     found.setdefault((output, rule), day)
     return sorted((output, day, rule) for (output, rule), day in found.items())

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -45,8 +45,13 @@ def test_the_last_day_needs_no_quotes(program: Program) -> None:
         ("2027-01-15", "2027-12-31", "begins on the first of a month, not on 2027-01-"),
         ("2027-02-29", "2027-12-31", "begins on the first of a month, not on 2027-02-"),
         ("2027-13", "2027-12-31", "begins on the first of a month, not on 2027-13-01"),
-        ("9999-01", "9999-12-31", "begins on the first of a month, not on 9999-01-01"),
-        ("0000-01", "0000-12-31", "begins on the first of a month, not on 0000-01-01"),
+        (
+            "9999-01",
+            "9999-12-31",
+            "a program is for a year from 1 to 9998, not for 9999",
+        ),
+        ("0000-01", "0000-12-31", "a program is for a year from 1 to 9998, not for 0"),
+        ("\N{FULLWIDTH DIGIT TWO}027-01", "2027-12-31", "is no year, month or day"),
     ],
 )
 def test_a_program_covers_twelve_whole_months_at_most(
@@ -128,6 +133,44 @@ def test_an_answer_is_for_a_month_or_for_twelve(program: Program, period: str) -
         f"output out: is for a {period}, and this program answers only for a Month and "
         "for its twelve months as one Year"
     ) in program.reasons()
+
+
+@pytest.mark.parametrize(
+    ("period", "changes", "until", "refused"),
+    [
+        # No month of the program begins on September 2, and no year in October.
+        ("Month", "2026-09-02", "2026-09-30", False),
+        ("Month", "2026-09-01", "2026-09-30", True),
+        ("Year", "2026-10-01", "2026-12-31", False),
+        ("Month", "2026-10-01", "2026-12-31", True),
+    ],
+)
+def test_a_change_counts_only_where_a_period_can_begin(
+    program: Program, period, changes, until, refused
+) -> None:
+    before = (date.fromisoformat(changes) - timedelta(days=1)).isoformat()
+    versions = [
+        {"effective_from": "2026-01-01", "effective_to": before, "formula": "7"},
+        {"effective_from": changes, "formula": "high"},
+    ]
+    high = _since(_usd("high", "9", kind="parameter"), "2027-10-01")
+    out = {**_usd("out", "0"), "period": period, "versions": versions}
+    program.file("root", out, high)
+    program.map(period="2026-01", until=until)
+    assert any("high begins on" in why for why in program.reasons()) is refused
+
+
+def test_a_refused_program_isnt_said_to_answer(program: Program, capsys) -> None:
+    program.map(outputs=("lives",), period="2027-01", until="2027-09-30")
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    assert pa.run_programs(["assemble", *options, "--dry-run"]) == 0
+    assert "it answers from 2027-01-01 to 2027-09-30" in capsys.readouterr().out
+    head = program.assemble().text.decode().partition("\nprogram:")[0]
+    assert "from 2027-01-01 to 2027-09-30, for whole months.\n" in head
+    program.file("root", {**_usd("out", "asked"), "period": "Year"})
+    program.map(period="2027-01", until="2027-09-30")
+    assert pa.run_programs(["assemble", *options, "--dry-run"]) == 1
+    assert "it answers" not in capsys.readouterr().out
 
 
 def test_only_a_version_that_the_program_can_ask_counts(program: Program) -> None:
