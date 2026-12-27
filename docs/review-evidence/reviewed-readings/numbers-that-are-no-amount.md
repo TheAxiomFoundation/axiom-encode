@@ -12,7 +12,7 @@
 
 Compared with the stored row (us/regulation/7/273/1 from character 487, 2026-07-15-title-7-part-273): fingerprint `b872696b7836`, clause 4522–4606, 273.5 at 4586: agrees.
 
-Finding: open
+Finding: YES to both. “§§ 273.4 and 273.5, respectively” points to two sections, and 7 CFR 273.5 is headed “Students”. No word gives 273.5 a unit.
 
 # Numbers that are no amount: `us-tn/manual/dhs/snap/24-24/page-1`
 
@@ -28,7 +28,7 @@ Finding: open
 | 2 | 737–738 | label | item 2 of the same list |
 | 3 | 767–768 | label | item 3 of the same list |
 
-Finding: open
+Finding: YES to both. 1, 2 and 3 each open one of the three groups listed under “Who is Eligible?”, with a full stop behind the number, and count or limit nothing. No unit stands near them, and the $10 in the sentence behind the list isn't listed.
 
 ### Characters 1241–1423
 
@@ -41,7 +41,7 @@ Finding: open
 | 3 | 1380–1381 | label | item 3 of the same list |
 | 4 | 1411–1412 | label | item 4 of the same list |
 
-Finding: open
+Finding: YES to both. 1 to 4 each open one of the four facts that “it is not necessary to verify”: resources, Social Security number, sponsored alien information and residency. No unit follows any of them, and the text ends with this list.
 
 # Numbers that are no amount: `us-tn/manual/dhs/snap/24-24/page-2`
 
@@ -55,7 +55,7 @@ Finding: open
 |---|---|---|---|
 | 24.13 | 1088–1093 | section_number | Tennessee SNAP policy 24.13, lottery or gambling winnings |
 
-Finding: open
+Finding: YES to both. 24.13 stands in front of its own title, and the manual has a policy 24.13 called “SNAP Lottery or Gambling Winnings”. The period that this clause sets, “one (1) certification period”, is another number and isn't listed.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual/page-448`
 
@@ -73,7 +73,7 @@ Finding: open
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual/page-448, 2026-05-27-sc-snap-manual): fingerprint `c7c399c76615`, clause 21–195, 2 at 34, 2 at 88, 10.1 at 133: agrees.
 
-Finding: open
+Finding: YES to both. The manual's contents name “Appendix 2: Chapter 10 Resource Eligibility Standards”, which this page prints twice, and 10.1 stands in front of the title of its section. No unit stands near the three numbers.
 
 ### Characters 422–464
 
@@ -85,7 +85,7 @@ Finding: open
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual/page-448, 2026-05-27-sc-snap-manual): fingerprint `c7c399c76615`, clause 422–464, 10.2 at 422: agrees.
 
-Finding: open
+Finding: YES to both. 10.2 stands in front of the title “Maximum Allowable Financial Resources”, and the manual's list of revisions calls it a section of Appendix 2. The limits of $3000 and $4500 and the age of 60 stand in the text behind the title and aren't listed.
 
 ### Characters 758–786
 
@@ -97,7 +97,7 @@ Finding: open
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual/page-448, 2026-05-27-sc-snap-manual): fingerprint `c7c399c76615`, clause 758–786, 10.3 at 758: agrees.
 
-Finding: open
+Finding: YES to both. The sentence behind the title calls it “Section 10.3 Definition of Resources”. The $4500 in front belongs to the sentence before, and no unit follows 10.3.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual/page-128`
 
@@ -114,4 +114,4 @@ Finding: open
 | 1 | 45–46 | section_number | the same section 11.1 of the manual |
 | 1 | 49–50 | section_number | the same section 11.1 of the manual |
 
-Finding: open
+Finding: YES to both. The manual's contents put “11.1 Income Eligibility Standards” on page 128; this page prints 128 at its head and the 11.1 with blanks, “1 1 . 1”. No unit follows these numbers, and the 130 percent and the 12 further down aren't listed.
