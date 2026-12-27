@@ -160,6 +160,7 @@ from axiom_encode.rulespec_citation_paths import (  # noqa: F401
     _resolve_eval_output_path,
     _source_identifier_to_relative_rulespec_path,
 )
+from axiom_encode.scan_memo import ParseOutcome, register_text_facts, text_facts
 from axiom_encode.signing_broker import SigningBroker
 from axiom_encode.statute import (
     CitationParts,
@@ -344,6 +345,9 @@ from .validator_pipeline import (
     repair_source_table_open_ended_bound_sentinels,
     source_backed_half_up_increment_spans,
     source_backed_half_up_rounding_helper_count,
+)
+from .validator_pipeline import (
+    _rulespec_rule_names as _payload_rule_names,
 )
 from .week_counts import read_week_counts_as_printed
 
@@ -8923,6 +8927,86 @@ Federal slots that this source unit may fill:
 """
 
 
+_MODULE_RULE_NAMES = "rulespec-module-rule-names"
+
+
+def _module_rule_names(content: str, outcome: ParseOutcome) -> tuple[str, ...]:
+    """The names that ``_rulespec_rule_names_from_content`` finds, sorted."""
+
+    if outcome.error is not None:
+        if isinstance(outcome.error, (yaml.YAMLError, TypeError, ValueError)):
+            return ()
+        raise outcome.error
+    if not isinstance(outcome.payload, dict):
+        return ()
+    return tuple(sorted(_payload_rule_names(outcome.payload)))
+
+
+register_text_facts(_MODULE_RULE_NAMES, _module_rule_names)
+
+
+def _plain_sibling_rule_names(
+    policy_root: Path,
+    directory: Path,
+    siblings: Sequence[Path],
+) -> tuple[SiblingModuleRuleNames, ...]:
+    """List the siblings' rule names with one look-up of the content root.
+
+    Only for the plain case: ``policy_root`` is the content root, no link leads
+    to the directory below it, every sibling is a regular file, and none of this
+    changes meanwhile. The directory is opened once and each file through it,
+    without following a link. Anything else raises, and the caller then lists
+    the siblings one by one.
+    """
+
+    def stamp(status: os.stat_result) -> tuple[int, ...]:
+        if not stat.S_ISREG(status.st_mode):
+            raise ValueError("a sibling is not a regular file")
+        return (
+            status.st_dev,
+            status.st_ino,
+            status.st_size,
+            status.st_mtime_ns,
+            status.st_ctime_ns,
+        )
+
+    root = policy_root.resolve(strict=True)
+    relative = directory.relative_to(root)
+    if relative.parts[:1] == (RULESPEC_COMPOSITION_SPEC_ROOT,):
+        raise ValueError("a ProgramSpec is not an atomic module")
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    inventory: list[SiblingModuleRuleNames] = []
+    stamps: list[tuple[int, ...]] = []
+    any_module = relative / "module.yaml"
+    with _open_secure_eval_parent(root, any_module, create=False) as (opened, _name):
+        for sibling in siblings:
+            descriptor = os.open(sibling.name, flags, dir_fd=opened)
+            try:
+                stamps.append(stamp(os.fstat(descriptor)))
+                with open(descriptor, closefd=False) as module:
+                    found = text_facts(module.read(), _MODULE_RULE_NAMES)
+            finally:
+                os.close(descriptor)
+            names = tuple(filter(_SIBLING_RULE_NAME_PATTERN.fullmatch, found))
+            import_path = _relative_rulespec_path_to_import_target(
+                relative / sibling.name, prefix=root.name
+            )
+            if names and _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+                inventory.append(
+                    SiblingModuleRuleNames(import_path=import_path, names=names)
+                )
+        if inventory and find_policy_repo_root(directory) != root:
+            raise ValueError("the content root is not the policy root")
+        for sibling, before in zip(siblings, stamps, strict=True):
+            now = os.stat(sibling.name, dir_fd=opened, follow_symlinks=False)
+            if stamp(now) != before:
+                raise ValueError("a sibling changed meanwhile")
+        with _open_secure_eval_parent(root, any_module, create=False) as (now_at, _):
+            if not os.path.samestat(os.fstat(now_at), os.fstat(opened)):
+                raise ValueError("the directory changed meanwhile")
+    return tuple(inventory)
+
+
 def _same_directory_sibling_rule_names(
     target_rel: Path | None,
     policy_root: Path,
@@ -8978,7 +9062,16 @@ def _same_directory_sibling_rule_names(
         ),
     )
 
-    named_modules: list[tuple[Path, tuple[str, ...]]] = []
+    # One by one, each module costs five look-ups of the content root, and each
+    # look-up starts two Git processes. The plain case needs one look-up for the
+    # whole directory. After any deviation or error its list is thrown away and
+    # the modules are listed one by one.
+    with contextlib.suppress(Exception):
+        return _plain_sibling_rule_names(
+            policy_root, target_parent, [sibling for _position, sibling in by_distance]
+        )
+
+    inventory: list[SiblingModuleRuleNames] = []
     for _position, sibling in by_distance:
         if sibling.is_symlink() or not sibling.is_file():
             continue
@@ -8989,34 +9082,18 @@ def _same_directory_sibling_rule_names(
                 if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
             )
         )
-        if names:
-            named_modules.append((sibling, names))
-    if not named_modules:
-        return ()
-
-    # Every module stands in `target_parent`, so the content root is looked up
-    # once for that directory, not once for each module: a look-up starts Git
-    # processes, and a directory can hold hundreds of modules. It runs after the
-    # files are read and is used at once, and each module is checked again when
-    # its entry is written.
-    content_root = find_policy_repo_root(target_parent)
-    if content_root is None:
-        prefix, directory = None, Path("external")
-    else:
-        prefix, directory = content_root.name, target_parent.relative_to(content_root)
-        if directory.parts[:1] == (RULESPEC_COMPOSITION_SPEC_ROOT,):
-            return ()
-    inventory: list[SiblingModuleRuleNames] = []
-    for sibling, names in named_modules:
-        if sibling.is_symlink() or not sibling.is_file():
+        if not names:
             continue
-        import_path = _relative_rulespec_path_to_import_target(
-            directory / sibling.name, prefix=prefix
-        )
-        if _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
-            inventory.append(
-                SiblingModuleRuleNames(import_path=import_path, names=names)
+        try:
+            import_path = _context_import_target(
+                sibling,
+                _context_import_relative_target(sibling, policy_root),
             )
+        except UnsafeRulespecContextPath:
+            continue
+        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+            continue
+        inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
     return tuple(inventory)
 
 
