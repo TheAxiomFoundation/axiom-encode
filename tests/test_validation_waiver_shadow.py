@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -563,7 +567,11 @@ def test_shadow_with_incremental_scope_is_inconclusive(audit_repo, capsys, tmp_p
     assert any("--scope full" in error for error in record["errors"])
 
 
-def test_shadow_partition_selects_only_its_own_waivers(audit_repo, capsys, tmp_path):
+def test_shadow_partition_selects_only_its_own_waivers(
+    audit_repo, capsys, tmp_path, monkeypatch
+):
+    # In this process, so that the test sees the selector's arguments.
+    monkeypatch.delattr(cli.os, "fork")
     seen = []
 
     @hides_environment
@@ -1072,6 +1080,7 @@ def test_other_spellings_of_the_root_and_inputs_are_refused(
 @pytest.mark.parametrize(
     "name",
     [
+        "protected_base_tree",
         "corpus_path",
         "axiom_rules_path",
         "axiom_compose_path",
@@ -1128,7 +1137,11 @@ def test_every_path_argument_of_the_audit_is_protected(tmp_path, monkeypatch):
 
     audit = subparser(subparser(captured[0], "validation-waivers"), "audit")
     path_arguments = {action.dest for action in audit._actions if action.type is Path}
-    shadow_outputs = {"incremental_shadow_report", "incremental_shadow_summary"}
+    shadow_outputs = {
+        "incremental_shadow_report",
+        "incremental_shadow_summary",
+        "write_existence_trace",
+    }
     assert path_arguments - shadow_outputs - {"root"} == set(
         cli._VALIDATION_WAIVER_AUDIT_PATH_INPUTS
     )
@@ -1255,3 +1268,373 @@ def test_two_names_of_one_file_are_the_same_output(tmp_path, capsys, monkeypatch
 
     assert exit_info.value.code == 2
     assert "different files" in capsys.readouterr().err
+
+
+# The shadow selection runs after the audit, inside the process whose exit
+# code gates. It runs in a child process with a hard deadline, so that it can
+# never change that exit code or run past the deadline.
+
+needs_fork = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+
+
+def _scope(paths=()):
+    return WaiverAuditScope("incremental", tuple(paths), {})
+
+
+@needs_fork
+def test_shadow_selection_result_comes_back_from_the_child():
+    parent = os.getpid()
+    paths = [f"us/statutes/{index:06d}.yaml" for index in range(20000)]
+
+    def select():
+        assert os.getpid() != parent
+        return WaiverAuditScope("full", tuple(paths), {}, "reason")
+
+    selection, error = cli._waiver_shadow_selection(select, 30)
+
+    # Larger than one pipe buffer.
+    assert error is None
+    assert selection == {"scope": "full", "paths": paths, "fallback_reason": "reason"}
+
+
+def _exit():
+    raise SystemExit(3)
+
+
+def _hard_exit():
+    os._exit(7)
+
+
+def _kill_self():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _raise():
+    raise RuntimeError("selector failed")
+
+
+def _interrupt():
+    raise KeyboardInterrupt
+
+
+@needs_fork
+@pytest.mark.parametrize(
+    ("select", "expected"),
+    [
+        (_exit, "SystemExit: 3"),
+        (_interrupt, "KeyboardInterrupt: "),
+        (_raise, "RuntimeError: selector failed"),
+        (_hard_exit, "incremental selection ended without a result"),
+        (_kill_self, "incremental selection ended without a result"),
+    ],
+)
+def test_shadow_selection_failure_stays_in_the_child(select, expected):
+    assert cli._waiver_shadow_selection(select, 30) == (None, expected)
+
+
+@needs_fork
+def test_shadow_selection_is_killed_at_the_deadline(tmp_path):
+    marker = tmp_path / "child"
+
+    def select():
+        marker.write_text(str(os.getpid()))
+        while True:
+            time.sleep(0.05)
+
+    started = time.monotonic()
+    selection, error = cli._waiver_shadow_selection(select, 0.5)
+    elapsed = time.monotonic() - started
+
+    assert selection is None
+    assert error == (
+        "incremental selection exceeded the deadline of 0.5 s and was stopped"
+    )
+    assert 0.4 < elapsed < 2.5
+    # The child is gone: it was reaped, so the process id names no process
+    # of this parent.
+    with pytest.raises(ChildProcessError):
+        os.waitpid(int(marker.read_text()), os.WNOHANG)
+
+
+def test_shadow_selection_without_fork_contains_an_exception(monkeypatch):
+    monkeypatch.delattr(cli.os, "fork")
+
+    assert cli._waiver_shadow_selection(_raise, 30) == (
+        None,
+        "RuntimeError: selector failed",
+    )
+    assert cli._waiver_shadow_selection(_scope, 30) == (
+        {"scope": "incremental", "paths": []},
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        (None, 120.0),
+        ("x", 120.0),
+        (0, 120.0),
+        (-1, 120.0),
+        (float("nan"), 120.0),
+        (float("inf"), 120.0),
+        (601, 120.0),
+        (600, 600.0),
+        (0.5, 0.5),
+    ],
+)
+def test_shadow_deadline_is_positive_and_bounded(value, seconds):
+    args = argparse.Namespace(incremental_shadow_deadline_seconds=value)
+
+    assert cli._waiver_shadow_deadline(args) == seconds
+    assert cli._waiver_shadow_deadline(argparse.Namespace()) == 120.0
+
+
+@needs_fork
+@pytest.mark.parametrize("select", [_exit, _hard_exit, _kill_self])
+def test_selector_that_exits_keeps_the_audit_exit_code(
+    audit_repo, capsys, tmp_path, select
+):
+    @hides_environment
+    def selector(paths, **kwargs):
+        return select()
+
+    code, report, executed, record, _summary = _run_with_shadow(
+        audit_repo,
+        capsys,
+        tmp_path,
+        select=selector,
+        changed=["README.md"],
+    )
+
+    assert code == 0
+    assert report["scope"] == "full"
+    assert executed == list(audit_repo.paths)
+    assert record["verdict"] == "inconclusive"
+    assert record["unsafe"] is True
+
+
+@needs_fork
+def test_selector_past_the_deadline_keeps_the_audit_exit_code(
+    audit_repo, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(cli, "_waiver_shadow_deadline", lambda args: 0.3)
+
+    @hides_environment
+    def select(paths, **kwargs):
+        while True:
+            time.sleep(0.05)
+
+    code, _report, _executed, record, _summary = _run_with_shadow(
+        audit_repo, capsys, tmp_path, select=select, changed=["README.md"]
+    )
+
+    assert code == 0
+    assert record["verdict"] == "inconclusive"
+    assert any("exceeded the deadline of 0.3 s" in e for e in record["errors"])
+    assert 0.2 < record["selection_seconds"] < 10
+
+
+@pytest.mark.parametrize("failure", [SystemExit(5), GeneratorExit(), MemoryError()])
+def test_a_failure_while_the_record_is_built_never_leaves_the_shadow(
+    tmp_path, monkeypatch, capsys, failure
+):
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(cli, "_write_validation_waiver_incremental_shadow", fail)
+    args = argparse.Namespace(incremental_shadow_report=tmp_path / "record.json")
+
+    assert cli._validation_waiver_incremental_shadow(args, full_report=None) is None
+    assert not (tmp_path / "record.json").exists()
+
+
+def test_a_keyboard_interrupt_still_stops_the_audit(tmp_path, monkeypatch):
+    def fail(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_write_validation_waiver_incremental_shadow", fail)
+    args = argparse.Namespace(incremental_shadow_report=tmp_path / "record.json")
+
+    with pytest.raises(KeyboardInterrupt):
+        cli._validation_waiver_incremental_shadow(args, full_report=None)
+
+
+def _gone(pid: int, seconds: float = 10.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
+    return False
+
+
+@needs_fork
+def test_a_child_that_closes_its_pipe_and_stays_alive_cannot_hold_the_audit(
+    tmp_path,
+):
+    # Known-bad: the end of the pipe was read as the end of the child, and
+    # the wait for the child then had no limit.
+    marker = tmp_path / "child"
+
+    def select():
+        marker.write_text(str(os.getpid()))
+        os.closerange(3, 4096)
+        while True:
+            time.sleep(0.05)
+
+    started = time.monotonic()
+    selection, error = cli._waiver_shadow_selection(select, 3)
+    elapsed = time.monotonic() - started
+
+    assert (selection, error) == (
+        None,
+        "incremental selection ended without a result",
+    )
+    assert elapsed < 3
+    assert _gone(int(marker.read_text()))
+
+
+@needs_fork
+@pytest.mark.parametrize("ends", ["at the deadline", "with a result"])
+def test_a_program_the_selection_started_does_not_outlive_it(tmp_path, ends):
+    marker = tmp_path / "grandchild"
+
+    def select():
+        started = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-c", "import time; time.sleep(600)"]
+        )
+        marker.write_text(str(started.pid))
+        while ends == "at the deadline":
+            time.sleep(0.05)
+        return _scope()
+
+    selection, error = cli._waiver_shadow_selection(select, 2)
+
+    if ends == "with a result":
+        assert error is None and selection is not None
+    else:
+        assert selection is None and "exceeded the deadline" in error
+    assert _gone(int(marker.read_text()))
+
+
+@needs_fork
+def test_the_selection_stops_itself_when_the_audit_is_killed(tmp_path):
+    # The audit process is killed while the selection runs. Nothing is left
+    # to stop the child, so the child's own alarm stops it and its group.
+    markers = tmp_path / "pids"
+    script = tmp_path / "audit.py"
+    script.write_text(
+        "import os, subprocess, sys, time\n"
+        "from axiom_encode import cli\n"
+        "cli._WAIVER_SHADOW_SELF_STOP_SECONDS = 1\n"
+        "def select():\n"
+        "    started = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+        f"    open({str(markers)!r}, 'w').write(f'{{os.getpid()}} {{started.pid}}')\n"
+        "    while True:\n"
+        "        time.sleep(0.05)\n"
+        "cli._waiver_shadow_selection(select, 1)\n"
+    )
+    audit = subprocess.Popen([sys.executable, str(script)])  # noqa: S603
+    try:
+        end = time.monotonic() + 30
+        while not (markers.exists() and len(markers.read_text().split()) == 2):
+            assert time.monotonic() < end, "the selection did not start"
+            time.sleep(0.05)
+        audit.kill()
+    finally:
+        audit.wait(timeout=30)
+    child, grandchild = (int(item) for item in markers.read_text().split())
+
+    assert _gone(child) and _gone(grandchild)
+
+
+@needs_fork
+def test_a_result_over_the_size_limit_is_refused(monkeypatch):
+    monkeypatch.setattr(cli, "_WAIVER_SHADOW_RESULT_BYTES_LIMIT", 1000)
+
+    def select():
+        return _scope(f"us/{n}.yaml" for n in range(500))
+
+    assert cli._waiver_shadow_selection(select, 30) == (
+        None,
+        "incremental selection result was too large and was stopped",
+    )
+
+
+@needs_fork
+def test_buffered_output_is_not_written_twice_by_the_child(tmp_path):
+    script = tmp_path / "audit.py"
+    script.write_text(
+        "import sys\n"
+        "from axiom_encode import cli\n"
+        "from axiom_encode.validation_waiver_scope import WaiverAuditScope\n"
+        "sys.stdout.write('once')\n"
+        "def select():\n"
+        "    sys.stdout.flush()\n"
+        "    return WaiverAuditScope('full', (), {}, 'reason')\n"
+        "cli._waiver_shadow_selection(select, 30)\n"
+    )
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, str(script)], capture_output=True, text=True, check=True
+    )
+
+    assert result.stdout == "once"
+
+
+@needs_fork
+def test_the_alarm_never_kills_a_group_that_the_child_does_not_lead(tmp_path):
+    # Known-bad: with no own process group (both calls fail) the child's
+    # alarm killed the group it was in, which is the audit's own group.
+    markers = tmp_path / "pids"
+    script = tmp_path / "audit.py"
+    script.write_text(
+        "import os, sys, time\n"
+        "from axiom_encode import cli\n"
+        "cli._WAIVER_SHADOW_SELF_STOP_SECONDS = 1\n"
+        "def refuse(*_arguments):\n"
+        "    raise PermissionError('no process group')\n"
+        "cli.os.setsid = refuse\n"
+        "cli.os.setpgid = refuse\n"
+        "def select():\n"
+        f"    open({str(markers)!r}, 'w').write(str(os.getpid()))\n"
+        "    while True:\n"
+        "        time.sleep(0.05)\n"
+        "cli._waiver_shadow_selection(select, 1)\n"
+    )
+    # A bystander in the audit's process group, and the audit, in a group of
+    # their own so that a wrong kill cannot reach the test run.
+    group = subprocess.Popen(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            "import subprocess, sys, time\n"
+            f"audit = subprocess.Popen([sys.executable, {str(script)!r}])\n"
+            "print(audit.pid, flush=True)\n"
+            "time.sleep(600)\n",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        audit = int(group.stdout.readline())
+        end = time.monotonic() + 30
+        while not (markers.exists() and markers.read_text()):
+            assert time.monotonic() < end, "the selection did not start"
+            time.sleep(0.05)
+        child = int(markers.read_text())
+        assert os.getpgid(child) == group.pid
+        os.kill(audit, signal.SIGKILL)
+
+        # The child stops itself, and the bystander of its group lives.
+        assert _gone(child)
+        time.sleep(0.5)
+        assert group.poll() is None
+    finally:
+        group.kill()
+        group.wait(timeout=30)

@@ -251,6 +251,44 @@ def test_page_number_line_endings_and_padding_are_recognized(prefix):
     assert 5120 in demanded
 
 
+# Page 9 of Rev. Proc. 2021-45 opens with `- 9 -`.
+@pytest.mark.parametrize("marker", ("- 14 -", "-14-", "\u2013 14 \u2013", " - 14 - "))
+@pytest.mark.parametrize("line_break", ("\n\n", "\r\n\r\n"), ids=("lf", "crlf"))
+def test_page_number_between_dashes_is_not_demanded(marker, line_break):
+    amount = "$5,120 in the case of a head of household, and $14 per hour."
+    source = marker + line_break + amount
+    citation = f"{REV_PROC}/page-14"
+    at = source.index("$")
+    assert _inventory(source, citation) == [
+        (5120, at + 1),
+        (14, source.index("$14") + 1),
+    ]
+    assert _demanded(_issues(source, citation, scalars=(14,))) == {5120}
+
+
+@pytest.mark.parametrize(
+    "first_line",
+    (
+        "- 14",
+        "14 -",
+        "-14",
+        "- 14 \u2013",
+        "- $14 -",
+        "- 13 -",
+        "- 14 - 15 -",
+        "-- 14 -",
+    ),
+)
+def test_other_dashes_around_a_number_stay_demanded(first_line):
+    source = first_line + "\n\nThe amount is described above."
+    assert _demanded(_issues(source, f"{REV_PROC}/page-14"))
+
+
+def test_page_number_between_dashes_before_a_wrapped_unit_stays_demanded():
+    source = "- 14 -\n\nmonths is the maximum benefit duration."
+    assert _demanded(_issues(source, f"{REV_PROC}/page-14"))
+
+
 @pytest.mark.parametrize("line_break", ("\n", "\r\n"), ids=("lf", "crlf"))
 @pytest.mark.parametrize(
     "opening",

@@ -57,6 +57,9 @@ def _expression(value: object) -> bool:
         )
     if kind == "not":
         return _keys(value, {"kind", "item"}) and _expression(value["item"])
+    if kind in {"ceil", "floor"}:
+        # Rounding has no fallback: it evaluates its operand's reads strictly.
+        return _keys(value, {"kind", "value"}) and _expression(value["value"])
     if kind == "if":
         return _keys(value, {"kind", "condition", "then_expr", "else_expr"}) and all(
             _expression(value[key]) for key in ("condition", "then_expr", "else_expr")
@@ -81,6 +84,18 @@ def _expression(value: object) -> bool:
             and _keys(value["value"], {"kind", "name"})
             and value["value"]["kind"] in {"input", "derived"}
             and _name(value["value"]["name"])
+            and (value["where"] is None or _expression(value["where"]))
+        )
+    if kind == "count_related":
+        # Same relation shape as `sum_related`, without a value: each related
+        # row's `where` predicate is read strictly, and no row means count 0.
+        return (
+            _keys(value, {"kind", "relation", "current_slot", "related_slot", "where"})
+            and _name(value["relation"])
+            and type(value["current_slot"]) is int
+            and type(value["related_slot"]) is int
+            and value["current_slot"] >= 0
+            and value["related_slot"] >= 0
             and (value["where"] is None or _expression(value["where"]))
         )
     # Includes input_or_else and future operators: no default-free assumption.

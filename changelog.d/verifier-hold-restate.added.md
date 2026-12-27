@@ -1,0 +1,1 @@
+Added a proven restate for a move of the held main verifier: `validation-waivers hold-restate` writes it, and the guard and `validation-waivers audit --verifier-hold-restate` admit a changed waiver fingerprint only for a module with unchanged bytes whose approved failure gains findings at the new hold.

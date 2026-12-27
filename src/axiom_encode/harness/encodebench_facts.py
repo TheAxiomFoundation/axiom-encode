@@ -54,6 +54,7 @@ from axiom_encode.harness.non_computational import (
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_STATUS,
 )
+from axiom_encode.harness.repair_answer import RULES_SHARED_TEXT
 
 FACT_SCHEMA = "axiom-encode/encodebench-fact/v1"
 QUEUE_ATTEMPT_SCHEMA = "axiom-encode-bulk/attempt/v1"
@@ -81,10 +82,13 @@ ADVISORY_STAGES = ("reviewer", "record_review", "oracle")
 #: ``attempt`` it consumes the per-unit attempt budget or ends the unit
 #: (``MODEL_OUTCOMES`` = refused, timeout, unknown, plus incomplete_output
 #: added by the parallel runner; clean_candidate and deferred_module are
-#: terminal results) and counts in rates;
+#: terminal results). An attempt counts in rates unless it ended in a module
+#: with no rules (deferred_module, deferred_only, non_computational): those
+#: are counted apart and are never a gate pass;
 #: ``infra`` the runner repeats it (``NO_RESULT_OUTCOMES``) and it is left out
 #: of encoder rates;
-#: ``note`` a record with no encoder call (``NOTE_OUTCOMES``), not a fact row.
+#: ``note`` a record with no encoder call (``NOTE_OUTCOMES`` and
+#: ``CONTEXT_INCOMPLETE``), not a fact row.
 #: An outcome not listed here is refused, never guessed.
 QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "clean_candidate": "attempt",
@@ -105,6 +109,9 @@ QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "interrupted": "infra",
     "already_cited_on_main": "note",
     "review_retry_not_run": "note",
+    # The pre-encode gate stopped a block of a page that is too long to show:
+    # a final unit state, no encoder call.
+    "context_incomplete": "note",
 }
 
 
@@ -241,6 +248,7 @@ def pipeline_repair_columns(record: Mapping[str, Any]) -> dict[str, Any]:
     in the attempt, and ``pipeline_repairs`` their sorted distinct names. A
     gate pass with a count above 0 needed a pipeline repair. An input that
     did not record repairs gives ``None`` and ``[]``: not measured, not zero.
+    The entry ``rules_shared_text`` is a note that changed no byte: it is in neither.
     An eval result carries the list (``pipeline_repairs``); a queue record may
     carry the list or only ``pipeline_repair_count``.
     """
@@ -254,6 +262,7 @@ def pipeline_repair_columns(record: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"Attempt {record.get('citation')!r} has malformed pipeline_repairs"
             )
+        repairs = [item for item in repairs if item["repair"] != RULES_SHARED_TEXT]
         if (
             count is not None
             and count != len(repairs)
@@ -309,7 +318,11 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         **{f"tag_{key}": value for key, value in tags.to_dict().items()},
         **_stage_columns(),
         "outcome": outcome,
-        "gate_pass": outcome in {"clean_candidate", "deferred_module"},
+        # A module with no rules is never a gate pass (``deferred_module`` and
+        # ``deferred_only`` count apart in the ``deferred_module`` column,
+        # ``non_computational`` in its own), as for eval-suite rows
+        # (``eval_board.result_gate_pass``).
+        "gate_pass": outcome == "clean_candidate",
         "deferred_module": outcome in {"deferred_module", DEFERRED_ONLY},
         "non_computational": outcome == NON_COMPUTATIONAL,
         "failed_keys": [],

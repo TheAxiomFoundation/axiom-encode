@@ -234,7 +234,8 @@ def review_calls(
 ) -> list[dict[str, object]]:
     """The calls of one review, in order, as a record keeps them.
 
-    A chunked review reports its calls itself (``details["review_calls"]``).
+    A chunked review reports its calls itself (``details["review_calls"]``),
+    and an incomplete review reports there that it made none.
     A review of one call reports none; its single call is the review.
     ``prompt_sha256`` is the digest of the exact prompt of the call, so of
     everything that call was shown.
@@ -254,7 +255,7 @@ def review_calls(
         return float(value) if math.isfinite(value) else None
 
     reported = details.get("review_calls") if isinstance(details, Mapping) else None
-    if isinstance(reported, list) and reported:
+    if isinstance(reported, list):
         return [
             {
                 "index": call.get("index"),
@@ -436,6 +437,21 @@ def build_error_record(
     return record
 
 
+def _finite_number(value: object) -> bool:
+    """Exactly an ``int`` or a ``float`` that is a finite float.
+
+    An integer too large for a float is refused, not raised on: ``math.isfinite``
+    raises ``OverflowError`` for it.
+    """
+
+    if type(value) is not int and type(value) is not float:
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
+
+
 def _call_shape_ok(calls: object) -> bool:
     return (
         isinstance(calls, list)
@@ -445,15 +461,11 @@ def _call_shape_ok(calls: object) -> bool:
             and type(call["index"]) is int
             and type(call["total"]) is int
             and 1 <= call["index"] <= call["total"] <= MAX_REVIEW_CALLS
+            # Exactly text before the set test: an unhashable value would
+            # raise instead of refusing.
+            and type(call["status"]) is str
             and call["status"] in _CALL_STATUSES
-            and (
-                call["score"] is None
-                or (
-                    isinstance(call["score"], (int, float))
-                    and not isinstance(call["score"], bool)
-                    and math.isfinite(call["score"])
-                )
-            )
+            and (call["score"] is None or _finite_number(call["score"]))
             and (
                 call["prompt_sha256"] is None
                 or (
@@ -575,6 +587,7 @@ def record_issues(record: object) -> list[str]:
         or any(
             not _exact(finding, _FINDING_FIELDS)
             or finding["reviewer"] != GENERALIST_REVIEWER_NAME
+            or type(finding["severity"]) is not str
             or finding["severity"] not in _SEVERITIES
             or not isinstance(finding["text"], str)
             or len(finding["text"]) > MAX_FINDING_CHARS

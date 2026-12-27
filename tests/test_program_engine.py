@@ -590,6 +590,9 @@ GATE = "${{ steps.program_engine_request.outputs.enabled == 'true' }}"
 PARSE = "Parse RuleSpec-pinned program engine reference"
 FETCH = "Fetch RuleSpec-pinned program engine"
 CHECKOUT = "Checkout RuleSpec-pinned program engine"
+# The signing App's token for FETCH (tests/test_signing_app_token.py): gated by
+# the App switch and the same parse output.
+FETCH_TOKEN = "Create App token for fetch RuleSpec-pinned program engine"
 BIND = "Build and bind the program engine to its RuleSpec pin"
 PROVISION = "Provision protected signing supervisor"
 VERIFY = "Verify the attested program engine"
@@ -680,7 +683,11 @@ def test_the_switch_is_read_once_and_every_step_reads_the_parse_output():
         "${{ steps.program_engine_request.outputs.enabled }}"
     )
     assert "if" not in provision
-    gated = {PARSE, FETCH, CHECKOUT, BIND, PROVISION, VERIFY}
+    assert steps[FETCH_TOKEN]["if"] == (
+        "${{ vars.AXIOM_SIGNING_APP_CLIENT_ID != '' && "
+        "(steps.program_engine_request.outputs.enabled == 'true') }}"
+    )
+    gated = {PARSE, FETCH_TOKEN, FETCH, CHECKOUT, BIND, PROVISION, VERIFY}
     for name, step in steps.items():
         if name in gated:
             continue
@@ -706,11 +713,23 @@ def test_the_provisioner_gets_the_program_engine_only_when_enabled():
     assert words[position + 1 : position + 3] == ["\\", '"${reviewed_pr_args[@]}"']
 
 
+def _program_engine_block_start(lines: list[str]) -> int:
+    """The switch-value check that opens the program-engine block.
+
+    An earlier line may name the switch too (the reviewed replacement
+    selector requires it on), so the block starts at its own check.
+    """
+    check = 'test "$PROGRAM_ENGINE_ENABLED" = "true" || test'
+    starts = [i for i, line in enumerate(lines) if line.strip().startswith(check)]
+    assert len(starts) == 1, starts
+    return starts[0]
+
+
 @pytest.mark.parametrize("value", ["", "on", "ON", "True", "yes", "1"])
 def test_the_provision_step_refuses_an_enabled_value_that_is_not_exact(tmp_path, value):
     script = _steps()[PROVISION]["run"]
     lines = script.splitlines()
-    start = next(i for i, line in enumerate(lines) if "PROGRAM_ENGINE_ENABLED" in line)
+    start = _program_engine_block_start(lines)
     end = next(i for i, line in enumerate(lines) if line.strip() == "fi" and i > start)
     fragment = "\n".join(lines[start : end + 1]) + (
         '\nprintf "%s\\n" "${#program_engine_args[@]}"\n'
@@ -727,7 +746,7 @@ def test_the_provision_step_refuses_an_enabled_value_that_is_not_exact(tmp_path,
 def test_the_provision_array_is_empty_unless_enabled(tmp_path, value, count):
     script = _steps()[PROVISION]["run"]
     lines = script.splitlines()
-    start = next(i for i, line in enumerate(lines) if "PROGRAM_ENGINE_ENABLED" in line)
+    start = _program_engine_block_start(lines)
     end = next(i for i, line in enumerate(lines) if line.strip() == "fi" and i > start)
     fragment = "\n".join(lines[start : end + 1]) + (
         '\nprintf "%s\\n" "${#program_engine_args[@]}"\n'

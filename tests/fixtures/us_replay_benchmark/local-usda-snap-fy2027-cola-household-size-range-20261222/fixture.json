@@ -1,0 +1,31 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usda-snap-fy2027-cola-household-size-range-20261222",
+  "citation": "us/guidance/usda/fns/snap-fy2027-cola/page-5",
+  "module_path": "policies/usda/fns/snap-fy2027-cola/page-5.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "f3ef8681cc75c86593773ec51ddbd73158feb1f9",
+  "encoder_tree": "bf928bee765dfff2dca5b4815e93d7f33846aa41",
+  "encoder_version": "0.2.2496",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/usda-snap-fy2027-cola-household-size-range/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/usda-snap-fy2027-cola-household-size-range/candidate.test.yaml",
+    "source.txt": "tests/fixtures/usda-snap-fy2027-cola-household-size-range/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "014eb15ad710b1bceef1cdeeb1bc93a43169d3eb8db6e9f6d1966729b76093b6",
+    "candidate.yaml": "f853201e2ee392b89d9e0aac6ba9d53993315e18dd25de66208fa72eb3719543",
+    "issues.json": "02be602aba5213efdd71431e2234945280b183f8b6e3a87ff1a5fb0007110bc5",
+    "source.txt": "55f181e309dd4267e482754b9dcd62f58557dc70dedfb1cacac247dc035ebffb"
+  }
+}

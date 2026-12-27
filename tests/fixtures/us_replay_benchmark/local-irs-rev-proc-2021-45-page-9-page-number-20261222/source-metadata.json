@@ -1,0 +1,33 @@
+{
+  "source_attestation": {
+    "component_rows": [],
+    "corpus_release": "us-rulespec-2026-12-19-trust-income-tax",
+    "corpus_release_content_sha256": "44a672d345f22a286188f48c3bfa58c77c38b5c3852a514a8b84c2ff48b4e930",
+    "corpus_release_selector_sha256": "ee4bbe89fd65355ea5ddd356d28815e5e87c3bcb729cdc51ae21d478c6c9c99c",
+    "corpus_source": "local",
+    "expression_date": "2022-01-01",
+    "generation_input_sha256": "52cd671d3084b56d8ea094f26932bbdb70b8f18065f9af668c77ae6682d995fd",
+    "provision_file": "data/corpus/provisions/us/guidance/2026-10-12-w7-federal-guidance.jsonl",
+    "provision_file_sha256": "2b71a2507d4c77f54192ab5a04146a8ba88eafe1301e9cf009f1e2baf4c0669b",
+    "requested_corpus_citation_path": "us/guidance/irs/rev-proc-2021-45/page-9",
+    "resolved_corpus_citation_path": "us/guidance/irs/rev-proc-2021-45/page-9",
+    "resolved_text_sha256": "52cd671d3084b56d8ea094f26932bbdb70b8f18065f9af668c77ae6682d995fd",
+    "row": {
+      "body_sha256": "52cd671d3084b56d8ea094f26932bbdb70b8f18065f9af668c77ae6682d995fd",
+      "citation_path": "us/guidance/irs/rev-proc-2021-45/page-9",
+      "document_class": "guidance",
+      "expression_date": "2022-01-01",
+      "jurisdiction": "us",
+      "line_number": 10,
+      "provision_file": "data/corpus/provisions/us/guidance/2026-10-12-w7-federal-guidance.jsonl",
+      "provision_file_sha256": "2b71a2507d4c77f54192ab5a04146a8ba88eafe1301e9cf009f1e2baf4c0669b",
+      "record_id": "c03e7d32-7a6d-5da9-9dea-d1b8e3dc65dd",
+      "source_as_of": "2026-10-12",
+      "source_path": "sources/us/guidance/2026-10-12-w7-federal-guidance/official-documents/irs-rev-proc-2021-45.pdf",
+      "version": "2026-10-12-w7-federal-guidance"
+    },
+    "rulespec_root": "<local-run-root>/rulespec-us/us",
+    "source_as_of": "2026-10-12",
+    "source_sha256": "52cd671d3084b56d8ea094f26932bbdb70b8f18065f9af668c77ae6682d995fd"
+  }
+}

@@ -174,30 +174,8 @@ def cmd_session_stats(args):
 
 
 # =========================================================================
-# Transcript Sync Commands
+# Local transcript stats and encoder session sync
 # =========================================================================
-
-
-def cmd_sync_transcripts(args):
-    """Sync local transcripts to Supabase."""
-    from .supabase_sync import sync_transcripts_to_supabase
-
-    print(
-        f"Syncing transcripts{f' for session {args.session}' if args.session else ''}..."
-    )
-
-    try:
-        stats = sync_transcripts_to_supabase(session_id=args.session)
-        print(
-            f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
-        )
-    except ValueError as e:
-        print(f"Error: {e}")
-        print(
-            "Set AXIOM_ENCODE_SUPABASE_URL and "
-            "AXIOM_ENCODE_SUPABASE_SECRET_KEY environment variables"
-        )
-        sys.exit(1)
 
 
 def cmd_transcript_stats(args):
@@ -227,13 +205,10 @@ def cmd_sync_agent_sessions(args):
     """Sync agent sessions to Supabase."""
     from .supabase_sync import sync_agent_sessions_to_supabase
 
-    print(f"Syncing agent sessions{f' for {args.session}' if args.session else ''}...")
+    print("Syncing encoder sessions...")
 
     try:
-        stats = sync_agent_sessions_to_supabase(
-            session_id=args.session,
-            include_all=getattr(args, "all", False) is True,
-        )
+        stats = sync_agent_sessions_to_supabase(session_id=args.session)
         print(
             f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
         )

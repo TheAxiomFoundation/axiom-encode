@@ -1,0 +1,1 @@
+Repeated parsing of one module text is done once in three validator helpers (capital gift binding, imported exports, companion input entities), and the slowest tests share it (#1876). No validation result changes.

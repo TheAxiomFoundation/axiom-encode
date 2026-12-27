@@ -9,6 +9,8 @@ cited records. No generated candidate fixture is read by production code.
 from __future__ import annotations
 
 import ast
+import copy
+import functools
 import hashlib
 import io
 import re
@@ -754,6 +756,13 @@ _UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _m
 
 
 def _load(content: str) -> dict:
+    # Each staged case binds the same policy text again. A caller gets its own
+    # copy, so what it changes never reaches another binding.
+    return copy.deepcopy(_parsed(content))
+
+
+@functools.lru_cache(maxsize=4)
+def _parsed(content: str) -> dict:
     if not isinstance(content, str) or len(content) > 500_000:
         raise ValueError("bounded policy text required")
     if any(

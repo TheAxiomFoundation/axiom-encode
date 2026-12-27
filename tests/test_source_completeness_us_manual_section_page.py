@@ -24,7 +24,6 @@ All source text in this file is synthetic.
 from __future__ import annotations
 
 import functools
-import time
 from collections import Counter
 
 import pytest
@@ -37,6 +36,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.scaling import assert_linear_growth, lowest_work
 
 M = "us-zz/manual/agency/food-manual/page-12"
 REGULATION = "us-zz/regulation/7/273/2"
@@ -661,18 +661,21 @@ def test_family_of_the_page():
 
 
 @pytest.mark.parametrize(
-    "build",
+    ("build", "spans"),
     [
         pytest.param(
             lambda count: PAGE + "5120 Crop Loans ABC Manual 03/01/05 Text.\n" * count,
+            lambda count: 4 * count + 8,
             id="stamped-headings",
         ),
         pytest.param(
             lambda count: PAGE + "5120 Crop Loans\n" * count,
+            lambda count: 8,
             id="heading-lines-without-a-stamp",
         ),
         pytest.param(
             lambda count: PAGE + "See ABC 5410-5580. " * count,
+            lambda count: 4 * count + 8,
             id="section-ranges",
         ),
         pytest.param(
@@ -680,25 +683,34 @@ def test_family_of_the_page():
                 "ABC CERTIFICATION MANUAL – SECTION 5000"
                 + " 5100 Counted Things – Summary" * count
             ),
+            lambda count: 4 * count,
             id="entries-on-a-long-first-line",
         ),
         pytest.param(
             lambda count: PAGE + "5120 Crop" + " Loans" * count,
+            lambda count: 8,
             id="long-run-of-title-words",
         ),
         pytest.param(
             lambda count: PAGE + "x" + " " * (8 * count) + "\n5100 Counted Things\n",
+            lambda count: 8,
             id="white-space-before-a-copy",
         ),
     ],
 )
-def test_shape_8_scales_linearly(build):
-    def elapsed(count: int) -> float:
+def test_shape_8_scales_linearly(build, spans):
+    # Work, not seconds: instructions or CPU time of this process, the lowest
+    # of several calls, with the collector off. A wait for a core or a
+    # collection of the whole test process does not count as locator work.
+    def work(count: int):
         text = build(count)
-        started = time.perf_counter()
-        sc._us_numeric_locator_spans(text, corpus_citation_path=M)
-        return time.perf_counter() - started
 
-    small, large = elapsed(10_000), elapsed(40_000)
-    assert large < 5.0
-    assert large < 12 * max(small, 0.01)
+        def check(found):
+            assert len(found) == spans(count)
+
+        return lowest_work(
+            lambda: sc._us_numeric_locator_spans(text, corpus_citation_path=M),
+            check,
+        )
+
+    assert_linear_growth(work(10_000), work(40_000), input_ratio=4)

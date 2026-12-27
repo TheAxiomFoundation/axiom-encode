@@ -1,0 +1,41 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-irs-rev-proc-2021-45-page-9-page-number-20261222",
+  "citation": "us/guidance/irs/rev-proc-2021-45/page-9",
+  "module_path": "policies/irs/rev-proc-2021-45/page-9.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "41bf22a1a5c704b5ff00ce443e4bb1bb07cc0fb0",
+  "encoder_tree": "2510e15a23b3a41e215c0e6fb09518af88844840",
+  "encoder_version": "0.2.2503",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "capture_entrypoint": "scripts.replay_us_failure_bundles.replay_case (offline Python API)",
+  "candidate_origin": {
+    "encoder_version": "0.2.2492",
+    "kind": "refused local encode, unsigned",
+    "recorded_refusal": "Proof source evidence not found: rule `capital_gains_zero_rate_amount_head_of_household` proof atom 0",
+    "metadata_change": "source-metadata.json: rulespec_root replaced by <local-run-root>/rulespec-us/us"
+  },
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/rev-proc-2021-45-page-9-page-number/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/rev-proc-2021-45-page-9-page-number/candidate.test.yaml",
+    "source.txt": "tests/fixtures/rev-proc-2021-45-page-9-page-number/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:deferral",
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:structure"
+  ],
+  "files": {
+    "candidate.yaml": "ca80adefc8cca3b0e08427f77f2c938869f1fde21f2804faa0b3371b2fa2639d",
+    "candidate.test.yaml": "dc86fae932e3bbedb56b46be060f710f97343ee9d25b46842cfde0a6576c35ee",
+    "issues.json": "23eb354d8148f345f74661973deee894bc89c26ec53a8c008ecf5eb38a7b262e",
+    "source-metadata.json": "9353fb54630346dcac61015af4c3a8fb6de3b9f6b53e9c18f2040baece98d724",
+    "source.txt": "52cd671d3084b56d8ea094f26932bbdb70b8f18065f9af668c77ae6682d995fd"
+  }
+}

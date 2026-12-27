@@ -100,6 +100,22 @@ VERIFIER_RESTATE_METADATA_CHANGED = declare_check(
     gate="ci",
     site=_VERIFIER_RESTATE_SITE,
 )
+VERIFIER_RESTATE_EXPIRED_APPROVAL = declare_check(
+    "validation-waivers:verifier-restate/expired-approval",
+    title="A verifier restate activates an expired pending approval",
+    requires=(
+        "A pending record that a verifier restate activates has not expired on "
+        "the day of the change."
+    ),
+    why=_VERIFIER_RESTATE_WHY,
+    fix=(
+        "Renew the approval in a waiver-only pull request on the protected base, "
+        "then activate it."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=_VERIFIER_RESTATE_SITE,
+)
 VERIFIER_RESTATE_PROTECTED_FILES_CHANGED = declare_check(
     "validation-waivers:verifier-restate/protected-files-changed",
     title="A verifier restate includes policy or provenance changes",
@@ -595,6 +611,8 @@ def _validation_waiver_set_from_payload(
 def verifier_restate_transition_issues(
     base: ValidationWaiverSet,
     head: ValidationWaiverSet,
+    *,
+    today: date | None = None,
 ) -> tuple[str, ...]:
     """Return every ledger change that is not a mechanical verifier restate.
 
@@ -605,14 +623,20 @@ def verifier_restate_transition_issues(
 
     * an active record may change its fingerprint, with owner, issue and
       expiry exactly as on the protected base;
-    * an entry that has only an active record may be removed.
+    * an entry that has only an active record may be removed;
+    * an entry that has only a pending record (an owner-approved record for a
+      module that the earlier verifier passes) may be activated: the head
+      entry is exactly that record in the active state, with no pending
+      record, and the approval has not expired.
 
     Every other entry, state and field must stay exactly as on the protected
-    base: no new entry, no new or changed pending record, no consumption, no
-    changed owner, issue or expiry. This function checks the shape only. The
-    audit that calls it then requires each restated fingerprint to equal the
-    failure the running verifier observes, and each removed module to pass.
+    base: no new entry, no new or changed pending record, no other
+    consumption, no changed owner, issue or expiry. This function checks the
+    shape only. The audit that calls it then requires each active record,
+    restated or activated, to equal the failure the running verifier
+    observes, and each removed module to pass.
     """
+    current_date = today or date.today()
     issues: list[str] = []
     for path in sorted(set(base.entries) | set(head.entries)):
         base_entry = base.entries.get(path)
@@ -635,6 +659,27 @@ def verifier_restate_transition_issues(
                         f"{path}: a verifier restate can remove only an entry that "
                         "has an active record and no pending record",
                         check=VERIFIER_RESTATE_INVALID_REMOVAL,
+                        subject=IssueSubject(module=path),
+                    )
+                )
+            continue
+        if base_entry.active is None and base_entry.pending is not None:
+            if head_entry != WaiverEntry(path=path, active=base_entry.pending):
+                issues.append(
+                    ValidationIssue(
+                        f"{path}: a verifier restate may change an entry that has "
+                        "only a pending record only by activating exactly that "
+                        "record and dropping the pending state",
+                        check=VERIFIER_RESTATE_METADATA_CHANGED,
+                        subject=IssueSubject(module=path),
+                    )
+                )
+            elif base_entry.pending.expiry_date <= current_date:
+                issues.append(
+                    ValidationIssue(
+                        f"{path}: protected-base pending approval expired on "
+                        f"{base_entry.pending.expires}",
+                        check=VERIFIER_RESTATE_EXPIRED_APPROVAL,
                         subject=IssueSubject(module=path),
                     )
                 )
@@ -787,7 +832,7 @@ def protected_base_transition_issues(
     ``verifier_restate_transition_issues``); no other transition is allowed.
     """
     if verifier_restate:
-        return verifier_restate_transition_issues(base, head)
+        return verifier_restate_transition_issues(base, head, today=today)
     issues: list[str] = []
     current_date = today or date.today()
     changed = frozenset(changed_paths)

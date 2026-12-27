@@ -1,0 +1,35 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-mn-fpg-3162",
+  "citation": "us-mn/manual/dhs/chip/epm-2-2-3-3/block-6",
+  "module_path": "manual/dhs/chip/epm-2-2-3-3/block-6.yaml",
+  "policy_prefix": "us-mn",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "51ea53c1befc4e49c68f1a2578ed4cebc5dc3d2b",
+  "encoder_tree": "7372193e0669d2ddc6eb3363755d91f3e0561ae4",
+  "encoder_version": "0.2.2548",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures ../mn-replay --jobs 1 --out ../mn-report.json",
+  "synthetic": {
+    "not_encoder_output": true,
+    "purpose": "Issue 3162, using the Minnesota sentence and synthetic product comparisons from tests/test_poverty_acronym_percentages.py."
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "files": {
+    "candidate.test.yaml": "c60ee18135355a4e7312e308f41ec92fba4397757e9ae84236a1246aef060341",
+    "candidate.yaml": "58aeb9f55efbc2ada3556ba68d2adf83a0396327e38052ed2b7fa3f84c085c2b",
+    "source.txt": "7552e54450fbdc2a40ce2375f34027054dbfa8d81530ce2178d73bc67dd3483d",
+    "issues.json": "fe80fa324bf390c65d5d8f744d8673db6ec37eebf5a76f58a5761b52a8c59c1d"
+  },
+  "input_origins": {
+    "candidate.test.yaml": "tests/fixtures/mn-fpg-3162/candidate.test.yaml",
+    "candidate.yaml": "tests/fixtures/mn-fpg-3162/candidate.yaml",
+    "source.txt": "tests/fixtures/mn-fpg-3162/source.txt"
+  },
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ]
+}

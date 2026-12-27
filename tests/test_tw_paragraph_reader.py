@@ -20,6 +20,7 @@ from axiom_encode.harness import source_completeness as sc
 from axiom_encode.taiwan_article_structure import (
     chinese_label_number,
 )
+from tests.scaling import assert_linear_growth, lowest_work
 
 STATUTE = "tw/statute/j0040051/10-1"
 REGULATION = "tw/regulation/j0040062/9"
@@ -451,13 +452,18 @@ def test_a_proof_excerpt_binds_to_its_own_paragraph():
 # --- Hostile inputs ---------------------------------------------------------
 
 
-def _read_seconds(source: str) -> float:
-    timings = []
-    for _ in range(3):
-        started = time.perf_counter()
-        sc.recognize_source_structure(source, corpus_citation_path=REGULATION)
-        timings.append(time.perf_counter() - started)
-    return min(timings)
+def _read_work(lines: int):
+    # Work, not seconds: instructions or CPU time of this process, the lowest
+    # of several reads, with the collector off.
+    source = _doc(*("項文字。" for _ in range(lines)))
+
+    def check(branches):
+        assert len(branches) == lines
+
+    return lowest_work(
+        lambda: sc.recognize_source_structure(source, corpus_citation_path=REGULATION),
+        check,
+    )
 
 
 def test_ten_thousand_lines_read_in_linear_time():
@@ -472,10 +478,9 @@ def test_ten_thousand_lines_read_in_linear_time():
     # Repeated `一、` labels break the count: no branches, quickly.
     assert _paths(subparagraphs, REGULATION) == []
 
-    small = _read_seconds(_doc(*("項文字。" for _ in range(1_000))))
-    large = _read_seconds(paragraphs)
-    # Ten times the lines; allow generous noise but not quadratic growth.
-    assert large < max(small, 0.001) * 40
+    # Ten times the lines: the bound is thirty times the work, and quadratic
+    # growth would be about a hundred times.
+    assert_linear_growth(_read_work(1_000), _read_work(10_000), input_ratio=10)
 
 
 def test_one_very_long_line_and_long_label_runs_stay_fast():

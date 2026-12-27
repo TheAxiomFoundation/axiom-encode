@@ -26,12 +26,12 @@ The static passes below make that outcome reachable and durable:
   removes any ``Modules`` entry, in any case, in the prefix root or a library
   directory, and any ``lib`` or ``lib64`` entry inside a library directory:
   some builds take the prefix root as the interpreter's directory, where
-  ``Modules/Setup.local`` marks a build tree, and CPython 3.14.0 starts its
-  prefix search in ``lib/``. The provisioned interpreter's own directory then
-  keeps only regular files, none named ``Modules``: a directory beside the
-  interpreter (``bin/lib``, ``bin/Lib``) or a ``bin/Modules`` directory moves the
-  stdlib that path configuration finds, and an interpreter at the prefix root
-  is refused. Neither the launcher's ``-I`` (site-enabled) start nor the
+  ``Modules/Setup.local`` marks a build tree. The CPython 3.14.0 macOS build
+  used for the #2370 checks starts its prefix search in ``lib/``. The
+  provisioned interpreter's own directory then keeps only regular files,
+  none named ``Modules``. This also covers builds that search beside the
+  interpreter, and an interpreter at the prefix root is refused.
+  Neither the launcher's ``-I`` (site-enabled) start nor the
   supervisor's ``-I -S`` start therefore meets any of these forms, and the
   supervisor refuses them again in the finished tree (in ``lib/`` and
   ``lib64/`` for the zip slot).
@@ -87,6 +87,7 @@ vectors that do matter.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -260,11 +261,11 @@ def _purge_path_configuration_markers(runtime: Path) -> None:
 
     Path configuration takes ``<directory>/Modules/Setup.local`` as the mark of
     a build tree in the directory it treats as the interpreter's, and then
-    moves sys.prefix to the build's configured prefix. macOS
-    builds that derive that directory from libpython's location (CPython
-    3.13.13 and 3.14.4, for example) take the prefix root, and some builds
-    (3.14.0) start their prefix search in libpython's own directory, where a
-    nested ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
+    moves sys.prefix to the build's configured prefix. macOS builds that
+    derive that directory from libpython's location can take the prefix root.
+    The CPython 3.14.0 macOS build used for the #2370 checks starts its
+    prefix search in libpython's own directory, where a nested
+    ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
     sys.prefix to ``lib/``. Remove every ``Modules`` entry, in any case, from
     the prefix root and from each library directory, and every ``lib`` or
     ``lib64`` entry from each library directory. The real ``Setup.local``
@@ -318,13 +319,11 @@ def _purge_startup_carriers(root: Path) -> None:
 def _purge_interpreter_directory(runtime: Path, interpreter: Path) -> None:
     """Keep only regular files, none named ``Modules``, beside the interpreter.
 
-    On Linux and on some macOS builds (CPython 3.13.9 and 3.14.0, for example),
-    path configuration searches for the stdlib landmark starting at the
-    interpreter's own directory, so a ``bin/lib/python3.X`` tree moves
-    sys.prefix to bin/, and it takes ``bin/Modules/Setup.local`` as the mark of
-    a build tree. Both act under ``-I -S``. A POSIX install keeps only
-    executables and scripts in bin/, and the supervisor refuses any other
-    entry there. An interpreter at the prefix root has lib/ beside it, so
+    Builds that search from ``bin/`` can use a ``bin/lib/python3.X`` tree to
+    set sys.prefix or read ``bin/Modules/Setup.local`` as a build-tree marker
+    under ``-I -S``. The supervisor refuses the marker in every directory
+    the search could read, on every platform, whichever directory a build
+    starts from. An interpreter at the prefix root has lib/ beside it, so
     refuse that layout rather than purge the runtime's own directories.
     ``Modules`` matches in any case, under ``str.casefold``.
     """
@@ -613,6 +612,34 @@ def _resolve_trusted_git(raw_git: Path) -> Path:
     return resolved
 
 
+# The global options of every Git read of the guard's corpus attestation
+# carry (cli._CARRY_GIT_CONFIG). The wrapper accepts exactly this prefix, all
+# constants, for the carry's own reads. The wrapper's own options already
+# turn off fsmonitor, hooks and attribute files; the stat settings, the
+# submodule and untracked-file settings are not among them, and the carry's
+# status and index reads need them, so the prefix is not redundant.
+_CARRY_GIT_CONFIG = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.checkStat=default",
+    "-c",
+    "core.trustctime=true",
+    "-c",
+    "core.ignoreStat=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+
+
 def _install_trusted_git_wrapper(
     tool_directory: Path, interpreter: Path, trusted_git: Path
 ) -> Path:
@@ -797,13 +824,28 @@ def snapshot_clone(options):
         "    if len(args) < 3:\n"
         "        refuse('trusted git wrapper requires a command after -C')\n"
         "    cursor = 2\n"
+        "# The guard's corpus attestation carry reads with settings of its own:\n"
+        "# exactly these global options, all constants, and nothing after them\n"
+        "# but a command. Only that prefix is accepted, and only with the\n"
+        "# carry's own read shapes (carry_options below).\n"
+        f"CARRY_CONFIG = {list(_CARRY_GIT_CONFIG)!r}\n"
+        "carry = False\n"
+        "if cursor == 2 and args[2:2 + len(CARRY_CONFIG)] == CARRY_CONFIG:\n"
+        "    carry = True\n"
+        "    cursor += len(CARRY_CONFIG)\n"
+        "carry_commands = {\n"
+        "    'cat-file', 'config', 'diff-tree', 'ls-files', 'ls-tree',\n"
+        "    'rev-parse', 'status',\n"
+        "}\n"
         "allowed = {\n"
         "    'add', 'cat-file', 'diff', 'for-each-ref', 'grep', 'log',\n"
         "    'ls-files', 'ls-tree', 'merge-base',\n"
         "    'remote', 'rev-list', 'rev-parse', 'show', 'show-ref', 'status',\n"
         "    'symbolic-ref', 'clone',\n"
         "}\n"
-        "if cursor >= len(args) or args[cursor] not in allowed:\n"
+        "if cursor >= len(args) or args[cursor] not in (\n"
+        "    carry_commands if carry else allowed\n"
+        "):\n"
         "    selected = args[cursor] if cursor < len(args) else '<missing>'\n"
         "    refuse(f'trusted git wrapper refused command: {selected}')\n"
         "command = args[cursor]\n"
@@ -823,7 +865,54 @@ def snapshot_clone(options):
         "        and not any(character in value for character in '*?[\\\\')\n"
         "        and all(part not in {'', '.', '..'} for part in value.split('/'))\n"
         "    )\n"
+        "def carry_options():\n"
+        "    full = r'[0-9a-f]{40}'\n"
+        "    if command == 'ls-tree':\n"
+        "        if len(options) == 6:\n"
+        "            return (\n"
+        "                options[:3] == ['-z', '-l', '--full-tree']\n"
+        "                and re.fullmatch(full, options[3]) is not None\n"
+        "                and options[4] == '--'\n"
+        "                and safe_path(options[5])\n"
+        "            )\n"
+        "        return (\n"
+        "            len(options) == 5\n"
+        "            and options[:2] == ['-z', '--full-tree']\n"
+        "            and re.fullmatch(full, options[2]) is not None\n"
+        "            and options[3] == '--'\n"
+        "            and options[4].endswith('/')\n"
+        "            and safe_path(options[4][:-1])\n"
+        "        )\n"
+        "    if command == 'cat-file':\n"
+        "        return (\n"
+        "            len(options) == 2\n"
+        "            and options[0] == 'blob'\n"
+        "            and re.fullmatch(full, options[1]) is not None\n"
+        "        )\n"
+        "    if command == 'diff-tree':\n"
+        "        return (\n"
+        "            len(options) == 8\n"
+        "            and options[:6] == [\n"
+        "                '-r', '-z', '--raw', '--no-renames', '--no-ext-diff',\n"
+        "                '--ignore-submodules=none',\n"
+        "            ]\n"
+        "            and all(re.fullmatch(full, value) is not None for value in options[6:])\n"
+        "        )\n"
+        "    if command == 'status':\n"
+        "        return options == [\n"
+        "            '--porcelain=v1', '-z', '--ignore-submodules=none',\n"
+        "            '--untracked-files=all',\n"
+        "        ]\n"
+        "    if command == 'ls-files':\n"
+        "        return options in (['-v', '-z'], ['--others', '-z', '--', '.'])\n"
+        "    if command == 'config':\n"
+        "        return options == ['--bool', '--default', 'false', 'core.sparseCheckout']\n"
+        "    if command == 'rev-parse':\n"
+        "        return options in (['--show-toplevel'], ['--verify', 'HEAD^{commit}'])\n"
+        "    return False\n"
         "def allowed_options():\n"
+        "    if carry:\n"
+        "        return carry_options()\n"
         "    if command == 'add':\n"
         "        repository = args[1] if args[:1] == ['-C'] else ''\n"
         "        return (\n"
@@ -1342,6 +1431,10 @@ _SIGNING_LANE_FILES = frozenset(
         "src/axiom_encode/version_provenance.py",
         "src/axiom_encode/reviewed_pr_admission.py",
         "src/axiom_encode/prepare_signed_backfill.py",
+        "src/axiom_encode/reviewed_replacement_pin_cascade.py",
+        "src/axiom_encode/reviewed_replacement_receipt.py",
+        "src/axiom_encode/reviewed_replacement_admission.py",
+        "src/axiom_encode/reviewed_replacement_run.py",
         "src/axiom_encode/signing_broker.py",
         "src/axiom_encode/_trusted_signing_bootstrap.py",
     }
@@ -1433,6 +1526,7 @@ def _hardened_git(
     home: Path,
     *args: str,
     stdin: bytes | None = None,
+    timeout: float | None = None,
 ) -> bytes:
     """Run one read-only, worktree-free Git query against a ROOT-OWNED git dir.
 
@@ -1455,8 +1549,13 @@ def _hardened_git(
             capture_output=True,
             input=stdin,
             env=_hardened_git_environment(home),
+            timeout=timeout,
         )
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+    ) as exc:
         stderr = getattr(exc, "stderr", b"") or b""
         detail = (
             stderr.decode("utf-8", "replace").strip()
@@ -1503,21 +1602,27 @@ def _own_encoder_git_directory(encoder_git_root: Path, staging: Path) -> Path:
     return git_dir
 
 
+_ENCODER_VERSION_PATTERNS = {
+    "pyproject.toml": re.compile(r'(?m)^version\s*=\s*"([^"]+)"\s*$'),
+    "src/axiom_encode/__init__.py": re.compile(r'(?m)^__version__\s*=\s*"([^"]+)"\s*$'),
+    "uv.lock": re.compile(
+        r'(?ms)^\[\[package\]\]\s*^name\s*=\s*"axiom-encode"\s*^version\s*=\s*"([^"]+)"'
+    ),
+}
+
+
 def _extract_pyproject_version(content: str) -> str | None:
-    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"\s*$', content)
+    match = _ENCODER_VERSION_PATTERNS["pyproject.toml"].search(content)
     return match.group(1) if match else None
 
 
 def _extract_package_init_version(content: str) -> str | None:
-    match = re.search(r'(?m)^__version__\s*=\s*"([^"]+)"\s*$', content)
+    match = _ENCODER_VERSION_PATTERNS["src/axiom_encode/__init__.py"].search(content)
     return match.group(1) if match else None
 
 
 def _extract_uv_lock_version(content: str) -> str | None:
-    block = re.search(
-        r'(?ms)^\[\[package\]\]\s*^name\s*=\s*"axiom-encode"\s*^version\s*=\s*"([^"]+)"',
-        content,
-    )
+    block = _ENCODER_VERSION_PATTERNS["uv.lock"].search(content)
     return block.group(1) if block else None
 
 
@@ -1597,7 +1702,8 @@ def _require_snapshot_version_bump(
     trusted_git: Path, git_dir: Path, home: Path, commit: str
 ) -> str:
     """Preserve, against the attested snapshot, the invariant that no encoder
-    file changed after the latest version bump.
+    file changed after the latest version bump (after the merge that landed it,
+    see ``_version_counted_from``). Returns the bump commit.
 
     This is the same guard cli.py enforces in Git mode, run here at provision
     time against the root-owned history so the runtime does not re-derive it by
@@ -1656,35 +1762,20 @@ def _require_snapshot_version_bump(
             "refusing to provision: no committed encoder version bump is reachable "
             f"from {commit[:12]} (check the encoder out with full history)"
         )
-    changed = (
-        _hardened_git(
-            trusted_git,
-            git_dir,
-            home,
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=ACDMRT",
-            "-z",
-            version_commit,
-            commit,
-        )
-        .decode("utf-8")
-        .split("\0")
-    )
-    # Deletions and both sides of a move count, and -z keeps non-ASCII names
-    # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
-    unversioned = sorted(
-        {path for path in changed if path and _is_encoder_versioned_path(path)}
+    counted_from = _version_counted_from(
+        trusted_git, git_dir, home, commit, version_commit
     )
     unversioned = sorted(
-        set(unversioned)
-        | _main_history_unversioned(trusted_git, git_dir, home, commit, version_commit)
+        _encoder_changes(trusted_git, git_dir, home, counted_from, commit)
+        | _main_history_unversioned(trusted_git, git_dir, home, commit, counted_from)
     )
     if unversioned:
+        landed = (
+            f", landed by {counted_from[:12]}" if counted_from != version_commit else ""
+        )
         raise SystemExit(
             "refusing to provision: encoder files changed after the latest version "
-            f"bump ({version_commit[:12]}) without a bump: {', '.join(unversioned)}"
+            f"bump ({version_commit[:12]}{landed}) without a bump: {', '.join(unversioned)}"
         )
     return version_commit
 
@@ -1892,8 +1983,302 @@ def _first_parent_pyproject_versions(
                     data[offset : offset + size].decode("utf-8", "replace")
                 )
             offset += size + 1
+        elif _hardened_git(
+            trusted_git,
+            git_dir,
+            home,
+            "ls-tree",
+            "--full-tree",
+            each,
+            "--",
+            "pyproject.toml",
+        ):
+            # "missing", but the tree lists it: the repository lacks the object.
+            # That is a failure, not "declares no version"; the read refuses.
+            _hardened_git(
+                trusted_git, git_dir, home, "cat-file", "-e", f"{each}:pyproject.toml"
+            )
         history.append((each, version))
     return history
+
+
+def _first_parent_arrival(
+    history: list[tuple[str, str | None]], version: str | None
+) -> str | None:
+    """The oldest first-parent commit at which main came to declare ``version``.
+    ``history`` is newest first, so walk it from the end."""
+    for index, (each, declared) in reversed(list(enumerate(history))):
+        if declared != version:
+            continue
+        older = history[index + 1][1] if index + 1 < len(history) else None
+        if older != version:
+            return each
+    return None
+
+
+def _version_counted_from(
+    trusted_git: Path, git_dir: Path, home: Path, commit: str, version_commit: str
+) -> str:
+    """version_provenance.counted_from on the root-owned history: the bump, or
+    the merge that brought it to main when that merge is exactly a bump.
+
+    A pull request that lands between the main head a bump was written on and
+    the bump's merge is part of the state that the version names on main. Only
+    a merge on the published main that GitHub made for the bump App's pull
+    request counts: a private branch that merges the bump's commit gets no
+    version from it.
+    """
+    version = _encoder_versions_at_ref(trusted_git, git_dir, home, commit).get(
+        "pyproject"
+    )
+    arrival = _first_parent_arrival(
+        _first_parent_pyproject_versions(trusted_git, git_dir, home, commit), version
+    )
+    if (
+        arrival is not None
+        and arrival != version_commit
+        and _encoder_changes(trusted_git, git_dir, home, version_commit, arrival)
+        and _is_the_apps_landing(trusted_git, git_dir, home, arrival)
+        and _lands_exactly_the_bump(trusted_git, git_dir, home, arrival, version_commit)
+        and _is_published(trusted_git, home, arrival)
+    ):
+        return arrival
+    return version_commit
+
+
+# The same values as in version_provenance; a test keeps them equal.
+_PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/axiom-encode"
+_PUBLISHED_READ_SECONDS = 60
+_FETCH_PUBLISHED_MAIN = (
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--no-auto-maintenance",
+    "--filter=tree:0",
+)
+
+
+def _is_published(trusted_git: Path, home: Path, commit: str) -> bool:
+    """version_provenance._is_published: whether ``commit`` is on the
+    first-parent line of main as GitHub has it now. Nothing of the copied
+    repository is read. False when GitHub cannot be read."""
+    with tempfile.TemporaryDirectory(dir=home.parent) as directory:
+        empty = Path(directory) / "published.git"
+        _hardened_git(
+            trusted_git, empty, home, "init", "--quiet", "--bare", "--template="
+        )
+        try:
+            _hardened_git(
+                trusted_git,
+                empty,
+                home,
+                *_FETCH_PUBLISHED_MAIN,
+                _PUBLISHED_REPOSITORY,
+                "+refs/heads/main:refs/axiom/checked-main",
+                timeout=_PUBLISHED_READ_SECONDS,
+            )
+        except _HardenedGitFailure as failure:
+            print(
+                "the encoder version counts from its bump's own commit, because "
+                f"GitHub's main could not be read: {failure}",
+                file=sys.stderr,
+            )
+            return False
+        line = _hardened_git_text(
+            trusted_git,
+            empty,
+            home,
+            "rev-list",
+            "--first-parent",
+            "refs/axiom/checked-main",
+        )
+    return commit in line.split()
+
+
+_BUMP_MERGE_IDENTITIES = [
+    b"author axiom-encoder-version-bump[bot] "
+    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>",
+    b"committer GitHub <noreply@github.com>",
+]
+# The key that signs GitHub's own commits (https://github.com/web-flow.gpg), as
+# its RSA modulus; the exponent is 65537. Fingerprint
+# 968479A1AFF927E37D1A566BB5690EEEBB952194. After a key change no merge verifies
+# and the rule is the old one, until a reviewed change pins the new key. Keep
+# this one then: the landings that it signed stay on main.
+_GITHUB_KEY_MODULUS = int(
+    "b237ee2f88540ce904282abd00d96d2b19d3286d3270399b28d903e97b06f206cb8bdeb356e4e987"
+    "ad6c170213ca36a508c8ecddabc3284b1a134eea8b92ca1a862c442ff5f69f284e07147d1a4633fe"
+    "823d4779d870b45a150a1226855f3adeb5a2990b5336d601e8696e04fc10a967f09b0436ad3ed270"
+    "e55908b487643da069aa960573b24c26559f0b7b2bf8320ee137ab30c99ee6a197e49290f9f94ed9"
+    "d9756eac2ce44927e0e336f694c44b268b3678201cef8f440ac5f4b7b3817ed17e62a8232178b15e"
+    "c9b646b52abd4e3b3a43ad65e021bc061e9db0b7a6bf4585ae4dc6805411afb5d4c2bd5ba39c461c"
+    "2fc55094acc511e854d26720bffd5a574d3b6b4653aaa54e7018c6cfdf3a67f607aa3970a5f2b17b"
+    "fb58003c6fe8f901504c1b1512bbb08b8256a20890b90c8ec0022515effb76f6b15991a9bffc96db"
+    "e2f782e2fbc5a1ca1551ac6b28658ad410e576be3f589280a4970f245e09b5a8b5fa807a6a4fc922"
+    "36e4b1e1dd271723a3607474ab481685a23c007e0c5b3d3110e9a748b0a1c24287eb9cbacd6b750e"
+    "7860c688e38ad1a615de38840c6028b9ab6435fdaaf39128b23d5ff65682a801f760b243edd7129d"
+    "ed620a12b9a914c1c8cbc8c9e483d0d6cd9d5305386a57c92c96b4a6f695da6ef00581409b09b3d1"
+    "66601716006040da9a7e2316829faac120722c51515137c39564ab04b01916cb",
+    16,
+)
+_SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
+
+
+def _is_the_apps_landing(
+    trusted_git: Path, git_dir: Path, home: Path, commit: str
+) -> bool:
+    """version_provenance._is_the_apps_landing: whether GitHub made this merge
+    for the bump App's pull request, by its signature over the author."""
+    raw = _hardened_git(trusted_git, git_dir, home, "cat-file", "commit", commit)
+    identities = [
+        line.rsplit(b" ", 2)[0]
+        for line in raw.split(b"\n\n", 1)[0].split(b"\n")
+        if line.startswith((b"author ", b"committer "))
+    ]
+    return identities == _BUMP_MERGE_IDENTITIES and _signed_by_github(raw)
+
+
+def _signed_by_github(commit: bytes) -> bool:
+    """Whether GitHub's pinned key signed this raw commit object.
+
+    Reads only the form that GitHub writes: one ``gpgsig`` header with one
+    OpenPGP version 4 packet, RSA with SHA-256 over the commit without that
+    header. The RSA result must equal the complete expected padding and digest.
+    Anything else, readable or not, is not GitHub's signature.
+    """
+    header, separator, message = commit.partition(b"\n\n")
+    kept: list[bytes] = []
+    armor: list[bytes] = []
+    signatures = 0
+    target = kept
+    for line in header.split(b"\n"):
+        if not line.startswith(b" "):
+            signed = line.startswith(b"gpgsig ")
+            signatures += signed
+            target = armor if signed else kept
+        target.append(line)
+    if signatures != 1 or b" " not in armor:
+        return False
+    encoded = []
+    for line in armor[armor.index(b" ") + 1 :]:
+        if line.startswith((b" =", b" -")):
+            break
+        encoded.append(line[1:])
+    try:
+        packet = base64.b64decode(b"".join(encoded), validate=True)
+    except ValueError:
+        return False
+    body = packet[3:]
+    if (
+        len(body) < 6
+        or packet[0] != 0xC2  # a signature packet with a two-byte length
+        or not 192 <= packet[1] < 224
+        or ((packet[1] - 192) << 8) + packet[2] + 192 != len(body)
+        or body[:4] != b"\x04\x00\x01\x08"  # version 4, a document, RSA, SHA-256
+    ):
+        return False
+    hashed_end = 6 + int.from_bytes(body[4:6], "big")
+    unhashed = int.from_bytes(body[hashed_end : hashed_end + 2], "big")
+    # Two bytes of the digest and the bit count precede the RSA value.
+    value = int.from_bytes(body[hashed_end + 2 + unhashed + 4 :], "big")
+    if value >= _GITHUB_KEY_MODULUS:
+        return False
+    digest = hashlib.sha256(
+        b"\n".join(kept)
+        + separator
+        + message
+        + body[:hashed_end]
+        + b"\x04\xff"
+        + hashed_end.to_bytes(4, "big")
+    ).digest()
+    suffix = b"\x00" + _SHA256_DIGEST_INFO + digest
+    size = (_GITHUB_KEY_MODULUS.bit_length() + 7) // 8
+    expected = b"\x00\x01" + b"\xff" * (size - 2 - len(suffix)) + suffix
+    return pow(value, 65537, _GITHUB_KEY_MODULUS) == int.from_bytes(expected, "big")
+
+
+def _lands_exactly_the_bump(
+    trusted_git: Path, git_dir: Path, home: Path, merge: str, bump: str
+) -> bool:
+    """The four conditions of version_provenance._bump_landing_refusal, with
+    ``bump`` as the merged head."""
+
+    def git(*args: str) -> str:
+        return _hardened_git_text(trusted_git, git_dir, home, *args)
+
+    def parents(each: str) -> list[str]:
+        return git("rev-list", "--parents", "-n", "1", each).split()[1:]
+
+    def raw_diff(old: str, new: str) -> dict[str, tuple[str, ...]]:
+        fields = (
+            _hardened_git(
+                trusted_git,
+                git_dir,
+                home,
+                "diff",
+                "--raw",
+                "-z",
+                "--no-abbrev",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "--no-relative",
+                "--no-ext-diff",
+                "--no-textconv",
+                old,
+                new,
+            )
+            .decode("utf-8", "surrogateescape")
+            .split("\0")
+        )
+        return {
+            fields[index + 1]: tuple(fields[index].lstrip(":").split())
+            for index in range(0, len(fields) - 1, 2)
+        }
+
+    merged = parents(merge)
+    if len(merged) != 2 or merged[1] != bump:
+        return False
+    base = merged[0]
+    starts = parents(bump)
+    if len(starts) != 1:
+        return False
+    if starts[0] not in git("rev-list", "--first-parent", base).split():
+        return False
+    bumped = raw_diff(starts[0], bump)
+    if set(bumped) != {*_ENCODER_VERSION_FILES, "CHANGELOG.md"}:
+        return False
+    if any(
+        len(entry) != 5 or (*entry[:2], entry[4]) != ("100644", "100644", "M")
+        for entry in bumped.values()
+    ):
+        return False
+    if raw_diff(base, merge) != bumped:
+        return False
+
+    def content(oid: str) -> str:
+        return _hardened_git(
+            trusted_git, git_dir, home, "cat-file", "blob", oid
+        ).decode("utf-8")
+
+    try:
+        texts = {
+            path: (content(bumped[path][2]), content(bumped[path][3]))
+            for path in _ENCODER_VERSION_PATTERNS
+        }
+    except UnicodeDecodeError:
+        return False
+    declared = _extract_pyproject_version(texts["pyproject.toml"][1])
+    if not declared:
+        return False
+    for path, pattern in _ENCODER_VERSION_PATTERNS.items():
+        old, new = texts[path]
+        match = pattern.search(old)
+        if match is None:
+            return False
+        if old[: match.start(1)] + declared + old[match.end(1) :] != new:
+            return False
+    return True
 
 
 def _main_history_unversioned(
@@ -1921,36 +2306,37 @@ def _main_history_unversioned(
     # A head version that is not numeric reads as below every numeric one.
     if keys and (current_key is None or max(keys) > current_key):
         unversioned.update(_ENCODER_VERSION_FILES)
-    # The oldest arrival: history is newest first, so walk it from the end.
-    arrival = None
-    for index, (each, version) in reversed(list(enumerate(history))):
-        if version != current:
-            continue
-        older = history[index + 1][1] if index + 1 < len(history) else None
-        if older != current:
-            arrival = each
-            break
+    arrival = _first_parent_arrival(history, current)
     if arrival is not None and arrival != version_commit:
-        changed = (
-            _hardened_git(
-                trusted_git,
-                git_dir,
-                home,
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "--diff-filter=ACDMRT",
-                "-z",
-                arrival,
-                commit,
-            )
-            .decode("utf-8")
-            .split("\0")
-        )
-        unversioned.update(
-            path for path in changed if path and _is_encoder_versioned_path(path)
-        )
+        unversioned |= _encoder_changes(trusted_git, git_dir, home, arrival, commit)
     return unversioned
+
+
+def _encoder_changes(
+    trusted_git: Path, git_dir: Path, home: Path, base: str, commit: str
+) -> set[str]:
+    """The versioned paths that differ between two commits.
+
+    Deletions and both sides of a move count, and -z keeps non-ASCII names
+    unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
+    """
+    changed = _hardened_git(
+        trusted_git,
+        git_dir,
+        home,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=ACDMRT",
+        "-z",
+        base,
+        commit,
+    )
+    return {
+        path
+        for path in changed.decode("utf-8").split("\0")
+        if path and _is_encoder_versioned_path(path)
+    }
 
 
 def _export_encoder_package(
@@ -2320,6 +2706,7 @@ def _publish_runtime_attestation(
     reviewed_pr_admission: dict | None = None,
     workflow_commit: str | None = None,
     program_rules_engine: dict[str, str] | None = None,
+    reviewed_replacement: tuple[dict, dict] | None = None,
 ) -> Path:
     """Atomically publish the attestation into a root-owned prefix, fail-closed.
 
@@ -2367,6 +2754,13 @@ def _publish_runtime_attestation(
         # Only when the run provisions it: without it the attestation is
         # byte-for-byte what it was before this member existed.
         attestation["program_rules_engine"] = dict(program_rules_engine)
+    if reviewed_replacement is not None:
+        # Only for a run the replacement preflight admitted: the six members
+        # the writer reads, and the whole run admission for the publication
+        # recheck. Every other attestation is byte-for-byte what it was.
+        member, run_admission = reviewed_replacement
+        attestation["reviewed_replacement_admission"] = member
+        attestation["reviewed_replacement_run"] = run_admission
     payload = json.dumps(attestation, indent=2, sort_keys=True) + "\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -2581,6 +2975,96 @@ def _verify_reviewed_pr_selector(
     return admission
 
 
+_MAX_REPLACEMENT_SELECTOR_BYTES = 600 * 1024
+# Seconds the isolated run binding may take; its reads retry within this.
+_REPLACEMENT_BINDING_TIMEOUT = 900
+
+# Runs in a separate ``-I -B`` interpreter. ``axiom_encode`` is an empty
+# package object whose path is the exported tree: the package ``__init__`` is
+# not run, and every ``axiom_encode`` import, relative or absolute, resolves
+# to the exported files. A module loaded from anywhere else refuses.
+_REPLACEMENT_BINDING_CHILD = """
+import json, os, sys, types
+package_dir, selector_path, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+package = types.ModuleType("axiom_encode")
+package.__path__ = [package_dir]
+package.__package__ = "axiom_encode"
+sys.modules["axiom_encode"] = package
+import importlib
+with open(selector_path, "rb") as stream:
+    raw = stream.read(limit + 1)
+if len(raw) > limit:
+    sys.exit("reviewed replacement selector is oversized")
+try:
+    module = importlib.import_module("axiom_encode.reviewed_replacement_run")
+    selector, request = module.read_selector_file(json.loads(raw))
+    admission = module.verify_replacement_run(selector)
+    member = module.attestation_member(admission, request)
+except Exception as exc:
+    sys.exit(f"reviewed replacement admission refused: {exc}")
+root = os.path.realpath(package_dir) + os.sep
+for name, loaded in sorted(sys.modules.items()):
+    if name.startswith("axiom_encode."):
+        origin = getattr(loaded, "__file__", None)
+        if origin is None or not os.path.realpath(origin).startswith(root):
+            sys.exit(
+                f"reviewed replacement binding loaded {name} outside the "
+                "attested encoder"
+            )
+json.dump({"member": member, "admission": admission}, sys.stdout)
+"""
+
+
+def _verify_reviewed_replacement_selector(
+    encoder_package: Path, selector_path: Path, workflow_commit: str
+) -> tuple[dict, dict]:
+    """The replacement members of the attestation, read live by exported code.
+
+    Only the run-scoped selector file crosses from the caller (the selector
+    and the dispatch request). The exported encoder's run binding, run in a
+    separate isolated interpreter that imports only the exported tree, reads
+    the signing run, the reviews and the candidate from GitHub, and builds
+    the writer's six members; switched off, it refuses before any read.
+    """
+    if not (encoder_package / "reviewed_replacement_run.py").is_file():
+        raise SystemExit(
+            "reviewed replacement run binding is absent from attested encoder"
+        )
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            _REPLACEMENT_BINDING_CHILD,
+            str(encoder_package),
+            str(selector_path),
+            str(_MAX_REPLACEMENT_SELECTOR_BYTES),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=_REPLACEMENT_BINDING_TIMEOUT,
+    )
+    if completed.returncode != 0:
+        lines = [line for line in completed.stderr.splitlines() if line.strip()]
+        raise SystemExit(
+            lines[-1] if lines else "reviewed replacement admission refused"
+        )
+    try:
+        result = json.loads(completed.stdout)
+        member, admission = result["member"], result["admission"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SystemExit("reviewed replacement binding gave no admission") from exc
+    if not isinstance(admission, dict) or not isinstance(member, dict):
+        raise SystemExit("reviewed replacement binding gave no admission")
+    if admission.get("workflow_commit") != workflow_commit:
+        raise SystemExit(
+            "reviewed replacement run does not use the attested workflow commit"
+        )
+    return member, admission
+
+
 def provision(
     destination: Path,
     supervisor: Path,
@@ -2604,7 +3088,22 @@ def provision(
     workflow_commit: str | None = None,
     program_rules_engine_binary: Path | None = None,
     program_rules_engine_commit: str | None = None,
+    reviewed_replacement_selector: Path | None = None,
 ) -> None:
+    if reviewed_replacement_selector is not None:
+        # A replacement is one promotion: never together with a new-module
+        # admission, and never without the attested encoder and the program
+        # engine that whole-tree validation compiles the programs with.
+        if reviewed_pr_selector is not None:
+            raise SystemExit(
+                "refusing to provision: a reviewed replacement and a reviewed PR "
+                "admission cannot share one runtime"
+            )
+        if program_rules_engine_binary is None:
+            raise SystemExit(
+                "refusing to provision: a reviewed replacement requires the "
+                "program engine"
+            )
     if (program_rules_engine_binary is None) != (program_rules_engine_commit is None):
         raise SystemExit(
             "refusing to provision: --program-rules-engine-binary and "
@@ -2635,6 +3134,10 @@ def provision(
     provision_encoder = all(arg is not None for arg in encoder_attestation_args)
     if reviewed_pr_selector is not None and not provision_encoder:
         raise SystemExit("reviewed PR admission requires an attested encoder snapshot")
+    if reviewed_replacement_selector is not None and not provision_encoder:
+        raise SystemExit(
+            "reviewed replacement admission requires an attested encoder snapshot"
+        )
     if workflow_commit is not None and not provision_encoder:
         raise SystemExit(
             "refusing to provision: --workflow-commit requires an attested encoder "
@@ -2697,6 +3200,15 @@ def provision(
             reviewed_pr_admission = _verify_reviewed_pr_selector(
                 encoder_package,
                 reviewed_pr_selector,
+                workflow_commit if workflow_commit is not None else encoder_commit,
+            )
+        reviewed_replacement = None
+        if reviewed_replacement_selector is not None:
+            assert encoder_package is not None
+            assert encoder_commit is not None
+            reviewed_replacement = _verify_reviewed_replacement_selector(
+                encoder_package,
+                reviewed_replacement_selector,
                 workflow_commit if workflow_commit is not None else encoder_commit,
             )
         runtime = destination / "python"
@@ -2783,6 +3295,7 @@ def provision(
                 reviewed_pr_admission,
                 workflow_commit,
                 program_rules_engine,
+                reviewed_replacement,
             )
         shutil.copy2(supervisor, destination / "axiom-encode-signing-supervisor")
         (destination / "axiom-encode-signing-supervisor").chmod(0o755)
@@ -2906,6 +3419,15 @@ def _argument_parser() -> argparse.ArgumentParser:
         default=None,
         help="Full 40-hex commit of --program-rules-engine-binary.",
     )
+    parser.add_argument(
+        "--reviewed-replacement-selector",
+        type=Path,
+        default=None,
+        help="Run-scoped reviewed replacement selector file (inactive lane). "
+        "The attested encoder's run binding reads the live run, reviews and "
+        "candidate before admission. Requires an attested encoder and the "
+        "program engine; not with --reviewed-pr-selector.",
+    )
     return parser
 
 
@@ -2939,4 +3461,5 @@ if __name__ == "__main__":
         if args.program_rules_engine_binary is not None
         else None,
         args.program_rules_engine_commit,
+        reviewed_replacement_selector=args.reviewed_replacement_selector,
     )

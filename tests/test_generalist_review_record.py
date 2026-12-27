@@ -1492,8 +1492,7 @@ def test_applied_pairs_pair_each_rulespec_with_its_companion_test(tmp_path):
     assert cli._review_applied_pairs([rule], manifest_root=tmp_path / "other") == []
 
 
-def test_review_of_a_truncated_candidate_says_so(tmp_path, monkeypatch):
-    # Above the chunk cap: the reviewer makes its one call and sees the start.
+def test_review_of_a_module_above_the_caps_makes_no_call(tmp_path, monkeypatch):
     rule = _candidate(
         tmp_path,
         rule_text="format: rulespec/v1\n"
@@ -1502,41 +1501,36 @@ def test_review_of_a_truncated_candidate_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(
         validator_pipeline,
         "run_claude_code",
-        lambda *_a, **_k: ('{"score": 9.0, "passed": true}', 0),
+        lambda *_a, **_k: pytest.fail("a reviewer call was made"),
     )
 
     result = _pipeline(tmp_path)._run_reviewer("generalist-reviewer", rule)
 
-    assert result.details["review_evidence"]["rulespec_complete"] is False
-    assert result.details["review_evidence"]["test_complete"] is True
+    assert result.score is None
+    assert result.error.startswith("review_incomplete: ")
     record = _record_for(result, rule)
-    assert record["status"] == "partial"
-    assert record["reason"] == "review_saw_truncated_file"
+    assert (record["status"], record["reason"]) == ("unavailable", "reviewer_error")
     assert review_requirement_refusal(record) is not None
 
 
-def test_review_of_a_truncated_companion_test_says_so(tmp_path, monkeypatch):
+def test_review_of_a_companion_above_the_caps_makes_no_call(tmp_path, monkeypatch):
     rule = _candidate(
         tmp_path,
         rule_text=RULE_BYTES.decode(),
-        # Above the chunk cap: the one call shows the start of the companion.
         test_text="- name: case\n" * (MAX_CHUNKS_PER_FILE * CHUNK_TEST_CHARS // 13 + 1),
     )
     monkeypatch.setattr(
         validator_pipeline,
         "run_claude_code",
-        lambda *_a, **_k: ('{"score": 9.0, "passed": true}', 0),
+        lambda *_a, **_k: pytest.fail("a reviewer call was made"),
     )
 
     result = _pipeline(tmp_path)._run_reviewer("generalist-reviewer", rule)
 
-    assert result.details["review_evidence"]["rulespec_complete"] is True
-    assert result.details["review_evidence"]["test_complete"] is False
+    assert result.score is None
+    assert result.error.startswith("review_incomplete: ")
     record = _record_for(result, rule)
-    assert (record["status"], record["reason"]) == (
-        "partial",
-        "review_saw_truncated_file",
-    )
+    assert (record["status"], record["reason"]) == ("unavailable", "reviewer_error")
 
 
 @pytest.mark.parametrize(

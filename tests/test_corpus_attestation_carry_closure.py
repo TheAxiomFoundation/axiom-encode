@@ -724,14 +724,13 @@ def test_source_relation_inside_an_imported_module_is_not_verifiable(tmp_path):
     assert any("source_relation" in p for p in entry.problems)
 
 
-def test_repealed_status_difference_refuses_the_unit():
+def test_repealed_status_difference_refuses_the_unit(tmp_path):
     import dataclasses
-    import tempfile
 
     from axiom_encode.corpus_attestation_carry import CorpusView, ResolvedUnitEvidence
     from tests.test_corpus_attestation_carry import _attestation, _signed, _write_scope
 
-    root = Path(tempfile.mkdtemp()).resolve()
+    root = tmp_path.resolve()
     scope = ("us", "statute", "2026-01-01-unit")
     _write_scope(root, scope, UNIT, "unit words")
     old = _signed(root, "carry-old", [scope])

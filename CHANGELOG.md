@@ -1,3 +1,620 @@
+## 0.2.2567
+
+- Ask the generalist reviewer which printed amount belongs to which group (#3340)
+- Add reviewed entries for 36 pages of Montana's SNAP policy manual (#3354)
+- Show the reviewer the reviewed readings of its unit (#3346)
+
+## 0.2.2566
+
+- Take a sum or count over rows whose condition is a rule of the person (#3341)
+- Take the asserted value of an amount that is one sum over rows or one table cell (#3288)
+- Let a reviewed entry cover a row of SNAP amounts with a month and "or more" (#3342)
+
+## 0.2.2565
+
+- Add reviewed entries for 57 pages of South Carolina's SNAP manual (#3347)
+- Tell the encoder that a rule file's reasons rest on the law (#3299)
+- Let an entry for joined words cover New York's notice of its utility allowances (#3316)
+- Add three reviewed entries for 26 U.S.C. 24(b) and 151(d)(5) (#3345)
+- List every number that a program's answers read, and since when it holds (#3295)
+- Add three reviewed entries for 26 U.S.C. 32 (#3343)
+
+## 0.2.2564
+
+- Take the two phaseout definitions as shown for 2026 too (#3310)
+- Ask Git once for the checkout when listing sibling rule names (#3324)
+- Add reviewed entries for eight places of 26 U.S.C. 152 (#3331)
+- Add reviewed entries for twelve pages of South Carolina's SNAP manual (#3320)
+- Ask for requirement marks on New Hampshire's Food Stamp Manual (#3293)
+- Keep findings for people only out of the model prompts (#3319)
+
+## 0.2.2563
+
+- Compare the day of a review with the UTC day (#3322)
+- Let a reviewed entry say that a printed number is no amount (#3315)
+- Remember a checkout's identity only when every Git input can be watched (#3313)
+- Mark the rules that nobody gets SNAP without passing (#3236)
+
+## 0.2.2562
+
+- Count the numbers on lines that begin with a heading word (#3289)
+
+## 0.2.2561
+
+- Program check: give each composer request one place (#3286)
+- Leave Ohio's rule numbers, a repeated federal title and Michigan's bulletin numbers out of numeric recall (#3242)
+- List places where the U.S. outline may leave out a paragraph (#3221)
+
+## 0.2.2560
+
+- Program check: pins of a signed replacement, programs by content (#3262)
+- Accept the printed last day in poverty tables (#3271)
+- Join declared years in an assembled program (#3244)
+
+## 0.2.2559
+
+- Check program files and changed rule files in rulespec-us (#3240)
+- Let a reviewed entry say that a slash joins two words (#3276)
+- Read the later section numbers of one CMR citation as references (#3274)
+
+## 0.2.2558
+
+- Compare a State's own amount with the federal rule that it repeats (#3270)
+- Don't read "third party" as the number 3 (#3224)
+
+## 0.2.2557
+
+- Connect the rules of a program file only through what the files say (#3238)
+- Admit candidate files over 1 MB by their Git blob ID (#3248)
+
+## 0.2.2556
+
+- Refuse to land a module that only points to other rules (#3187)
+- Write a right source hash or path again when only its form is wrong (#3219)
+- Refuse a printed percentage that a formula uses as an amount of money (#3112)
+- Add a condition cue for "is not a person who / to whom" in UK law (#3135)
+- Take a short answer for a rule whose start alone changes (#3164)
+- Default the Claude encoder backends to Opus 5.6 and price the 5.6 models (#3212)
+- Keep named numbers out of typed recall, and tie a hint to its rule (#3113)
+- Test the conditions of the check on dated poverty shares (#3185)
+
+## 0.2.2555
+
+- Say when a clause's evidence is needed for another clause (#3108)
+- Let the whole-tree trial take a real corrected file (#3166)
+
+## 0.2.2554
+
+- Read one sentence on a duty and its breach (#3178)
+
+## 0.2.2553
+
+- Show a deferral reason in the retry message that the check accepts (#3192)
+
+## 0.2.2552
+
+- Bind the short form of a long companion test to its file (#3202)
+- Give the real-engine job 75 minutes (#3205)
+- Read "133% FPG" and "133% FPL" as a percentage of the poverty amount (#3168)
+- Add an end date to named rules of a signed file (#3153)
+- Refuse a file that becomes a symlink while a validation overlay is made (#3189)
+- Guard: refuse links in protected folders and tell file kinds by the end of the name (#3171)
+- Give the Claude CLI encoder whole context files (#3130)
+- Start the next try when a companion test with long histories is over 512 KiB (#3175)
+
+## 0.2.2551
+
+- Numeric recall: page counter in a state plan footer without an effective date (#3115)
+- Read a parameter only inside its dates in companion tests (#3147)
+- Let a dated sentence on a share of the poverty level be witnessed (#3133)
+- Clone files on macOS when a validation overlay is made (#3180)
+
+## 0.2.2550
+
+- Name section 2(a) as what Rev. Proc. 2026-35, section 3.15(3) waits for (#3184)
+- Say what counts as a whole source document (#3144)
+
+## 0.2.2549
+
+- Release numbers that only name something from numeric recall (#3146)
+- Let a deferral in IRS guidance name the Code section its paragraph cites (#3159)
+- Read five more forms of numbered New Zealand rows (#3096)
+- Month grounding skips calendar-month names with `insured` or `required` before `month` (#3127)
+- Take the two "(or, if greater, earned income)" definitions of Rev. Proc. 2026-35, 3.06, as shown (#3160)
+- List proof excerpts that look scan-damaged (#3120)
+- Numeric extractor reads `per centimetre` and `percentile` as `per cent` and `percent` (#3117)
+- Read the dash in a yearly memo's subject line as typography (#3165)
+
+## 0.2.2548
+
+- Read "equal to or less than X" as a limit that includes X (#3154)
+- Leave the snapshot start alone where the page was last saved before it (#3158)
+- Publish a replacement whose old owner manifest is in an older folder (#3137)
+- Flag proof atoms on a 0001-01-01 start or on a field their version lacks (#3121)
+- Compile a deferral's citation patterns once for each branch (#3123)
+- Keep the dotted file name for a dated edition of a Colorado rule (#3156)
+- Keep the text of two findings that waivers hold (#3149)
+
+## 0.2.2547
+
+- Join State pages by date, as rulespec-us now does (#3140)
+- Refuse a printed date of a manual only where its words deny a start (#3088)
+- Flat Roman ancestry drops an uppercase level: (b)(1)(A)(i) is owned as (b)(1)(i) (#3126)
+- A precise deferral of a New Zealand subsection is refused as imprecise (#3114)
+
+## 0.2.2546
+
+- Compare a replacement's review with its receipt, and read a landed pin refresh as an owner (#3139)
+- Slicer runs 7 CFR 273.18(c) past (d) and can't isolate (d) or (e) (#3116)
+- Let review findings change a repair candidate that already passes (#3106)
+- Ask that amounts of a printed table by household size come from the column they name (#3095)
+
+## 0.2.2545
+
+- Read a condition that ends with a semicolon before a counted share (#3099)
+- Repair three small points from earlier reviews (#3098)
+
+## 0.2.2544
+
+- Read German and Danish commencement dates of a bound act (#3072)
+- Compare both corpus pins for signed manifests that do not carry (#3111)
+
+## 0.2.2543
+
+- Property test has a real counterexample on main: table row 1800 is not recalled as a quantity (#3122)
+- Ask for a pair when a cited paragraph also gives everyone an allowance (#3102)
+
+## 0.2.2542
+
+- Refuse a named engine commit that the law checkout does not pin (#3103)
+- Read a printed formula whole with names of several words and "÷" (#2976)
+- Number check: release lists of two, long lists and repeats of a named form code (#3063)
+
+## 0.2.2541
+
+- Name the test period to use when a case begins before its rule starts (#3086)
+- Read two phrases of 26 USC 1(h)(1)(A) as the law means them (#3037)
+- Read "in which the period falls" and "should not be used … except" in New Zealand law as they are meant (#3047)
+- Read manual numbers as numbers and year ranges as dates in the start checks (#3087)
+- Try a download again in the coverage exemption check (#3097)
+
+## 0.2.2540
+
+- Read "28-percent rate gain" as a class of gain, not a rate (#3031)
+- Count an old pair only while the last version shows its effect (#3013)
+
+## 0.2.2539
+
+- Accept a derived relation that an asserted rule counts over (#3059)
+- Connect more true input names with the exception they state (#3010)
+- Refuse a proof requirement that is not a real true or false (#2917)
+- Keep units apart by their count of demanded numbers in the content read (#3083)
+- Accept a duty deferral only through a reviewed unit-classification row (#2961)
+- Add EncodeBench check cases: stored modules with the answer a check must give (#3080)
+- Release a page counter between the two date labels of a state plan page (#2924)
+- Read a count of rows from the engine's record in the formula check (#2891)
+- Bind a Schedule form only on a real true proof requirement (#3025)
+- Keep failure diagnostics when the guard reports the attestation carry (#3071)
+
+## 0.2.2538
+
+- Keep the rates that a mask hides from typed recall (#3058)
+- Name the imported value that hides an exception pair (#2920)
+- Refuse a start that no bound amendment document supports (#3017)
+- Ask for the quote when a proof names a unit above the module's (#3055)
+- Give a flat-list regulation paragraph the text of the paragraphs above it (#3062)
+- Record the hosted batch canary and pin what the engine reads (#3048)
+- Share one record of attempts between machine 1 and the central queue (#3045)
+- Check the build commit of the contributor runtime, not only its version (#3043)
+- Check the faults of a content read in the rules engine (#3042)
+- Nest (I) and (II) under their letter in four Colorado sections (#2921)
+- Read a leaf paragraph's list whose first item stands on its own line (#3041)
+
+## 0.2.2537
+
+- Accept a reviewed reading for a fact that a law fixes for every covered year (#2883)
+- Turn on the readers of the reviewed replacement lane (writer stays off) (#2982)
+- Say what kind of date a start rests on in the start basis record (#3028)
+- Let the candidate check and the promotion name the engine commit (#2884)
+- Refuse a pair on one shared word beside a better named fact (#3012)
+- Keep a context_incomplete stop out of the EncodeBench reference rates (#3026)
+- Ask for New Zealand's numbered subsections from the publisher's marks (#2932)
+- Read a footnote star in a printed table's headings as a footnote mark (#2930)
+- Write out YAML anchors in a generated draft (#2928)
+- Let a plain encode keep its own review as a candidate review record (#3022)
+- Add the tools of the blind content read to EncodeBench (#3039)
+
+## 0.2.2536
+
+- Count a long corpus row as covered only when a unit holds its text (#3024)
+- Refuse a draft whose YAML anchors stand for too much text (#3032)
+- Keep the stream error of a failed Codex run (#3038)
+- Do not count a delegation record as an encoding of its unit (#2959)
+- Retire the replacement writer's own review (inactive) (#2979)
+- Time the whole-tree validation on a hosted runner (dispatch only) (#2965)
+- Take an exception's pair beside a settled imported value (#3011)
+- Place required imports first in the encoder's context (#2948)
+- Read (ii) and later items when a U.S. Code unit's list starts at (i) or (I) (#2980)
+- Report the engine's error, not its first warning (#3036)
+
+## 0.2.2535
+
+- Walk each outline path once when attaching printed letter case (#3034)
+- Read the constants of a yes-or-no rule that a result's condition names (#3002)
+- Check every dated version of a derived rule in new output (#2929)
+- Read the changed folders when GitHub cuts the file list (#3014)
+- Add EncodeBench reference schema v2 and the start audit (#3027)
+- Rest the judge-stages page on published figures (#3018)
+- Keep the verdict of a rejected encode whose files are over the size limit (#2994)
+
+## 0.2.2534
+
+- Refuse a deferred module that has rules and no list of what it leaves out (#2949)
+- Make the slowest tests share their repeated parsing and analysis (#3001)
+- Publish the pin cascade of a reviewed replacement (switches off) (#2964)
+- Raise the contributor runtime floor to 0.2.2531 (start basis) (#3009)
+- Add a central hold list that every contributor machine obeys (#2993)
+- Accept a Codex answer whose connection dropped and came back (#2999)
+
+## 0.2.2533
+
+- Refuse a rule that makes a source exception a requirement (#3003)
+- Refuse an unknown referee effort before an EncodeBench verifier run starts (#2997)
+- Design EncodeBench reference v2 (#2995)
+- Check the contributor runtime floor after each version bump (#2992)
+- Record a revision-date start as revision, and refuse it beside a printed effective date (#2984)
+- EncodeBench: one shared record step for A/B kits, ledger keyed on commit and run (#2990)
+- Read contributor candidate branches into review-intake unit records (#2991)
+- Install uv in at most three tries in every workflow job (#2989)
+
+## 0.2.2532
+
+- Report module issues beside manifest issues in guard-generated --all (#2922)
+- Refuse a replacement that drops the strict-proof requirement (#2919)
+- Raise the contributor runtime floor to 0.2.2529 (after #2761 and #2763) (#2987)
+- Show the generalist reviewer the whole candidate, or make no call (#2977)
+- Split the manifest census by owner kind (#2923)
+- Read proof atoms in the source scope check as proof validation does (#2918)
+- Do not read the year of an Act that only names a law as a date (#2938)
+- Do not read corpus capture notes and section numbers as dates of the text (#2937)
+- Numeric recall: title of a U.S. Code chapter citation, lower-case act year (#2943)
+
+## 0.2.2531
+
+- Make the local runner's changed-file oracle check fail when nothing matches (#2889)
+- Reread only the PR and refs in the replacement writer's re-verifications (read budget, inactive) (#2751)
+
+## 0.2.2530
+
+- Require a code-computed start basis for every new candidate (#2212, strict A) (#2764)
+- Assert the bump commit and all three version declarations directly (#2915)
+- Refuse a promotion with the issues of its first validation (#2916)
+- Refuse a placeholder generator evidence digest in the replacement lane (inactive) (#2754)
+- Count the encoder version from the merge that lands a bump on main (#2942)
+
+## 0.2.2529
+
+- Speed up whole-tree replacement validation: owner index and affected-test selection (inactive) (#2753)
+
+## 0.2.2528
+
+- Require the trusted review status in the reviewed replacement lane (inactive) (#2750)
+- Never mark a queue module with no rules as an EncodeBench gate pass (#2955)
+- Never count a module with no rules as a pass in the program checklist (#2954)
+- Record a deferral-only encode as deferred_module and stop the kit on unknown (#2951)
+- Refuse the evidence floor when the unit's witnessed heading is dated (#2763)
+
+## 0.2.2527
+
+- Supersede a historical-root owner manifest of the replaced module (inactive) (#2752)
+
+## 0.2.2526
+
+- Accept a start that the unit's recorded publisher heading states (#2761)
+
+## 0.2.2525
+
+- Raise the contributor runtime floor to the release with the surrounding text (after #2814) (#2911)
+- Recheck the replacement run authorization before signing (inactive) (#2708)
+
+## 0.2.2524
+
+- Automatic promotion signing: the trusted review status (reader, publisher, ledger) (#2543)
+
+## 0.2.2523
+
+- Read fractions with their dates and four more closed citation forms in numeric recall (#2909)
+
+## 0.2.2522
+
+- Leave the ancestor unit's module out of the encode context without the probe arm (#2678)
+- Give the encoder and the reviewer the text around a unit that decides how it applies (#2814)
+
+## 0.2.2521
+
+- Wire a reviewed replacement through the hosted signing lane (inactive, slice 5) (#2705)
+- Automatic promotion signing: the decision rules as an inert module, with the plan (#2539)
+
+## 0.2.2520
+
+- Don't ask a formula for numbers that only name or cite something (#2897)
+
+## 0.2.2519
+
+- Accept GitHub's stateless token format in the admission reads (#2901)
+
+## 0.2.2518
+
+- Ask for no pair of cases on the lines that only name a tax form (#2885)
+
+## 0.2.2517
+
+- Release closed citation, form code, address and list-label numbers from numeric recall (#2887)
+
+## 0.2.2516
+
+- Accept a contributor runtime between a declared floor and main's version (#2872)
+
+## 0.2.2515
+
+- Keep sibling-section references and chart labels of the Georgia SNAP manual out of numeric recall (#2384)
+
+## 0.2.2514
+
+- Split a long module section between its recorded readings for review (#2870)
+
+## 0.2.2513
+
+- Read New Zealand formula clauses without the publisher's marked numbers (#2856)
+
+## 0.2.2512
+
+- Read weeks and New Zealand's "family scheme income" as printed (#2852)
+
+## 0.2.2511
+
+- Require a rule that quotes an allocation sentence to subtract the allocated amount (#2850)
+
+## 0.2.2510
+
+- Remove the temporary folders that three tests leave behind (#2855)
+- Name the accepted form when a floor of zero is written with max (#2848)
+- Keep a module's readings when a retry leaves them out (#2847)
+- Let a marked New Zealand list stand for its opening line (#2843)
+- Run companion formulas behind imported gates and to their last bracket (#2842)
+
+## 0.2.2509
+
+- Read each version of a plain yes-or-no rule by itself (#2846)
+- Refuse a no-rule module that defers only to another unit (#2827)
+
+## 0.2.2508
+
+- Swap one program condition name in program-scope-sync (#2826)
+- Refuse real model programs in the test suite (#2841)
+
+## 0.2.2507
+
+- Read a page number between dashes as a page number (#2830)
+- Give the Codex stub time to record its interrupt before SIGKILL (#2833)
+
+## 0.2.2506
+
+- Refuse generated YAML that a review can't be tied to (#2810)
+
+## 0.2.2505
+
+- Tell the encoder how to declare a currency the engine doesn't know (#2822)
+- Tell the reviewer of a large module what its outline cannot list (#2816)
+
+## 0.2.2504
+
+- Release U.S. Code footnote marks and section lists from numeric recall (#2807)
+
+## 0.2.2503
+
+- delivery: one definition of an encode unit (largest row inside the size limits) (#2759)
+- Use the publisher's marks to decide which New Zealand numbers count (#2789)
+
+## 0.2.2502
+
+- Keep counts after NZ Roman sections and in serial-comma lists (#2798)
+- Read a spaced household-size range label as a label, not subtraction (#2802)
+- Drop the fiscal 2027 producer of the SNAP plan cost (#2806)
+- Link the Codex login and its lock, or stop before Codex starts (#2805)
+- Exit 77 when the provider refuses the Codex login (#2804)
+
+## 0.2.2501
+
+- Check encoder sessions before public telemetry uploads (#2797)
+
+## 0.2.2500
+
+- Admit a proven waiver restate when the held main verifier moves (#2794)
+
+## 0.2.2499
+
+- Verify a landed migration receipt in the tree in which it landed (#2784)
+
+## 0.2.2498
+
+- Release a dated manual heading's number that the document's sequence proves (#2793)
+
+## 0.2.2497
+
+- Numeric recall: release the labels of whole flattened list runs (#2783)
+
+## 0.2.2496
+
+- Make the contributor dry run read the queue without claiming (#2780)
+
+## 0.2.2495
+
+- Release form codes, clock ranges, worksheet references and letterheads from numeric recall by structure (#2775)
+
+## 0.2.2494
+
+- Read independent table rows as exception pairs; read "at least an average of N" with a rate as a bound (#2768)
+- Prove running page headers and footers against the document's other pages (#2757)
+
+## 0.2.2493
+
+- Discharge NZ Part-of-Schedule chains, ITA alphanumeric sections, and Income Test locators (#2766)
+
+## 0.2.2492
+
+- Measure the retired-source-metadata migration in parallel workers (#2760)
+
+## 0.2.2491
+
+- Release table footnote markers, sentence list labels, captions and split form codes from numeric recall by position (#2749)
+
+## 0.2.2490
+
+- Read a proven running header line as typography, not arithmetic (#2746)
+- Reuse a passed checkout symlink audit across companion cases (#2747)
+
+## 0.2.2489
+
+- Pass the pinned rules engine to the retired source metadata migration (#2742)
+
+## 0.2.2488
+
+- Witness branches through imported Judgments and derived rate-times-base limits (#2741)
+
+## 0.2.2487
+
+- Release plural person-subject scope and named requirement-reference numbers (#2740)
+- Accept structurally witnessed exception pairs (clause comparison) (#2739)
+
+## 0.2.2486
+
+- Add SSI and SSP delivery targets; map Head Start and housing bundles (#2738)
+
+## 0.2.2485
+
+- Keep the waiver audit test expiry in the future (#2736)
+- Accept a compact, sha256-bound source_bundle_json and read it from one file (#2733)
+
+## 0.2.2484
+
+- Select a waiver for an added path by what its validation tested (shadow only) (#2710)
+
+## 0.2.2483
+
+- Select a waiver for a searched module only by place or by a shared rule (#2627)
+
+## 0.2.2482
+
+- Audit a composition waiver again only when its composed program can change (#2623)
+
+## 0.2.2481
+
+- Do not force the full waiver audit for repository paths that no audit reads (incremental scope, trace-checked) (#2622)
+
+## 0.2.2480
+
+- Release a percent-of-poverty caption over an income table the candidate encodes (#2719)
+
+## 0.2.2479
+
+- Refuse a source list whose lead-in is not joined to its items (#2723)
+
+## 0.2.2478
+
+- Recognize ceil, floor and count_related as strict compiled reads (#2722)
+
+## 0.2.2477
+
+- Tell the encoder a CFR unit's own section is never a deferral dependency (prompt, CFR units only) (#2712)
+
+## 0.2.2476
+
+- Replacement lane slice 4: review context and binding schema of a reviewed replacement (inactive) (#2700)
+
+## 0.2.2475
+
+- Re-stamp each checkout once per ProgramSpec ownership discovery and memoize its parse facts (#2699)
+- Activation readiness tests and activation document for the replacement lane (no switch change) (#2702)
+
+## 0.2.2474
+
+- Fail programs assemble --check on ambiguous slot producers (#2703)
+
+## 0.2.2473
+
+- Add the EncodeBench reference set: frozen units, eval-only runner, ledger row per runtime (#2687)
+
+## 0.2.2472
+
+- Add programs slots: federal slots as an encoder input and a validator rule (#2674)
+
+## 0.2.2471
+
+- Let a waived importer consume its exact owner-approved pending record (#2694)
+
+## 0.2.2470
+
+- Bridge an asserted judgment as a boolean in the dependency environment (#2388)
+- Name the CPython build behind each startup-marker finding (#2381)
+
+## 0.2.2469
+
+- Ask for a Count input, not a fact predicate, for a positive count threshold (#2669)
+
+## 0.2.2468
+
+- Add programs assemble --check: the fail-closed regeneration check (#2686)
+- Program checklist: read-only scorecard with reachable vs provision-backed rules (stacked on #2667) (#2668)
+- Read the preflight and review-record admission with the job token; the rest stays anonymous (#2675)
+- Read a two-step method, a labeled income table caption and a trailing rounding direction structurally (#2676)
+
+## 0.2.2467
+
+- Witness count_where count boundaries from member-set cases (#2671)
+
+## 0.2.2466
+
+- Add read-only programs assemble: program file from a slot map, with an unread-module report (#2672)
+
+## 0.2.2465
+
+- Accept a stale proof pin that the cascade only re-keyed in the migration finding gate (#2679)
+- Name each failed run-binding field; the preflight re-reads a stale run object (bounded) (#2670)
+
+## 0.2.2464
+
+- Mint per-step App tokens for signing, switched by AXIOM_SIGNING_APP_CLIENT_ID (#2666)
+- Delivery measurement: dimensions, landed events, projection with no-date rules, backtest (read-only) (#2667)
+- Let a verifier restate activate an exact owner-approved pending record (#2662)
+
+## 0.2.2463
+
+- Report verifier drift on stored RuleSpec for each encoder PR (report only) (#2664)
+- Release the whole running header line of the Virginia SNAP manual from numeric recall (#2640)
+- Let the trusted git wrapper run the attestation carry's reads, and fail when the carry cannot inspect an enabled switch (#2660)
+- Read the verifier mode in shapes the trusted git wrapper accepts, and fail closed (#2659)
+
+## 0.2.2462
+
+- Check a number of a migrated plural module against the unit its own rule cites (#2635)
+
+## 0.2.2461
+
+- Carry the waiver ledger transition inside a metadata-only migration (#2601)
+- Read the queue dispatcher run with the workflow token (#2653)
+
+## 0.2.2460
+
+- Release the notes of a fully parsed New Jersey History block from numeric recall (#2639)
+- Prove a version bump pull request from its commits and run its full suite only in the merge queue (#2654)
+- Admit a declared difference of a split rename pair (inactive) (#2613)
+- Measure five growth tests as work, not wall-clock seconds (#2643)
+- Release the labels of numbered lists flattened into running text from numeric recall (#2638)
+- Stop flagging Senate bill names as Supabase keys in local run sync (#2651)
+- Prepare signed encoding workflows for the planned signing key change (#2648)
+- Build the frozen list of manifests signed before a signing key change (#2646)
+
 ## 0.2.2459
 
 - Cache formula tokens and keep stack exhaustion out of the branch cache (#2633)

@@ -2932,3 +2932,232 @@ class TestEncoderSnapshotProvisioning:
         assert (
             provisioner._github_repository_identity("https://example.com/x/y") is None
         )
+
+
+class TestTrustedGitWrapperCarryReads:
+    """The guard's corpus attestation carry reads Git through the wrapper.
+
+    Under the signing supervisor every guard Git call goes through the
+    trusted wrapper. The carry reads with its own global options, so the
+    wrapper must accept exactly those reads, and nothing more, or the carry
+    cannot see its switch under the supervised runtime.
+    """
+
+    @staticmethod
+    def _checkout(tmp_path: Path) -> tuple[Path, str, str]:
+        git = shutil.which("git")
+        if git is None:
+            pytest.skip("Git is required")
+        repository = (tmp_path / "repository").resolve()
+        subprocess.run([git, "init", "--quiet", str(repository)], check=True)
+
+        def commit(message: str) -> str:
+            subprocess.run([git, "-C", str(repository), "add", "-A"], check=True)
+            subprocess.run(
+                [
+                    git,
+                    "-c",
+                    "user.name=Axiom test",
+                    "-c",
+                    "user.email=test@axiom.invalid",
+                    "-C",
+                    str(repository),
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    message,
+                ],
+                check=True,
+            )
+            return subprocess.check_output(
+                [git, "-C", str(repository), "rev-parse", "HEAD"], text=True
+            ).strip()
+
+        axiom = repository / ".axiom"
+        axiom.mkdir()
+        (axiom / "toolchain.toml").write_text('corpus_release = "a"\n')
+        base = commit("base")
+        (axiom / "toolchain.toml").write_text('corpus_release = "b"\n')
+        head = commit("head")
+        return repository, base, head
+
+    @staticmethod
+    def _wrapper_path(tmp_path: Path) -> str:
+        tools = tmp_path / "trusted-tools"
+        tools.mkdir()
+        provisioner._install_trusted_git_wrapper(
+            tools,
+            Path(sys.executable).resolve(),
+            provisioner._resolve_trusted_git(Path(shutil.which("git")).resolve()),
+        )
+        return f"{tools}{os.pathsep}{environment_variable('PATH')}"
+
+    def test_the_wrapper_carry_prefix_is_the_guard_carry_configuration(self):
+        import axiom_encode.cli as cli
+
+        assert provisioner._CARRY_GIT_CONFIG == cli._CARRY_GIT_CONFIG
+
+    def test_every_carry_read_passes_the_trusted_git_wrapper(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, base, head = self._checkout(tmp_path)
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        assert cli._carry_change_paths(repository, base, head) == [
+            ".axiom/toolchain.toml"
+        ]
+        assert (
+            cli._carry_protected_blob(repository, head, ".axiom/toolchain.toml")
+            == b'corpus_release = "b"\n'
+        )
+        assert cli._carry_protected_blob(repository, head, ".axiom/absent") is None
+        assert cli._carry_tree_names(repository, head, ".axiom") == ["toolchain.toml"]
+        assert (
+            cli._carry_git(repository, "rev-parse", "--show-toplevel").strip()
+            == str(repository).encode()
+        )
+        assert (
+            cli._carry_git(repository, "rev-parse", "--verify", "HEAD^{commit}")
+            .strip()
+            .decode()
+            == head
+        )
+
+    def test_a_carry_read_from_a_relative_checkout_passes_the_wrapper(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, _base, head = self._checkout(tmp_path)
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        relative = Path(repository.name)
+        assert (
+            cli._carry_protected_blob(relative, head, ".axiom/toolchain.toml")
+            == b'corpus_release = "b"\n'
+        )
+        assert cli._carry_tree_names(relative, head, ".axiom") == ["toolchain.toml"]
+
+    def test_the_carry_status_read_keeps_the_worktree_attribute_audit(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, base, head = self._checkout(tmp_path)
+        (repository / ".gitattributes").write_text("* filter=carry-test\n")
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        with pytest.raises(RuntimeError, match="refused worktree filter"):
+            cli._carry_git(
+                repository,
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--ignore-submodules=none",
+                "--untracked-files=all",
+            )
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "worktree_setting",
+            "work_tree_option",
+            "git_dir_option",
+            "extra_setting",
+            "changed_setting",
+            "reordered_settings",
+            "changed_last_setting",
+            "carry_with_a_normal_shape",
+            "show",
+            "config_write",
+            "diff_tree_options",
+            "status_options",
+            "ls_files_options",
+            "ls_tree_short_name",
+            "diff_tree_without_prefix",
+            "config_without_prefix",
+            "partial_prefix",
+        ],
+    )
+    def test_the_wrapper_refuses_any_other_use_of_the_carry_reads(self, tmp_path, case):
+        repository, base, head = self._checkout(tmp_path)
+        tools = tmp_path / "trusted-tools"
+        tools.mkdir()
+        wrapper = provisioner._install_trusted_git_wrapper(
+            tools,
+            Path(sys.executable).resolve(),
+            provisioner._resolve_trusted_git(Path(shutil.which("git")).resolve()),
+        )
+        prefix = list(provisioner._CARRY_GIT_CONFIG)
+        checkout = str(repository)
+        diff_tree = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--raw",
+            "--no-renames",
+            "--no-ext-diff",
+            "--ignore-submodules=none",
+            base,
+            head,
+        ]
+        arguments = {
+            # Nothing but a carry command may follow the constant settings.
+            "worktree_setting": [
+                *prefix,
+                "-c",
+                f"core.worktree={tmp_path}",
+                *diff_tree,
+            ],
+            "work_tree_option": [*prefix, f"--work-tree={tmp_path}", *diff_tree],
+            "git_dir_option": [*prefix, f"--git-dir={tmp_path}", *diff_tree],
+            "extra_setting": [*prefix, "-c", "core.fsmonitor=true", *diff_tree],
+            "changed_setting": [
+                *prefix[:3],
+                "core.checkStat=minimal",
+                *prefix[4:],
+                *diff_tree,
+            ],
+            "reordered_settings": [*prefix[2:4], *prefix[:2], *prefix[4:], *diff_tree],
+            # A wrong value late in the prefix must not count as the prefix.
+            "changed_last_setting": [
+                *prefix[:-1],
+                f"core.hooksPath={tmp_path}",
+                *diff_tree,
+            ],
+            # With the prefix, the normal shapes of a shared command are not
+            # accepted: only the carry's own.
+            "carry_with_a_normal_shape": [*prefix, "ls-files", "-z"],
+            "show": [*prefix, "show", f"{head}:.axiom/toolchain.toml"],
+            "config_write": [*prefix, "config", "core.sparseCheckout", "true"],
+            "diff_tree_options": [*prefix, *diff_tree[:-1], "-p", head],
+            "status_options": [*prefix, "status", "--porcelain=v1", "-z"],
+            "ls_files_options": [*prefix, "ls-files", "--others", "-z", "--", ".."],
+            "ls_tree_short_name": [
+                *prefix,
+                "ls-tree",
+                "-z",
+                "-l",
+                "--full-tree",
+                "HEAD",
+                "--",
+                ".axiom/toolchain.toml",
+            ],
+            "diff_tree_without_prefix": diff_tree,
+            "config_without_prefix": [
+                "config",
+                "--bool",
+                "--default",
+                "false",
+                "core.sparseCheckout",
+            ],
+            "partial_prefix": [*provisioner._CARRY_GIT_CONFIG[:4], *diff_tree],
+        }[case]
+        result = subprocess.run(
+            [str(wrapper), "-C", checkout, *arguments],
+            capture_output=True,
+            cwd=tmp_path,
+            env={"HOME": str(tmp_path), "PATH": str(tools)},
+        )
+        assert result.returncode == 126, (case, result.stderr)
+        assert b"trusted git wrapper refused" in result.stderr

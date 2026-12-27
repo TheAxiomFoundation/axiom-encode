@@ -25,6 +25,13 @@ the unchanged runner and the fake encoder.
 | `testing/fake_encoder.py` | `4dcbf3a5ab8dd6b767642cbfc6f623b4d2bf20234134362f356e6e9a03b1d97a` (one docstring line differs from the live copy: a machine-local path was removed) |
 | `testing/fake_encoder_parallel.py` | `2c33fa9a773c64c8125a0bf9ec662b35431fd487031d1409756158cd0d43fcdd` |
 
+Changed here since the copy: the outcome `context_incomplete`. The encoder's
+pre-encode gate stops a manual block whose page is too long to show; the unit
+is final, uses no attempt, and moves no `unknown`, pause or infrastructure
+counter. The totals in the summary (`totals.attempts`, attempts by outcome)
+count its record. The evidence copy also keeps `surrounding-context.txt`. The digests
+above are those of the first copy.
+
 From now on, a change to the runner lands here first, through a reviewed pull
 request; the live queue then copies it. The files are excluded from a few
 lint rules in `pyproject.toml` so that they stay identical to the live copy.

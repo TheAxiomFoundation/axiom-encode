@@ -1,0 +1,1 @@
+`contributor preflight` refuses a runtime without the text around a unit (#2814). Such a runtime encodes a list item or a manual block without the words that decide how it applies, and it does not stop on a manual page that is too long to show. Install the runtime of main.

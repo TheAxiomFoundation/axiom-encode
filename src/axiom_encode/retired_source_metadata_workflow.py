@@ -193,6 +193,7 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
     # The only deletions a migration may make: old-layout owner records that
     # its receipt binds by path, content digest and size.
     deleted_owners = {item["path"]: item for item in evidence["deleted_owners"]}
+    waiver_paths = set(evidence.get("waiver_paths", ()))
     changes = []
     for path in sorted(expected):
         if path in deleted_owners:
@@ -221,6 +222,13 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
             raise ValueError(f"migration file is not its receipt postimage: {path}")
         if path in file_digests and statuses[path] != "M":
             raise ValueError(f"migration postimage must modify a base file: {path}")
+        # The waiver ledger and its toolchain digest: the change set has
+        # already compared their bytes with the recomputed postimage; here
+        # each must be a modification of a base file, never an addition.
+        if path in waiver_paths and statuses[path] != "M":
+            raise ValueError(
+                f"migration waiver postimage must modify a base file: {path}"
+            )
         changes.append({"path": path, "status": statuses[path], "sha256": digest})
     return {
         "schema": CHANGES_SCHEMA,
@@ -311,7 +319,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     resolve = commands.add_parser("resolve-request")
-    resolve.add_argument("source_bundle_json")
+    source = resolve.add_mutually_exclusive_group(required=True)
+    source.add_argument("source_bundle_json", nargs="?")
+    # The expanded input file; an empty file means "[]", as the shell
+    # default ${ATOMIC_SOURCE_JSON:-[]} did.
+    source.add_argument("--input-file", type=Path)
+    resolve.add_argument("--input-sha256")
     resolve.add_argument("--base-ref", required=True)
     for command in ("changes", "verify", "stage", "verify-committed"):
         child = commands.add_parser(command)
@@ -324,8 +337,23 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "resolve-request":
+            if args.input_file is not None:
+                from axiom_encode.dispatched_source_bundle import (
+                    read_verified_source_bundle_file,
+                )
+
+                source_bundle_json = (
+                    read_verified_source_bundle_file(
+                        args.input_file, args.input_sha256 or ""
+                    )
+                    or "[]"
+                )
+            elif args.input_sha256 is not None:
+                raise ValueError("--input-sha256 needs --input-file")
+            else:
+                source_bundle_json = args.source_bundle_json
             payload = resolve_request(
-                args.source_bundle_json, base_ref=args.base_ref, environment=os.environ
+                source_bundle_json, base_ref=args.base_ref, environment=os.environ
             )
             if payload is not None:
                 print(json.dumps(payload, separators=(",", ":"), sort_keys=True))

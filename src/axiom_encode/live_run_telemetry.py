@@ -51,6 +51,13 @@ Inside GitHub Actions the runner identity also carries ``github_run_id``,
 ``github_run_attempt``, ``github_run_url``, and ``github_workflow`` (see
 `github_run_identity`), so a live run joins to its workflow run exactly.
 
+Private text
+------------
+``citation`` and ``model`` are what the user typed. Both go through the scrub and
+the check of `telemetry_privacy` before a row is sent: a local path or an e-mail
+address is replaced, and a value that still looks like a credential is held back.
+``runner`` names the machine and the account on purpose.
+
 Terminal outcome
 ----------------
 The ``finish`` update, and only it, may carry two more nullable text fields,
@@ -177,8 +184,11 @@ import threading
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Optional
+
+from .telemetry_privacy import scrub_or_withhold
 
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 DEFAULT_INGEST_URL = "https://axiom.org/api/ops/encoding/ingest"
@@ -303,6 +313,16 @@ def github_run_identity() -> dict:
     if workflow:
         identity["github_workflow"] = workflow[:_GITHUB_WORKFLOW_MAX_LENGTH]
     return identity
+
+
+def _publishable(fields: dict) -> dict:
+    """``fields`` with local paths and addresses replaced, and secrets held back.
+
+    ``citation`` and ``model`` are what the user typed, sent before anything has
+    resolved them. The names of this machine are not looked for: the row carries
+    them in ``runner``, where the dashboard counts machines.
+    """
+    return scrub_or_withhold(fields, (), Counter(), {})
 
 
 def _bounded_token(value: object, max_length: int) -> Optional[str]:
@@ -620,6 +640,7 @@ class LiveRunTelemetry:
         if self._mode == "off" or (self._finished and not force):
             return
         try:
+            fields = _publishable(fields)
             if self._mode == "direct":
                 self._send_direct(kind, fields)
             else:
@@ -639,12 +660,11 @@ class LiveRunTelemetry:
             self._client.schema(ENCODINGS_SCHEMA).table("live_encoding_runs").insert(
                 {
                     "id": self.id,
-                    "citation": self.citation,
                     "status": "running",
                     "started_at": now,
                     "last_heartbeat_at": now,
                     "backend": self.backend,
-                    "model": self.model,
+                    **_publishable({"citation": self.citation, "model": self.model}),
                     "attempt": 1,
                     "phase": self.phase,
                     "encoder_version": self.encoder_version or None,
@@ -706,9 +726,8 @@ class LiveRunTelemetry:
             {
                 "op": "start",
                 "id": self.id,
-                "citation": self.citation,
                 "backend": self.backend,
-                "model": self.model,
+                **_publishable({"citation": self.citation, "model": self.model}),
                 "attempt": 1,
                 "phase": self.phase,
                 "encoder_version": self.encoder_version or None,

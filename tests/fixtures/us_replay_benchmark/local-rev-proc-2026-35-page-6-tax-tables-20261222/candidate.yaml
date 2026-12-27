@@ -1,0 +1,705 @@
+format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+    source_sha256: 675281515482cc0f9b9bc5dfed3f25bcd836fe39dd28dfaed9434fd97b652a97
+  proof_validation:
+    required: true
+  summary: 'TABLE 4 - Section 1(j)(2)(D) – Married Individuals Filing Separate Returns
+
+    TABLE 5 - Section 1(j)(2)(E) – Estates and Trusts'
+rules:
+- name: estate_or_trust_taxable_income_band
+  kind: derived
+  entity: TaxUnit
+  dtype: Integer
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, estates and trusts taxable income bands
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: 'TABLE 5 - Section 1(j)(2)(E) – Estates and Trusts If Taxable Income
+            Is: The Tax Is: Not over $3,400 10% of the taxable income Over $3,400
+            but not over $12,100 $340 plus 24% of the excess over $3,400 Over $12,100
+            but not over $16,500 $2,428 plus 35% of the excess over $12,100 Over $16,500
+            $3,968 plus 37% of the excess over $16,500'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: 'if not is_estate_or_trust: -1
+
+      else: if taxable_income <= estate_or_trust_upper_bounds[0]: 0
+
+      else: if taxable_income <= estate_or_trust_upper_bounds[1]: 1
+
+      else: if taxable_income <= estate_or_trust_upper_bounds[2]: 2
+
+      else: 3'
+- name: estate_or_trust_section_1_h_1_A_amount_band
+  kind: derived
+  entity: TaxUnit
+  dtype: Integer
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, income bands applied to the amount under
+    26 USC 1(h)(1)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: 'TABLE 5 - Section 1(j)(2)(E) – Estates and Trusts If Taxable Income
+            Is: The Tax Is: Not over $3,400 10% of the taxable income Over $3,400
+            but not over $12,100 $340 plus 24% of the excess over $3,400 Over $12,100
+            but not over $16,500 $2,428 plus 35% of the excess over $12,100 Over $16,500
+            $3,968 plus 37% of the excess over $16,500'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: 'if not is_estate_or_trust: -1
+
+      else: if amount_taxed_under_section_1_h_1_A <= estate_or_trust_upper_bounds[0]:
+      0
+
+      else: if amount_taxed_under_section_1_h_1_A <= estate_or_trust_upper_bounds[1]:
+      1
+
+      else: if amount_taxed_under_section_1_h_1_A <= estate_or_trust_upper_bounds[2]:
+      2
+
+      else: 3'
+- name: table_3_tax_on_taxable_income_over_12800
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  unit: USD
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 3, unmarried individuals other than surviving
+    spouses and heads of households, rows on page 6
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $12,800 but not over $52,025 $1,280.00 plus 12% of the excess
+            over $12,800 Over $52,025 but not over $109,125 $5,987.00 plus 22% of
+            the excess over $52,025 Over $109,125 but not over $208,325 $18,549.00
+            plus 24% of the excess over $109,125 Over $208,325 but not over $264,550
+            $42,357.00 plus 32% of the excess over $208,325 Over $264,550 but not
+            over $661,375 $60,349.00 plus 35% of the excess over $264,550 Over $661,375
+            $199,237.75 plus 37% of the excess over $661,375
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+      - path: versions[0].formula
+        kind: unit
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-5
+          excerpt: TABLE 3 - Section 1(j)(2)(C) – Unmarried Individuals (other than
+            Surviving Spouses and Heads of Households)
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: "match (if table_3_band > 0: true else: false):\n    true => table_3_base_taxes[table_3_band]\
+      \ + table_3_rates[table_3_band] * (taxable_income - table_3_lower_bounds[table_3_band])"
+- name: tax_on_taxable_income_without_subsection_h
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  unit: USD
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 5
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: 'TABLE 5 - Section 1(j)(2)(E) – Estates and Trusts If Taxable Income
+            Is: The Tax Is: Not over $3,400 10% of the taxable income Over $3,400
+            but not over $12,100 $340 plus 24% of the excess over $3,400 Over $12,100
+            but not over $16,500 $2,428 plus 35% of the excess over $12,100 Over $16,500
+            $3,968 plus 37% of the excess over $16,500'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: "match is_estate_or_trust:\n    true => (if estate_or_trust_taxable_income_band\
+      \ == 0:\n        (if taxable_income > 0: estate_or_trust_rates[0] * taxable_income\
+      \ else: 0)\n    else:\n        estate_or_trust_base_taxes[estate_or_trust_taxable_income_band]\
+      \ + estate_or_trust_rates[estate_or_trust_taxable_income_band] * (taxable_income\
+      \ - estate_or_trust_lower_bounds[estate_or_trust_taxable_income_band]))"
+- name: tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  unit: USD
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, applied to the amount under 26 USC 1(h)(1)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: 'TABLE 5 - Section 1(j)(2)(E) – Estates and Trusts If Taxable Income
+            Is: The Tax Is: Not over $3,400 10% of the taxable income Over $3,400
+            but not over $12,100 $340 plus 24% of the excess over $3,400 Over $12,100
+            but not over $16,500 $2,428 plus 35% of the excess over $12,100 Over $16,500
+            $3,968 plus 37% of the excess over $16,500'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: "match is_estate_or_trust:\n    true => (if estate_or_trust_section_1_h_1_A_amount_band\
+      \ == 0:\n        (if amount_taxed_under_section_1_h_1_A > 0: estate_or_trust_rates[0]\
+      \ * amount_taxed_under_section_1_h_1_A else: 0)\n    else:\n        estate_or_trust_base_taxes[estate_or_trust_section_1_h_1_A_amount_band]\
+      \ + estate_or_trust_rates[estate_or_trust_section_1_h_1_A_amount_band] * (amount_taxed_under_section_1_h_1_A\
+      \ - estate_or_trust_lower_bounds[estate_or_trust_section_1_h_1_A_amount_band]))"
+- name: table_3_upper_bounds
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: table_3_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 3 continuation, upper bounds
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $12,800 but not over $52,025 $1,280.00 plus 12% of the excess
+            over $12,800 Over $52,025 but not over $109,125 $5,987.00 plus 22% of
+            the excess over $52,025 Over $109,125 but not over $208,325 $18,549.00
+            plus 24% of the excess over $109,125 Over $208,325 but not over $264,550
+            $42,357.00 plus 32% of the excess over $208,325 Over $264,550 but not
+            over $661,375
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 52025
+      2: 109125
+      3: 208325
+      4: 264550
+      5: 661375
+- name: table_3_lower_bounds
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: table_3_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 3 continuation, lower bounds
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $12,800 but not over $52,025 $1,280.00 plus 12% of the excess
+            over $12,800 Over $52,025 but not over $109,125 $5,987.00 plus 22% of
+            the excess over $52,025 Over $109,125 but not over $208,325 $18,549.00
+            plus 24% of the excess over $109,125 Over $208,325 but not over $264,550
+            $42,357.00 plus 32% of the excess over $208,325 Over $264,550 but not
+            over $661,375 $60,349.00 plus 35% of the excess over $264,550 Over $661,375
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 12800
+      2: 52025
+      3: 109125
+      4: 208325
+      5: 264550
+      6: 661375
+- name: table_3_base_taxes
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: table_3_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 3 continuation, base taxes
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: $1,280.00 plus 12% of the excess over $12,800 Over $52,025 but
+            not over $109,125 $5,987.00 plus 22% of the excess over $52,025 Over $109,125
+            but not over $208,325 $18,549.00 plus 24% of the excess over $109,125
+            Over $208,325 but not over $264,550 $42,357.00 plus 32% of the excess
+            over $208,325 Over $264,550 but not over $661,375 $60,349.00 plus 35%
+            of the excess over $264,550 Over $661,375 $199,237.75 plus 37% of the
+            excess over $661,375
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 1280.0
+      2: 5987.0
+      3: 18549.0
+      4: 42357.0
+      5: 60349.0
+      6: 199237.75
+- name: table_3_rates
+  kind: parameter
+  dtype: Rate
+  indexed_by: table_3_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 3 continuation, rates
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: parameter
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: $1,280.00 plus 12% of the excess over $12,800 Over $52,025 but
+            not over $109,125 $5,987.00 plus 22% of the excess over $52,025 Over $109,125
+            but not over $208,325 $18,549.00 plus 24% of the excess over $109,125
+            Over $208,325 but not over $264,550 $42,357.00 plus 32% of the excess
+            over $208,325 Over $264,550 but not over $661,375 $60,349.00 plus 35%
+            of the excess over $264,550 Over $661,375 $199,237.75 plus 37% of the
+            excess over $661,375
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 0.12
+      2: 0.22
+      3: 0.24
+      4: 0.32
+      5: 0.35
+      6: 0.37
+- name: table_3_band
+  kind: derived
+  entity: TaxUnit
+  dtype: Integer
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 3 continuation, taxable income bands
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $12,800 but not over $52,025 $1,280.00 plus 12% of the excess
+            over $12,800 Over $52,025 but not over $109,125 $5,987.00 plus 22% of
+            the excess over $52,025 Over $109,125 but not over $208,325 $18,549.00
+            plus 24% of the excess over $109,125 Over $208,325 but not over $264,550
+            $42,357.00 plus 32% of the excess over $208,325 Over $264,550 but not
+            over $661,375 $60,349.00 plus 35% of the excess over $264,550 Over $661,375
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: 'if taxable_income <= table_3_lower_bounds[1]: -1
+
+      else: if taxable_income <= table_3_upper_bounds[1]: 1
+
+      else: if taxable_income <= table_3_upper_bounds[2]: 2
+
+      else: if taxable_income <= table_3_upper_bounds[3]: 3
+
+      else: if taxable_income <= table_3_upper_bounds[4]: 4
+
+      else: if taxable_income <= table_3_upper_bounds[5]: 5
+
+      else: 6'
+- name: separate_return_upper_bounds
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: separate_return_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 4, upper bounds
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Not over $12,800 10% of the taxable income Over $12,800 but not
+            over $52,025 $1,280.00 plus 12% of the excess over $12,800 Over $52,025
+            but not over $109,125 $5,987.00 plus 22% of the excess over $52,025 Over
+            $109,125 but not over $208,325 $18,549.00 plus 24% of the excess over
+            $109,125 Over $208,325 but not over $264,550 $42,357.00 plus 32% of the
+            excess over $208,325 Over $264,550 but not over $396,825
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      0: 12800
+      1: 52025
+      2: 109125
+      3: 208325
+      4: 264550
+      5: 396825
+- name: separate_return_lower_bounds
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: separate_return_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 4, lower bounds
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $12,800 but not over $52,025 $1,280.00 plus 12% of the excess
+            over $12,800 Over $52,025 but not over $109,125 $5,987.00 plus 22% of
+            the excess over $52,025 Over $109,125 but not over $208,325 $18,549.00
+            plus 24% of the excess over $109,125 Over $208,325 but not over $264,550
+            $42,357.00 plus 32% of the excess over $208,325 Over $264,550 but not
+            over $396,825 $60,349.00 plus 35% of the excess over $264,550 Over $396,825
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 12800
+      2: 52025
+      3: 109125
+      4: 208325
+      5: 264550
+      6: 396825
+- name: separate_return_base_taxes
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: separate_return_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 4, base taxes
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: $1,280.00 plus 12% of the excess over $12,800 Over $52,025 but
+            not over $109,125 $5,987.00 plus 22% of the excess over $52,025 Over $109,125
+            but not over $208,325 $18,549.00 plus 24% of the excess over $109,125
+            Over $208,325 but not over $264,550 $42,357.00 plus 32% of the excess
+            over $208,325 Over $264,550 but not over $396,825 $60,349.00 plus 35%
+            of the excess over $264,550 Over $396,825 $106,645.25 plus 37% of the
+            excess over $396,825
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 1280.0
+      2: 5987.0
+      3: 18549.0
+      4: 42357.0
+      5: 60349.0
+      6: 106645.25
+- name: separate_return_rates
+  kind: parameter
+  dtype: Rate
+  indexed_by: separate_return_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 4, rates
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: parameter
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Not over $12,800 10% of the taxable income Over $12,800 but not
+            over $52,025 $1,280.00 plus 12% of the excess over $12,800 Over $52,025
+            but not over $109,125 $5,987.00 plus 22% of the excess over $52,025 Over
+            $109,125 but not over $208,325 $18,549.00 plus 24% of the excess over
+            $109,125 Over $208,325 but not over $264,550 $42,357.00 plus 32% of the
+            excess over $208,325 Over $264,550 but not over $396,825 $60,349.00 plus
+            35% of the excess over $264,550 Over $396,825 $106,645.25 plus 37% of
+            the excess over $396,825
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      0: 0.1
+      1: 0.12
+      2: 0.22
+      3: 0.24
+      4: 0.32
+      5: 0.35
+      6: 0.37
+- name: separate_return_band
+  kind: derived
+  entity: TaxUnit
+  dtype: Integer
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 4, taxable income bands
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Not over $12,800 10% of the taxable income Over $12,800 but not
+            over $52,025 $1,280.00 plus 12% of the excess over $12,800 Over $52,025
+            but not over $109,125 $5,987.00 plus 22% of the excess over $52,025 Over
+            $109,125 but not over $208,325 $18,549.00 plus 24% of the excess over
+            $109,125 Over $208,325 but not over $264,550 $42,357.00 plus 32% of the
+            excess over $208,325 Over $264,550 but not over $396,825 $60,349.00 plus
+            35% of the excess over $264,550 Over $396,825
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: 'if taxable_income <= separate_return_upper_bounds[0]: 0
+
+      else: if taxable_income <= separate_return_upper_bounds[1]: 1
+
+      else: if taxable_income <= separate_return_upper_bounds[2]: 2
+
+      else: if taxable_income <= separate_return_upper_bounds[3]: 3
+
+      else: if taxable_income <= separate_return_upper_bounds[4]: 4
+
+      else: if taxable_income <= separate_return_upper_bounds[5]: 5
+
+      else: 6'
+- name: tax_for_married_individuals_filing_separate_returns
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  unit: USD
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 4
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: 'TABLE 4 - Section 1(j)(2)(D) – Married Individuals Filing Separate
+            Returns If Taxable Income Is: The Tax Is: Not over $12,800 10% of the
+            taxable income Over $12,800 but not over $52,025 $1,280.00 plus 12% of
+            the excess over $12,800 Over $52,025 but not over $109,125 $5,987.00 plus
+            22% of the excess over $52,025 Over $109,125 but not over $208,325 $18,549.00
+            plus 24% of the excess over $109,125 Over $208,325 but not over $264,550
+            $42,357.00 plus 32% of the excess over $208,325 Over $264,550 but not
+            over $396,825 $60,349.00 plus 35% of the excess over $264,550 Over $396,825
+            $106,645.25 plus 37% of the excess over $396,825'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: 'if separate_return_band == 0: separate_return_rates[0] * taxable_income
+
+      else: separate_return_base_taxes[separate_return_band] + separate_return_rates[separate_return_band]
+      * (taxable_income - separate_return_lower_bounds[separate_return_band])'
+- name: estate_or_trust_upper_bounds
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: estate_or_trust_taxable_income_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, upper bounds
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Not over $3,400 10% of the taxable income Over $3,400 but not over
+            $12,100 $340 plus 24% of the excess over $3,400 Over $12,100 but not over
+            $16,500
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      0: 3400
+      1: 12100
+      2: 16500
+- name: estate_or_trust_lower_bounds
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: estate_or_trust_taxable_income_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, lower bounds
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $3,400 but not over $12,100 $340 plus 24% of the excess over
+            $3,400 Over $12,100 but not over $16,500 $2,428 plus 35% of the excess
+            over $12,100 Over $16,500
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 3400
+      2: 12100
+      3: 16500
+- name: estate_or_trust_base_taxes
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: estate_or_trust_taxable_income_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, base taxes
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: $340 plus 24% of the excess over $3,400 Over $12,100 but not over
+            $16,500 $2,428 plus 35% of the excess over $12,100 Over $16,500 $3,968
+            plus 37% of the excess over $16,500
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      1: 340
+      2: 2428
+      3: 3968
+- name: estate_or_trust_rates
+  kind: parameter
+  dtype: Rate
+  indexed_by: estate_or_trust_taxable_income_band
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, rates
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: parameter
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: 10% of the taxable income Over $3,400 but not over $12,100 $340
+            plus 24% of the excess over $3,400 Over $12,100 but not over $16,500 $2,428
+            plus 35% of the excess over $12,100 Over $16,500 $3,968 plus 37% of the
+            excess over $16,500
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    values:
+      0: 0.1
+      1: 0.24
+      2: 0.35
+      3: 0.37
+- name: highest_section_1_e_bracket_begin_amount
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  unit: USD
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, final row
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $16,500 $3,968 plus 37% of the excess over $16,500
+      - path: versions[0].formula
+        kind: unit
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: TABLE 5 - Section 1(j)(2)(E) – Estates and Trusts
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: "match is_estate_or_trust:\n    true => estate_or_trust_lower_bounds[3]"
+- name: start_of_first_bracket_at_25_percent_or_more
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  unit: USD
+  period: Year
+  source: Rev. Proc. 2026-35 § 3.01, Table 5, transition from the 24% to the 35% row
+    for 26 USC 1(h)(1)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: Over $3,400 but not over $12,100 $340 plus 24% of the excess over
+            $3,400 Over $12,100 but not over $16,500 $2,428 plus 35% of the excess
+            over $12,100
+      - path: versions[0].formula
+        kind: unit
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-6
+          excerpt: TABLE 5 - Section 1(j)(2)(E) – Estates and Trusts
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2026-35/page-4
+          excerpt: 'For taxable years beginning in 2027, the tax rate tables under
+            § 1 are as follows:'
+  versions:
+  - effective_from: '2027-01-01'
+    effective_to: '2027-12-31'
+    formula: "match is_estate_or_trust:\n    true => estate_or_trust_lower_bounds[2]"
+inputs:
+- name: taxable_income
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+- name: amount_taxed_under_section_1_h_1_A
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+- name: is_estate_or_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year

@@ -1,0 +1,45 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usda-snap-fy2027-cola-asset-limit-existence-20261222",
+  "citation": "us/guidance/usda/fns/snap-fy2027-cola/page-7",
+  "module_path": "policies/usda/fns/snap-fy2027-cola/page-7.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "207f6e062de8adb719448f1ec40c90ed5f10d897",
+  "encoder_tree": "353b5a748b31ebad80ec3433e9256ec2835ecefb",
+  "encoder_version": "0.2.2500",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/usda-snap-fy2027-cola-asset-limit-existence/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/usda-snap-fy2027-cola-asset-limit-existence/candidate.test.yaml",
+    "source.txt": "tests/fixtures/usda-snap-fy2027-cola-asset-limit-existence/source.txt"
+  },
+  "mutation": {
+    "kind": "named-import-and-import-proof",
+    "not_historical_encoder_output": true,
+    "original_candidate_sha256": "e83949659238f5e6ece38b6c94d17104df79a7d6ef8534d8b98b5ea398fd3ca0",
+    "recipe": "The encoder's refused candidate imported the whole module `us:statutes/7/2012/j`. This one names the export in `imports:` and adds one import proof atom to `snap_asset_limit`. The companion and source keep the encoder run's bytes."
+  },
+  "rulespec_ref": "dc09c07b2e42a7a489a8be4fc5913bc46ee3bee6",
+  "context_imports": {
+    "us:statutes/7/2012/j": "providers/us/statutes/7/2012/j.yaml"
+  },
+  "context_origins": {
+    "us:statutes/7/2012/j": "rulespec_ref"
+  },
+  "provider_git_blob_sha1": {
+    "providers/us/statutes/7/2012/j.yaml": "5f1e562c56a55f0d0e59897a5f80168f3b01e5dd"
+  },
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "afe1ebc67752755296cfe9b7f6e0c1f06b748593a12f6b8dc50a54bf36af4fb0",
+    "candidate.yaml": "52996ebb82d1cb17d4628993bc32a770209f330f3e70036e19c1e5f107b37ef4",
+    "issues.json": "c4e8b9bc315fffb84c96b7d9638e6a881c6de74f739ab70ab715e824c82b43d4",
+    "providers/us/statutes/7/2012/j.yaml": "008f221da22fd95306625126232ca22ff7a4c8b622216bc7e8c092532e4e1bb9",
+    "source.txt": "2795d7c26a0b61f1a288ba9964ac9bee0b0ca465c14aac05735d89d0d5b86dbb"
+  }
+}

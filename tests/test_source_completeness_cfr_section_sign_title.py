@@ -469,14 +469,16 @@ BIBLIOGRAPHIC_KEPT = (
     ),
     (
         "$45: 2 C.F.R. §§ 273.9-1.7 82 FR 54321 (Nov. 17, 1997): Pub. L. 104-2",
-        [2, 45, 82, 104],
-        [2, 45, 104],
+        # `citation/public-law-number` discharges 104-2 on its own.
+        [45, 82],
+        [45],
     ),
     (
         "the Social Security Amendments of 1972\nage 50 [7 C.F.R. § 273.10\n"
         "45 Fed. Reg. 45",
-        [45, 50, 1972],
-        [50, 1972],
+        # `citation/amendments-act-year` discharges 1972 on its own.
+        [45, 50],
+        [50],
     ),
 )
 
