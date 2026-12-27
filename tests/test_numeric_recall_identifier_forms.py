@@ -9,6 +9,8 @@ the form, in the same shape.
 from __future__ import annotations
 
 import functools
+import time
+import timeit
 
 import pytest
 import yaml
@@ -28,6 +30,8 @@ RULE = "us-zz/regulation/agency/chapter-9/block-4"
 PLAN = "us-zz/policy/cms/state-plan/approval-document/page-14"
 CT = "us-ct/guidance/dss/parents/block-1"
 IL = "us-il/statute/305/5/1"
+OH = "us-oh/regulation/admin-code/5101-4/5101-4-2-02"
+OK = "us-ok/regulation/title-340/50-7-1"
 NC = "us-nc/manual/dhhs/fns/fns-360-benefit-levels--edition-2026-10/page-1"
 OWN = "us-zz/manual/agency/snap/106-time-limits--edition-2026-08/page-1"
 RUN = "us-zz/manual/agency/snap/600-standards--edition-2026-10/page-1"
@@ -83,6 +87,31 @@ def _counted(source: str, citation: str) -> set[float]:
             extract_numeric_occurrences=INVENTORY,
         )
     }
+
+
+def _inventory(source: str, citation: str) -> list[float]:
+    """The same values, one for each place."""
+
+    return sorted(
+        occurrence.value
+        for occurrence in sc.complete_source_numeric_recall_occurrences(
+            source,
+            corpus_citation_path=citation,
+            extract_numeric_occurrences=INVENTORY,
+        )
+    )
+
+
+def _places(source: str, texts: list[str]) -> list[tuple[int, int]]:
+    """Where each of the texts stands, one behind the other."""
+
+    found = []
+    end = 0
+    for text in texts:
+        start = source.index(text, end)
+        end = start + len(text)
+        found.append((start, end))
+    return found
 
 
 def _demanded(source: str, citation: str) -> set[float]:
@@ -212,6 +241,197 @@ def test_the_number_of_a_public_act_is_no_value(citation, source):
 )
 def test_a_value_beside_a_public_act_stays(without_forms, citation, source, kept):
     _assert_kept(without_forms, source, citation, kept)
+
+
+# -- a rule number with a colon ----------------------------------------------------
+
+CODE = "of the Administrative Code"
+
+
+@pytest.mark.parametrize(
+    ("source", "numbers"),
+    [
+        (f"in accordance with rule 5101:4-5-07 {CODE}.", ["5101:4-5-07"]),
+        (f"in accordance with rule 5101:4‑5‑07 {CODE}.", ["5101:4‑5‑07"]),
+        (
+            f"See rules 5101:4-6-13 and 5101:4-6-15 {CODE}.",
+            ["5101:4-6-13", "5101:4-6-15"],
+        ),
+        (
+            f"rules 5101:4-3-11.1 , 5101:4-3-19 and\n5101:4-3-09 {CODE}.",
+            ["5101:4-3-11.1", "5101:4-3-19", "5101:4-3-09"],
+        ),
+        (
+            f"See rules 5101:4-6-13,\n5101:4-6-15 {CODE}.",
+            ["5101:4-6-13", "5101:4-6-15"],
+        ),
+        (f"Under rule 5101:4-2-07(B)(2) {CODE}.", ["5101:4-2-07"]),
+        (
+            f"provided in rules 5101:9-9-21 to 5101:9-9-21.1 {CODE}.",
+            ["5101:9-9-21", "5101:9-9-21.1"],
+        ),
+        (f"as described in rule 5101:1-3-12.12 {CODE}.", ["5101:1-3-12.12"]),
+        ("with division 5101:6 of the\n Administrative Code;", ["5101:6"]),
+        (
+            f"in Chapters 5101:4-2, 5101:4-5, and 5101:6-20 {CODE}.",
+            ["5101:4-2", "5101:4-5", "5101:6-20"],
+        ),
+    ],
+)
+def test_the_number_of_a_state_rule_is_no_value(without_forms, source, numbers):
+    source = f"{source} The fee is $25."
+    assert [
+        (rule, number)
+        for rule, number, _match in forms.identifier_form_spans(
+            source, corpus_citation_path=OH
+        )
+    ] == [(forms.RULE_STATE_RULE, place) for place in _places(source, numbers)]
+    assert all({25.0, 5101.0} <= gate for gate in without_forms(source, OH))
+    assert _inventory(source, OH) == [25.0]
+    assert _typed(source, OH) == {25.0}
+
+
+def test_a_comma_without_a_blank_goes_on_with_the_list(without_forms):
+    source = f"rules 5101:4-3-11,5101:4-3-19 {CODE}. The fee is $25."
+    assert [
+        number
+        for _rule, number, _match in forms.identifier_form_spans(
+            source, corpus_citation_path=OH
+        )
+    ] == _places(source, ["5101:4-3-11", "5101:4-3-19"])
+    # The number reader takes `11,5101` for one number too. No rule number holds that
+    # one, so it stays as it was.
+    assert all({11.5101, 25.0, 5101.0} <= gate for gate in without_forms(source, OH))
+    assert _inventory(source, OH) == [11.5101, 25.0]
+    assert _typed(source, OH) == {11.5101, 25.0}
+
+
+# What may stand behind a number that is a quantity after all, or behind a list.
+QUANTITY_ENDS = [
+    *(
+        f"{dash}{unit}"
+        for dash in "-‐‑–—−"
+        for unit in ("day period", "minute break", "year‑old children", "bed home")
+    ),
+    *(f" {unit}" for unit in ("percent", "days", "hrs", "points", "USD", "€", "%")),
+    *("/day", "€", "¢", "%", "½", " 1/2", " (days)", "(days)", " (percent)", " - 6"),
+    *(" consecutive months", " a month", " monthly", " times the grant", " adults"),
+    *(", in days", ", 6 days", " to 6 days", " or 6 days", " to ten days", " or more"),
+    *(" and a half", " for each child", " x 3", ":1", " : 1", ":2-1", "\n1", "-\n1"),
+    *(".\n1", ". 1", " .01", ".111", ".1.2", "-1", "1111", ", 100:1"),
+]
+
+
+@pytest.mark.parametrize("ending", QUANTITY_ENDS)
+@pytest.mark.parametrize(
+    "number", ["rule 5101:4-3-11", "rules 5101:4-5-07 and 5101:4-3-11"]
+)
+def test_a_list_with_another_end_is_left_alone(number, ending):
+    # The end that the State prints stands there too, but not behind the number.
+    source = f"Under {number}{ending} {CODE}."
+    spans = forms.identifier_form_spans(source, corpus_citation_path=OH)
+    assert forms.RULE_STATE_RULE not in {rule for rule, _number, _match in spans}
+
+
+@pytest.mark.parametrize(
+    ("citation", "source", "kept"),
+    [
+        (OH, "a ratio of 5101:4 applies; 4 members", {5101.0, 4.0}),
+        (OH, f"rule 5101:4-5-07 {CODE} pays $5 for 7 days", {5.0, 7.0}),
+        (OH, f"Under rule 5101:4-5-07 {CODE}, 35 per cent of earnings", {0.35}),
+        (OH, f"Rule 5101:4-5-07 {CODE}: 100:1 is the ratio.", {100.0}),
+        (OH, "Under rule 5101:4-5-07, 100:1 is the maximum ratio.", {100.0}),
+        (OH, "rule 5101:4-3-11‑year‑old children", {3.0, 11.0}),
+        # Another State's page.
+        (RULE, f"in accordance with rule 5101:4-5-07 {CODE}.", {5.0, 7.0}),
+        (OK, f"in accordance with rule 5101:4-5-07 {CODE}.", {5.0, 7.0}),
+        # Oklahoma's own numbers have no form here: a range or a ratio can stand
+        # behind the same words.
+        (OK, "Refer to OAC 340:50-5-85 through 340:50-5-89.", {5.0, 85.0, 89.0}),
+        (OK, "Under OAC 340:50—16-18 are the only eligible ages.", {18.0}),
+        (OK, "Benefit range in dollars under OAC 340:50—50-250.", {250.0}),
+        (OK, "Required client-to-staff ratio (OAC)\n120:1 is the maximum.", {120.0}),
+    ],
+)
+def test_a_value_beside_a_state_rule_stays(without_forms, citation, source, kept):
+    _assert_kept(without_forms, source, citation, kept)
+
+
+def test_each_number_of_a_long_list_is_its_own_evidence():
+    source = f"rules {', '.join(['5101:4-5-07'] * 1000)} {CODE}"
+    found = [
+        source[slice(*match)]
+        for rule, _number, match in forms.identifier_form_spans(
+            source, corpus_citation_path=OH
+        )
+        if rule == forms.RULE_STATE_RULE
+    ]
+    assert found == ["rules 5101:4-5-07"] + [", 5101:4-5-07"] * 999
+
+
+TITLE = "Title 7 of the Code of Federal Regulations (7 § C.F.R. 273.2(j)(2))"
+
+
+def test_a_title_that_the_text_names_twice_is_no_value(without_forms):
+    source = f"They sign the form, per section 273.2(j)(2) of {TITLE}, and pay $25."
+    title = source.index("(7 §") + 1
+    assert [
+        (rule, number)
+        for rule, number, _match in forms.identifier_form_spans(
+            source, corpus_citation_path=OK
+        )
+    ] == [(forms.RULE_CFR_TITLE, (title, title + 1))]
+    assert without_forms(source, OK) == ({7.0, 25.0}, {7.0, 25.0})
+    assert _inventory(source, OK) == [25.0]
+    assert _typed(source, OK) == {25.0}
+    # Oklahoma prints it so. No other State's page has shown a need.
+    _assert_kept(without_forms, source, RULE, {7.0})
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # Without the words before the bracket, or with another title in them.
+        ("Applicants sign the form. (7 § C.F.R. 273.2(j)(2))", {7.0}),
+        ("They sign the form, per 7 § C.F.R. 273.2(j)(2).", {7.0}),
+        (TITLE.replace("Title 7", "Title 45"), {7.0}),
+        (TITLE.replace("(7 §", "($7 §"), {7.0}),
+        (TITLE.replace("(7 §", "(5 to 7 §"), {7.0}),
+        (TITLE.replace("(7 §", "(7\n§"), {7.0}),
+        (TITLE.replace("273.2(j)(2)", "273"), {7.0}),
+        ("Children qualify until they turn 7 § C.F.R. 273.2", {7.0}),
+        ("The fee is USD\n7 § C.F.R. 273.2", {7.0}),
+        ("The ratio must be 5 : 7 § C.F.R. 273.2", {7.0}),
+        ("Age (years)\tAuthority\n7\t§ C.F.R. 273.2", {7.0}),
+        ("The fee is $ 7 § C.F.R. 273.2(j)(2).", {7.0}),
+        ("Children aged 5 to 7 § C.F.R. 273.2(j)(2).", {5.0, 7.0}),
+        ("USD 75 § C.F.R. 273.2(j)(2)", {75.0}),
+    ],
+)
+def test_another_number_before_a_section_sign_stays(without_forms, source, kept):
+    for citation in (OK, "us-ca/regulation/agency/chapter-9/block-4"):
+        assert forms.RULE_CFR_TITLE not in _rules(source, citation)
+        _assert_kept(without_forms, source, citation, kept)
+
+
+@pytest.mark.parametrize(
+    "piece", ["9", " ", "(1)", ".\n", "rules ", ", rule 5101:4-5-07"]
+)
+def test_the_work_grows_with_the_length_of_the_text(piece):
+    def elapsed(size: int) -> float:
+        # The end closes no list, so each start would read the rest again.
+        source = f"rule 5101:4-5-07{piece * size} 5 days"
+        return min(
+            timeit.repeat(
+                lambda: list(forms._state_rule_spans(source, corpus_citation_path=OH)),
+                timer=time.process_time,
+                number=1,
+                repeat=5,
+            )
+        )
+
+    # Eight times the text takes about eight times as long, not 64 times.
+    assert elapsed(4_000) < 32 * max(elapsed(500), 1e-3)
 
 
 # -- the year of a date before an amount ------------------------------------------
@@ -1104,7 +1324,38 @@ MD_600 = "us-md/manual/dhs/snap/600-standards--edition-2026-10/page-1"
 IA = "us-ia/policy/cms/medicaid-state-plan/spa/ia-25-0019/approval-document/page-14"
 CO = "us-co/regulation/10-ccr-2506-1/4.407.31"
 
+# Two passages of the Ohio page on categorical eligibility.
+T_OH = (
+    "(1) SNAP one hundred\n thirty per cent gross income limit;\n"
+    "(b) Any member of the assistance group is ineligible because of a\n failure to "
+    "comply with requirement of rules 5101:4-3-11.1 , 5101:4-3-19 and\n 5101:4-3-09 "
+    "of the Administrative Code;\nThe county agency is to issue restored benefits "
+    "within ten days, if necessary,\n and begin regular issuances. A certification "
+    "period is to be established as\n described in rule 5101:4-5-03 of the "
+    "Administrative Code."
+)
+T_OK = (
+    "The household is included in determining eligibility for the Supplemental "
+    "Nutrition Assistance Program (SNAP) for categorically eligible households, per "
+    "Section 273.2(j)(2) of Title 7 of the Code of Federal Regulations (7 § C.F.R. "
+    "273.2(j)(2)) and Oklahoma Administrative Code (OAC) 340:50-11-111 through "
+    "340:50-11-115."
+)
 PAGES = [
+    pytest.param(
+        "us-oh/regulation/agency-5101-4/chapter-5101-4-2/rule-5101-4-2-02",
+        T_OH,
+        {3.0, 5.0, 9.0, 11.1, 19.0, 5101.0},
+        {1.3, 10.0},
+        id="oh-categorical",
+    ),
+    pytest.param(
+        "us-ok/regulation/oac/340/50/340-50-7-1",
+        T_OK,
+        {7.0},
+        {11.0, 111.0, 115.0, 340.0},
+        id="ok-categorical",
+    ),
     pytest.param(NC, T1, {360.01}, {217.0, 308.0, 659.0, 584.0}, id="nc-360"),
     pytest.param(NC_220, T2, {220.04}, {2.0}, id="nc-220"),
     pytest.param(NC_220, T2_LIST, {4.0}, {2.0}, id="nc-220-list"),
