@@ -605,6 +605,74 @@ What a published attempt does:
   (`not published, a candidate on machine 1`): that would be a second
   candidate pull request for the same text.
 
+### Landed modules
+
+A module on RuleSpec main must keep every party from encoding its unit
+again. Inside the queue, `build` and `seed` already drop such units. For a
+unit outside the queue, publish the landed modules as attempts, **with
+`--scope all`**: a list filtered to the queue keeps only the rows that touch
+a unit of the queue, so without it the landed rows of every other unit are
+dropped (the scope comes with #3379, which goes first):
+
+```text
+uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
+  --ref origin/main --allow-uncited us/statutes/42/1437l.yaml \
+  --dry-run                                    # the counts only; writes nothing
+uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
+  --ref origin/main --allow-uncited us/statutes/42/1437l.yaml \
+  --output landed.jsonl
+axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
+  --results rulespec-main=landed.jsonl --person <login>
+```
+
+- **Git only.** The script reads one commit with `git rev-parse`,
+  `git ls-tree` and one `git cat-file --batch`: no working tree, no network,
+  no GitHub API. No `GIT_*` variable of the caller reaches git. Fetch the
+  ref first.
+- **What is a landed citation.** Every `*.yaml` file outside a dot folder
+  that is not a `*.test.yaml` companion and starts with `format: rulespec/`:
+  its `module.source_verification.corpus_citation_path` and every entry of
+  `module.source_verification.corpus_citation_paths`. A
+  `corpus_citation_path` inside a rule (the source of one formula) names
+  text that the module uses, not its unit, and is not read. A quoted
+  `format:` value (`"rulespec/v1"`) counts too, and so does a block-style
+  value on the next line (`format:` or `format: >-`, then an indented
+  `rulespec/v1`).
+- **Fail closed.** A module file that is not valid YAML, a module (by its
+  `format:` line) that is not a regular file (mode 100644; an executable),
+  a
+  `corpus_citation_paths` that is not a list, or a citation that is not a
+  valid queue citation refuses the whole run. So does a module with no
+  module-level citation (none, or only `corpus_citation_paths: []`): its
+  path is printed, and `--allow-uncited PATH` (repeatable) accepts it by
+  name; the summary lists each accepted module (`accepted_uncited`), and a
+  name that is not an uncited module is refused. On `rulespec-us` main of
+  2026-12-27 one such module exists: `us/statutes/42/1437l.yaml`. **An
+  accepted module blocks nothing:** its unit stays unblocked until its
+  citation is fixed in `rulespec-us`. No file is written.
+- **The output** is a runner `results.jsonl`: one line per citation, sorted,
+  with `outcome` `already_cited_on_main`, `ended_utc` = the time of the
+  newest commit on the first-parent line of the ref that changed one of the
+  citation's modules (its landing: a merge gives the merge time, a rename
+  the rename time; one `git log` pass, a fraction of a second, with the
+  signature check of the user's git config switched off), and no
+  `encoder_version`. The publish maps it to `blocked` with no version,
+  which blocks **every** encoder version; the tree rule blocks the units
+  above and below the citation too. Extra fields (`rulespec_commit`,
+  `modules`) stay on the machine: the publish reads only the four fields.
+  The same commit gives the same file, so a publish with no new landing
+  writes nothing, and a new landing changes only the lines of its own
+  citations.
+- **Size** on `rulespec-us` main of 2026-12-27: 5,584 modules, 18,885
+  citations, about 5 seconds.
+- A module removed from main (for example by a replacement) drops its
+  citations. If the list loses an entry that applies to a unit of the queue,
+  the shrink guard asks for `--allow-shrink`.
+- **Known wording.** The `unblock` text of such a unit says "attempted on
+  machine 1 at an unknown version (blocked, rulespec-main, ...)". A source
+  kind of its own (for example `rulespec-main`) would fix the wording, but
+  code older than the kind would refuse the list. That is a follow-up.
+
 ### Free a unit
 
 No person override frees a unit that machine 1 attempted. To free it:
@@ -648,8 +716,9 @@ the second format of "Holds":
 # revision: <commit of the state branch>
 # at: <time of the read>
 # rows: <N>
-unit	class	reason	date
-us-az/manual/des/a	central-refused	refused in the central queue, package snap-us-az; attempts 1; versions 0.2.2399; category ci/x	2026-11-25T12:00:00Z
+# match: tree rows block the unit, every unit above it and every unit below it
+unit	class	reason	date	match
+us-az/manual/des/a	central-refused	refused in the central queue, package snap-us-az; attempts 1; versions 0.2.2399; category ci/x	2026-11-25T12:00:00Z	tree
 ```
 
 - `class` is `central-<state>` (`central-reserved`, `central-encoding`,
@@ -658,8 +727,17 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   `central-attempted`). `reason` names the package, the attempts, the
   versions, the category and a candidate pull request. `date` is the time of
   the ledger entry.
-- A row names one unit. The file has no tree rows, so machine 1's filter
-  applies the tree rule itself (see below).
+- A row names one unit, and its `match` column says how far it reaches.
+  Every row is `tree` today: it blocks the unit, every unit above it and
+  every unit below it, as the queue's own tree rule does. A filter that
+  matches the `unit` column exactly honors a row for that unit only, and
+  misses the units above and below it. **Nothing on machine 1 reads the
+  `match` column yet** (the owner's filter wiring, step 2 below, is still to
+  come).
+- **Read the columns by their header name.** The `match` column came after
+  the first four, and a later column can come too. A reader takes `unit`,
+  `class`, `reason`, `date` and `match` by the names in the header row,
+  never by position.
 - **`# rows: N`.** `read_hold_file` checks `# rows: N` only for the corpus
   format, not for this one. So machine 1's filter must check the count
   itself to refuse a cut file.
@@ -690,9 +768,13 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   the machine that exports (the branch has no clock). An expired `encoding`
   lease is a row (`central-attempted`); an expired `reserved` lease is not.
 
-### How machine 1 uses the export (not wired)
+### How machine 1 uses the export
 
-Nothing in machine 1's chain reads the export yet. To wire it:
+Machine 1's worklist filter is the owner's live file, outside this
+repository. Today it reads the `unit` column and leaves out exactly the
+units that the export names: it does not apply the tree rule, so a row (a
+direct claim on `.../doc`, for example) does not keep machine 1 off
+`.../doc/p1`. The wiring that the export needs:
 
 1. Export on a schedule, before each worklist is built, to a file next to the
    chain's other hold files. Write it with `--output`, so the file is
@@ -701,9 +783,10 @@ Nothing in machine 1's chain reads the export yet. To wire it:
    list of machine-2 claims: read the `unit` column by name, skip `#` lines,
    check that the number of rows is `# rows: N` (the reader of the queue does
    not check it for this format), and leave out each unit that
-   the file names. Apply the tree rule here too (also leave out the units
-   above and below a named unit), as the queue does for machine 1's
-   attempts. Record each skip with the class as its rule (for example
+   the file names. Apply the tree rule to every row whose `match` is
+   `tree` (also leave out the units above and below a named unit), as the
+   queue does for machine 1's attempts. This step is the owner's wiring
+   and is not done yet. Record each skip with the class as its rule (for example
    `central:central-refused`).
 3. Fail closed: when the file is missing, older than the chain allows, has a
    bad header or a wrong row count, select no unit and write the reason to
@@ -797,6 +880,77 @@ It reads like `attempts export`: only the backend on its command line
 (`--git-remote` with `git fetch`, or `--store-dir`), never the GitHub API and
 never `$AXIOM_ENCODE_QUEUE_DIR` or `$AXIOM_ENCODE_QUEUE_REPO`. It writes
 nothing.
+
+## Direct claims
+
+A party that encodes outside the packages (a direct signed run) claims one
+named citation first: `queue claim --citation C --hold-hours H`. The guide
+for such a party is `docs/central-queue-for-other-encoders.md`.
+
+- **Store.** `lists/direct_claims.json` (schema `axiom-encode/central-queue/direct-claims/v1`): one entry per claim,
+  kept after it closes. `queue direct-claims init --person <login>` writes the
+  empty list and `direct_claims: required` into `packages.json`; until then
+  `claim --citation` refuses and names the rollout. From then on a missing
+  list is damage, which refuses every claim, and code older than direct
+  claims refuses the whole queue (unknown field). **Run `direct-claims init` last,
+  after machine 1's runtime and every kit read direct claims, and after
+  machine 1's filter applies the tree rule to the export rows.** The queue
+  owner runs it by convention; the command binds it to the gh login (with
+  `--repo`, `--person` must be the login), and the branch history records
+  who ran it. There is no owner allowlist: a new field in `packages.json`
+  would make every kit refuse the queue. Neither `direct-claims init` nor a
+  publish repairs a lost list: restore it from the branch history.
+- **Ids.** `direct:<32 hex>`. The same `--request-id` gives the same claim
+  while it is live.
+- **The claim checks** the citation, every unit above it and every unit
+  below it in one commit: holds, attempts that block its version (the rule
+  of the attempt list; every attempt and every closed claim when a unit of
+  the tree is a member of a `one_attempt` package), other direct claims,
+  the rows of the export (units claimed, encoding, decided or attempted in a
+  package), and members of packages assigned to another person. These are
+  the checks of `queue check`, so its `free` (with `claims_open`) says
+  whether the claim passes at that moment.
+- **Only the login-bound commands** open the claims and sweep a claim.
+  `queue apply --ops` refuses a `direct_release` with `sweep` and an
+  operation that opens the claims (`claims_init`, `direct_claims_init`).
+- **States.** `claimed` (live until `expires_at` plus the 120-second grace,
+  then `expired`), `released` (with category `not-dispatched`,
+  `run-stopped-before-model`, or `owner-sweep-no-run` with `--sweep`) and
+  `reported` (with an attempt outcome, `--signing-run`, `--candidate-pr`).
+  A sweep is the queue owner's by convention; it acts as the gh login
+  (`--person` must be it with `--repo`), records it as `closed_by`, and the
+  branch history records who ran it. The claim owner's report after a sweep
+  is still taken: the claim becomes `reported`, keeps `swept_at`,
+  `swept_by` and the sweeper's note as `swept_note`, and blocks as that
+  attempt.
+  `heartbeat --claim C=ID [--hold-hours H]` extends a live claim.
+- **What a claim blocks.** A live claim blocks every encode of its tree. A
+  reported claim blocks as an attempt with its outcome. An expired claim
+  with no report blocks as an attempt with outcome `unknown` (every
+  version). A released claim blocks nothing.
+- **The package claim** skips a unit that a direct claim blocks
+  (`claimed_directly` in the answer, at most 40 listed). It also skips a
+  unit whose ancestor or descendant has a lease in **another** package: a
+  live lease, or an expired `encoding` lease (the encode may have reached
+  the model; the direct claim counts it as attempted too), and a unit that
+  has such a lease itself in another package's ledger. Their text
+  overlaps. Leases in one package keep their order. **An `encoding` lease
+  that a crashed worker leaves blocks its tree across packages until a
+  report or a release** of that lease; it never frees itself.
+- **Heartbeat.** A `reserved` lease on a unit that a direct claim blocks
+  ends as `attempted`, with `direct: true`, and the unit never starts (a
+  lease that expired once, then a direct claim, then the old heartbeat).
+- **The kit** reads the claims again right before an encode, with the
+  attempt list, and does not publish a candidate whose tree has a reported
+  `candidate` claim.
+- **Status, check, export.** `status` shows the open claims (`direct_claims`) and blocks the
+  units under one. `check` lists the claims (`direct_claims`) with `relation` and counts
+  `blocking_claims`. `attempts export` writes one row per claim that is not
+  released, with class `central-direct-live`, `central-direct-expired` or
+  `central-direct-reported`, and `match` `tree`. Every claim that is not
+  released is a row of its own, also on a citation that has another row.
+  Machine 1 honors a row for its exact unit only until its filter applies
+  the tree rule (see "How machine 1 uses the export").
 
 ## How a worker will use it (worker-wiring milestone, not in this change)
 

@@ -1,3 +1,9 @@
+## 0.2.2571
+
+- Offer the proved date of unchanged text in the encoder prompt (#3016)
+- Read the text above a replacement for its carried start (#3386)
+- Content read: the section of a dotted paragraph, and the unchanged-since start (#3385)
+
 ## 0.2.2570
 
 - Read the corpus proof that an eCFR text stood unchanged as a start basis (#2966)
