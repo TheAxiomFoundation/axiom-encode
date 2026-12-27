@@ -401,6 +401,32 @@ def test_a_printed_day_keeps_its_basis(tmp_path):
     assert record.basis == "printed"
 
 
+def test_an_amount_for_each_later_year_needs_no_end(tmp_path):
+    # 42 USC 1397ii(b)(4). The check reads the start only, with or without an end.
+    text = "are appropriated $20,000,000 for fiscal year 2009 and each fiscal year thereafter."
+    _release, _attestation, body, ev = unit(tmp_path, CODE, text)
+    good = payload(CODE, "2008-10-01", "20000000", text)
+    assert found(good, ev, citation=CODE, text=body) == []
+    # Neither the second year nor the day behind the first one is a start.
+    for start in ("2009-10-01", "2009-09-30"):
+        bad = payload(CODE, start, "20000000", text)
+        assert found(bad, ev, citation=CODE, text=body)[0][0] == WITHOUT
+
+
+def test_a_printed_day_beside_a_tax_year_is_a_printed_start(tmp_path):
+    text = (
+        "For income tax years commencing on or after January 1, 2023, a credit of $50."
+    )
+    _release, _attestation, body, ev = unit(tmp_path, COLORADO, text)
+    assert named(text, "2023-01-01", path=COLORADO) is None
+    [record] = sde.module_start_bases(
+        payload(COLORADO, "2023-01-01", "50", text), body, evidence=ev
+    )
+    assert record.basis == "printed"
+    bad = payload(COLORADO, "2024-01-01", "50", text)
+    assert found(bad, ev, citation=COLORADO, text=body)[0][0] == WITHOUT
+
+
 def test_a_proof_of_the_stored_parent_does_not_date_a_slice(tmp_path):
     text = "For fiscal year 2003 and each succeeding fiscal year, the rate rises."
     _release, _attestation, body, ev = unit(tmp_path, CFR, text)
