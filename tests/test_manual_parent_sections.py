@@ -328,13 +328,17 @@ def test_a_parent_heading_blocks_only_when_it_states_a_scope(tmp_path):
     context = _context(tmp_path, _rows())
     encoder = " ".join(sc.encoder_guidance(context).split())
     assert "Most headings name only a subject" in encoder
-    assert "make no input that says which program a case is in" in encoder
+    assert "Make no input that says which program a case is in" in encoder
     review = sc.reviewer_guidance(context)
     [rule] = [x for x in review.splitlines() if x.startswith("- The heading of a pa")]
     # The rule for the unit's own heading, word for word, and one concrete case.
     assert sc._SCOPE_OR_SUBJECT in rule
     assert "one concrete case outside it" in rule
-    assert "Do not ask for an input that says which program a case is in" in rule
+    assert "is a stage only when the shown text or a shown heading" in rule
+    # A program, from the text or from a heading, needs its name only.
+    [text_rule] = [x for x in review.splitlines() if x.startswith("- BLOCKING: a par")]
+    assert "in a rule name or a label carries a program scope" in text_rule
+    assert "do not ask for an input that says which program a case is in" in text_rule
 
 
 # -- numbers that only the parent states --------------------------------------

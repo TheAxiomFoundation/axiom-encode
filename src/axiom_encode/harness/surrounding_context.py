@@ -1060,12 +1060,14 @@ _PARENT_SECTION_USE = """\
   fact, never the section that states it. A number of the parent section comes
   in the same way. An introduction, or a rule of the parent section about
   another question, does not limit this unit.
-- The heading of a parent section can state such a limit too: the program or the
-  group that all sections below it are for. It is a label here and cannot be
-  quoted. Carry a group in the same way and name it in `module.summary`. Carry a
-  program in the names of the rules and in `module.summary`; make no input that
-  says which program a case is in. Most headings name only a subject ("Income",
-  "Forms"): they limit nothing and need no condition."""
+- The heading of a parent section can state such a limit too: the program, the
+  group, the kind of case or the stage that all sections below it are for. It is
+  a label here and cannot be quoted: carry the limit and name it in
+  `module.summary`. Most headings name only a subject ("Income", "Forms"): they
+  limit nothing and need no condition.
+- One limit is carried in another way: a program, from the text or a heading,
+  stands in the names of the rules and in `module.summary`. Make no input that
+  says which program a case is in."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
@@ -1208,16 +1210,20 @@ Surrounding context: NOT SHOWN. The source slice is {slice_is}, and {context.inc
             "no condition, import or input carries it. Example: the parent section "
             "covers migrant farm workers only and the RuleSpec covers every "
             "applicant. A limit that the RuleSpec takes from a parent section or its "
-            "heading is in the source, not invented.\n"
+            "heading is in the source, not invented. The name of a program in a "
+            "rule name or a label carries a program scope that the text or a heading "
+            "states: do not ask for an input that says which program a case is in.\n"
             "- The heading of a parent section, by itself, is BLOCKING only when it "
-            f"states a scope and not a subject. {_SCOPE_OR_SUBJECT} Your issue must "
+            f"states a scope and not a subject. {_SCOPE_OR_SUBJECT} A word such as "
+            '"Application" is a stage only when the shown text or a shown heading '
+            "names another stage. A heading that names a position or a type of text "
+            '("General", "Procedures", "Definitions") states no scope. Your issue must '
             "quote the words of the heading that state the scope, and give one "
             "concrete case outside it to which the RuleSpec gives the slice's effect "
-            "and no other shown text gives the same effect. Nothing in the RuleSpec "
-            "may carry the scope: no condition, import or input, and no name, label "
-            "or entity. The name of a program in a rule name or a label carries a "
-            "program scope. Do not ask for an input that says which program a case is "
-            "in, or for a proof excerpt of the heading."
+            "and no other shown text gives the same effect. A case about another "
+            "fact, item or document is no concrete case. Nothing in the RuleSpec may "
+            "carry the scope: no condition, import or input, and no name, label or "
+            "entity. Do not ask for a proof excerpt of the heading."
         )
         whole = (
             "a parent section, or omits its introduction or its rules about another "
