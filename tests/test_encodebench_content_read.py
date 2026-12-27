@@ -728,6 +728,18 @@ def test_a_reader_can_name_each_start_basis_of_the_brief():
     assert reads._SHOWS_NO_START == ("edition-line", "person-or-deadline-date", "none")
 
 
+def test_the_brief_names_each_fault_class():
+    text = packets.brief().split("`fault_class`:", 1)[1].split("Set `close`", 1)[0]
+    assert set(reads.FAULT_CLASSES) == set(re.findall(r"`([a-z_]+)`", text))
+
+
+def test_the_brief_asks_for_two_items_and_a_reader_can_answer():
+    question = next(p for p in packets.brief().split("\n\n") if "`per_item`" in p)
+    assert "for each input" in question and "two items in one month" in question
+    line = _verdict(1, "FAULT", fault_class="per_item")
+    assert parse_verdicts(json.dumps(line), 1)[0]["fault_class"] == "per_item"
+
+
 def test_a_section_of_a_statute_has_nothing_beside_it(tmp_path, release):
     text, _ = packets.render_case(
         _case(tmp_path, "us-xx/statute/1-5"), packets.CorpusView(release)

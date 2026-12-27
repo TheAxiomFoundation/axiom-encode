@@ -1,0 +1,1 @@
+The brief of the EncodeBench content read asks for each input if the text decides once or for each item, with the fault class `per_item` and a test case with two items. Reads under the older brief are another series.

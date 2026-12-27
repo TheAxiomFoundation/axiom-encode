@@ -223,7 +223,7 @@ the `reference_run_id`. The block of each stream holds:
 | `start_wrong` | two votes for a wrong start date |
 | `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
 | `start_contradicts` | votes for a right start on a basis that shows none |
-| `fault_classes` | the class of each fault that its readers name, such as a missing condition or an output name that is too wide; two names for one error stand joined |
+| `fault_classes` | the class of each fault that its readers name, such as a missing condition, one answer for several items (`per_item`) or an output name that is too wide; two names for one error stand joined |
 | `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
 | `weighted_rate` | the headline, with its interval and effective sample (production only) |
 | `cells` | the same counts per program and source kind, beside the units that the queue ran in the same days, as short digests, so that a unit of two weeks counts once in the pass rate (production only) |
@@ -236,7 +236,10 @@ answers.
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
 persons outside the rule; an output whose name says more than its formula; a
-missing end date or a missing later version.
+missing end date or a missing later version; one answer for a person or household
+where the text decides for each item (each bill, payment, policy or vehicle).
+Readers look for the last kind since 2026-12-27. A read before that day has
+another brief, so its rate is another series: do not compare or pool the two.
 
 ### Protocol, version 1
 

@@ -130,6 +130,7 @@ FAULT_CLASSES = (
     "wrong_comparison",
     "wrong_period",
     "missing_version",
+    "per_item",
     "outside_rule",
     "name_too_wide",
     "other",
