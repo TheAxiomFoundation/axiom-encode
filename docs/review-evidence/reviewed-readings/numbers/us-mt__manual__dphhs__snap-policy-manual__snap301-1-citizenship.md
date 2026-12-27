@@ -19,6 +19,16 @@ Not asked for by the two number checks: 301 (67–70), stands beside another lis
 
 Finding: YES. 301, 1, 301, 1: Citizenship, current and superseded editions.
 
+### Characters 85–96
+
+> Bulletin **80**
+
+| Number | Place | Kind | What it names |
+|---|---|---|---|
+| 80 | 94–96 | form_number | the number of Bulletin 80, a SNAP policy bulletin that this section replaces; a bulletin is no form, and “form_number” stands here for the number of a document |
+
+Finding: YES. 80: Superseded policy bulletin. The stored manual has no page with the bulletin itself.
+
 ### Characters 464–474
 
 > SNAP **301**-**2**

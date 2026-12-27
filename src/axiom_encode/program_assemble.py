@@ -3254,13 +3254,18 @@ def run_programs(argv: Iterable[str]) -> int:
         from axiom_encode.program_amounts import run_amounts
 
         return run_amounts(args[1:])
+    if args and args[0] == "entries":
+        from axiom_encode.program_entries import run_entries
+
+        return run_entries(args[1:])
     if not args or args[0] != "assemble":
         print(
             "usage: axiom-encode programs assemble --root R --slot-map S "
             "(--dry-run | --check)\n"
             "       axiom-encode programs slots --root R --program P\n"
             "       axiom-encode programs amounts --root R --program-file P "
-            "--composer C --engine E --from DAY --to DAY",
+            "--composer C --engine E --from DAY --to DAY\n"
+            "       axiom-encode programs entries (propose | join | check) ...",
             file=sys.stderr,
         )
         return 2
