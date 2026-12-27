@@ -35672,7 +35672,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
+                + f"[{_pair_effect_requirement(branch.text)}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -54085,7 +54085,7 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-    requirement = _source_exception_effect_requirement(branch.text)
+    requirement = _pair_effect_requirement(branch.text)
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -55915,6 +55915,37 @@ def _source_exception_effect_requirement(text: str) -> str:
         # A citation alone cannot select a direction. Keep both toggles valid.
         return "change"
     return requirement
+
+
+# "Equal to or greater than zero" can be a floor, so a comparison after "or" isn't here.
+_COMPARISON_WITH_ZERO = re.compile(
+    r"(?<!\bor )\b((?:greater|more) than|above|exceeds|not) zero(?: \(0\)|\b(?!-))",
+    flags=re.IGNORECASE,
+)
+_NEGATION = re.compile(
+    r"\b(?:cannot|neither|never|nil|no|none|nor|not|nothing|without|\w+n['’]t)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _pair_effect_requirement(text: str) -> str:
+    """Return the effect that a pair of cases has to show for one clause.
+
+    "If the claim is more than zero, the credit is $10" compares an amount with zero
+    and states no zero. It is read like the same clause with "more than five". With a
+    negation or a bar beside the comparison, the pair still has to show a zero.
+    """
+
+    requirement = _source_exception_effect_requirement(text)
+    clause = _collapse_text(text)
+    if requirement != "zero" or _NEGATION.search(
+        _COMPARISON_WITH_ZERO.sub(" ", clause)
+    ):
+        return requirement
+    other = _source_exception_effect_requirement(
+        _COMPARISON_WITH_ZERO.sub(r"\1 five", clause)
+    )
+    return requirement if other == "exclude" else other
 
 
 def _clause_effect_requirement(collapsed: str) -> str:
