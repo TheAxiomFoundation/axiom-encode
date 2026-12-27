@@ -142,6 +142,7 @@ installed package doesn't hold that file, so only a checkout looks for it.
 Use `pending-owner-review` with a null date only locally or in draft.
 Check the exact source and proof, add positive and negative tests and run
 `uv run pytest tests/test_reviewed_readings.py` before accepting a review.
+One line that can't be read makes the whole list unreadable, and then no entry counts.
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
@@ -175,6 +176,7 @@ Currency before or after a number, a percent sign or known unit or multiplier
 after it, or part of a number left outside the list cancels the entire entry. These
 checks read beyond the clause. List every part of a chain like “Steps 1–10” and of
 a number that is printed with blanks round its point, like “1 1 . 1”.
+The reader looks for every other spelling of an amount.
 
 Only an independent reader can reject 18 in “aged 18 to 21 years”, “933 Tage”,
 an age range in “340:50-16-18” or a date listed as three numbers in “8-22-1996”,
@@ -197,14 +199,29 @@ a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
 
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
-such as “is [$1,062] $1,100;”. Only the listed slashes disappear from the
+such as “is [$1,062] $1,100;”.
+
+One clause with a table qualifies too, New York's notice of its SNAP utility allowances
+(`_ALLOWANCE_NOTICE` in `reviewed_readings.py`). Its title, its column headings, its three
+row labels, its note and its last sentence have to stand there word for word. Only the
+date, which has to exist, and the amounts can differ: six in each row, in whole dollars
+and above zero. The slashes stand in the column headings, which are one line:
+`Nassau/ Suffolk` and `Nassau/Suffolk`. List both as `Nassau/Suffolk`. Nowhere else does
+this pair or a blank after a slash qualify. Another page needs a form and a reading of
+its own.
+
+Only the listed slashes disappear from the
 computation check, and only if no computation remains in that clause.
 Amounts still need names, conditions keep their tests and proven readings
 still apply at the same place.
 
 The parser reads no sentences, so each entry depends on an independent reader
 checking the whole clause and its neighbors for arithmetic in words, sharing,
-per-member amounts and continuations across punctuation.
+per-member amounts and continuations across punctuation. Add these two questions to
+`reviewer_must_verify`: “The slash joins two names or kinds and means ‘and’ or ‘or’” and
+“No amount of the clause is divided, added, taken away or given per person”. The first
+fails for “income/number of members”, which is a division and never gets an entry. For
+the notice, compare every column of the finished file with the page.
 
 ## Readings that need no entry
 
