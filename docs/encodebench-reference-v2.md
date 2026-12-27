@@ -295,7 +295,8 @@ lower bound.
    A `per_item` fault has two items, but the check enters one value for both. When
    it does not show the fault with one value that fits an item, and another value
    that fits an item was not tried or gives a wrong result, no vote falls and the
-   case is counted as not run.
+   case is counted as not run. For an input that asks if any item meets the
+   condition, only "yes" fits.
 10. **Control cases.** Two of the 20 cases have a known answer. They never
     enter a rate. There are two types, reported apart:
     - *attention*: a module whose fault an earlier read found. A reader who
