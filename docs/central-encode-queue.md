@@ -890,8 +890,10 @@ same code path serves all three lists and every backend (the local folder,
 the GitHub branch and the `git fetch` reader).
 
 - **Shards.** `lists/<name>/<jurisdiction>[.<n>].<sha256[:16]>.json`. The
-  rows keep their order and go into runs of one jurisdiction (the first
-  segment of the citation). A run over 3,000,000 bytes is cut, in order, into
+  rows are sorted stably by jurisdiction (the first segment of the
+  citation), so each jurisdiction is one run; a list sorted by citation (the
+  hold and attempt lists) keeps its order and its bytes. No reader depends
+  on the row order. A run over 3,000,000 bytes is cut, in order, into
   numbered parts (`.1`, `.2`, ...) of at most that size. The same list
   always gives the same files. The name ends in the digest of the file's
   bytes, so a shard never changes: a new list writes new names, and an older
@@ -901,22 +903,33 @@ the GitHub branch and the `git fetch` reader).
   under `header`, the total row count, and per shard its path, jurisdiction,
   part, full sha256 and row count.
 - **Limits.** No file of the queue may pass 4,000,000 bytes, and no commit
-  may carry more than 4,000,000 bytes of additions (before base64). A write
-  over either limit is refused with a message that names the limit and the
-  shard rule.
-- **Write order.** A change of a list writes its new shards first and its
-  index last. When the new shards and the rest of the change fit in one
-  commit (a direct claim, a small publish), that is one commit. Otherwise
-  the shards go first, in commits of at most 4,000,000 bytes, and then the
-  transaction decides again on the new head and writes the index through the
-  normal compare-and-swap. The index commit deletes the shards that the
-  previous index named and the new one does not. A reader at an older
-  revision still reads them there.
+  may carry more than 3,500,000 bytes of additions (before base64; GitHub
+  stored one 4.1 MB file, about 5.5 MB in base64, so the cap keeps a
+  margin). A write over either limit is refused with a message that names
+  the limit (and, for a list, the shard rule).
+- **Write order.** A change of a list is decided once and written as a
+  chain: its new shards first, its index last. When the new shards and the
+  rest of the change fit in one commit (a direct claim, a small publish),
+  that is one commit. Otherwise the shards go in commits of at most
+  3,500,000 bytes, each on the revision that the one before it made
+  (`expectedHeadOid` on GitHub, the revision counter under the lock in a
+  folder), and the index commit goes on the last one. A publish of N shard
+  commits takes N + 1 commits, whatever the clock does. Only another writer
+  in between (a conflict) sends the transaction back to a new snapshot and
+  a new decision.
+- **Clean-up.** Every index commit deletes every file in the shard form of
+  that list (`lists/<name>/...`) that the new index does not name: the old
+  shards and the orphans of a stopped or conflicting publish. A deletion
+  carries no bytes. A reader at an older revision still reads its shards
+  there (by blob sha), and the shards of a concurrent publisher only make
+  its own index commit conflict and decide again. A file in any other form
+  is never deleted, so an index edited by hand cannot make a write delete
+  another file.
 - **A stop in between** (a crash, a refused write) leaves the old index,
   which still reads its own shards: the list is the old one, whole. The new
-  shards change nothing that a reader sees; the next publish of the same
-  list finds them and writes only the index. A shard that no index names
-  stays until a publish names it again; it is never read.
+  shards change nothing that a reader sees; the next publish finds them by
+  blob sha (no download) and writes only what is missing, and its index
+  commit deletes the ones it does not name.
 - **The reader** goes only through the index. It refuses the whole list when
   the index or a shard is missing, a file is over 4,000,000 bytes, a shard
   does not hold the bytes of the digest that the index names, a row count
@@ -924,9 +937,13 @@ the GitHub branch and the `git fetch` reader).
   refused counts as damaged: no unit is claimed, the direct claims are
   refused, and the export fails (fail closed). A claim is never checked
   against part of a list.
-- **Lists written before shards.** A single-file list under 4,000,000 bytes
-  is still read as it is; the next write replaces it with an index and
-  shards.
+- **Lists written before shards.** A single-file list of at most 4,000,000
+  bytes is still read as it is; the next write replaces it with an index and
+  shards. A single-file list over 4,000,000 bytes (only a hold or attempt
+  list published with `--scope all` can be that large) is refused as
+  damaged; the way out is `holds publish ... --repair` or `attempts publish
+  ... --repair`, which writes it in shards. The list of direct claims has no
+  single-file history of that size.
 - **Older code** (before shards) checks `lists/<name>.json` as the whole
   list. The index fails that check (another schema, unknown fields), so the
   older code counts the list as damaged and claims nothing, and it never

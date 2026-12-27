@@ -180,7 +180,7 @@ def test_a_file_over_the_guard_is_refused_to_write_and_to_read(tmp_path, clock):
     with pytest.raises(QueueError, match="over the file limit of 4,000,000"):
         local.commit(snapshot.revision, {"other/big.json": big}, "big")
     half = {"schema": "x", "rows": ["y" * 100] * 22_000}
-    with pytest.raises(QueueError, match="over the limit of 4,000,000 per commit"):
+    with pytest.raises(QueueError, match="over the limit of 3,500,000 per commit"):
         local.commit(snapshot.revision, {"a.json": half, "b.json": half}, "two")
     # A shard over the guard, put there by hand with a matching digest.
     publish(queue, ["us-tx/manual/hhsc/a"])
@@ -386,3 +386,170 @@ def test_a_hand_edited_index_never_makes_a_write_delete_another_file(tmp_path, c
     assert [h["citation"] for h in queue.hold_list()["holds"]] == [
         "us-tx/manual/hhsc/b"
     ]
+
+
+# ------------------------------------------------- review of 24852c0ad
+
+
+class Moving(base.Clock):
+    """A clock that moves one second at each read, as the Date header of
+    each GitHub answer does."""
+
+    def __call__(self):
+        self.advance(1)
+        return self.now
+
+
+def indexed(root, name: str = "holds") -> set[str]:
+    index = json.loads((root / "lists" / f"{name}.json").read_text())
+    return {e["path"] for e in index["shards"]}
+
+
+def test_a_moving_clock_publishes_a_big_list_once_in_shard_commits_and_one_index(
+    tmp_path,
+):
+    """Known-bad (the reviewer's reproduction): 24852c0ad decided again after
+    the shard commits, so each decision stamped new times, made new shards,
+    and the publish stopped as "stayed busy" with orphans and no index."""
+
+    local = Recording(tmp_path / "q", clock=Moving())
+    queue = make_queue(local)
+    seed(queue, {"snap-us-az": [A]})
+    local.payloads.clear()
+    big = citations(26_000, ["us-tx", "us-nc"], width=10)
+    assert publish(queue, big)["holds"] == 26_000
+    root = tmp_path / "q"
+    stored = files(root)
+    assert set(stored) == indexed(root)  # one index, no orphans
+    shard_commits = len(local.payloads) - 1
+    assert shard_commits == len(stored) == 2
+    assert max(local.payloads) <= shards.MAX_COMMIT_BYTES
+    assert local.payloads[-1] < 100_000  # the index commit
+    assert len(queue.hold_list()["holds"]) == 26_000
+
+
+class Interleaved(Recording):
+    """Another writer commits once, right after the first shard commit."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.armed = False
+
+    def commit(self, base_revision, changes, message):
+        revision = super().commit(base_revision, changes, message)
+        if self.armed and all(p.startswith("lists/holds/") for p in changes):
+            self.armed = False
+            other = {"schema": "other", "rows": []}
+            LocalFileStore.commit(self, revision, {"notes/other.json": other}, "x")
+        return revision
+
+
+def test_a_write_between_the_shards_and_the_index_decides_again_and_cleans_up(
+    tmp_path,
+):
+    local = Interleaved(tmp_path / "q", clock=Moving())
+    queue = make_queue(local)
+    seed(queue, {"snap-us-az": [A]})
+    local.armed = True
+    big = citations(26_000, ["us-tx", "us-nc"], width=10)
+    assert publish(queue, big)["holds"] == 26_000
+    root = tmp_path / "q"
+    assert local.armed is False and (root / "notes" / "other.json").exists()
+    # The second decision stamped other times: the shards of the first are
+    # orphans, and its index commit deleted them.
+    assert set(files(root)) == indexed(root)
+    assert [h["citation"] for h in queue.hold_list()["holds"]] == sorted(big)
+
+
+def test_interleaved_jurisdictions_give_one_shard_each(tmp_path, clock):
+    """Known-bad: direct claims keep the order of claiming; 24852c0ad cut a
+    new shard at each change of jurisdiction."""
+
+    local = LocalFileStore(tmp_path / "q", clock=clock)
+    queue = make_queue(local)
+    claims_tests.seed_open(queue, {"snap-us-az": [A]})
+    for n in range(6):
+        place = "us/statute/26/1" if n % 2 else "us-tx/manual/hhsc"
+        claims_tests.direct(queue, f"{place}/c{n}")
+    root = tmp_path / "q"
+    index = json.loads((root / "lists" / "direct_claims.json").read_text())
+    assert [e["jurisdiction"] for e in index["shards"]] == ["us-tx", "us"]
+    assert len(files(root, "direct_claims")) == 2
+    assert len((root / "lists" / "direct_claims.json").read_text()) < 2_000
+    assert len(queue.claim_list()["direct_claims"]) == 6
+
+
+def test_orphans_of_a_failed_publish_are_gone_after_the_next_good_one(tmp_path, clock):
+    local = Recording(tmp_path / "q", clock=clock)
+    queue = make_queue(local)
+    seed(queue, {"snap-us-az": [A]})
+    publish(queue, ["us-tx/manual/hhsc/a"])
+    local.crash_on = "lists/holds.json"
+    with pytest.raises(RuntimeError, match="stopped"):
+        publish(queue, citations(26_000, ["us-tx", "us-nc"], width=10))
+    root = tmp_path / "q"
+    assert len(files(root)) > 2  # orphans
+    local.crash_on = None
+    publish(queue, ["us-tx/manual/hhsc/b", "us-nc/manual/b/c"])
+    assert set(files(root)) == indexed(root) and len(indexed(root)) == 2
+
+
+def test_an_index_entry_with_an_invalid_jurisdiction_is_refused(tmp_path, clock):
+    """Known-bad: an empty shard has no row whose citation is checked, so
+    24852c0ad read an entry of jurisdiction ``ZZ``."""
+
+    local = LocalFileStore(tmp_path / "q", clock=clock)
+    queue = make_queue(local)
+    seed(queue, {"snap-us-az": [A]})
+    publish(queue, ["us-tx/manual/hhsc/a"])
+    root = tmp_path / "q"
+    shard = {"schema": shards.SHARD_SCHEMA, "list": "holds", "jurisdiction": "ZZ",
+             "part": 0, "rows": []}  # fmt: skip
+    text = model.document_text(shard)
+    sha = shards.digest(text)
+    path = shards.shard_path("holds", "ZZ", 0, sha)
+    (root / path).write_text(text)
+    index_file = root / "lists" / "holds.json"
+    index = json.loads(index_file.read_text())
+    index["shards"].append(
+        {"path": path, "jurisdiction": "ZZ", "part": 0, "sha256": sha, "rows": 0}
+    )
+    index_file.write_text(model.document_text(index))
+    with pytest.raises(model.DamagedHoldsError, match="not a valid shard entry"):
+        claim(queue)
+
+
+def test_a_commit_over_3_5_mb_is_refused_with_a_message_that_fits(tmp_path, clock):
+    """GitHub stored a 4.1 MB file and refused 8.3 MB: the commit cap keeps
+    a margin below the size that is known to work."""
+
+    local = LocalFileStore(tmp_path / "q", clock=clock)
+    revision = local.snapshot().revision
+    file = {"schema": "x", "rows": ["y" * 100] * 33_500}
+    size = shards.text_bytes(model.document_text(file))
+    assert 3_500_000 < size < shards.MAX_FILE_BYTES
+    with pytest.raises(QueueError, match="limit of 3,500,000 per commit") as error:
+        local.commit(revision, {"other/big.json": file}, "big")
+    assert "shards" not in str(error.value)
+
+
+def test_an_old_single_file_list_over_4_mb_is_damaged_until_a_repair(tmp_path, clock):
+    local = LocalFileStore(tmp_path / "q", clock=clock)
+    queue = make_queue(local)
+    seed(queue, {"snap-us-az": [A]})
+    publish(queue, ["us-tx/manual/hhsc/a"])
+    old = queue.hold_list()
+    old["holds"] = hold_rows(sorted(citations(26_000, ["us-tx"], width=10)))
+    text = model.document_text(old)
+    assert shards.text_bytes(text) > shards.MAX_FILE_BYTES
+    root = tmp_path / "q"
+    (root / "lists" / "holds.json").write_text(text)  # as code before shards
+    with pytest.raises(model.DamagedHoldsError, match="over the file limit"):
+        claim(queue)
+    with pytest.raises(QueueError, match="repair"):
+        publish(queue, ["us-tx/manual/hhsc/b"])
+    publish(queue, ["us-tx/manual/hhsc/b"], repair=True)
+    assert [h["citation"] for h in queue.hold_list()["holds"]] == [
+        "us-tx/manual/hhsc/b"
+    ]
+    assert set(files(root)) == indexed(root)

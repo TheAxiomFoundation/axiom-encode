@@ -6,9 +6,9 @@ every citation is about 12 MB. So a published list (the hold list, the
 attempt list and the list of direct claims) is stored as:
 
 - **Shards**, ``lists/<name>/<jurisdiction>[.<n>].<sha256[:16]>.json``. The
-  rows go in their order into runs of one jurisdiction (the first segment of
-  the citation); a run over :data:`MAX_SHARD_BYTES` is cut, in order, into
-  numbered parts (``.1``, ``.2``, ...) of at most that size. The name ends in
+  rows are sorted stably by jurisdiction (the first segment of the citation;
+  a list sorted by citation keeps its order), one run per jurisdiction; a
+  run over :data:`MAX_SHARD_BYTES` is cut, in order, into numbered parts (``.1``, ``.2``, ...) of at most that size. The name ends in
   the digest of the file's bytes, so a shard never changes: a new list
   writes new names, and an older index still points at intact files.
 - **One index**, ``lists/<name>.json`` (the path of the single-file list it
@@ -16,8 +16,10 @@ attempt list and the list of direct claims) is stored as:
   sources, scope, checked digests and so on), and per shard its path, its
   jurisdiction and part, its full sha256 and its row count.
 
-A publish writes the shards first and the index last: a crash in between
-leaves the old index, which reads the old shards. The reader goes only
+A publish writes the shards first and the index last, each commit on the
+revision that the one before it made: a crash in between leaves the old
+index, which reads the old shards. The index commit deletes every shard of
+the list that the new index does not name. The reader goes only
 through the index and refuses the whole list (fail closed) when the index or
 a shard is missing, over :data:`MAX_FILE_BYTES`, or does not match the
 digest, the row count or the jurisdiction that the index names.
@@ -38,8 +40,9 @@ SHARD_SCHEMA = "axiom-encode/central-queue/list-shard/v1"
 # One file of the queue, as the store writes it (UTF-8 bytes). Shards,
 # indexes and every other document stay under it.
 MAX_FILE_BYTES = 4_000_000
-# The additions of one commit together (UTF-8 bytes, before base64).
-MAX_COMMIT_BYTES = 4_000_000
+# The additions of one commit together (UTF-8 bytes, before base64). GitHub
+# stored a 4.1 MB file (5.5 MB in base64) and refused 8.3 MB: keep a margin.
+MAX_COMMIT_BYTES = 3_500_000
 # One shard. Below the file limit, so that a shard and an index fit in one
 # commit.
 MAX_SHARD_BYTES = 3_000_000
@@ -50,6 +53,7 @@ SHARD_RULE = (
 )
 
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+_JURISDICTION_RE = re.compile(r"[a-z]{2}(-[a-z0-9]{2,8})?")
 _INDEX_KEYS = {"schema", "list", "header", "rows", "shards"}
 _SHARD_KEYS = {"schema", "list", "jurisdiction", "part", "rows"}
 _ENTRY_KEYS = {"path", "jurisdiction", "part", "sha256", "rows"}
@@ -77,7 +81,7 @@ def _jurisdiction(row: Any, where: str) -> str:
     if not isinstance(citation, str) or "/" not in citation:
         raise QueueError(f"{where} has a row with no citation")
     jurisdiction = citation.split("/", 1)[0]
-    if not re.fullmatch(r"[a-z]{2}(-[a-z0-9]{2,8})?", jurisdiction):
+    if not _JURISDICTION_RE.fullmatch(jurisdiction):
         raise QueueError(f"{where} has a row with an invalid jurisdiction")
     return jurisdiction
 
@@ -100,16 +104,43 @@ def _shard(name: str, jurisdiction: str, part: int, rows: list) -> dict[str, Any
     }
 
 
+def ordered(name: str, document: dict[str, Any], rows_key: str) -> dict[str, Any]:
+    """``document`` with its rows in the order that its shards hold them:
+    sorted stably by jurisdiction. A list sorted by citation keeps its
+    order (``us-tx/`` sorts before ``us/`` both ways). No reader depends on
+    the row order."""
+
+    rows = document[rows_key]
+    keys = [_jurisdiction(row, f"lists/{name}") + "/" for row in rows]
+    if keys == sorted(keys):
+        return document
+    order = sorted(range(len(rows)), key=keys.__getitem__)
+    return {**document, rows_key: [rows[i] for i in order]}
+
+
+def is_shard_path(name: str, path: str) -> bool:
+    """``path`` has the form of a shard of list ``name``."""
+
+    return bool(
+        re.fullmatch(
+            rf"lists/{re.escape(name)}/[a-z]{{2}}(-[a-z0-9]{{2,8}})?"
+            r"(\.[1-9][0-9]*)?\.[0-9a-f]{16}\.json",
+            path,
+        )
+    )
+
+
 def split(
     name: str, document: dict[str, Any], rows_key: str
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """The index and the shards (path -> document) of one list.
 
-    The same list always gives the same files. The rows keep their order:
-    joining the shards in the order of the index gives the list back.
+    The same list always gives the same files: one run per jurisdiction
+    (see :func:`ordered`). Joining the shards in the order of the index
+    gives the ordered list back.
     """
 
-    rows = document[rows_key]
+    rows = ordered(name, document, rows_key)[rows_key]
     header = {k: v for k, v in document.items() if k != rows_key}
     base = text_bytes(document_text(_shard(name, "zz-zzzzzzzz", 10**6, [])))
     runs: list[tuple[str, list[dict[str, Any]]]] = []
@@ -178,16 +209,12 @@ def referenced(name: str, index: Any) -> set[str]:
 
     if not is_index(index) or not isinstance(index.get("shards"), list):
         return set()
-    form = re.compile(
-        rf"lists/{re.escape(name)}/[a-z]{{2}}(-[a-z0-9]{{2,8}})?(\.[1-9][0-9]*)?"
-        r"\.[0-9a-f]{16}\.json"
-    )
     return {
         e["path"]
         for e in index["shards"]
         if isinstance(e, dict)
         and isinstance(e.get("path"), str)
-        and form.fullmatch(e["path"])
+        and is_shard_path(name, e["path"])
     }
 
 
@@ -233,6 +260,7 @@ def join(
         )  # fmt: skip
         if (
             not isinstance(jurisdiction, str)
+            or not _JURISDICTION_RE.fullmatch(jurisdiction)
             or not isinstance(part, int)
             or isinstance(part, bool)
             or part < 0
@@ -240,6 +268,7 @@ def join(
             or not _DIGEST_RE.fullmatch(sha)
             or not isinstance(count, int)
             or isinstance(count, bool)
+            or count < 1
             or entry["path"] != shard_path(name, jurisdiction, part, sha)
             or entry["path"] in seen
         ):

@@ -106,6 +106,7 @@ def _texts(changes: dict[str, Document | None]) -> dict[str, str | None]:
 
     texts: dict[str, str | None] = {}
     total = 0
+    lists = False
     for path, document in changes.items():
         _check_path(path)
         if document is None:
@@ -113,18 +114,24 @@ def _texts(changes: dict[str, Document | None]) -> dict[str, str | None]:
             continue
         text = _dump(document)
         size = text_bytes(text)
+        lists = lists or path.startswith("lists/")
         if size > MAX_FILE_BYTES:
+            rule = f"; {SHARD_RULE}" if path.startswith("lists/") else ""
             raise QueueError(
                 f"queue document {path} is {size:,} bytes, over the file limit "
-                f"of {MAX_FILE_BYTES:,}; {SHARD_RULE}"
+                f"of {MAX_FILE_BYTES:,}{rule}"
             )
         total += size
         texts[path] = text
     if total > MAX_COMMIT_BYTES:
+        rule = (
+            f"; {SHARD_RULE}, and the shards go in their own commits before the index"
+            if lists
+            else ""
+        )
         raise QueueError(
             f"one queue commit would carry {total:,} bytes, over the limit of "
-            f"{MAX_COMMIT_BYTES:,} per commit; {SHARD_RULE}, and shards are "
-            "written in their own commits"
+            f"{MAX_COMMIT_BYTES:,} per commit{rule}"
         )
     return texts
 
@@ -155,6 +162,10 @@ class _LocalSnapshot:
 
     def text(self, path: str) -> str | None:
         return self._texts.get(path)
+
+    def blob(self, path: str) -> str | None:
+        text = self._texts.get(path)
+        return None if text is None else git_blob_sha(text.encode())
 
     def read(self, path: str) -> Document | None:
         text = self._texts.get(path)
@@ -349,6 +360,11 @@ class _GitHubSnapshot:
         if path not in self._blobs:
             return None
         return self._store._blob_text(self._blobs[path])
+
+    def blob(self, path: str) -> str | None:
+        """The git blob sha of ``path``, without its bytes."""
+
+        return self._blobs.get(path)
 
     def read(self, path: str) -> Document | None:
         text = self.text(path)
@@ -636,6 +652,11 @@ class _GitSnapshot:
         if path not in self._blobs:
             return None
         return self._store._blob_text(self._blobs[path])
+
+    def blob(self, path: str) -> str | None:
+        """The git blob sha of ``path``, without its bytes."""
+
+        return self._blobs.get(path)
 
     def read(self, path: str) -> Document | None:
         text = self.text(path)
