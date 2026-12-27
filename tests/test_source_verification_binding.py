@@ -344,18 +344,199 @@ def test_an_edit_that_changes_another_value_is_refused(monkeypatch):
         bind(PATH_ONLY)
 
 
-def test_an_unquoted_all_digit_pin_is_a_number_and_so_a_conflict():
-    """YAML reads it as an integer; the same digits as a string do not match."""
-    digits = "1" * 64
-    text = PATH_ONLY.replace(
+def hash_like(start: str, fill: str = "7") -> str:
+    return start + fill * (64 - len(start))
+
+
+# Hashes that some YAML reader takes for a number when they have no quotes.
+NUMBER_LIKE_PINS = {
+    "0b": hash_like("0b65dde4ebaf"),
+    "0b and binary digits": hash_like("0b", "1"),
+    "digits": hash_like("1"),
+    "digits after a zero": hash_like("0"),
+    "octal digits": hash_like("0", "1"),
+    "exponent": hash_like("12e34"),
+}
+
+
+def with_pin(written: str, *, path: str = PATH) -> str:
+    return PATH_ONLY.replace(
         f"    corpus_citation_path: {PATH}\n",
-        f"    corpus_citation_path: {PATH}\n    source_sha256: {digits}\n",
+        f"    corpus_citation_path: {path}\n    source_sha256: {written}\n",
     )
-    assert isinstance(
-        yaml.safe_load(text)["module"]["source_verification"]["source_sha256"], int
+
+
+@pytest.mark.parametrize("pin", NUMBER_LIKE_PINS.values(), ids=NUMBER_LIKE_PINS)
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_right_hash_without_quotes_is_written_again_in_quotes(pin, newline):
+    attestation = {**ATTESTATION, "source_sha256": pin}
+    text = with_pin(pin).replace("\n", newline)
+    with pytest.raises(AdmissionError):
+        read_candidate_source_pin(text.encode())
+
+    result = bind(text, attestation)
+
+    assert result.edits == ("rewrite_source_sha256",)
+    # Exactly the line that a module without the hash gets, and nothing else.
+    assert result.content.decode() == with_pin(f"'{pin}'").replace("\n", newline)
+    assert result.content == bind(PATH_ONLY.replace("\n", newline), attestation).content
+    assert read_candidate_source_pin(result.content) == (PATH, pin)
+    assert bind_source_verification(result.content, attestation).edits == ()
+    with pytest.raises(SourceBindingError) as caught:
+        check_source_verification(text.encode(), attestation)
+    assert caught.value.kind == "unbound"
+    assert "source_sha256 is missing, not the attested value or not in the" in str(
+        caught.value
     )
-    with pytest.raises(SourceBindingConflict):
-        bind(text, {**ATTESTATION, "source_sha256": digits})
+    assert "corpus_citation_path" not in str(caught.value)
+
+
+def test_only_the_hash_of_the_module_is_written_again():
+    pin = NUMBER_LIKE_PINS["0b"]
+    line = f"source_sha256: {pin}"
+    text = (
+        f"{line}\nmodule:\n  {line}\n  source_verification:\n"
+        f"    # {line}\n    {line}  # {line}\n    corpus_citation_path: {PATH}\n"
+        f"  summary: |-\n    {line}\n"
+        f"rules:\n- name: r\n  source_verification:\n    {line}\n"
+    )
+    result = bind(text, {**ATTESTATION, "source_sha256": pin})
+    assert result.edits == ("rewrite_source_sha256",)
+    assert result.content.decode() == text.replace(
+        f"    {line}  # {line}\n", f"    source_sha256: '{pin}'  # {line}\n"
+    )
+
+
+def test_a_hash_is_written_again_beside_the_other_edits():
+    pin = NUMBER_LIKE_PINS["digits"]
+    attestation = {**FALLBACK, "source_sha256": pin}
+    parent = bind(with_pin(pin, path=RESOLVED), attestation)
+    assert parent.edits == ("replace_corpus_citation_path", "rewrite_source_sha256")
+    assert parent.content.decode() == with_pin(f"'{pin}'")
+    alone = bind(
+        f"module:\n  source_verification:\n    source_sha256: {pin}\n", attestation
+    )
+    assert alone.edits == ("insert_corpus_citation_path", "rewrite_source_sha256")
+    assert alone.content.decode() == (
+        "module:\n  source_verification:\n"
+        f"    corpus_citation_path: {PATH}\n    source_sha256: '{pin}'\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "path, written",
+    [
+        ("us-la/statute/47:294", "us-la/statute/47:294"),
+        ("0x1f", "0x1f"),
+        ("0o17", "0o17"),
+        ("0b101", "0b101"),
+        ("1234", "1234"),
+        ("xx/manual/a b", "xx/manual/a b"),
+        (PATH, f"!!str {PATH}"),
+        (PATH, '"xx/statute/1\\x2f2"'),
+    ],
+)
+def test_a_right_path_is_written_again_in_the_plain_form(path, written):
+    attestation = {
+        "requested_corpus_citation_path": path,
+        "resolved_corpus_citation_path": path,
+        "source_sha256": PIN,
+    }
+    text = with_pin(PIN, path=written)
+    result = bind(text, attestation)
+    assert result.edits == ("rewrite_corpus_citation_path",)
+    rendered = path if path == PATH else f"'{path}'"
+    assert result.content.decode() == with_pin(PIN, path=rendered)
+    assert read_candidate_source_pin(result.content) == (path, PIN)
+    quoted = with_pin(PIN, path=f'"{path}"')
+    assert bind(quoted, attestation).content.decode() == quoted
+
+
+def test_a_path_with_a_quote_or_a_backslash_is_judged_as_before():
+    """The line reader follows no escape, so writing the value again is no help."""
+    from axiom_encode.source_verification_binding import SourceBindingPlainFormError
+
+    for path, read, unread in (
+        ("xx/o'b", '"xx/o\'b"', "'xx/o''b'"),
+        ("xx/a\\b", None, "'xx/a\\b'"),
+        ("xx/a\\b", None, '"xx/a\\\\b"'),
+    ):
+        attestation = {**ATTESTATION, "requested_corpus_citation_path": path}
+        if read is not None:
+            assert bind(with_pin(PIN, path=read), attestation).edits == ()
+        with pytest.raises(SourceBindingPlainFormError):
+            bind(with_pin(PIN, path=unread), attestation)
+
+
+@pytest.mark.parametrize("pin", NUMBER_LIKE_PINS.values(), ids=NUMBER_LIKE_PINS)
+def test_a_string_tag_or_an_escape_says_the_same_hash(pin):
+    attestation = {**ATTESTATION, "source_sha256": pin}
+    for written in (
+        f"!!str {pin}",
+        f"!!str '{pin}'",
+        f'"\\x{ord(pin[0]):02x}{pin[1:]}"',
+    ):
+        result = bind(with_pin(written), attestation)
+        assert result.edits == ("rewrite_source_sha256",)
+        assert result.content.decode() == with_pin(f"'{pin}'")
+    for written in (f"'{pin}'", f'"{pin}"'):
+        assert bind(with_pin(written), attestation).edits == ()
+
+
+@pytest.mark.parametrize(
+    "start, written",
+    [
+        # Another hash, in the same forms.
+        ("0b65", hash_like("0b66")),
+        ("0b65", hash_like("0B65")),
+        ("0b65", hash_like("0x65")),
+        ("0b65", hash_like("0o65")),
+        ("0b65", hash_like("0b65")[:-1]),
+        ("0b65", hash_like("0b65") + "7"),
+        ("0b65", hash_like("0b65") + "#7"),
+        ("1", hash_like("2")),
+        # The same number, written in another way.
+        ("1", "+" + hash_like("1")),
+        ("1", hash_like("1")[:3] + "_" + hash_like("1")[3:]),
+        ("1", hash_like("1") + ".0"),
+        ("1", hex(int(hash_like("1")))),
+        ("0", hash_like("0").lstrip("0")),
+        # A tag that makes it a number, or a tag that leaves it one.
+        ("1", "!!int " + hash_like("1")),
+        ("1", "!!int '" + hash_like("1") + "'"),
+        ("1", "! " + hash_like("1")),
+        ("0b65", "[" + hash_like("0b65") + "]"),
+        ("1", "\n      " + hash_like("1")),
+    ],
+)
+def test_a_hash_that_differs_in_the_text_stays_a_conflict(start, written):
+    pin = hash_like(start)
+    with pytest.raises(SourceBindingConflict) as caught:
+        bind(with_pin(written), {**ATTESTATION, "source_sha256": pin})
+    assert pin[:12] not in str(caught.value)
+
+
+@pytest.mark.parametrize("pin", NUMBER_LIKE_PINS.values(), ids=NUMBER_LIKE_PINS)
+@pytest.mark.parametrize(
+    "written, shape",
+    [
+        ("&h {}", "anchor"),
+        ("&h !!str {}", "anchor"),
+        ("*h", "alias"),
+        (">-\n      {}", "multi-line or block-scalar"),
+        ("|-\n      {}", "multi-line or block-scalar"),
+        ("|\n      {}", "multi-line or block-scalar"),
+        ("!!str\n      {}", "multi-line or block-scalar"),
+        ("{}\n    source_sha256: '{}'", "duplicate"),
+        ("'{}'\n    source_sha256: {}", "duplicate"),
+    ],
+)
+def test_a_right_hash_in_an_unhandled_shape_is_still_refused(pin, written, shape):
+    text = with_pin(written.replace("{}", pin))
+    if written.startswith("*"):
+        text = f"base: &h {pin}\n" + text
+    with pytest.raises(SourceBindingShapeError, match=shape):
+        bind(text, {**ATTESTATION, "source_sha256": pin})
 
 
 def test_the_proof_compares_values_with_their_types():

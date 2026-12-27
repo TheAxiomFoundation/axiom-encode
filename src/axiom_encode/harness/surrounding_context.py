@@ -94,6 +94,7 @@ from axiom_encode.corpus_resolver import (
     iter_active_local_corpus_rows,
     parent_citation_paths,
 )
+from axiom_encode.generalist_review_chunks import quoted_block
 
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
@@ -908,12 +909,20 @@ unit applies.
 """
 
 
-def reviewer_guidance(context: SurroundingContext | None) -> str:
-    """The reviewer's context section; empty when there is nothing to give."""
+def reviewer_guidance(
+    context: SurroundingContext | None, *, marked: bool = False
+) -> str:
+    """The reviewer's context section; empty when there is nothing to give.
+
+    ``marked`` puts the text into a block that carries its digest. The heading
+    needs no such block: it is one quoted line.
+    """
 
     if context is None:
         return ""
-    return _reviewer_text_guidance(context) + _reviewer_heading_guidance(context)
+    return _reviewer_text_guidance(context, marked=marked) + _reviewer_heading_guidance(
+        context
+    )
 
 
 def _reviewer_heading_guidance(context: SurroundingContext) -> str:
@@ -927,7 +936,7 @@ Publisher heading of the source slice: {json.dumps(context.unit_heading, ensure_
 - NOT blocking: the heading names the subject of the slice ("Vehicles", "Proof of age"), its position in the document or its type of text ("Exceptions", "Procedures", "Part 3"). A case about another fact, item or document is no concrete case for (2). What the citation of the source already says (its State, a manual for one program) needs no other carrier. Do not ask that a name, a label or the summary repeats a word of the heading. An effective date, a revision date or a section number in the heading is by itself no condition (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading."""
 
 
-def _reviewer_text_guidance(context: SurroundingContext) -> str:
+def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:
     text = context.text
     if context.incomplete:
         return f"""
@@ -959,6 +968,11 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
             "the whole parent rule, omits the parent's other items, conditions or "
             "amounts, or states the slice's condition without its effect"
         )
+    given = f"""=== BEGIN SURROUNDING CONTEXT ===
+{text.rstrip()}
+=== END SURROUNDING CONTEXT ==="""
+    if marked:
+        given = quoted_block("SURROUNDING CONTEXT", text.rstrip()).rstrip("\n")
     return f"""
 
 Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
@@ -966,6 +980,4 @@ Surrounding context: {what}, each part under its corpus citation path. It is aut
 - NOT blocking: the RuleSpec does not restate {whole}.
 - For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
-=== BEGIN SURROUNDING CONTEXT ===
-{text.rstrip()}
-=== END SURROUNDING CONTEXT ==="""
+{given}"""
