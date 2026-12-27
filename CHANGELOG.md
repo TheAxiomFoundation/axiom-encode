@@ -1,3 +1,7 @@
+## 0.2.2562
+
+- Count the numbers on lines that begin with a heading word (#3289)
+
 ## 0.2.2561
 
 - Program check: give each composer request one place (#3286)
