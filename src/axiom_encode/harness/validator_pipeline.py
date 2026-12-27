@@ -11533,6 +11533,7 @@ def _rule_atom_numeric_evidence_items_by_path(
     require_body_bound_evidence: bool = True,
     listed_unit_paths: frozenset[str] = frozenset(),
     module_unit_paths: frozenset[str] = frozenset(),
+    neighbour_page_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11548,6 +11549,8 @@ def _rule_atom_numeric_evidence_items_by_path(
     that text holds every sibling paragraph too, so the atom must quote the
     words that state its number (#2812).
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
+    An atom on one of ``neighbour_page_paths`` gives nothing either: the encoder
+    got that page only to read a cut sentence or list (#2813).
 
     ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
     that a migrated plural module lists beside its primary. An atom that cites
@@ -11586,6 +11589,8 @@ def _rule_atom_numeric_evidence_items_by_path(
         citation_path = (
             citation_identity.strip() if citation_identity is not None else ""
         )
+        if citation_path.strip("/") in neighbour_page_paths:
+            continue
         resolved_text = (
             proof_source_texts.get(citation_path)
             if proof_source_texts is not None and citation_path
@@ -19923,6 +19928,30 @@ def _unquoted_ancestor_literal_hint(
     return ""
 
 
+def _neighbour_page_literal_hint(
+    owner: tuple[Any, str] | None, neighbour_page_paths: frozenset[str]
+) -> str:
+    """Say so when an atom at this literal's own path cites a neighbour page."""
+
+    if owner is None or not neighbour_page_paths:
+        return ""
+    rule, literal_path = owner
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        if str(atom.get("path") or "").strip() != literal_path:
+            continue
+        if not isinstance(source, dict):
+            continue
+        cited = str(source.get("corpus_citation_path") or "").strip().strip("/")
+        if cited in neighbour_page_paths:
+            return (
+                f" `{cited}` is the page beside this unit. It is shown to read the "
+                "sentence or list that the page break cuts, and grounds no number: "
+                "import that page's rule, or use an input that names the amount."
+            )
+    return ""
+
+
 def _ungrounded_from_values(
     grounding_values: Sequence[tuple[int, str, float]],
     source: str,
@@ -20168,6 +20197,7 @@ def evaluate_numeric_grounding_values_scoped(
     authoritative_source_text: str | None = None,
     require_body_bound_proof_evidence: bool = True,
     owners: list[tuple[Any, str]] | None = None,
+    neighbour_page_paths: frozenset[str] = frozenset(),
 ) -> list[tuple[int, str, float, bool]]:
     """Evaluate anchored literals against separately profiled evidence items.
 
@@ -20210,6 +20240,7 @@ def evaluate_numeric_grounding_values_scoped(
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
             module_unit_paths=module_unit_paths,
+            neighbour_page_paths=neighbour_page_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20323,6 +20354,7 @@ def find_ungrounded_numeric_issues_scoped(
     require_body_bound_proof_evidence: bool = True,
     require_complete_source_unit: bool = False,
     amendment_source_texts: Mapping[str, str] | None = None,
+    neighbour_page_paths: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Ground each rule's literals against the provisions that rule actually cites.
 
@@ -20334,6 +20366,9 @@ def find_ungrounded_numeric_issues_scoped(
     single-source grounding: a fabricated number still fails unless it appears in a
     provision that rule genuinely cites. Falls back to whole-module single-source
     grounding when the content cannot be parsed per rule.
+
+    ``neighbour_page_paths`` names the manual pages that the encoder got only to
+    read a cut sentence or list; a quote of one of them grounds no number.
     """
     module_source = (module_source_text or "").strip()
     try:
@@ -20369,6 +20404,7 @@ def find_ungrounded_numeric_issues_scoped(
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
             module_unit_paths=module_unit_paths,
+            neighbour_page_paths=neighbour_page_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20396,6 +20432,7 @@ def find_ungrounded_numeric_issues_scoped(
         proof_source_texts=proof_source_texts,
         require_body_bound_proof_evidence=require_body_bound_proof_evidence,
         owners=owners,
+        neighbour_page_paths=neighbour_page_paths,
     )
     for (_line, raw, value, grounded), owner in itertools.zip_longest(
         decisions, owners
@@ -20420,10 +20457,12 @@ def find_ungrounded_numeric_issues_scoped(
         ancestor_hint = _unquoted_ancestor_literal_hint(
             value, owner, proof_source_texts, module_unit_paths
         )
+        page_hint = _neighbour_page_literal_hint(owner, neighbour_page_paths)
         issue = (
             "Ungrounded generated numeric literal: "
             f"{display} does not appear as a substantive numeric value in the source text."
             f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}{ancestor_hint}"
+            f"{page_hint}"
         )
         if issue not in seen:
             seen.add(issue)

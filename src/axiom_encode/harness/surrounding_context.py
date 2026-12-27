@@ -1,8 +1,8 @@
 """Text around a source unit that decides how the unit applies.
 
-A unit's row holds its own text only. Text outside it can decide
-what the unit does, and to whom, and a page break can cut a sentence in two.
-This module finds such text for the encoder and the reviewer.
+A unit's row holds its own text only. Text outside it can decide what the unit
+does, and to whom, and a page break can cut a sentence in two. This module finds
+such text for the encoder and the reviewer.
 
 **Ancestors of a statute or regulation unit.** The words that say what a child
 paragraph does ("The following are excluded:") often stand in the row above
@@ -61,10 +61,14 @@ the pre-encode gate then stops the encode before any model call.
 **The next or the previous PDF page of a manual.** A unit that is one page
 (``<document>/page-<n>``) can start or end in the middle of a sentence or a
 list. It gets the neighbour page, whole and as stored, on a side whose break is
-proven open (``page_breaks.py``), and nothing on the other side. A side where
-that is not proven is reported with a reason. A closed break gives nothing and
-reports nothing: an exception that the next page states in a new sentence is
-not shown.
+proven open (``page_breaks.py``), and nothing on the other side. The two pages
+must be neighbours in print: the same document, source file and version, each
+with the page number of its path in its metadata, and both given by the ordinary
+resolver as one row. A side where one of these is missing, or where the break is
+not proven, is reported with a reason. A closed break gives nothing and
+reports nothing: an exception that the next page states in a new sentence is not
+shown. The neighbour helps to read the unit: a number that only the neighbour
+states is not proven by it (:func:`neighbour_page_paths`).
 
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
@@ -72,8 +76,8 @@ excerpt. A proof atom may quote it only under the citation path that prints
 it; under the unit's path the excerpt check refuses it.
 
 A unit whose ancestors have no own text, and a unit with no other block on its
-page, get nothing at all; so does a page whose breaks are both closed. A heading is a label of text that is given; a heading
-alone is not given.
+page, get nothing at all; so does a page whose breaks are both closed. A heading
+is a label of text that is given; a heading alone is not given.
 """
 
 from __future__ import annotations
@@ -82,6 +86,7 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
@@ -89,12 +94,14 @@ from axiom_encode.cfr_block_outline import (
 )
 from axiom_encode.corpus_resolver import (
     ActiveCorpusBodyRow,
+    CorpusResolutionError,
     LocalCorpusRelease,
     iter_active_local_corpus_rows,
     parent_citation_paths,
+    resolve_local_corpus_source,
 )
 
-from .page_breaks import CLOSED, OPEN, break_state, page_body
+from .page_breaks import CLOSED, OPEN, state_after
 
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
@@ -111,12 +118,17 @@ SECTION_NOT_READ = "section-layout-not-read"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
 PAGE_BREAK_NOT_PROVEN = "page-break-not-proven-open"
 PAGES_TOO_LONG = "neighbour-pages-too-long"
+PAGE_NOT_STORED = "page-not-stored"
+PAGE_OF_ANOTHER_EDITION = "page-of-another-source-file-or-version"
+PAGE_NUMBER_DIFFERS = "page-number-of-path-and-metadata-differ"
+PAGE_REFUSED = "page-refused-by-the-resolver"
+PAGE_TEXT_IN_LOWER_ROWS = "page-text-stands-in-lower-rows"
 CHILD_TEXT_PRINTED = "text-of-a-lower-row-inside-this-row"
 
 #: The most text of other page blocks that a unit gets, in characters. It
 #: counts the stored bodies; headings and labels come on top.
 PAGE_BLOCK_TEXT_LIMIT = 40_000
-_PAGE_PATH = re.compile(r"(?P<document>.+)/page-(?P<number>[1-9][0-9]*)")
+_PAGE_PATH = re.compile(r"(?P<document>[^/]+/manual/.+)/page-(?P<number>[1-9][0-9]*)")
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
@@ -817,44 +829,71 @@ def page_blocks(
     )
 
 
+def _page_refusal(
+    page: ActiveCorpusBodyRow, unit: ActiveCorpusBodyRow, release: LocalCorpusRelease
+) -> str | None:
+    """Why a page is no page of the unit's print, or ``None``."""
+
+    edition = (unit.row.source_path, unit.row.version)
+    if (page.row.source_path, page.row.version) != edition:
+        return PAGE_OF_ANOTHER_EDITION
+    path = page.row.citation_path
+    if str(page.metadata.get("page_number")) != path.rpartition("/page-")[2]:
+        return PAGE_NUMBER_DIFFERS
+    try:
+        resolved = resolve_local_corpus_source(path, release, _exact_only=True)
+    except CorpusResolutionError:
+        return PAGE_REFUSED
+    return PAGE_TEXT_IN_LOWER_ROWS if resolved.component_rows else None
+
+
 def neighbour_pages(
-    citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
+    citation_path: str,
+    rows: Mapping[str, ActiveCorpusBodyRow],
+    *,
+    release: LocalCorpusRelease,
 ) -> SurroundingContext:
     """The page before and the page after a page unit, each only when the
     sentence or list at that break is proven to run on."""
 
-    unit = _PAGE_PATH.fullmatch(citation_path)
-    if unit is None or citation_path not in rows:
+    path = _PAGE_PATH.fullmatch(citation_path)
+    if path is None or citation_path not in rows:
         return SurroundingContext()
-    number, source = int(unit["number"]), rows[citation_path].row.source_path
-    stored = {
+    number, unit = int(path["number"]), rows[citation_path]
+    pages = {
         int(page["number"]): row
-        for path, row in rows.items()
-        if (page := _PAGE_PATH.fullmatch(path))
-        and page["document"] == unit["document"]
-        and row.row.source_path == source
+        for page, row in ((_PAGE_PATH.fullmatch(at), rows[at]) for at in rows)
+        if page is not None and page["document"] == path["document"]
     }
-    texts = {at: row.body for at, row in stored.items()}
-    own = page_body(texts, number)
+    # The pages at one break, and the two on each side that show its headers.
+    near = {at: pages[at] for at in range(number - 3, number + 4) if at in pages}
+    refused = {at: _page_refusal(row, unit, release) for at, row in near.items()}
+    texts = {at: row.body for at, row in near.items() if refused[at] is None}
     given: list[PageBlock] = []
     unproven: list[UnprovenText] = []
     for at in (number - 1, number + 1):
-        if not texts.get(at, "").strip():
+        row = near.get(at)
+        if row is None:
+            if min(pages) < at < max(pages):
+                missing = f"{path['document']}/page-{at}"
+                unproven.append(UnprovenText(missing, PAGE_NOT_STORED))
             continue
-        other, row = page_body(texts, at), stored[at]
-        state = break_state(other, own) if at < number else break_state(own, other)
-        if state == OPEN:
-            given.append(
-                PageBlock(
-                    citation_path=row.row.citation_path,
-                    heading=_one_line(row.heading),
-                    body=row.body.strip(),
-                    after_unit=at > number,
-                    body_sha256=row.row.body_sha256,
+        reason = refused[number] or refused[at]
+        if reason is None:
+            state = state_after(texts, min(at, number))
+            if state == OPEN:
+                given.append(
+                    PageBlock(
+                        citation_path=row.row.citation_path,
+                        heading=_one_line(row.heading),
+                        body=row.body.strip(),
+                        after_unit=at > number,
+                        body_sha256=row.row.body_sha256,
+                    )
                 )
-            )
-        elif state != CLOSED:
-            unproven.append(UnprovenText(row.row.citation_path, PAGE_BREAK_NOT_PROVEN))
+            reason = None if state in (OPEN, CLOSED) else PAGE_BREAK_NOT_PROVEN
+        if reason is not None:
+            unproven.append(UnprovenText(row.row.citation_path, reason))
     if sum(len(page.body) for page in given) > PAGE_BLOCK_TEXT_LIMIT:
         unproven += [UnprovenText(page.citation_path, PAGES_TOO_LONG) for page in given]
         given = []
@@ -880,7 +919,7 @@ def surrounding_context(
     elif block is not None:
         top, build = block.group("page"), page_blocks
     elif page := _PAGE_PATH.fullmatch(citation_path):
-        top, build = page["document"], neighbour_pages
+        top, build = page["document"], partial(neighbour_pages, release=release)
     else:
         return SurroundingContext()
     jurisdiction, document_class = citation_path.split("/")[:2]
@@ -895,6 +934,18 @@ def surrounding_context(
         if (row.row.citation_path + "/").startswith(top + "/")
     }
     return build(citation_path, rows)
+
+
+def neighbour_page_paths(
+    citation_path: str | None, release: LocalCorpusRelease
+) -> frozenset[str]:
+    """The pages that a page unit gets beside it. An amount that only one of them
+    states belongs to that page's own module and proves no number of the unit."""
+
+    if citation_path is None or _PAGE_PATH.fullmatch(citation_path) is None:
+        return frozenset()
+    context = surrounding_context(citation_path, release)
+    return frozenset(page.citation_path for page in context.neighbour_pages)
 
 
 _SCOPE = """\

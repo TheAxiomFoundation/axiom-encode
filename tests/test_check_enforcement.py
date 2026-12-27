@@ -1054,6 +1054,32 @@ def test_evaluation_passes_and_records_the_advisory_finding(tmp_path, monkeypatc
     assert record["fingerprint"] == _gates_issue().fingerprint
 
 
+def test_evaluation_keeps_a_neighbour_page_out_of_the_number_evidence(
+    tmp_path, monkeypatch
+):
+    """The page beside a cut page is given to read it, and proves no number."""
+
+    given = frozenset({"us-or/manual/odhs/open/page-645"})
+    asked, seen = [], []
+    monkeypatch.setattr(
+        evals._surrounding_context,
+        "neighbour_page_paths",
+        lambda path, _release: asked.append(path) or given,
+    )
+    for name in (
+        "evaluate_numeric_grounding_values_scoped",
+        "find_ungrounded_numeric_issues_scoped",
+    ):
+        monkeypatch.setattr(
+            evals,
+            name,
+            lambda *_args, **kwargs: seen.append(kwargs["neighbour_page_paths"]) or [],
+        )
+    _evaluate(tmp_path, monkeypatch, _advisory_ci_result())
+    assert asked == [CITATION]
+    assert seen == [given, given]
+
+
 def test_evaluation_stays_refused_by_another_finding(tmp_path, monkeypatch):
     other = _other_issue()
     metrics = _evaluate(tmp_path, monkeypatch, _advisory_ci_result(other))
