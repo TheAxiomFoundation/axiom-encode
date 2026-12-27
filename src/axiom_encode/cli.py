@@ -12048,10 +12048,8 @@ def _review_surrounding_context(
 ) -> _surrounding_context.SurroundingContext:
     """The text around the attested unit, as the encoder input holds it."""
 
-    from .harness.evals import review_surrounding_context
-
     requested = source_attestation.get("requested_corpus_citation_path")
-    return review_surrounding_context(
+    return _surrounding_context.surrounding_context(
         requested if isinstance(requested, str) else None, release
     )
 
