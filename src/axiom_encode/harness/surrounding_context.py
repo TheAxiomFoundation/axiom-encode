@@ -93,6 +93,7 @@ from axiom_encode.corpus_resolver import (
     iter_active_local_corpus_rows,
     parent_citation_paths,
 )
+from axiom_encode.generalist_review_chunks import quoted_block
 
 from .page_breaks import CLOSED, OPEN, break_state, page_body
 
@@ -980,8 +981,13 @@ unit applies.
 """
 
 
-def reviewer_guidance(context: SurroundingContext | None) -> str:
-    """The reviewer's context section; empty when there is no text to give."""
+def reviewer_guidance(
+    context: SurroundingContext | None, *, marked: bool = False
+) -> str:
+    """The reviewer's context section; empty when there is no text to give.
+
+    ``marked`` puts the text into a block that carries its digest.
+    """
 
     text = context.text if context is not None else ""
     if context is not None and context.incomplete:
@@ -1030,6 +1036,11 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
             "the whole parent rule, omits the parent's other items, conditions or "
             "amounts, or states the slice's condition without its effect"
         )
+    given = f"""=== BEGIN SURROUNDING CONTEXT ===
+{text.rstrip()}
+=== END SURROUNDING CONTEXT ==="""
+    if marked:
+        given = quoted_block("SURROUNDING CONTEXT", text.rstrip()).rstrip("\n")
     return f"""
 
 Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
@@ -1037,6 +1048,4 @@ Surrounding context: {what}, each part under its corpus citation path. It is aut
 - NOT blocking: the RuleSpec does not restate {whole}.
 - For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
-=== BEGIN SURROUNDING CONTEXT ===
-{text.rstrip()}
-=== END SURROUNDING CONTEXT ==="""
+{given}"""

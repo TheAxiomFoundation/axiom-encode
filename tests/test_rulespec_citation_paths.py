@@ -36,7 +36,7 @@ import pytest
 
 from axiom_encode import content_merge_guard, prepare_signed_backfill
 from axiom_encode import rulespec_citation_paths as paths
-from axiom_encode.harness import evals
+from axiom_encode.harness import evals, validator_pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "axiom_encode"
@@ -100,6 +100,9 @@ CITATION_PATHS = {
     "us-ca/regulation/mpp/63-503.132": "us-ca/regulations/mpp/63-503/132.yaml",
     "us-co/regulation/10-ccr-2506-1/4.207.2": (
         "us-co/regulations/10-ccr-2506-1/4.207.2.yaml"
+    ),
+    "us-co/regulation/10-ccr-2506-1--edition-2026-10/4.207.3": (
+        "us-co/regulations/10-ccr-2506-1--edition-2026-10/4.207.3.yaml"
     ),
     "us-co/statute/26/26-2-703.5": "us-co/statutes/26/26-2-703.5.yaml",
     "us-la/statute/47:294": "us-la/statutes/47/294.yaml",
@@ -578,6 +581,7 @@ def test_the_two_copies_agree_on_a_generated_corpus():
     tails = (
         "", "26/1", "26/1/a/2/B", "7/273/9", "47:294", "47::294", "47:294:1",
         "26/26-2-703.5", "10-ccr-2506-1/4.207.2", "mpp/63-503.132",
+        "10-ccr-2506-1--edition-2026-10/4.207.3",
         "rulemaking/x", "Rulemaking/x.y", "legislation.gov.uk/ukpga/2012/5/section/4",
         "uksi/2013/376/regulation/22", "a/../b", "a/./b", "a//b", ".hidden",
         "trailing.", "x.yaml", "a b", "26/1\u20132", "/abs", "a/b/",
@@ -598,6 +602,45 @@ def test_the_two_copies_agree_on_a_generated_corpus():
         assert ours[0] in {"path", "ValueError"}, (citation, ours)
         outcomes.add(ours[0])
     assert outcomes == {"path", "ValueError"}
+
+
+@pytest.mark.parametrize(
+    ("document", "keeps_dots"),
+    [
+        ("10-ccr-2506-1", True),
+        ("10-ccr-2506-1--edition-2026-10", True),
+        ("9-ccr-2503-6--edition-2027-01", True),
+        # Only an edition of a year and a month counts, and only at the end.
+        ("10-ccr-2506-1--edition-2026", False),
+        ("10-ccr-2506-1--edition-2026-10-09", False),
+        ("10-ccr-2506-1-edition-2026-10", False),
+        ("10-ccr-2506-1--draft", False),
+        ("mpp--edition-2026-10", False),
+    ],
+)
+def test_a_dated_edition_of_a_colorado_rule_keeps_the_dotted_file_name(
+    document, keeps_dots
+):
+    """Three places read the file name of a Colorado section; they must agree."""
+
+    citation = f"us-co/regulation/{document}/4.207.3"
+    leaf = ("4.207.3",) if keeps_dots else ("4", "207", "3")
+    expected = PurePosixPath(
+        "us-co/regulations", document, *leaf[:-1], f"{leaf[-1]}.yaml"
+    )
+    assert paths.citation_rulespec_path(citation) == expected
+    assert validator_pipeline._corpus_citation_to_normalized_target(citation) == (
+        "regulations",
+        document,
+        *leaf,
+    )
+    cited = evals._import_target_to_statute_citation(
+        f"us-co:regulations/{document}/4.207.3#amount"
+    )
+    if keeps_dots:
+        assert (cited.section, cited.fragments) == ("4.207.3", ())
+    else:
+        assert cited is None
 
 
 @pytest.mark.parametrize("name", MOVED_FROM_EVALS)
