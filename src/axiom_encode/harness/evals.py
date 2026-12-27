@@ -2831,6 +2831,74 @@ def _amendment_targets_provision(
     )
 
 
+_US_CODE_TITLE = re.compile(r"\d+[a-z]?")
+# "us", "statute", title, section.
+_US_CODE_SECTION_DEPTH = 4
+
+
+def _us_code_section(segments: tuple[str, ...]) -> tuple[str, ...] | None:
+    """The section that a path of the U.S. Code stands in, or None for any other path."""
+
+    if (
+        len(segments) >= _US_CODE_SECTION_DEPTH
+        and segments[:2] == ("us", "statute")
+        and _US_CODE_TITLE.fullmatch(segments[2])
+    ):
+        return segments[:_US_CODE_SECTION_DEPTH]
+    return None
+
+
+def _cites_us_code_section(text: str, section: tuple[str, ...]) -> bool:
+    """Whether ``text`` cites the section ("7 U.S.C. 2015, 2022") or an open range."""
+
+    title, number = section[2], re.escape(section[3]).replace(r"\ ", "[^0-9A-Za-z]")
+    return bool(
+        re.search(
+            rf"\b{title}\s+U\.?\s*S\.?\s*C\.?[^;.]{{0,120}}?"
+            rf"(?:(?<![0-9A-Za-z]){number}(?![0-9A-Za-z])|\bet\.?\s+seq)",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _amendment_names_other_us_code_sections(
+    row: _corpus_resolver.ActiveCorpusBodyRow,
+    target_citation_path: str,
+    *,
+    release_sections: Callable[[], frozenset[tuple[str, ...]]],
+) -> bool:
+    """Whether each declared target is in another section of the U.S. Code than the unit.
+
+    A whole title of the Code is one stored document, so the document match alone
+    would attach one act on 7 U.S.C. 2015(f) to every unit of title 7. The section is
+    the smallest part that counts: Public Law 119-21, section 10102(c), declares only
+    2015(o)(7) and also renumbers 2015(o)(8). These rows keep the document match:
+
+    * a row without a provision target or without a text of its own;
+    * a target in words, above a section, or in a section that the release does not have;
+    * a text that cites the unit's section, or a range without an end ("et seq.").
+    """
+
+    unit_section = _us_code_section(
+        _normalized_citation_path_segments(target_citation_path)
+    )
+    if (
+        unit_section is None
+        or not any(_amendment_provision_targets(row.metadata))
+        or not (row.body or "").strip()
+        or _cites_us_code_section(row.body or "", unit_section)
+    ):
+        return False
+    return all(
+        (section := _us_code_section(_normalized_citation_path_segments(value)))
+        is not None
+        and section != unit_section
+        and section in release_sections()
+        for value in _amendment_target_values(row.metadata)
+    )
+
+
 def _amendment_shares_target_scope(
     metadata: Mapping[str, Any], target_citation_path: str
 ) -> bool:
@@ -2972,9 +3040,25 @@ def _discover_amendment_documents(
             )
         return resolved_evidence[row.row]
 
+    @functools.cache
+    def release_sections() -> frozenset[tuple[str, ...]]:
+        return frozenset(
+            section
+            for item in rows
+            if (
+                section := _us_code_section(
+                    _normalized_citation_path_segments(item.row.citation_path)
+                )
+            )
+        )
+
     for row in rows:
         row_document_key = row.row.source_path or row.row.citation_path
         if row_document_key == target_document_key or not _is_amendment_row(row):
+            continue
+        if _amendment_names_other_us_code_sections(
+            row, target_citation_path, release_sections=release_sections
+        ):
             continue
         structured_match = _amendment_targets_provision(
             row.metadata, target_citation_path
