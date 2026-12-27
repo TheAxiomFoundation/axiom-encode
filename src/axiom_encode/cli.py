@@ -12054,6 +12054,19 @@ def _review_surrounding_context(
     )
 
 
+def _reviewed_unit(
+    source_attestation: Mapping[str, object], release: LocalCorpusRelease
+) -> tuple[str, str] | None:
+    """The path and text of the attested unit, by which its entries are found."""
+
+    from axiom_encode.harness.evals import reviewed_unit_source
+
+    requested = source_attestation.get("requested_corpus_citation_path")
+    return reviewed_unit_source(
+        "", requested if isinstance(requested, str) else None, release
+    )
+
+
 def _promotion_generalist_review_record(
     *,
     source_text: str,
@@ -12061,6 +12074,7 @@ def _promotion_generalist_review_record(
     applied: Mapping[Path, bytes],
     rulespec_relative: Path,
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
+    reviewed_unit: tuple[str, str] | None = None,
 ) -> dict[str, object]:
     """Review one promoted unit and return its required review record."""
 
@@ -12070,6 +12084,7 @@ def _promotion_generalist_review_record(
         applied=applied,
         rulespec_relative=rulespec_relative,
         surrounding_context=surrounding_context,
+        reviewed_unit=reviewed_unit,
     )
     return record
 
@@ -12082,6 +12097,7 @@ def _promotion_generalist_review(
     rulespec_relative: Path,
     advisory_context: str = "",
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
+    reviewed_unit: tuple[str, str] | None = None,
 ) -> tuple[dict[str, object], object]:
     """Review one unit; return its review record and the reviewer's result.
 
@@ -12106,6 +12122,7 @@ def _promotion_generalist_review(
         cwd=cwd,
         advisory_context=advisory_context,
         surrounding_context=surrounding_context,
+        reviewed_unit=reviewed_unit,
     )
     return _reviewed_unit_record(review, applied, rulespec_relative), review
 
@@ -12144,6 +12161,7 @@ def _review_staged_rulespec_pair(
     cwd: Path,
     advisory_context: str = "",
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
+    reviewed_unit: tuple[str, str] | None = None,
 ) -> ValidationResult:
     from axiom_encode.harness.evals import generalist_review_source
     from axiom_encode.harness.validator_pipeline import run_generalist_review
@@ -12160,6 +12178,7 @@ def _review_staged_rulespec_pair(
                 source_text,
                 advisory_context=advisory_context,
                 surrounding_context=surrounding_context,
+                reviewed_unit=reviewed_unit,
             ),
             cwd=cwd,
         )
@@ -12709,6 +12728,9 @@ def cmd_promote_reviewed_candidate(args):
                             applied=unit["before"],
                             rulespec_relative=unit["rulespec_relative"],
                             surrounding_context=_review_surrounding_context(
+                                unit["source_attestation"], local_corpus_release
+                            ),
+                            reviewed_unit=_reviewed_unit(
                                 unit["source_attestation"], local_corpus_release
                             ),
                         )
@@ -16883,6 +16905,9 @@ def _create_review_record(args) -> int:
             rulespec_relative=relative,
             advisory_context="" if replacement is None else replacement["context"],
             surrounding_context=_review_surrounding_context(
+                source_unit.source_attestation, corpus_release
+            ),
+            reviewed_unit=_reviewed_unit(
                 source_unit.source_attestation, corpus_release
             ),
         )
@@ -44059,6 +44084,7 @@ def _review_validated_apply_pair(
     source_text: str,
     cwd: Path,
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
+    reviewed_unit: tuple[str, str] | None = None,
 ) -> GeneralistReviewState:
     """Review the validated pair when apply differs from standalone review."""
     if not isinstance(getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None), dict):
@@ -44083,6 +44109,7 @@ def _review_validated_apply_pair(
                 source_in_prompt=True,
             ),
             surrounding_context=surrounding_context,
+            reviewed_unit=reviewed_unit,
         )
     except Exception as exc:
         print(f"  generalist_re_review=error:{type(exc).__name__}")
@@ -52622,6 +52649,9 @@ def _run_encode_attempt(
                             source_text=source_unit.body,
                             cwd=policy_repo_path,
                             surrounding_context=_review_surrounding_context(
+                                source_unit.source_attestation, corpus_release
+                            ),
+                            reviewed_unit=_reviewed_unit(
                                 source_unit.source_attestation, corpus_release
                             ),
                         )
