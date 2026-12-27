@@ -17,7 +17,10 @@ import yaml
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_stops import Answer, People, program_entries
 from tests.process_limits import HANG_TIMEOUT_SECONDS
-from tests.program_stand_in import without_the_tools  # noqa: F401
+from tests.program_stand_in import (
+    with_filters,  # noqa: F401
+    without_the_tools,  # noqa: F401
+)
 from tests.test_program_assemble import _rule, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
@@ -307,7 +310,10 @@ def test_a_count_of_payments_needs_no_stop(program: Program) -> None:
     assert result.report["lists"] == []
 
 
-def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) -> None:
+def test_the_stop_stands_on_the_relation_that_somebody_states(
+    program: Program,
+    with_filters,  # noqa: F811
+) -> None:
     # Nobody left after the filter is an answer; nobody stated is none.
     adults = {
         "name": "grown_people",
