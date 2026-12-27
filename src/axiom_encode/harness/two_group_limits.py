@@ -126,6 +126,7 @@ class Reading:
     cases: tuple[str, ...] = ()
     values: tuple[Any, Any] = ("yes", "no")
     turns: frozenset[tuple[Decimal, bool]] = frozenset()
+    source_text: str = ""
 
     def is_exact(self) -> bool:
         """Whether an answer turns at both limits, and only on the printed side."""
@@ -225,7 +226,8 @@ def read_two_group_limits(
         elif against and not agreed:
             result.against.append(against[0])
         elif readings:
-            result.unclear.append((against or readings)[0])
+            reading = (against or readings)[0]
+            result.unclear.append(replace(reading, source_text=source_text))
         elif pair in moved:
             result.unclear.append(replace(moved[pair], places=spots))
         else:
@@ -418,12 +420,22 @@ def _quoted(reading: Reading) -> str:
     """Both limits, each with the words of its own part."""
 
     if not reading.places:
-        return f"{_plain(reading.with_it)} and {_plain(reading.without)}"
+        # No part of its own: the text around the first print of each amount.
+        return " and ".join(
+            f"{_plain(amount)} in `{_around(reading.source_text, amount)}`"
+            for amount in (reading.with_it, reading.without)
+        )
     return " and ".join(
         f"{_plain(part.amount)} in `"
         f"{sc._bounded_source_feedback_excerpt(part.words, limit=260)}`"
         for part in reading.places[0]
     )
+
+
+def _around(text: str, amount: Decimal) -> str:
+    at = next(match for match, value in _amounts(text) if value == amount)
+    words = text[max(0, at.start() - 150) : at.end() + 90].replace("`", "'")
+    return " ".join(words.split())
 
 
 def _states_only(branch: Any, place: tuple[_Part, _Part], name: str) -> bool:

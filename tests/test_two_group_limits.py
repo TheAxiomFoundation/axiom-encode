@@ -505,7 +505,8 @@ def test_a_doubt_leaves_a_question_for_the_reviewer(doubt, own):
         item["input"][f"{PREFIX}#input.has_student"] = True
     reading = read(source, payload, companion)
     assert list(told(reading)) == ["unclear"]
-    assert two_group_limits.unclear_message(reading.unclear[0]).endswith("?")
+    message = two_group_limits.unclear_message(reading.unclear[0])
+    assert message.endswith("?") and "$3,000" in message and "$4,750" in message
 
 
 @pytest.mark.parametrize(
