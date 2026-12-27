@@ -1,0 +1,1 @@
+Read the dash in the subject line of a yearly US memorandum, such as `SUBJECT: SNAP – Fiscal Year 2027 Cost-of-Living Adjustments`, as typography. It was read as a subtraction in a document that prints an amount, and no true rule could satisfy it.
