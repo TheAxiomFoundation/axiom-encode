@@ -442,7 +442,8 @@ def matching(cite, text, *, joined=False, numbers=False):
 def lookup(cite, text):
     """The reviewed entries for this text, then the readings its words prove."""
     reviewed = matching(cite, text)
-    taken = [span(r) for r in reviewed]
+    # A condition that other modules decide says nothing about its numbers.
+    taken = [span(r) for r in reviewed if r["reading"] != "decided_elsewhere"]
     return reviewed + tuple(
         r
         for r in proven_readings.rows(cite, text)

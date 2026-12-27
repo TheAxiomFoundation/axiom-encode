@@ -31,7 +31,34 @@ RIGHT = {
 OUTPUTS = {"alien_status": "is_alien", "claim_status": "is_claimed", "income": "wages"}
 
 
-def entry(text, decided_by, law=LAW, **change):
+def asked(decided_by):
+    """The questions that an entry holds for its reviewer."""
+    places = [(a, *b) for a, borders in decided_by.items() for b in borders]
+    return [
+        *(
+            f"Is {address} the right output for this condition?"
+            for address in decided_by
+        ),
+        *(
+            f"Is {amount} the right amount for {address}, and does it go with the {side}"
+            " amounts?"
+            for address, amount, side in places
+        ),
+        "How are the addresses joined: does each one alone decide where the text says so?"
+        " Name one case for each address alone.",
+        "Does the unit's own result depend on the result in which the pairs are shown?",
+    ]
+
+
+def year(number):
+    return {
+        "period_kind": "tax_year",
+        "start": f"{number}-01-01",
+        "end": f"{number}-12-31",
+    }
+
+
+def entry(text, decided_by, law=LAW, questions=("Meaning",), **change):
     return {
         "citation_path": CITATION,
         "source_text_sha256": rr.text_sha256(law),
@@ -41,10 +68,7 @@ def entry(text, decided_by, law=LAW, **change):
         "decided_by": decided_by,
         "reason": "Made up",
         "not_examined": ["Meaning"],
-        "reviewer_must_verify": [
-            f"Is {address} the right output for this condition?"
-            for address in decided_by
-        ],
+        "reviewer_must_verify": list(questions),
         "author": "A",
         "reviewer": "B",
         "reviewed_at": "2026-01-01",
@@ -52,14 +76,18 @@ def entry(text, decided_by, law=LAW, **change):
     } | change
 
 
-BOTH = [entry(ALIEN_WORDS, {STATUS: []}), entry(DEPENDENT_WORDS, {CLAIM: []})]
+def reviewed(text, decided_by, law=LAW, **change):
+    return entry(text, decided_by, law, asked(decided_by), **change)
+
+
+BOTH = [reviewed(ALIEN_WORDS, {STATUS: []}), reviewed(DEPENDENT_WORDS, {CLAIM: []})]
 
 
 @pytest.fixture
 def finding(monkeypatch):
     """The pair finding of a file; a case is ``(facts there, facts here, results)``."""
 
-    def run(rules, cases, entries=BOTH, law=LAW, where=None, day="2021", targets=None):
+    def run(rules, cases, entries=BOTH, law=LAW, where=None, day=None, targets=None):
         lines = "\n".join(e if isinstance(e, str) else json.dumps(e) for e in entries)
         monkeypatch.setattr(rr, "load", lambda: rr.parse(lines))
         provider = json.dumps(
@@ -87,7 +115,7 @@ def finding(monkeypatch):
             rules,
             [
                 (
-                    c[3] if len(c) > 3 else day,
+                    c[3] if len(c) > 3 else day or year(2021),
                     {f"{module}input.{n}": v for n, v in c[0].items()} | c[1],
                     c[2],
                 )
@@ -166,6 +194,9 @@ AT_FACT = [
         ),
         pytest.param({CREDIT: f"not {ALIEN}"}, id="only repeats"),
         pytest.param(
+            {CREDIT: f"not {CLAIMED} and {FACT}  # {ALIEN}"}, id="only in a comment"
+        ),
+        pytest.param(
             {
                 ALIEN: [
                     ("2020-01-01", "alien_status", LAW),
@@ -182,6 +213,16 @@ AT_FACT = [
                 ]
             },
             id="two versions of the result",
+        ),
+        pytest.param(
+            {
+                "between": [
+                    ("2020-01-01", f"not {ALIEN}", LAW),
+                    ("2023-01-01", FACT, LAW),
+                ],
+                CREDIT: f"between and not {CLAIMED}",
+            },
+            id="two versions of a rule between",
         ),
     ],
 )
@@ -203,11 +244,34 @@ def test_other_rules_leave_the_demand(finding, rules):
         pytest.param(
             [NEITHER, case(True, False, credit=True), A_CLAIM], id="the same result"
         ),
-        pytest.param([NEITHER, (*AN_ALIEN, "2022"), A_CLAIM], id="another year"),
+        pytest.param([NEITHER, (*AN_ALIEN, year(2022)), A_CLAIM], id="another year"),
     ],
 )
 def test_other_pairs_leave_the_demand(finding, cases):
     assert ALIEN_WORDS in finding(RIGHT, cases)
+
+
+def test_one_result_shows_a_pair_for_each_address(finding):
+    audit = {"audit_is_open": f"not {CLAIMED} and {FACT}"}
+    rules = {**RIGHT, CREDIT: f"not {ALIEN} and {FACT}"} | audit
+    entries = [reviewed(EITHER, {STATUS: [], CLAIM: []}, EITHER_LAW)]
+    cases = [
+        case(both, both, {FACT: True}, not both, audit_is_open=not both)
+        for both in (False, True)
+    ]
+    assert EITHER in finding(rules, cases, entries, EITHER_LAW)
+
+
+MONTH = {"period_kind": "month", "start": "2024-03-01", "end": "2024-03-31"}
+
+
+def test_periods_are_read_as_the_runner_reads_them(finding):
+    assert (
+        finding(RIGHT, [(*NEITHER, "2024-03"), (*AN_ALIEN, MONTH), (*A_CLAIM, MONTH)])
+        is None
+    )
+    # The runner takes no bare year.
+    assert ALIEN_WORDS in finding(RIGHT, [(*c, "2021") for c in CASES])
 
 
 def test_a_fact_of_this_file_may_not_change_too(finding):
@@ -252,13 +316,14 @@ def test_each_address_of_one_condition_needs_its_pair(finding):
             (False, True, False),
         )
     ]
-    entries = [entry(EITHER, {STATUS: [], CLAIM: []}, EITHER_LAW)]
+    entries = [reviewed(EITHER, {STATUS: [], CLAIM: []}, EITHER_LAW)]
     assert finding(rules, cases, entries, EITHER_LAW) is None
     for kept in (cases[:3], [*cases[:2], cases[3]]):
         asked = finding(rules, kept, entries, EITHER_LAW)
         assert EITHER in asked and "the return is late" not in asked
         # What would meet the entry stands in the finding.
         assert f"hands on {STATUS}; {CLAIM}: its whole formula is the import" in asked
+        assert "have one version" in asked
 
 
 STEPS = (
@@ -274,8 +339,8 @@ STEP_RULES = {
     "(if income_here < 32500: second_step else: 0)",
 }
 STEP_ENTRIES = [
-    entry(LOW, {INCOME: [["$30,000", "lower"]]}, STEPS),
-    entry(HIGH, {INCOME: [["$32,500", "higher"]]}, STEPS),
+    reviewed(LOW, {INCOME: [["$30,000", "lower"]]}, STEPS),
+    reviewed(HIGH, {INCOME: [["$32,500", "higher"]]}, STEPS),
 ]
 
 
@@ -306,7 +371,66 @@ def test_an_amount_has_one_case_at_its_border(finding, cases, missing):
     assert [words for words in (LOW, HIGH) if words in asked] == list(missing)
 
 
-GOOD = entry(LOW, {INCOME: [["$30,000", "lower"]]}, STEPS)
+def border_law(amount, side):
+    words = f"(1) If the income is {side} {amount}, the credit is $50."
+    return f"{words}\n(2) The credit is allowed unless the return is late.", words
+
+
+@pytest.mark.parametrize(
+    ("printed", "cutoff", "at", "beyond", "met"),
+    [
+        ("$1.20", "1.20", 1.2, 2.2, True),
+        ("$1.20", "1.20", 1.2, 2.21, False),
+        (
+            "$9007199254740993",
+            "9007199254740993",
+            9007199254740993,
+            9007199254740994,
+            True,
+        ),
+        (
+            "$9007199254740993",
+            "9007199254740992",
+            9007199254740992,
+            9007199254740993,
+            False,
+        ),
+    ],
+)
+def test_the_border_is_exact(finding, printed, cutoff, at, beyond, met):
+    law, words = border_law(printed, "not over")
+    rules = {
+        "income_here": "income",
+        "first_step": "50",
+        "credit": f"if income_here <= {cutoff}: first_step else: 0",
+    }
+    entries = [reviewed(words, {INCOME: [[printed, "lower"]]}, law)]
+    issue = finding(rules, steps((at, 50), (beyond, 0)), entries, law) or ""
+    assert (words not in issue) == met
+
+
+def test_the_finding_names_the_side_of_each_border(finding):
+    issue = finding(STEP_RULES, steps((30_000, 50)), STEP_ENTRIES, STEPS)
+    assert "with exactly $30,000 in one case and at most 1 more in the other" in issue
+    assert "with exactly $32,500 in one case and at most 1 less in the other" in issue
+
+
+def test_an_amount_is_not_handed_on_with_its_sign_changed(finding):
+    rules = {
+        **STEP_RULES,
+        "income_here": "-income",
+        "credit": "if income_here >= -30000: first_step else: "
+        "(if income_here > -32500: second_step else: 0)",
+    }
+    cases = [
+        (there, here, out | {"income_here": -out["income_here"]})
+        for there, here, out in steps(*STEP_CASES)
+    ]
+    issue = finding(rules, cases, STEP_ENTRIES, STEPS)
+    assert LOW in issue and HIGH in issue
+
+
+GOOD = reviewed(LOW, {INCOME: [["$30,000", "lower"]]}, STEPS)
 
 
 @pytest.mark.parametrize(
@@ -319,19 +443,30 @@ GOOD = entry(LOW, {INCOME: [["$30,000", "lower"]]}, STEPS)
         {INCOME: [["$30,00", "lower"]]},
         {INCOME: [["$3,000", "lower"]]},
         {INCOME: [["30,000", "lower"]]},
+        {INCOME: {}},
+        {INCOME: ""},
+        {INCOME: [], f"{MODULE}#credit": []},
     ],
 )
 def test_a_broken_list_of_addresses_is_refused(decided_by):
     rr.parse(json.dumps(GOOD))
+    broken = reviewed(LOW, decided_by, STEPS)
     with pytest.raises(ValueError):
-        rr.parse(json.dumps(entry(LOW, decided_by, STEPS)))
+        rr.parse(json.dumps(broken))
 
 
 @pytest.mark.parametrize(
     "change",
     [
         {"decided_by": [INCOME]},
-        {"reviewer_must_verify": ["Meaning"]},
+        *(
+            {
+                "reviewer_must_verify": [
+                    q for q in GOOD["reviewer_must_verify"] if q != one
+                ]
+            }
+            for one in GOOD["reviewer_must_verify"]
+        ),
         {"operand_words": [["income", "here"]]},
     ],
 )
@@ -341,7 +476,7 @@ def test_a_broken_entry_is_refused(change):
 
 
 def test_an_amount_needs_a_border(finding):
-    entries = [entry(LOW, {INCOME: []}, STEPS), STEP_ENTRIES[1]]
+    entries = [reviewed(LOW, {INCOME: []}, STEPS), STEP_ENTRIES[1]]
     asked = finding(STEP_RULES, steps(*STEP_CASES), entries, STEPS)
     assert LOW in asked and HIGH not in asked
 
@@ -352,7 +487,7 @@ def test_one_broken_line_makes_the_list_unreadable(finding):
 
 
 def test_an_entry_for_a_part_of_the_condition_changes_nothing(finding):
-    part = entry("unless the taxpayer is a nonresident alien.", {STATUS: []})
+    part = reviewed("unless the taxpayer is a nonresident alien.", {STATUS: []})
     for cases in (CASES, [NEITHER, A_CLAIM]):
         asked = finding(RIGHT, cases, entries=[part, BOTH[1]])
         assert ALIEN_WORDS in asked and "hands on" not in asked
@@ -362,39 +497,107 @@ def test_a_case_that_states_less_spoils_nothing(finding):
     assert finding(RIGHT, [without(CLAIMED, AN_ALIEN), *CASES]) is None
 
 
-def shown(rules=(), module=MODULE, given=None, **payload):
+def shown(
+    rules=(),
+    module=MODULE,
+    given=None,
+    row=BOTH[0],
+    more=(),
+    owners=(CREDIT,),
+    change=None,
+    apart=dict,
+    **payload,
+):
     """The check itself, for files that the helper can't write."""
 
     made = [
         {"name": name, "dtype": "Judgment", "versions": [{"formula": formula}]}
+        | (change or {}).get(name, {})
         for name, formula in RIGHT.items()
     ]
     cases = [
         {
             "name": str(n),
-            "period": "2021",
+            "period": year(2021),
             "input": {"us:statutes/7/9998#input.given": (given or list)()},
             "output": {f"{module}#{name}": value for name, value in results.items()},
         }
+        | apart()
         for n, (_there, _here, results) in enumerate(CASES)
     ]
     file = {"imports": [STATUS, CLAIM], "rules": [*made, *rules]} | payload
-    return decided_elsewhere.shown(BOTH[0], [CREDIT], file, cases)
+    return decided_elsewhere.shown(row, owners, file, [*more, *cases])
 
 
 def test_a_name_that_could_come_from_elsewhere_counts_for_nothing():
     assert shown()
+    assert not shown(owners=())
     assert not shown(imports=[STATUS, CLAIM, "us:statutes/7/9997"])
     assert not shown(imports=[STATUS, CLAIM, "us:statutes/7/9997#alien_status"])
     assert not shown(inputs=[{"name": "alien_status"}])
-    assert not shown([{"name": "sets_credit", "source_relation": {"type": "sets"}}])
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        f"not {ALIEN}",
+        f"(not {ALIEN})",
+        f"not ({ALIEN})",
+        f"not (not ({ALIEN}))",
+        f"({ALIEN})  # again",
+        f'"""Again."""\nnot {ALIEN}',
+    ],
+)
+def test_a_rule_that_only_repeats_another_is_no_result(formula):
+    assert not shown(change={CREDIT: {"versions": [{"formula": formula}]}})
+
+
+def test_only_a_yes_or_no_has_an_opposite():
+    def handed_on(formula, dtype="Judgment"):
+        rule = {"versions": [{"formula": formula}], "dtype": dtype}
+        return shown(change={CLAIMED: rule})
+
+    assert handed_on("(claim_status)") and handed_on("not (claim_status)")
+    assert handed_on("claim_status", "Money")
+    assert not handed_on("not claim_status", "Money") and not handed_on("-claim_status")
+
+
+def test_a_relation_counts_only_where_the_result_is_reached():
+    def sets(target):
+        return {"type": "sets", "target": f"{MODULE}#{target}"}
+
+    assert shown([{"name": "sets_other", "source_relation": sets("another_amount")}])
+    assert not shown([{"name": "sets_credit", "source_relation": sets(CREDIT)}])
+    for key in ("source_relation", "derived_relation", "indexed_by"):
+        assert not shown(change={CREDIT: {key: "another_name"}})
 
 
 def test_the_cases_state_results_of_this_file():
     assert not shown(module="us:statutes/7/9997")
+    regulation = BOTH[0] | {"citation_path": "us/regulation/7/273/1/b"}
+    assert shown(module="us:regulations/7-cfr/273/1/b", row=regulation)
+    assert not shown(module="us:regulations/7/273/1/b", row=regulation)
+
+
+def test_a_case_without_facts_spoils_nothing():
+    other = {"name": "other", "period": year(2021), "output": {}}
+    assert shown(more=[other, other | {"input": None}, {"name": "empty"}])
 
 
 def test_a_list_of_rows_may_not_change():
     count = iter(range(9))
     assert shown(given=lambda: next(count))
     assert not shown(given=lambda: [next(count)])
+    assert not shown(apart=lambda: {"tables": {"Person": [next(count)]}})
+
+
+def test_the_numbers_of_the_text_are_read_as_without_the_entry(monkeypatch):
+    law = "(4) the sum of—\n(i) collectibles gain, and\n(ii) 28-percent rate gain, plus"
+    cite, start = "us/statute/26/1/h/4", law.index("28-percent")
+    before = rr.numeric(rr.lookup(cite, law))
+    assert before == ((start, start + len("28-percent rate gain")),)
+    for text in (law, "28-percent rate gain"):
+        row = reviewed(text, {STATUS: []}, law, citation_path=cite)
+        monkeypatch.setattr(rr, "load", lambda row=row: rr.parse(json.dumps(row)))
+        rows = rr.lookup(cite, law)
+        assert rr.numeric(rows) == before and len(rows) == 2
