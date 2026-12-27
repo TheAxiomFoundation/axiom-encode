@@ -6,13 +6,16 @@ This lists them all, so that somebody can look at each one. It decides nothing.
 
 The list has every number that an output reaches on some day of the time, in the version
 that holds that day, as the compiled program has it (``program_compiled``): amounts,
-rates, ages, codes, days, the keys of a ``match`` and every 0. Each has the address of
-its rule, the version's first day, and its place in the formula or table.
+rates, ages, codes, days, the keys of a table and every 0. Each has the address of its
+rule, the version's first day, and its place in the formula or table.
 
-``older`` says that the version began before the first day of the time. A number without
-a first day is always older, because the engine reads it at any time. Which of the older
-numbers are still right is another question, and so is whether a rule has a version for
-each day.
+An output reaches what its formulas name, whatever the facts of a case are: every row of
+a table, and each branch of a condition, also one that is never taken. Of a ``match`` it
+has the keys that the engine keeps.
+
+``older`` says that the version began before the first day of the time, or that it has no
+first day: the engine reads such a number at any time. Which of the older numbers are
+still right is another question, and so is whether a rule has a version for each day.
 """
 
 from __future__ import annotations
@@ -77,7 +80,8 @@ class Reached:
 def numbers_reached(
     program: Program, outputs: Sequence[str], first: str, last: str
 ) -> list[Reached]:
-    """Each version with a number that ``outputs`` reach from ``first`` to ``last``."""
+    """Each version with a number that ``outputs`` reach from ``first`` to ``last``,
+    the older ones first."""
 
     found: dict[tuple[Item, int], set[str]] = {}
     for day in program.turns(first, last):
@@ -85,24 +89,26 @@ def numbers_reached(
             for item, place in program.reached(output, day).items():
                 if place is not None and program.versions(item)[place].numbers:
                     found.setdefault((item, place), set()).add(output)
-    reached = []
-    for (item, place), names in sorted(found.items()):
-        version = program.versions(item)[place]
-        older = version.begins is None or version.begins < first
-        address = program.address(item)
-        reached.append(Reached(item, address, version, older, tuple(sorted(names))))
-    return sorted(reached, key=lambda one: (one.rule or "", one.item))
+    listed = []
+    for (item, place), names in found.items():
+        version, address = program.versions(item)[place], program.address(item)
+        older = (version.begins or "") < first
+        one = Reached(item, address, version, older, tuple(sorted(names)))
+        listed.append(((not older, address or "", item, place), one))
+    return [one for _, one in sorted(listed)]
 
 
 def program_outputs(program_file: Path) -> list[str]:
-    """The outputs that the program file names."""
+    """The outputs that the program file names, as the composer reads them."""
 
     spec = yaml.safe_load(program_file.read_bytes())
     outputs = spec.get("outputs") if isinstance(spec, dict) else None
-    named = isinstance(outputs, list) and all(isinstance(one, str) for one in outputs)
-    if not named or not outputs:
+    if not isinstance(outputs, list) or not outputs:
         raise CompileError(f"{program_file} names no outputs")
-    return outputs
+    names = [one.strip() if isinstance(one, str) else "" for one in outputs]
+    if not all(names):
+        raise CompileError(f"{program_file} has an output without a name")
+    return names
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -158,7 +164,7 @@ def run_amounts(argv: Iterable[str]) -> int:
     except (OSError, ValueError, yaml.YAMLError) as error:
         print(f"programs amounts: {error}", file=sys.stderr)
         return 2
-    for older, title in ((True, f"began before {first}"), (False, "newer")):
+    for older, title in ((True, "older or undated"), (False, "newer")):
         listed = [item for item in found if item.older is older]
         count = sum(len(item.version.numbers) for item in listed)
         print(f"{title}: {count} numbers in {len(listed)} versions")
