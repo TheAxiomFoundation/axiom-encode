@@ -9,6 +9,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -604,33 +606,167 @@ def test_check_all_fails_when_a_slot_map_names_another_file(tmp_path) -> None:
     assert "it must be 'programs/us-xx/snap/fy-2027.yaml'" in results[name][0]
 
 
+CHECK_ALL = ["assemble", "--check-all", *KEY]
+
+
+def _based(root: Path) -> list[str]:
+    """Commit the checkout as the base, and give the command that compares with it."""
+
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
+    return [*CHECK_ALL, "--root", str(root), "--base-ref", "HEAD"]
+
+
+def _request(root: Path, name: str, **change) -> None:
+    """A request beside the first one, for another file of the same program."""
+
+    data = yaml.safe_load((root / SLOT_MAP_FILE).read_text())
+    data["program_file"] = PROGRAM_FILE.replace("fy-2026", name)
+    path = root / SLOT_MAP_FILE.replace("fy-2026", name)
+    path.write_text(yaml.safe_dump(data | change, sort_keys=False))
+
+
 def test_a_request_passes_before_its_program_is_built(tmp_path, capsys) -> None:
     root = _check_all_tree(tmp_path)
-    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    _request(root, "from-march", period="2026-03")
+    new = SLOT_MAP_FILE.replace("fy-2026", "from-march")
+    for argv in (_based(root), [*CHECK_ALL, "--root", str(root)]):
+        assert pa.run_programs(argv) == 0
+        said = capsys.readouterr().out
+        assert f"{new}: asked for, not built yet" in said
+        assert f"{SLOT_MAP_FILE}: asked for" not in said
+        assert "pass (1 checked" in said
+    # Built later, it's one more that is checked. By itself it always needs the file.
+    one = ["assemble", "--root", str(root), "--check", "--slot-map", str(root / new)]
+    assert pa.run_programs([*one, *KEY]) == 1
+    assert "unreadable: [Errno 2]" in capsys.readouterr().err
+    built = root / PROGRAM_FILE.replace("fy-2026", "from-march")
+    built.write_bytes(_assemble(root, root / new).text)
+    assert pa.run_programs([*CHECK_ALL, "--root", str(root)]) == 0
+    assert "pass (2 checked" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"more": 1}, "slot map does not load"),
+        ({"program": "us-xx/tanf"}, "directly under programs/us-xx/tanf/"),
+        ({"period": "banana"}, "is no year, month or day"),
+        (
+            {"roots": ["us-xx:policies/agency/manual/none"]},
+            "policies/agency/manual/none",
+        ),
+        ({"outputs": ["no_such_output"]}, "no_such_output"),
+    ],
+)
+def test_a_request_is_checked_before_its_program_is_built(
+    tmp_path, capsys, change: dict, why: str
+) -> None:
+    root = _check_all_tree(tmp_path)
     (root / PROGRAM_FILE).unlink()
-    assert pa.run_programs(argv) == 0
-    said = capsys.readouterr().out
-    assert f"{SLOT_MAP_FILE}: asked for, not built yet" in said
-    assert "pass (0 checked" in said
-    # One that can't be read is no request.
-    slots = root / SLOT_MAP_FILE
-    slots.write_text(slots.read_text() + "more: 1\n")
-    assert pa.run_programs(argv) == 1
-    assert "slot map does not load" in capsys.readouterr().err
+    _request(root, "fy-2026", **change)
+    assert pa.run_programs([*CHECK_ALL, "--root", str(root)]) == 1
+    said = capsys.readouterr()
+    assert why in said.err
+    assert f"{PROGRAM_FILE} unreadable" not in said.err
+
+
+def test_a_request_needs_signed_pages_before_its_program_is_built(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    (root / PROGRAM_FILE).unlink()
+    results = pa.check_all(root, None)
+    assert "is not signed" in " ".join(results[SLOT_MAP_FILE])
+
+
+def test_only_a_missing_file_is_not_built_yet(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    (root / PROGRAM_FILE).unlink()
+    (root / PROGRAM_FILE).mkdir()
+    _only(pa.check_all(root, verifier)[SLOT_MAP_FILE], "unreadable: [Errno 21]")
+    (root / PROGRAM_FILE).rmdir()
+    (root / PROGRAM_FILE).parent.rmdir()
+    assert pa.check_all(root, verifier) == {SLOT_MAP_FILE: []}
+    (root / PROGRAM_FILE).parent.write_text("in the way")
+    _only(pa.check_all(root, verifier)[SLOT_MAP_FILE], "unreadable: [Errno 20]")
 
 
 def test_a_built_program_does_not_go_while_it_is_asked_for(tmp_path, capsys) -> None:
     root = _check_all_tree(tmp_path)
-    _git(root, "init", "-q")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "--no-verify", "-m", "base")
-    argv = ["assemble", "--root", str(root), "--check-all", "--base-ref", "HEAD", *KEY]
+    argv = _based(root)
     (root / PROGRAM_FILE).unlink()
+    gone = f"{PROGRAM_FILE} is gone, and a slot map still asks for it"
     assert pa.run_programs(argv) == 1
-    said = capsys.readouterr().err
-    assert f"{PROGRAM_FILE} is gone, and its slot map still asks for it" in said
-    (root / SLOT_MAP_FILE).unlink()
+    assert gone in capsys.readouterr().err
+    # Another name for the request of the same program and first day hides nothing.
+    _request(root, "again", period="2026-01-01")
+    slots = root / SLOT_MAP_FILE
+    slots.unlink()
+    assert pa.run_programs(argv) == 1
+    assert gone in capsys.readouterr().err
+    # With its program written again it's a new pair.
+    again = root / SLOT_MAP_FILE.replace("fy-2026", "again")
+    file = root / PROGRAM_FILE.replace("fy-2026", "again")
+    file.write_bytes(_assemble(root, again).text)
     assert pa.run_programs(argv) == 0
+    # The program may go with its request, and another first day is another program.
+    file.unlink()
+    slots.write_text(again.read_text())
+    again.unlink()
+    _request(root, "again", period="2026-02")
+    slots.unlink()
+    assert pa.run_programs(argv) == 0
+    again.unlink()
+    assert pa.run_programs(argv) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "place", "goes"),
+    [
+        ("program: us-xx/snap\nperiod: 2026\n", "us-xx/old/by-hand", False),
+        ("program: us-xx/snap\nperiod: 2025\n", "us-xx/snap/by-hand", True),
+        ("program: us-xx/tanf\nperiod: 2026-01\n", "us-xx/snap/by-hand", True),
+        ("period: [", "us-xx/snap/by-hand", False),
+        ("- 1", "us-xx/snap/by-hand", False),
+        ("period: [", "us-xx/old/by-hand", True),
+    ],
+)
+def test_a_program_written_by_hand_does_not_go_for_a_request(
+    tmp_path, text: str, place: str, goes: bool
+) -> None:
+    root = _check_all_tree(tmp_path)
+    by_hand = root / "programs" / f"{place}.yaml"
+    by_hand.parent.mkdir(exist_ok=True)
+    by_hand.write_text(text)
+    (root / PROGRAM_FILE).unlink()
+    _based(root)
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    assert pa.check_all(root, verifier, "HEAD") == {SLOT_MAP_FILE: []}
+    by_hand.unlink()
+    said = " ".join(pa.check_all(root, verifier, "HEAD")[SLOT_MAP_FILE])
+    assert said.startswith("" if goes else f"programs/{place}.yaml is gone")
+    assert bool(said) is not goes
+
+
+def test_no_program_goes_from_the_path_that_a_request_names(tmp_path) -> None:
+    root = _check_all_tree(tmp_path)
+    (root / PROGRAM_FILE).write_text("program: us-xx/other\nperiod: 2020\n")
+    _based(root)
+    (root / PROGRAM_FILE).unlink()
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    found = pa.check_all(root, verifier, "HEAD")[SLOT_MAP_FILE]
+    _only(found, f"{PROGRAM_FILE} is gone")
+
+
+def test_a_name_that_is_no_utf_8_stays_the_name_of_the_file(tmp_path) -> None:
+    _git(tmp_path, "init", "-q")
+    blob = _git(tmp_path, "hash-object", "-w", "--stdin")
+    line = f"100644 {blob}\tprograms/a/".encode() + b"\xff.yaml\0"
+    _git(tmp_path, "update-index", "-z", "--index-info", stdin=line)
+    _git(tmp_path, "commit", "-q", "--no-verify", "-m", "base")
+    [(_, path)] = pa._base_files(tmp_path, "HEAD", "programs")
+    assert os.fsencode(path) == b"programs/a/\xff.yaml"
 
 
 def test_a_slot_map_stands_at_the_path_of_its_program() -> None:
@@ -745,10 +881,7 @@ def test_check_all_fails_on_a_slot_map_that_does_not_load(tmp_path: Path) -> Non
     _only(results[SLOT_MAP_FILE], "slot map does not load")
 
 
-def _git(root: Path, *args: str) -> str:
-    import os
-    import subprocess
-
+def _git(root: Path, *args: str, stdin: bytes = b"") -> str:
     # A minimal environment: no GIT_* variable, no global or system config.
     env = {
         "PATH": os.environ.get("PATH", ""),
@@ -756,26 +889,30 @@ def _git(root: Path, *args: str) -> str:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
     }
-    return subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            *args,
-        ],
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    return (
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+            input=stdin,
+        )
+        .stdout.decode()
+        .strip()
+    )
 
 
 def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
