@@ -9,10 +9,12 @@ or its first number opens like a row label.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import NumericOccurrence
 from tests.test_numeric_recall_closed_forms import (
     INVENTORY,
     _demanded,
@@ -126,6 +128,189 @@ def test_a_number_that_shares_the_next_unit_is_asked_for():
         "(b) Part B income is exempt for 30 or 60 days in a unit of 1, 2, or 3 persons."
     )
     assert _demanded(source, MASSACHUSETTS) == {1, 2, 3, 30, 60}
+
+
+@pytest.mark.parametrize(
+    ("words", "amount"),
+    [
+        # One for each kind of word that calls a number a quantity.
+        ("income over 50,000 is exempt.", 50_000),
+        ("covers 3 students.", 3),
+        ("has a 30-day period.", 30),
+        ("lasts 30\ndays.", 30),
+        ("costs CHF 45 a day.", 45),
+        ("pays ten percent.", 0.1),
+    ],
+)
+def test_the_words_at_a_number_call_it_a_quantity(words, amount):
+    # Control: passes on main too.
+    assert _demanded(f"(b) Part B {words}", MASSACHUSETTS) == {amount}
+
+
+THRESHOLD = "(b) Part B applies in a county with a population of {} or more."
+
+
+@pytest.mark.parametrize(
+    ("number", "amount"),
+    [
+        ("one million", 1_000_000),
+        ("two thousand", 2_000),
+        ("three hundred thousand", 300_000),
+        ("1 million", 1_000_000),
+    ],
+)
+def test_a_scale_word_inside_the_number_calls_it_a_quantity(number, amount):
+    # Control: passes on main too.
+    source = THRESHOLD.format(number)
+    assert _demanded(source, "us-ma/statute/62/4/block-2") == {amount}
+
+
+@pytest.mark.parametrize(
+    ("words", "amount"),
+    [
+        (". Enter on this form 2,000 if married filing jointly.", 2_000),
+        (" requires the contractor to form 1,200 new training groups.", 1_200),
+        (". Enter on this Form 2,000 if married.", 2_000),
+        (". Enter on the Form 2,000 if married.", 2_000),
+        (". Enter on that Form 2,000 if married.", 2_000),
+        (". Enter on a Form 2,000 if married.", 2_000),
+        (" allows a county To Form 1,200 groups.", 1_200),
+        (". Enter on the form 2,000 if married.", 2_000),
+        (". Enter on each form 2,000 if married.", 2_000),
+        (" uses the Platform 1,500 times.", 1_500),
+    ],
+)
+def test_a_number_that_goes_on_a_form_does_not_name_it(words, amount):
+    # Control: passes on main too.
+    assert _demanded(f"(b) Part B{words}", MASSACHUSETTS) == {amount}
+
+
+@pytest.mark.parametrize(
+    ("words", "asked"),
+    [
+        # The name is read in the eight characters before the number.
+        ("is on page    1,234.", ()),
+        ("is on page     1,234.", (1_234,)),  # control
+    ],
+)
+def test_a_name_far_from_the_number_does_not_name_it(words, asked):
+    analysis = _analysis(f"(b) Part B {words}", MASSACHUSETTS)
+    assert analysis.source_numeric_occurrence_values == asked
+
+
+@pytest.mark.parametrize(
+    ("words", "quantity"),
+    [
+        ("in Schedule 1,040", False),
+        ("in Forms 1,040", False),
+        # The rest are controls: main calls each of them a quantity.
+        ("in schedule 1,040", True),
+        ("on the Schedule 1,040", True),
+        ("on\n            this\n            Form 1,040", True),
+        ("under a LandForm 1,040", True),
+    ],
+)
+def test_which_words_make_a_number_the_name_of_a_form(words, quantity):
+    number = SimpleNamespace(
+        start=len(words) - 5, end=len(words), has_rate_context=False
+    )
+    assert sc._states_a_quantity(words, number) is quantity
+
+
+@pytest.mark.parametrize(
+    ("instruction", "amounts"),
+    [
+        ("Enter on this page 3,500 if you are blind.", {3_500}),
+        (
+            "Write on the back of this page 1,000 if you are single or 2,000 if married.",
+            {1_000, 2_000},
+        ),
+        (
+            "Enter on each Form 2,000 or the amount on line 7, whichever is less.",
+            {2_000},
+        ),
+        ("Enter on your Form 2,000 if single.", {2_000}),
+        ("Enter on the first page 2,000 if single.", {2_000}),
+        ("Enter on the preceding page 2,000 if single.", {2_000}),
+        ("Enter on the second Form 2,000 if single.", {2_000}),
+    ],
+)
+def test_amounts_entered_on_pages_and_forms(instruction, amounts):
+    assert _demanded(f"(b) Part B. {instruction}", MASSACHUSETTS) == amounts
+
+
+@pytest.mark.parametrize("spaces", [31, 32])  # 31 is a control on the old head.
+def test_spacing_after_form_keeps_the_amount(spaces):
+    source = f"(b) Part B. Enter on this Form{' ' * spaces}2,000 if married."
+    assert _demanded(source, MASSACHUSETTS) == {2_000}
+
+
+@pytest.mark.parametrize("label", ["page", "Form"])
+@pytest.mark.parametrize(
+    "word",
+    "this that the a an each every any your our their its both either 2nd twenty-first".split(),
+)
+def test_word_before_label_across_whitespace(word, label):
+    text = f"on {word}\t{' ' * 45}{label} 2,000"
+    number = SimpleNamespace(start=len(text) - 5, end=len(text))
+    assert sc._states_a_quantity(text, number)
+
+
+def test_a_counted_noun_wins_over_the_name_before_the_number():
+    # Control: passes on main too.
+    # A limit: `for each` calls the 1,040 a quantity.
+    source = (
+        "(b) Part B. If eligible, enter the amount from Form 1,040 for each dependent."
+    )
+    assert _demanded(source, MASSACHUSETTS) == {1_040}
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "pays the fee in Form 1,040.",
+        "refers to the instructions in Form 2,106.",  # control on the old head
+        "pays the fee in Forms 1,040.",
+        "pays the fee in Form No. 1,040.",
+        "pays the fee in Schedule 1,040.",  # control: main drops it too
+        "applies under Ordinance Nos. 12,345.",
+        "is on pages 1,234.",
+        "applies under Executive Order No. 14,028.",
+        "applies under Ordinance No. 12,345.",
+        "follows 100 Stat. 2,085.",
+        "is on page 1,234 of volume 12.",
+        "has the code abcUSD 45.",  # control
+    ],
+)
+def test_a_number_that_only_names_something_does_not_come_back(words):
+    analysis = _analysis(f"(b) Part B {words}", MASSACHUSETTS)
+    assert analysis.source_numeric_occurrence_values == ()
+
+
+def test_hidden_preface_year_stays_exempt(monkeypatch):
+    source = "For taxable years beginning after December 31, 2024, pay $50."
+    # The tokenizer normally drops this date before hidden quantities are read.
+    start = source.index("2024")
+    year = NumericOccurrence(2024, start, start + 4, "2024", has_temporal_context=True)
+    monkeypatch.setattr(
+        sc, "_quantities_that_the_recall_text_hides", lambda *args, **kwargs: (year,)
+    )
+    assert _analysis(source, MASSACHUSETTS).source_numeric_occurrence_values == (50,)
+
+
+def test_a_number_that_the_recall_text_shows_is_asked_for_once():
+    # Control: passes on main too.
+    analysis = _analysis("(b) The plan pays 3 persons for 30 days.", MASSACHUSETTS)
+    assert sorted(analysis.source_numeric_occurrence_values) == [3, 30]
+
+
+def test_a_number_of_a_worked_example_does_not_come_back():
+    # Control: passes on main too.
+    source = (
+        "1\nThe authority must pay $41.\nExample\nSection 5 Part 9 pays 61 dollars.\n"
+    )
+    analysis = _analysis(source, "nz/statute/act/2007/97/ml/3")
+    assert 61 not in analysis.source_numeric_occurrence_values
 
 
 def test_the_number_is_located_for_the_repair():

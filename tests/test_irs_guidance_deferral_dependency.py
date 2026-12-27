@@ -1,10 +1,11 @@
-"""One paragraph can wait on the Code section that it prints without a title.
+"""One paragraph can wait on a definition that its Code section needs.
 
 Rev. Proc. 2026-35, section 3.15(3), gives two amounts of the 2027 additional standard
 deduction. Which one applies turns on a filing status, which no module may declare as
-an input. Its choice may be deferred on 26 U.S.C. 63(f). The route is bound to this
-unit, this paragraph and its wording; only the two dollar amounts are free. Another
-page, year, wording or reason stays refused.
+an input. Section 63(f) has a file of its own, which waits for the surviving spouse
+definition in 26 U.S.C. 2(a), so the choice may be deferred with one reason that says
+so. The route is bound to this unit, this paragraph and its wording; only the two
+dollar amounts are free. Another page, year, wording or reason stays refused.
 """
 
 from __future__ import annotations
@@ -51,7 +52,10 @@ AGED = (
     "also unmarried and not a surviving spouse."
 )
 IMPRECISE = "does not name an exact missing dependency"
-WORDINGS = ("26 U.S.C. 63(f)", "§ 63(f)", "section 63(f)")
+REASON = (
+    "Cannot be computed until the surviving spouse definition in 26 U.S.C. 2(a) is "
+    "encoded, which 26 U.S.C. 63(f) needs for the choice between the two amounts."
+)
 
 
 def _page(paragraph: str = AGED) -> str:
@@ -67,7 +71,7 @@ def _target(unit: str) -> str:
 
 
 def _covered(
-    reason: str = _until("§ 63(f)"),
+    reason: str = REASON,
     paragraph: str = AGED,
     *,
     page: str | None = None,
@@ -87,10 +91,9 @@ def _covered(
     return bool(covered)
 
 
-@pytest.mark.parametrize("citation", WORDINGS)
-def test_the_choice_in_the_paragraph_can_wait_on_its_section(citation):
-    assert _covered(_until(citation))
-    assert _covered(f"Paragraph (3) cannot be computed until {citation} is encoded.")
+def test_the_choice_in_the_paragraph_can_wait_on_the_definition():
+    assert _covered(REASON)
+    assert _covered(REASON.replace(" is encoded", "\n  is encoded"))
 
 
 def test_the_two_amounts_are_free():
@@ -100,6 +103,22 @@ def test_the_two_amounts_are_free():
 @pytest.mark.parametrize(
     "reason",
     [
+        # Section 63(f) is encoded, so none of these says what is missing.
+        _until("26 U.S.C. 63(f)"),
+        _until("§ 63(f)"),
+        _until("section 63(f)"),
+        "Paragraph (3) cannot be computed until § 63(f) is encoded.",
+        # Another part of the reason, another provision or another purpose.
+        _until("26 U.S.C. 2(a)"),
+        _until("the surviving spouse definition in 26 U.S.C. 2(a)"),
+        REASON.replace("2(a)", "2(b)"),
+        REASON.replace("2(a)", "7703"),
+        REASON.replace("63(f)", "63(c)"),
+        REASON.replace("surviving spouse", "head of household"),
+        REASON.replace("is encoded", "is not encoded"),
+        REASON.removesuffix("."),
+        f"{REASON} It also needs the filing status.",
+        f"Paragraph (2): {REASON}",
         # Not what the paragraph cites.
         _until("§ 151"),
         _until("§ 64(f)"),
@@ -175,9 +194,7 @@ def test_any_other_reason_stays_refused(reason):
 )
 def test_any_other_wording_of_the_paragraph_stays_refused(printed, changed):
     assert printed in AGED
-    paragraph = AGED.replace(printed, changed)
-    for citation in WORDINGS:
-        assert not _covered(_until(citation), paragraph)
+    assert not _covered(paragraph=AGED.replace(printed, changed))
 
 
 @pytest.mark.parametrize(
@@ -202,15 +219,15 @@ def test_a_second_paragraph_of_that_number_stays_refused(second):
     ],
 )
 def test_any_other_place_on_the_page_stays_refused(branch, page):
-    for citation in (*WORDINGS, "§ 63(c)(2)", "§ 63(c)(5)"):
-        assert not _covered(_until(citation), page=page, branch=branch)
+    for reason in (REASON, _until("§ 63(c)(2)"), _until("§ 63(c)(5)")):
+        assert not _covered(reason, page=page, branch=branch)
 
 
 @pytest.mark.parametrize("path", [("3",), ("2", "3"), ("3", "1"), ()])
 def test_only_the_paragraph_of_the_page_itself_is_read(path):
     branch = SourceStructureBranch(path, "paragraph", "3", AGED, 0, len(AGED))
     assert _aged_or_blind_paragraph_waits_on_code_section(
-        _until("§ 63(f)"),
+        REASON,
         path,
         corpus_citation_path=UNIT,
         source_text=AGED,
@@ -226,7 +243,7 @@ def test_two_paragraphs_under_one_path_stay_refused():
         for text, end in ((AGED, len(AGED)), (other, len(page)))
     ]
     assert not _aged_or_blind_paragraph_waits_on_code_section(
-        _until("§ 63(f)"),
+        REASON,
         ("3",),
         corpus_citation_path=UNIT,
         source_text=page,
@@ -247,8 +264,7 @@ def test_two_paragraphs_under_one_path_stay_refused():
     ],
 )
 def test_the_same_text_of_any_other_unit_stays_refused(unit):
-    for citation in WORDINGS:
-        assert not _covered(_until(citation), unit=unit)
+    assert not _covered(unit=unit)
 
 
 @pytest.mark.parametrize("unit", [UNIT, "us/guidance/ssa/ssr-99-1/section-3"])
@@ -314,13 +330,12 @@ module:
     ]
 
 
-@pytest.mark.parametrize("citation", WORDINGS)
-def test_the_deferred_choice_leaves_no_finding_when_both_amounts_are_held(citation):
-    issues = _issues(("/3", _until(citation)))
+def test_the_deferred_choice_leaves_no_finding_when_both_amounts_are_held():
+    issues = _issues(("/3", REASON))
     assert not [issue for issue in issues if "(3)" in issue or IMPRECISE in issue]
 
 
-@pytest.mark.parametrize("reason", [_until("§ 151"), "Missing facts for § 63(f)."])
+@pytest.mark.parametrize("reason", [_until("§ 151"), _until("§ 63(f)")])
 def test_a_refused_reason_leaves_the_condition_without_an_output(reason):
     issues = _issues(("/3", reason))
     assert any(IMPRECISE in issue for issue in issues)
@@ -328,10 +343,10 @@ def test_a_refused_reason_leaves_the_condition_without_an_output(reason):
 
 
 def test_a_deferred_paragraph_still_owes_its_amounts():
-    issues = _issues(("/3", _until("§ 63(f)")), drop=(3600,))
+    issues = _issues(("/3", REASON), drop=(3600,))
     assert any("numeric-recall" in issue and "3600" in issue for issue in issues)
 
 
 def test_the_paragraph_with_the_greater_of_two_amounts_cannot_be_deferred():
-    issues = _issues(("/3", _until("§ 63(f)")), ("/2", _until("§ 63(c)(5)")))
+    issues = _issues(("/3", REASON), ("/2", _until("§ 63(c)(5)")))
     assert [IMPRECISE in issue for issue in issues].count(True) == 1

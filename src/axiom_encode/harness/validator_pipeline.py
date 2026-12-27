@@ -20,6 +20,7 @@ import contextlib
 import copy
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -155,7 +156,9 @@ from axiom_encode.generalist_review_chunks import (
     fits_single_call,
     plan_chunked_review,
     prefix_chunks,
+    quoted_block,
     review_coverage_evidence,
+    whole_block,
 )
 from axiom_encode.generalist_review_record import (
     EVIDENCE_EXPLICIT_PASSED,
@@ -241,6 +244,7 @@ from .importer_interface import (
     run_importer_interface_check,
 )
 from .non_computational import corpus_sibling_headings, corpus_unit_heading
+from .parameter_version import version_in_force
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -263,6 +267,7 @@ from .proof_validator import (
 )
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
+from .requirement_marks import find_requirement_mark_issues
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -276,6 +281,7 @@ from .source_completeness import (
     CompleteSourceUnitAnalysis,
     _case_runtime_period_start,
     _is_us_manual_citation_path,
+    _names_grouped_number,
     _nested_outline_marker_spans,
     _qualified_parenthesized_legal_outline_markers,
     _us_manual_prose_scope,
@@ -2296,6 +2302,8 @@ Review the file holistically for:
 10. **Unsupported ontology fallback**: A file that honestly declares `status: entity_not_supported` is not automatically a blocking failure. If the source slice genuinely depends on an unsupported ontology or granularity, treat that explicit fallback as acceptable so long as the file does not pretend to compute the rule and the unsupported reason is plausible from the source text.
 11. **Editorial omission fallback**: If the embedded source text is only an editorial omission or dotted ellipsis with no operative rule content for the target slice, a top-level `status: deferred` fallback is acceptable and should not be failed merely for lacking a computable rule body.
 12. **Subject-to qualification placeholders**: When a slice says `Subject to paragraphs ...` and the cited provisions are not available in the workspace, paragraph-specific local inputs can be acceptable for an isolated slice artifact so long as they preserve the cited paragraph numbers and the branch-specific legal effect. Prefer imports when available, but do not fail solely because the file cannot import unavailable cited paragraphs.
+13. **Reasons**: Non-blocking: a `reading` (alternatives too), `basis`, `reason`, summary or description resting on a drafting note, instruction or review, not the law.
+14. **Amounts for each group**: Where a yes/no or a category chooses between printed amounts, look up in the source which amount belongs to which, and name each pair in `reasoning`.
 
 Scoring rubric:
 - 9-10: strong, promotion-ready
@@ -2603,8 +2611,7 @@ _STRUCTURAL_SOURCE_LINE_PATTERN = re.compile(
 # split. The two-line table row key and the value-bearing table row avoid the
 # split in other ways, each noted where it appears.
 _STRUCTURAL_SOURCE_HEADING_PATTERN = re.compile(
-    r"^(?:(?:PART|CHAPTER|SCHEDULE|REGULATION)\b|"
-    r"ARTICLE\b\s*(?:\d+[A-Za-z]?\s*)?$)",
+    r"^(?:PART|CHAPTER|SCHEDULE|REGULATION|ARTICLE)\b\s*(?:\d+[A-Za-z]?\s*)?$",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_CITATION_PATTERN = re.compile(
@@ -2673,6 +2680,127 @@ _STRUCTURAL_LOCATOR_END = (
     r"(?!\s*(?:%|percent\b|dollars?\b|euros?\b|pounds?\b|"
     r"CAD\b|USD\b|EUR\b|years?\b|months?\b|days?\b|hours?\b|weeks?\b|"
     r"kg\b|kilograms?\b|grams?\b|metres?\b|meters?\b|litres?\b|liters?\b|[+*/=]|-\s*\d))"
+)
+# A longer line that begins with "Part", "Chapter", "Schedule" or "Regulation"
+# is a heading only where it has one of the printed forms below. Only the parts
+# that a form names are removed; every other number on the line counts, also in
+# a title: `_structural_heading_spans` lists the forms.
+_HEADING_WORD = r"(?i:PART|CHAPTER|SCHEDULE|REGULATION)"
+# A number before a unit or a word for an age or limit (`18 and over`) is a
+# quantity, not a label. A title has a capital (`Part 2 Hours of work`), so only
+# a small letter makes a unit.
+_HEADING_NO_UNIT_AFTER = (
+    r"(?!(?:\s*-)?\s*(?:\([a-z -]{3,30}\)\s*)?"
+    r"(?:%|per\s?cent|cents?\b|dollars?\b|pounds?\b|euros?\b|"
+    r"(?:calendar\s+|working\s+|business\s+|consecutive\s+)?"
+    r"(?:years?|months?|weeks?|days?|hours?|minutes?)\b|"
+    r"(?:and|or)\s+(?:older|over|younger|under|more|less)\b|"
+    r"persons?\b|people\b|members\b|member(?![\w'’])|times\b))"
+)
+_HEADING_LABEL_END = r"(?![\w$£€%]|[.,:-]\d)" + _HEADING_NO_UNIT_AFTER
+# `67:46:04`, `67 : 46 : 15`, `273`, `10-B`, `5.3`, `182-513`, `13A(1)(c)`. Two
+# numbers around a colon are no label: `Schedule 2: 500`.
+_HEADING_NUMBER = (
+    r"(?:\d{1,3}(?:\s?:\s?\d{1,3}){2,}"
+    r"|\d{1,5}[A-Za-z]{0,2}(?:[.-]\d{1,5}[A-Za-z]{0,2}|-[A-Z]\b)*"
+    r"(?:\([0-9A-Za-z]{1,5}\))*)"
+)
+_HEADING_LABEL = (
+    rf"(?:{_HEADING_NUMBER}{_HEADING_LABEL_END}"
+    # a list of numbers: `Part 3, 4 and 5`, `Schedule 5 or 5A`
+    r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to)\s+)"
+    rf"{_HEADING_NUMBER}{_HEADING_LABEL_END})*"
+    # `K-1`, `M01`, `P5`, `MA-2A`; `K50` and `N50` print kwacha and naira
+    rf"|(?![KN]\d)[A-Z]{{1,2}}-?\d{{1,2}}[A-Za-z]?{_HEADING_LABEL_END}"
+    # `He-W 702`
+    rf"|[A-Z][a-z]{{1,2}}-[A-Z][a-z]?\s\d{{3,4}}{_HEADING_LABEL_END}"
+    # `IV`, `B`
+    r"|(?:[IVXLCDM]{1,7}|[A-Z])(?![\w-]|\.\d)"
+    # `CHAPTER SEVEN: ...`
+    r"|(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|"
+    r"(?:THIR|FOUR|FIF|SIX|SEVEN|EIGH|NINE)TEEN|"
+    r"TWENTY(?:[ -](?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE))?)(?=\s*(?::|$))"
+    r")"
+)
+_STRUCTURAL_HEADING_LABEL_PATTERN = re.compile(
+    rf"{_HEADING_WORD}\s+{_HEADING_LABEL}"
+    # `Regulation .07N`, `Regulation .05-1`
+    rf"|(?i:REGULATION)\s+\.\d{{2}}[A-Z]?(?:-\d{{1,2}}[A-Z]?)?{_HEADING_LABEL_END}"
+    # A page head's number behind a colon or in the next table cell.
+    r"|(?i:CHAPTER)(?::\s*\d{4}(?=\s+[A-Z])|\s*\|\s*\d{3}(?=\s*$))"
+)
+_STRUCTURAL_NESTED_HEADING_PATTERN = re.compile(
+    r"[^\d.;!?$£€%]{0,160}(?<!\S)(?P<label>(?:PART|Part|CHAPTER|Chapter)\s+"
+    rf"{_HEADING_NUMBER}{_HEADING_LABEL_END})"
+)
+_STRUCTURAL_HEADING_WORD_BEFORE_QUANTITY_PATTERN = re.compile(
+    rf"{_HEADING_WORD}\s+(?=\d[\d.,]*(?!{_HEADING_NO_UNIT_AFTER}))"
+)
+# A page head that the stored text runs into the page ends at the page number
+# behind its program codes (`Chapter: 3300 Sample Groups Program: QX 2`); the
+# page prints its section numbers with four and four digits (`3310.0105`).
+_STRUCTURAL_PROGRAM_PAGE_HEAD_PATTERN = re.compile(
+    r"(?i:CHAPTER):\s+\d{4}\s+[A-Z][^\d$%:]{2,80}?\s(?:Program|Definitions):\s+"
+    r"[A-Z]{1,5}(?:(?:,\s?|[/-])[A-Z]{1,5})*(?!\S)"
+    r"(?:\s+\d{1,3}(?!\S)" + _HEADING_NO_UNIT_AFTER + ")?"
+)
+_STRUCTURAL_PROGRAM_PAGE_SECTION_PATTERN = re.compile(
+    r"(?<![\w.,$-])\d{4}\.\d{4}(?:\.\d{2})*(?![\w%]|[.,]\d)"
+)
+# `Chapter 660-2-4 Human Resources Supp. 3/31/95 4-56`
+_STRUCTURAL_SUPPLEMENT_PAGE_HEAD_PATTERN = re.compile(
+    r"[^\d$%]{2,80}\sSupp\.\s+\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,3}-\d{1,3}\s*$"
+)
+# `(Chapters 100 through 900)`, `(CATEGORIES 006, 017 and 086)`
+_STRUCTURAL_HEADING_BRACKET_PATTERN = re.compile(
+    r"\((?:chapters?|categor(?:y|ies))\s+\d{2,4}"
+    r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to|through)\s+|\s*&\s*)\d{2,4})*\)",
+    re.IGNORECASE,
+)
+# A year in a short title: `Part IV Special rules for 2027`.
+_STRUCTURAL_HEADING_YEAR_PATTERN = re.compile(
+    r"(?:(?<=\bfor )|(?<=\bin )|(?<=\byour ))(?:19|20)\d{2}"
+    r"(?![\w%/–-]|[.,]\d)" + _HEADING_NO_UNIT_AFTER +
+    # Two years in a row: `2026/27`, `2026-2027`.
+    r"|(?<![\w.,$£€/–-])(?P<first>(?:19|20)\d{2})[/–-](?P<second>(?:20)?\d{2})"
+    r"(?![\w%/–-]|[.,]\d)"
+)
+_STRUCTURAL_HEADING_TITLE_PATTERN = re.compile(
+    r"\s*(?:[.:,–—-]+\s*)?(?=[A-Z(])[^.;!?$£€%]{1,160}\s*$"
+)
+# The year and page of a tax form: `Schedule 8812 (Form 1040) 2025 Page 2`.
+_STRUCTURAL_HEADING_FORM_YEAR_PATTERN = re.compile(
+    r"(?i:SCHEDULE)\s+[A-Z\d-]{1,6}\s+\(Form\s[^()]{1,60}\)\s+"
+    r"(?P<year>(?:19|20)\d{2}(?:\s+Page\s+\d{1,3})?)(?!\S)" + _HEADING_NO_UNIT_AFTER
+)
+# The section number behind a chapter's title that starts with the chapter's
+# own number, behind a word with a capital: `Chapter 7 Eligibility Factors
+# 7 . 1 RESIDENCY`.
+_STRUCTURAL_HEADING_SECTION_PATTERN = re.compile(
+    r"(?i:CHAPTER)\s+(?P<chapter>\d{1,3})[.:]?\s+"
+    r"(?:[A-Z][^\d.;!?$£€%]{0,120}\s)?[A-Z(][^\s\d.;!?$£€%]*\s+"
+    r"(?P<section>(?P=chapter)\s?\.\s?\d{1,2})(?=\s+[A-Z])"
+    rf"(?i:{_HEADING_NO_UNIT_AFTER})"
+)
+# The paragraph number of a United Kingdom instrument right behind the title:
+# `CHAPTER 7 Capital 63.— Calculation of capital`.
+_STRUCTURAL_HEADING_PARAGRAPH_PATTERN = re.compile(
+    r"[^\d.;!?$£€%]{0,160}(?<!\S)(?P<number>\d{1,3}[A-Z]{0,2})"
+    r"(?=\.\s?[–—]\s?(?:\(\d|[A-Z]))"
+)
+# On such a line a number that only names something stays out: grouped digits
+# behind `Form`, `No.` or `page` (`_names_grouped_number` has the rule), with the
+# volume in `100 Stat. 2,085`; a code such as `abcUSD 45`; and what a mask leaves
+# of a page number, `,234` of `page 1,234`.
+_HEADING_LINE_PATTERN = re.compile(rf"{_HEADING_WORD}\b")
+_HEADING_LINE_GROUPED_NUMBER_PATTERN = re.compile(
+    r"(?<![\w.,])(?:\d{1,4}\s{1,3}(?i:stat)\.\s{0,3})?(?P<number>\d{1,3}(?:,\d{3})+)"
+    r"(?![\w%]|[.,]\d)" + _HEADING_NO_UNIT_AFTER
+)
+_HEADING_LINE_NAME_PATTERN = re.compile(
+    r"(?<=[a-z][A-Z]{3})\s{1,3}\d{1,6}(?![\w%]|[.,]\d)"
+    + _HEADING_NO_UNIT_AFTER
+    + r"|(?<=\s),\d{3}(?:,\d{3})*(?![\w%]|[.,]\d)"
 )
 _STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN = re.compile(
     r"\b(?:Form\s+(?:[A-Z]{1,8}-?\d+[A-Za-z0-9]*(?:\.\d+)*(?:-[A-Za-z0-9]+)*|"
@@ -14504,6 +14632,13 @@ def _danish_equal_length_numeric_mask(text: str) -> _EqualLengthNumericMask:
             line_offset += len(line_with_ending)
             continue
 
+        mask_spans.extend(
+            (line_offset + start, line_offset + end)
+            for start, end in (
+                *_structural_heading_spans(line),
+                *_heading_line_name_spans(line),
+            )
+        )
         quote_prefix_length = len(line) - len(
             line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
         )
@@ -14906,6 +15041,95 @@ def _hebrew_move_percent_across_marks(
     )
 
 
+def _structural_heading_spans(line: str) -> list[tuple[int, int]]:
+    """The parts of a line that belong to the heading at its start.
+
+    A line that begins with "Part", "Chapter", "Schedule" or "Regulation" has
+
+    - its label: the word with a number, a letter, a Roman numeral or a rule
+      code, or with a list of numbers;
+    - a page head up to its page number, and the page's own section numbers;
+    - the chapters or categories that it lists in brackets;
+    - a year in a title that is short, has no sentence end and no other number,
+      and the year and page of a tax form;
+    - the number that directly follows the title: a section number that starts
+      with the chapter's own, or a paragraph number with a dash.
+
+    Everything else on the line is text, and its numbers count. So do those of
+    a line with none of these forms, such as "Part of the fee is $10".
+    """
+
+    text = line.lstrip().lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
+    start = len(line) - len(text)
+    head = _STRUCTURAL_PROGRAM_PAGE_HEAD_PATTERN.match(text)
+    if head is not None:
+        found = [head.span()]
+        found.extend(
+            match.span()
+            for match in _STRUCTURAL_PROGRAM_PAGE_SECTION_PATTERN.finditer(
+                text, head.end()
+            )
+        )
+        return [(start + low, start + high) for low, high in found]
+    label = _STRUCTURAL_HEADING_LABEL_PATTERN.match(text)
+    if label is None:
+        # `Schedule 10 days ...`: without its word the number can't be read as
+        # a reference.
+        word = _STRUCTURAL_HEADING_WORD_BEFORE_QUANTITY_PATTERN.match(text)
+        return [(start, start + word.end())] if word is not None else []
+    title = text[label.end() :]
+    if _STRUCTURAL_SUPPLEMENT_PAGE_HEAD_PATTERN.fullmatch(title):
+        return [(start, len(line))]
+    found = [label.span()]
+    after = label.end()
+    found.extend(
+        (after + match.start(), after + match.end())
+        for match in _STRUCTURAL_HEADING_BRACKET_PATTERN.finditer(title)
+    )
+    section = _STRUCTURAL_HEADING_SECTION_PATTERN.match(text)
+    if section is not None:
+        found.append(section.span("section"))
+    form = _STRUCTURAL_HEADING_FORM_YEAR_PATTERN.match(text)
+    if form is not None:
+        found.append(form.span("year"))
+    elif _STRUCTURAL_HEADING_TITLE_PATTERN.fullmatch(title):
+        years = [
+            match
+            for match in _STRUCTURAL_HEADING_YEAR_PATTERN.finditer(title)
+            if match["first"] is None
+            or (int(match["first"]) + 1) % 100 == int(match["second"]) % 100
+        ]
+        if sum(map(str.isdigit, title)) == sum(
+            sum(map(str.isdigit, match[0])) for match in years
+        ):
+            found.extend((after + m.start(), after + m.end()) for m in years)
+    # A second heading may follow the first: `PART 11 Students CHAPTER 1 General`.
+    while nested := _STRUCTURAL_NESTED_HEADING_PATTERN.match(text, after):
+        after = nested.end()
+        found.append((nested.start("label"), after))
+    paragraph = _STRUCTURAL_HEADING_PARAGRAPH_PATTERN.match(text, after)
+    if paragraph is not None:
+        found.append(paragraph.span("number"))
+    return [(start + low, start + high) for low, high in found]
+
+
+def _heading_line_name_spans(line: str) -> list[tuple[int, int]]:
+    """The numbers that only name something on a line that begins with "Part",
+    "Chapter", "Schedule" or "Regulation": `Part B pays the fee in Form 1,040`."""
+
+    text = line.lstrip().lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
+    if _HEADING_LINE_PATTERN.match(text) is None:
+        return []
+    start = len(line) - len(text)
+    found = [
+        match.span()
+        for match in _HEADING_LINE_GROUPED_NUMBER_PATTERN.finditer(text)
+        if _names_grouped_number(text, match.start("number"))
+    ]
+    found.extend(match.span() for match in _HEADING_LINE_NAME_PATTERN.finditer(text))
+    return [(start + low, start + high) for low, high in found]
+
+
 def _clean_source_text_for_numeric_extraction(
     text: str,
     *,
@@ -15155,6 +15379,11 @@ def _clean_source_text_for_numeric_extraction_tracked(
         normalized = content.blank(
             0, len(line) - len(line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS))
         )
+        for start, end in (
+            *_structural_heading_spans(line),
+            *_heading_line_name_spans(line),
+        ):
+            normalized = normalized.blank(start, end)
         # PDF extraction may flatten a table title with currency cells or
         # explicit "size N V" rows. In those recognized cases only the table
         # number is structural; bare numeric grids remain ambiguous and fail
@@ -19885,32 +20114,39 @@ def _attached_amendment_ungrounded_literal_hint(
 
 def _unquoted_ancestor_literal_hint(
     value: float,
-    payload: Mapping[str, Any],
+    owner: tuple[Any, str] | None,
     proof_source_texts: Mapping[str, str | None] | None,
     module_unit_paths: frozenset[str],
 ) -> str:
-    """Ask for the quote when an atom only names a unit above the module's."""
+    """Ask for the quote when an atom at this literal's own path (``owner``: its
+    rule and that path) only names a unit above the module's."""
 
-    for rule in payload["rules"]:
-        for atom in rule_proof_atoms(rule) if isinstance(rule, dict) else ():
-            source = atom.get("source")
-            if not isinstance(source, dict) or proof_source_evidence_texts(source):
-                continue
-            citation_path = str(source.get("corpus_citation_path") or "").strip()
-            text = (proof_source_texts or {}).get(citation_path)
-            if (
-                text
-                and not source.get("table")
-                and _contains_a_unit(citation_path, module_unit_paths)
-                and value in extract_numbers_from_text(text)
-            ):
-                return (
-                    f" A proof atom cites `{citation_path}`, a unit above this "
-                    "module's own unit, without an `excerpt`. That text also "
-                    "holds the paragraphs beside this unit, so it does not "
-                    "ground a number. If the words above the unit state this "
-                    "number, quote them verbatim in `source.excerpt`."
-                )
+    if owner is None:
+        return ""
+    rule, literal_path = owner
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        if (
+            str(atom.get("path") or "").strip() != literal_path
+            or not isinstance(source, dict)
+            or proof_source_evidence_texts(source)
+        ):
+            continue
+        citation_path = str(source.get("corpus_citation_path") or "").strip()
+        text = (proof_source_texts or {}).get(citation_path)
+        if (
+            text
+            and not source.get("table")
+            and _contains_a_unit(citation_path, module_unit_paths)
+            and value in extract_numbers_from_text(text)
+        ):
+            return (
+                f" A proof atom cites `{citation_path}`, a unit above this "
+                "module's own unit, without an `excerpt`. That text also "
+                "holds the paragraphs beside this unit, so it does not "
+                "ground a number. If the words above the unit state this "
+                "number, quote them verbatim in `source.excerpt`."
+            )
     return ""
 
 
@@ -20158,8 +20394,13 @@ def evaluate_numeric_grounding_values_scoped(
     proof_source_texts: Mapping[str, str | None] | None = None,
     authoritative_source_text: str | None = None,
     require_body_bound_proof_evidence: bool = True,
+    owners: list[tuple[Any, str]] | None = None,
 ) -> list[tuple[int, str, float, bool]]:
-    """Evaluate anchored literals against separately profiled evidence items."""
+    """Evaluate anchored literals against separately profiled evidence items.
+
+    ``owners`` gets the rule and the literal path of each decision, in the same
+    order; it stays empty when the literals cannot be told apart by rule.
+    """
     grounding_values = extract_grounding_values(content)
     if not grounding_values:
         return []
@@ -20206,6 +20447,7 @@ def evaluate_numeric_grounding_values_scoped(
         tuple[tuple[NumericOccurrence, ...], frozenset[float]],
     ] = {}
     decisions: list[tuple[int, str, float, bool]] = []
+    decision_owners: list[tuple[Any, str]] = []
     for rule, evidence_items_by_path in zip(
         payload["rules"],
         evidence_items_by_rule,
@@ -20227,6 +20469,7 @@ def evaluate_numeric_grounding_values_scoped(
             str(rule.get("name") or "").strip() if isinstance(rule, dict) else ""
         )
         for anchor_path, raw, value in anchored_values:
+            decision_owners.append((rule, anchor_path))
             direct_half_up_helper = _is_direct_half_up_rounding_helper_value(
                 rule,
                 anchor_path,
@@ -20287,6 +20530,8 @@ def evaluate_numeric_grounding_values_scoped(
             )
 
     if len(decisions) == len(grounding_values):
+        if owners is not None:
+            owners.extend(decision_owners)
         return decisions
     return evaluate_numeric_grounding_values(
         content,
@@ -20370,12 +20615,17 @@ def find_ungrounded_numeric_issues_scoped(
     # Bind each literal to only the proof atom at its exact RuleSpec path plus
     # the designated module source. The evaluator parses each source fragment
     # under its own citation-selected profile before unioning typed indexes.
-    for _line, raw, value, grounded in evaluate_numeric_grounding_values_scoped(
+    owners: list[tuple[Any, str]] = []
+    decisions = evaluate_numeric_grounding_values_scoped(
         content,
         module_source_text=module_source,
         module_citation_path=module_citation_path,
         proof_source_texts=proof_source_texts,
         require_body_bound_proof_evidence=require_body_bound_proof_evidence,
+        owners=owners,
+    )
+    for (_line, raw, value, grounded), owner in itertools.zip_longest(
+        decisions, owners
     ):
         if grounded:
             continue
@@ -20395,7 +20645,7 @@ def find_ungrounded_numeric_issues_scoped(
             module_source, value
         )
         ancestor_hint = _unquoted_ancestor_literal_hint(
-            value, payload, proof_source_texts, module_unit_paths
+            value, owner, proof_source_texts, module_unit_paths
         )
         issue = (
             "Ungrounded generated numeric literal: "
@@ -37206,6 +37456,55 @@ def _extract_source_verification_text(
     )
 
 
+def unit_citation_path(content: str, source_citation_path: str | None) -> str:
+    """The corpus path of the unit: the bound one, else the one the module names.
+
+    The complete-source check and the reviewer's entries both take the path from
+    here, and the text of the unit from :func:`unit_source_text`.
+    """
+    if source_citation_path:
+        return source_citation_path
+    source_verification = None
+    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
+        payload = yaml.safe_load(content)
+        if isinstance(payload, dict):
+            source_verification = _source_verification_block(payload)
+    if source_verification is None:
+        return ""
+    citation_paths, _source_label = _source_verification_source_fields(
+        source_verification
+    )
+    return citation_paths[0] if citation_paths else ""
+
+
+def unit_source_text(
+    content: str,
+    source_citation_path: str | None,
+    *,
+    source_texts: dict[str, str] | None = None,
+) -> str | None:
+    """The text of the unit in the bound release, or in ``source_texts``."""
+    if source_citation_path:
+        return _source_verification_text(
+            citation_paths=(source_citation_path,),
+            source_label=source_citation_path,
+            source_texts=source_texts,
+        )
+    return _extract_source_verification_text(content, source_texts=source_texts)
+
+
+def _cited_page_text(content: str) -> str | None:
+    """The body of the module's own page in the bound law release.
+
+    Never a text that a caller hands in: that one can be another page. ``None``
+    when the module names no page, or the release has none under that name.
+    """
+    try:
+        return _extract_source_verification_text(content)
+    except CorpusResolutionError:
+        return None
+
+
 def _format_source_verification_paths(citation_paths: tuple[str, ...]) -> str:
     if len(citation_paths) == 1:
         return f"`{citation_paths[0]}`"
@@ -37813,23 +38112,337 @@ _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS = (
 _DELEGATED_SETTING_AMOUNT_DTYPES = {"money"}
 
 
+CHECK_NAMED_PARAMETER_DIFFERS = declare_check(
+    "rulespec:source-relation/named-parameter-differs",
+    title="Named parameter differs from the rule it restates",
+    requires="A restatement naming a local parameter must match one upstream parameter in kind, effective intervals and exact amounts.",
+    why="A correct verification record can conceal swapped or rounded local amounts.",
+    fix="Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/validator_pipeline.py:find_source_relation_issues",
+)
+
+
+def _relation_fields(node: yaml.Node) -> dict[str, yaml.Node]:
+    if not isinstance(node, yaml.MappingNode):
+        raise ValueError("expected a mapping")
+    fields = {}
+    for key, child in node.value:
+        if not isinstance(key, yaml.ScalarNode):
+            raise ValueError("expected a text key")
+        if key.value == "<<" or key.value in fields:
+            raise ValueError(f"merge or repeated key {key.value!r}")
+        fields[key.value] = child
+    return fields
+
+
+def _relation_text(node: yaml.Node) -> Any:
+    """Keep scalar spellings, including table keys, before YAML coercion."""
+    if isinstance(node, yaml.ScalarNode):
+        return node.value
+    if isinstance(node, yaml.SequenceNode):
+        return [_relation_text(item) for item in node.value]
+    return {key: _relation_text(child) for key, child in _relation_fields(node).items()}
+
+
+def _relation_rules(content: str) -> list[yaml.Node]:
+    rules = _relation_fields(yaml.compose(content)).get("rules")
+    if not isinstance(rules, yaml.SequenceNode):
+        raise ValueError("expected a rules list")
+    return rules.value
+
+
+def _relation_parameter(nodes: list[yaml.Node], symbol: str) -> dict[str, Any]:
+    # Only inspect subtrees that participate in this comparison.
+    matches = [
+        node
+        for node in nodes
+        if isinstance(node, yaml.MappingNode)
+        and any(
+            key.value == "name" and value.value == symbol for key, value in node.value
+        )
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one definition of {symbol!r}")
+    rule = _relation_text(matches[0])
+    if rule.get("kind") != "parameter":
+        raise ValueError(f"{symbol!r} is not a parameter")
+    return rule
+
+
+_RelationIntervals = tuple[tuple[int, dict[str, Any], date, date | None], ...]
+
+
+def _relation_intervals(rule: dict[str, Any]) -> _RelationIntervals:
+    versions = rule.get("versions")
+    if not isinstance(versions, list) or not versions:
+        raise ValueError("missing versions list")
+    dated = _dated_versions(versions)
+    if len({start for _, start, _ in dated}) != len(versions):
+        raise ValueError("missing, unreadable or repeated version dates")
+    intervals = _rule_effective_intervals(rule)
+    if len({index for index, *_ in intervals}) != len(versions):
+        raise ValueError("a version is never in force")
+    forms = {("formula" in v, "values" in v) for v in versions}
+    if forms not in ({(True, False)}, {(False, True)}):
+        raise ValueError("versions must use formula alone or values alone throughout")
+    return intervals
+
+
+def _relation_cells(version: dict[str, Any]) -> dict[str | None, Any]:
+    if "formula" in version:
+        return {None: version["formula"]}
+    table = version["values"]
+    if not isinstance(table, dict) or not table:
+        raise ValueError("expected a nonempty table")
+    return table
+
+
+def _plain_relation_amount(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value.strip()) is not None
+    )
+
+
+def _relation_amount_difference(
+    local: _RelationIntervals, upstream: _RelationIntervals
+) -> str | None:
+    for (_, own, day, _), (_, other, _, _) in zip(local, upstream, strict=True):
+        left, right = _relation_cells(own), _relation_cells(other)
+        for row in dict.fromkeys([*left, *right]):
+            a, b = left.get(row), right.get(row)
+            if not all(_plain_relation_amount(n) for n in (a, b)) or Decimal(
+                a.strip()
+            ) != Decimal(b.strip()):
+                where = f" row {row!r}" if row is not None else " scalar"
+                return f"on {day}{where} has local {a!r} and upstream {b!r} (expected matching plain decimals)"
+    return None
+
+
+def _relation_entries(node: yaml.Node, key: str) -> list[yaml.Node]:
+    """Include inherited fields for discovery only. Comparison rejects merges."""
+    found = []
+    pending = [node]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current in seen or not isinstance(current, yaml.MappingNode):
+            continue
+        seen.add(current)
+        for key_node, value in current.value:
+            if key_node.value == key:
+                found.append(value)
+            elif key_node.value == "<<":
+                pending.extend(
+                    value.value if isinstance(value, yaml.SequenceNode) else [value]
+                )
+    return found
+
+
+def _named_parameter_issues(
+    content: str, rules_file: Path | None, policy_repo_path: Path | None
+) -> list[str]:
+    # Inspect all occurrences before construction can hide a record behind
+    # another rules or source_relation key.
+    try:
+        root = yaml.compose(content)
+    except yaml.YAMLError:
+        return []
+    if not any(n.value == "rulespec/v1" for n in _relation_entries(root, "format")):
+        return []
+    records = []
+    for sequence in _relation_entries(root, "rules"):
+        if not isinstance(sequence, yaml.SequenceNode):
+            continue
+        for node in sequence.value:
+            if not any(
+                str(n.value).lower() == "source_relation"
+                for n in _relation_entries(node, "kind")
+            ):
+                continue
+            for edge in _relation_entries(node, "source_relation"):
+                if not any(
+                    str(n.value).strip().lower() == "restates"
+                    for n in _relation_entries(edge, "type")
+                ):
+                    continue
+                keys = {
+                    str(k.value)
+                    for k, _ in edge.value
+                    if str(k.value).lower() in {"value", "values"}
+                }
+                misplaced = any(str(k.value).lower() == "value" for k, _ in node.value)
+                if not keys and _relation_entries(edge, "value"):
+                    keys.add("value")
+                if not keys and not misplaced:
+                    continue
+                fields = {
+                    str(k.value): v.value
+                    for k, v in edge.value
+                    if isinstance(v, yaml.ScalarNode)
+                }
+                own = _parse_rulespec_target(fields.get("value", ""))
+                target = _parse_rulespec_target(fields.get("target", ""))
+                records.append((node, own, target, misplaced or keys != {"value"}))
+                break
+
+    if not records:
+        return []
+    local_counts = Counter(r[1] for r in records)
+    target_counts = Counter(r[2] for r in records)
+    issues: list[str] = []
+    files = {}
+    for node, own, target, misplaced in records:
+        names = _relation_entries(node, "name")
+        name = str(names[0].value) if names else "<unknown>"
+        values = _relation_entries(
+            _relation_entries(node, "source_relation")[0], "value"
+        )
+        value = values[0].value if values else None
+
+        def report(point: str, detail: str) -> None:
+            issues.append(
+                ValidationIssue(
+                    f"[rulespec:source-relation] {name} parameter {value!r} fails {point} because {detail}.",
+                    check=CHECK_NAMED_PARAMETER_DIFFERS,
+                    subject=IssueSubject(rule=name, field=point),
+                )
+            )
+
+        if misplaced:
+            report("field spelling", "only source_relation.value is allowed")
+        canonical = None
+        if rules_file:
+            canonical = _canonical_rulespec_file_target(
+                policy_repo_path=policy_repo_path,
+                rules_file=rules_file,
+                symbol=own.symbol if own and own.symbol else "local",
+            )
+        here = _parse_rulespec_target(canonical or "")
+        try:
+            nodes = _relation_fields(root)["rules"].value
+            record = _relation_text(node)
+        except (ValueError, yaml.YAMLError, RecursionError) as exc:
+            report("record or file keys", str(exc))
+            continue
+        local = upstream = None
+        if not own or not own.symbol or own != here:
+            report("local reference", "value must name a parameter of this file")
+        else:
+            try:
+                local = _relation_parameter(nodes, own.symbol)
+            except (ValueError, RecursionError) as exc:
+                report("local parameter", str(exc))
+        if (
+            not target
+            or not target.symbol
+            or not here
+            or not here.prefix.startswith(target.prefix + "-")
+        ):
+            report(
+                "upstream reference", "target must name a rule in a parent jurisdiction"
+            )
+        else:
+            try:
+                path = _resolve_rulespec_target_file(target, policy_repo_path)
+                if path is None:
+                    raise ValueError("target file unavailable")
+                if path not in files:
+                    files[path] = _relation_rules(path.read_text())
+                upstream = _relation_parameter(files[path], target.symbol)
+            except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
+                report("upstream parameter", str(exc))
+        if (own and local_counts[own] > 1) or (target and target_counts[target] > 1):
+            report(
+                "one-to-one pairing",
+                "another record names the same parameter or target",
+            )
+        verification = record.get("verification")
+        if isinstance(verification, dict) and "values" in verification:
+            values = verification["values"]
+            if (
+                not target
+                or not isinstance(values, dict)
+                or set(values) != {target.symbol}
+            ):
+                report("verification.values", "its only key must be the target name")
+        if local is None or upstream is None:
+            continue
+        for key in ("dtype", "unit", "indexed_by", "period", "entity"):
+            if local.get(key) != upstream.get(key):
+                report(
+                    "metadata",
+                    f"{key} is {local.get(key)!r} locally and {upstream.get(key)!r} upstream",
+                )
+                break
+        try:
+            left = _relation_intervals(local)
+            right = _relation_intervals(upstream)
+        except ValueError as exc:
+            report("versions", str(exc))
+            continue
+        offset = next(
+            (i for i, item in enumerate(right) if item[2] == left[0][2]), len(right)
+        )
+        run = right[offset : offset + len(left)]
+        for i, (_, _, start, end) in enumerate(left):
+            if i >= len(run) or start != run[i][2]:
+                report(
+                    "effective dates",
+                    f"{start} does not start the corresponding upstream interval",
+                )
+                break
+            last = run[i][3]
+            if end != last and not (last is None and i == len(left) - 1):
+                detail = (
+                    "the last day is missing"
+                    if end is None
+                    else f"the last day is {end}"
+                )
+                report(
+                    "effective dates",
+                    f"from {start} {detail} and the upstream interval ends {last}",
+                )
+                break
+        if len(run) == len(left):
+            try:
+                difference = _relation_amount_difference(left, run)
+                if not difference:
+                    for _, version, day, _ in (
+                        right[:offset] + right[offset + len(run) :]
+                    ):
+                        for row, amount in _relation_cells(version).items():
+                            if not _plain_relation_amount(amount):
+                                raise ValueError(
+                                    f"upstream {day} row {row!r} has non-decimal {amount!r}"
+                                )
+            except ValueError as exc:
+                difference = str(exc)
+            if difference:
+                report("amounts", difference)
+    return issues
+
+
 def find_source_relation_issues(
     content: str,
     *,
+    rules_file: Path | None = None,
     policy_repo_path: Path | None = None,
 ) -> list[str]:
     """Validate non-executable source-relation records."""
+    issues = _named_parameter_issues(content, rules_file, policy_repo_path)
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, ValueError):
-        return []
+        return issues
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
+        return issues
     rules = payload.get("rules")
     if not isinstance(rules, list):
-        return []
+        return issues
 
-    issues: list[str] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -40089,31 +40702,10 @@ class ValidatorPipeline:
             if validation_source_texts is not None
             else None
         )
-        authoritative_source_text = (
-            _source_verification_text(
-                citation_paths=(self.source_citation_path,),
-                source_label=self.source_citation_path,
-                source_texts=source_texts,
-            )
-            if self.source_citation_path
-            else _extract_source_verification_text(
-                content,
-                source_texts=source_texts,
-            )
+        authoritative_source_text = unit_source_text(
+            content, self.source_citation_path, source_texts=source_texts
         )
-        source_verification = None
-        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
-            rulespec_payload = yaml.safe_load(content)
-            if isinstance(rulespec_payload, dict):
-                source_verification = _source_verification_block(rulespec_payload)
-        citation_paths, _source_label = (
-            _source_verification_source_fields(source_verification)
-            if source_verification is not None
-            else ((), "")
-        )
-        corpus_citation_path = self.source_citation_path or (
-            citation_paths[0] if citation_paths else ""
-        )
+        corpus_citation_path = unit_citation_path(content, self.source_citation_path)
         imported_export_bindings = self._complete_source_unit_import_bindings(
             rules_file
         )
@@ -41938,22 +42530,7 @@ class ValidatorPipeline:
         inputs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return the live scalar value for a compiled scalar or table parameter."""
-        period_start = date.fromisoformat(str(period["start"]))
-        versions = parameter.get("versions") or []
-        live_versions = [
-            version
-            for version in versions
-            if isinstance(version, dict)
-            and date.fromisoformat(str(version["effective_from"])) <= period_start
-        ]
-        if not live_versions:
-            raise ValueError(
-                f"parameter `{parameter.get('name')}` has no version at {period['start']}"
-            )
-        version = max(
-            live_versions,
-            key=lambda item: date.fromisoformat(str(item["effective_from"])),
-        )
+        version = version_in_force(parameter, period["start"])
         values = version.get("values") or {}
         value = values.get("0", values.get(0))
         indexed_by = parameter.get("indexed_by")
@@ -43374,7 +43951,9 @@ class ValidatorPipeline:
         issues.extend(self._check_flattened_thresholded_imported_rates(rules_file))
         issues.extend(self._check_unapplied_cross_reference_base_mechanics(rules_file))
         issues.extend(
-            find_source_relation_issues(content, policy_repo_path=self.policy_repo_path)
+            find_source_relation_issues(
+                content, rules_file=rules_file, policy_repo_path=self.policy_repo_path
+            )
         )
         issues.extend(
             find_delegated_policy_setting_issues(content, rules_file=rules_file)
@@ -43516,6 +44095,15 @@ class ValidatorPipeline:
         manual_advice = self._manual_outcome_exception_advice(
             content,
             validation_source_texts=validation_source_texts,
+        )
+
+        # Last, because some steps above ask whether there is an issue already.
+        issues.extend(
+            find_requirement_mark_issues(
+                content,
+                page_text=lambda: _cited_page_text(content),
+                module=self._compile_issue_module(rules_file),
+            )
         )
 
         # A finding of a check declared advisory is kept, apart from the
@@ -45620,11 +46208,14 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. When the calls cannot show the whole candidate, no call
+        call passes. When the calls cannot show the whole candidate and the
+        reviewed entries of this source text, no call
         is made: the result has no score and its error starts with
         ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
         start = time.time()
+        if review_source is not None and review_source.incomplete:
+            return self._incomplete_review_result(review_source.incomplete, start=start)
 
         # Read RuleSpec file content
         review_evidence: dict[str, Any] = {}
@@ -45677,16 +46268,24 @@ class ValidatorPipeline:
             "generalist-reviewer": GENERALIST_REVIEWER_PROMPT,
         }.get(reviewer_type)
 
+        # With reviewed entries, each text that is no instruction of ours stands
+        # in a block that carries its digest, so none can look like the entries.
+        marked = review_source is not None and bool(review_source.reviewed_entries)
         # Build oracle context section if available
         oracle_section = ""
         if oracle_context:
-            oracle_section = "\n## Oracle Validation Results (use to diagnose issues)\n"
+            results = ""
             for oracle_name, ctx in oracle_context.items():
-                oracle_section += f"\n### {oracle_name.upper()}\n"
-                oracle_section += f"- Score: {ctx.get('score', 'N/A')}\n"
-                oracle_section += f"- Passed: {ctx.get('passed', 'N/A')}\n"
+                results += f"\n### {oracle_name.upper()}\n"
+                results += f"- Score: {ctx.get('score', 'N/A')}\n"
+                results += f"- Passed: {ctx.get('passed', 'N/A')}\n"
                 if ctx.get("issues"):
-                    oracle_section += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+                    results += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+            if marked:
+                results = quoted_block("ORACLE RESULTS", results.strip("\n"))
+            oracle_section = (
+                f"\n## Oracle Validation Results (use to diagnose issues)\n{results}"
+            )
         review_context_section = ""
         if review_context:
             review_context_section = f"\n## Review Context\n{review_context}\n"
@@ -45694,9 +46293,11 @@ class ValidatorPipeline:
         # Presence decides, not truthiness: an empty companion file is shown
         # as an empty section, because the evidence names it as reviewed.
         if test_content is not None:
-            test_section = (
-                "\n## Companion Test File\n"
-                f"{test_content[:3000]}{'...' if len(test_content) > 3000 else ''}\n"
+            test_section = "\n## Companion Test File\n" + (
+                whole_block("COMPANION TEST", test_content)
+                if marked
+                else f"{test_content[:3000]}"
+                f"{'...' if len(test_content) > 3000 else ''}\n"
             )
 
         source_text = None if review_source is None else review_source.text
@@ -45720,6 +46321,12 @@ class ValidatorPipeline:
             )
 
         if prompt_template is not None:
+            shown_module = (
+                whole_block("MODULE", rulespec_content)
+                if marked
+                else rulespec_content[:6000]
+                + ("..." if len(rulespec_content) > 6000 else "")
+            )
             prompt = f"""{prompt_template}
 
 ---
@@ -45731,7 +46338,7 @@ Review this encoding holistically.
 File: benchmark artifact (RuleSpec YAML)
 
 Content:
-{rulespec_content[:6000]}{"..." if len(rulespec_content) > 6000 else ""}
+{shown_module}
 {test_section}{review_context_section}{oracle_section}
 If oracle validators show discrepancies, investigate WHY the encoding differs from consensus.
 
@@ -45757,6 +46364,14 @@ Output ONLY valid JSON:
 
 {_REVIEW_REPLY_SHAPE}
 """
+        if (
+            review_source is not None
+            and review_source.reviewed_entries
+            and len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES
+        ):
+            return self._incomplete_review_result(
+                f"the call would need more than {MAX_PROMPT_BYTES} bytes", start=start
+            )
         prompt_sha256 = _sha256_text(prompt)
         # The prompt quotes a bounded prefix of each file; record whether the
         # reviewer was shown the whole of what the digests above name.
@@ -45968,11 +46583,19 @@ Output ONLY valid JSON:
         ``passed: true`` itself only when every call did.
         """
 
-        plan = plan_chunked_review(
+        texts = (
             rulespec_content,
             test_content,
             None if review_source is None else review_source.text,
         )
+        plan = plan_chunked_review(*texts)
+        if (
+            plan is None
+            and review_source is not None
+            and review_source.reviewed_entries
+        ):
+            # The stored text may have line ends that the plan above can't cut at.
+            plan = plan_chunked_review(*texts, any_line_end=True)
         if plan is None:
             return self._incomplete_review_result(
                 "the module, the companion test or the source excerpt cannot be "

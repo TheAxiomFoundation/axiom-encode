@@ -147,9 +147,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     must be that footer as the stored CHIP plan pages print it, with the same
     proof against the other pages (`running_header_witness`). Only the
     counter is released. The dates and every other number of the line keep
-    their demand, and the line keeps its arithmetic reading. A footer without
-    a whole effective date (``Effective Date: 5 Approval Date:``) proves
-    nothing: the number can be a part of the date.
+    their demand, and the line keeps its arithmetic reading. Without a
+    whole effective date, only the Oklahoma CHIP first-line form can qualify.
+    The bare labels alone cannot distinguish a counter from part of a date.
 ``footnote/table-cell-marker`` and ``footnote/definition-label``
     One narrow layout, the one of the stored flattened tables: the rows of a
     table on one physical line, each a capitalized row key and its amounts, a
@@ -252,6 +252,7 @@ from axiom_encode.harness.running_header_witness import (
     running_header_items,
 )
 
+RULE_NO_AMOUNT = "reviewed-number/no-amount"
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_WHOLE_LIST_ORDINAL = "list-ordinal/whole-run"
@@ -280,6 +281,7 @@ RULE_LABELLED_FORM_REPEAT = "form-code/labelled-repeat"
 
 #: The registered rules and what each proves.
 STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
+    RULE_NO_AMOUNT: "a number identified by an exact reviewed source entry",
     RULE_LIST_ORDINAL: "a label of a proven consecutive list run 1..k",
     RULE_INLINE_LIST_ORDINAL: (
         "a label of a proven list run that is flattened into running text"

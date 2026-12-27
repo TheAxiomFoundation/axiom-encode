@@ -1,3 +1,119 @@
+## 0.2.2567
+
+- Ask the generalist reviewer which printed amount belongs to which group (#3340)
+- Add reviewed entries for 36 pages of Montana's SNAP policy manual (#3354)
+- Show the reviewer the reviewed readings of its unit (#3346)
+
+## 0.2.2566
+
+- Take a sum or count over rows whose condition is a rule of the person (#3341)
+- Take the asserted value of an amount that is one sum over rows or one table cell (#3288)
+- Let a reviewed entry cover a row of SNAP amounts with a month and "or more" (#3342)
+
+## 0.2.2565
+
+- Add reviewed entries for 57 pages of South Carolina's SNAP manual (#3347)
+- Tell the encoder that a rule file's reasons rest on the law (#3299)
+- Let an entry for joined words cover New York's notice of its utility allowances (#3316)
+- Add three reviewed entries for 26 U.S.C. 24(b) and 151(d)(5) (#3345)
+- List every number that a program's answers read, and since when it holds (#3295)
+- Add three reviewed entries for 26 U.S.C. 32 (#3343)
+
+## 0.2.2564
+
+- Take the two phaseout definitions as shown for 2026 too (#3310)
+- Ask Git once for the checkout when listing sibling rule names (#3324)
+- Add reviewed entries for eight places of 26 U.S.C. 152 (#3331)
+- Add reviewed entries for twelve pages of South Carolina's SNAP manual (#3320)
+- Ask for requirement marks on New Hampshire's Food Stamp Manual (#3293)
+- Keep findings for people only out of the model prompts (#3319)
+
+## 0.2.2563
+
+- Compare the day of a review with the UTC day (#3322)
+- Let a reviewed entry say that a printed number is no amount (#3315)
+- Remember a checkout's identity only when every Git input can be watched (#3313)
+- Mark the rules that nobody gets SNAP without passing (#3236)
+
+## 0.2.2562
+
+- Count the numbers on lines that begin with a heading word (#3289)
+
+## 0.2.2561
+
+- Program check: give each composer request one place (#3286)
+- Leave Ohio's rule numbers, a repeated federal title and Michigan's bulletin numbers out of numeric recall (#3242)
+- List places where the U.S. outline may leave out a paragraph (#3221)
+
+## 0.2.2560
+
+- Program check: pins of a signed replacement, programs by content (#3262)
+- Accept the printed last day in poverty tables (#3271)
+- Join declared years in an assembled program (#3244)
+
+## 0.2.2559
+
+- Check program files and changed rule files in rulespec-us (#3240)
+- Let a reviewed entry say that a slash joins two words (#3276)
+- Read the later section numbers of one CMR citation as references (#3274)
+
+## 0.2.2558
+
+- Compare a State's own amount with the federal rule that it repeats (#3270)
+- Don't read "third party" as the number 3 (#3224)
+
+## 0.2.2557
+
+- Connect the rules of a program file only through what the files say (#3238)
+- Admit candidate files over 1 MB by their Git blob ID (#3248)
+
+## 0.2.2556
+
+- Refuse to land a module that only points to other rules (#3187)
+- Write a right source hash or path again when only its form is wrong (#3219)
+- Refuse a printed percentage that a formula uses as an amount of money (#3112)
+- Add a condition cue for "is not a person who / to whom" in UK law (#3135)
+- Take a short answer for a rule whose start alone changes (#3164)
+- Default the Claude encoder backends to Opus 5.6 and price the 5.6 models (#3212)
+- Keep named numbers out of typed recall, and tie a hint to its rule (#3113)
+- Test the conditions of the check on dated poverty shares (#3185)
+
+## 0.2.2555
+
+- Say when a clause's evidence is needed for another clause (#3108)
+- Let the whole-tree trial take a real corrected file (#3166)
+
+## 0.2.2554
+
+- Read one sentence on a duty and its breach (#3178)
+
+## 0.2.2553
+
+- Show a deferral reason in the retry message that the check accepts (#3192)
+
+## 0.2.2552
+
+- Bind the short form of a long companion test to its file (#3202)
+- Give the real-engine job 75 minutes (#3205)
+- Read "133% FPG" and "133% FPL" as a percentage of the poverty amount (#3168)
+- Add an end date to named rules of a signed file (#3153)
+- Refuse a file that becomes a symlink while a validation overlay is made (#3189)
+- Guard: refuse links in protected folders and tell file kinds by the end of the name (#3171)
+- Give the Claude CLI encoder whole context files (#3130)
+- Start the next try when a companion test with long histories is over 512 KiB (#3175)
+
+## 0.2.2551
+
+- Numeric recall: page counter in a state plan footer without an effective date (#3115)
+- Read a parameter only inside its dates in companion tests (#3147)
+- Let a dated sentence on a share of the poverty level be witnessed (#3133)
+- Clone files on macOS when a validation overlay is made (#3180)
+
+## 0.2.2550
+
+- Name section 2(a) as what Rev. Proc. 2026-35, section 3.15(3) waits for (#3184)
+- Say what counts as a whole source document (#3144)
+
 ## 0.2.2549
 
 - Release numbers that only name something from numeric recall (#3146)

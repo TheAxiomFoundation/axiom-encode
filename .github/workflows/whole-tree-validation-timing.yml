@@ -1,13 +1,18 @@
 name: Whole-tree validation timing
 
-# Measures how long the whole-tree validation of a reviewed replacement takes
-# on the runner class of the signing job, for one fixed unit
-# (us/statutes/42/1397ff/e.yaml of rulespec-us). It measures time, not
-# correctness: the candidate is the base tree with one trailing comment line.
-# No other module imports the unit, so the companion tests and the determinism
-# recheck are at their floor: a run inside the limit does not show that a widely
-# imported unit fits it (docs/reviewed-replacement-cross-jurisdiction.md,
-# "Validation time").
+# Runs the whole-tree validation of a reviewed replacement on the runner class of
+# the signing job and times it (docs/reviewed-replacement-cross-jurisdiction.md,
+# "Validation time"). A pass is no approval. Two modes; the report names its own:
+#
+# - with rulespec_ref alone, a stand-in: one fixed unit
+#   (us/statutes/42/1397ff/e.yaml of rulespec-us) with one trailing comment line.
+#   It measures time, not correctness. No other module imports the unit, so the
+#   companion tests and the determinism recheck are at their floor: a run inside
+#   the limit does not show that a widely imported unit fits it;
+# - with candidate_ref, module_path and citation as well, a real candidate: the
+#   tree of that commit. Anything but a pass ends red. The commit may be on any
+#   branch of rulespec-us, so the script reads it as raw Git objects; no step
+#   checks it out or runs a file of it.
 #
 # It runs by dispatch only, signs nothing, names no secret and no environment,
 # and writes to no repository. Every repository it reads is public. It changes
@@ -20,6 +25,24 @@ on:
       rulespec_ref:
         description: Full rulespec-us commit on main (40 lowercase hex digits)
         required: true
+        type: string
+      candidate_ref:
+        description: >-
+          Real candidate, all three or none: full commit on a branch of rulespec-us
+          that descends from the commit above and changes one module, its test and
+          the derived index at most
+        required: false
+        default: ""
+        type: string
+      module_path:
+        description: "Real candidate: path of the replaced module in rulespec-us"
+        required: false
+        default: ""
+        type: string
+      citation:
+        description: "Real candidate: corpus citation path of that module"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -45,10 +68,15 @@ jobs:
       - name: Validate the input and start the clock
         env:
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          MODULE_PATH: ${{ inputs.module_path }}
+          CITATION: ${{ inputs.citation }}
         run: |
           set -euo pipefail
           python3 axiom-encode/scripts/time_whole_tree_validation.py \
             check-commit -- "$RULESPEC_REF"
+          python3 axiom-encode/scripts/time_whole_tree_validation.py \
+            check-inputs -- "$CANDIDATE_REF" "$MODULE_PATH" "$CITATION"
           mkdir "$RUNNER_TEMP/whole-tree-timing"
           echo "start $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
 
@@ -162,6 +190,21 @@ jobs:
           uv sync --no-config --locked --python 3.13 --extra api --no-dev
           echo "encoder_install $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
 
+      # Before the builds, so a commit that cannot be a candidate costs minutes.
+      # Without the candidate inputs it checks nothing.
+      - name: Check the candidate commit
+        env:
+          RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          MODULE_PATH: ${{ inputs.module_path }}
+          CITATION: ${{ inputs.citation }}
+        run: |
+          set -euo pipefail
+          axiom-encode/.venv/bin/python \
+            axiom-encode/scripts/time_whole_tree_validation.py \
+            check-candidate --rulespec-checkout rulespec-us -- \
+            "$RULESPEC_REF" "$CANDIDATE_REF" "$MODULE_PATH" "$CITATION"
+
       - name: Build and bind the validation engine
         env:
           VALIDATION_ENGINE_REF: ${{ steps.pins.outputs.validation_engine }}
@@ -222,12 +265,18 @@ jobs:
         timeout-minutes: 320
         env:
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          MODULE_PATH: ${{ inputs.module_path }}
+          CITATION: ${{ inputs.citation }}
         run: |
           set -euo pipefail
           axiom-encode/.venv/bin/python \
             axiom-encode/scripts/time_whole_tree_validation.py run \
             --rulespec-checkout rulespec-us \
             --rulespec-commit "$RULESPEC_REF" \
+            --candidate-commit="$CANDIDATE_REF" \
+            --module-path="$MODULE_PATH" \
+            --citation="$CITATION" \
             --validation-engine-checkout axiom-rules-engine \
             --program-engine axiom-program-rules-engine/target/release/axiom-rules-engine \
             --composer /opt/axiom-compose-verification/axiom-compose \

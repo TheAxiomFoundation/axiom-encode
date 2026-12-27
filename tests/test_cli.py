@@ -48768,7 +48768,10 @@ class TestGuardGenerated:
 
         assert issues == []
 
-    def test_rejects_pending_waiver_retirement_with_symlinked_module(self, tmp_path):
+    @pytest.mark.parametrize("tracked", [False, True])
+    def test_rejects_pending_waiver_retirement_with_symlinked_module(
+        self, tmp_path, tracked
+    ):
         relative = "us/regulations/example.yaml"
         repo, base_ref = self._waiver_retirement_repo(
             tmp_path,
@@ -48779,8 +48782,9 @@ class TestGuardGenerated:
             delete_rule=True,
         )
         (repo / relative).symlink_to("missing.yaml")
-        _git(repo, "add", relative)
-        _git(repo, "commit", "--amend", "--no-edit")
+        if tracked:
+            _git(repo, "add", relative)
+            _git(repo, "commit", "--amend", "--no-edit")
 
         issues = guard_generated_change_issues(
             repo,
@@ -48789,13 +48793,18 @@ class TestGuardGenerated:
             head_ref="HEAD",
         )
 
-        assert any(
-            "pending state may be removed only with its deleted protected "
-            "RuleSpec module" in issue
-            for issue in issues
+        expected = (
+            "is a symbolic link in the head"
+            if tracked
+            else "pending state may be removed only with its deleted protected "
+            "RuleSpec module"
         )
+        assert any(expected in issue for issue in issues)
 
-    def test_rejects_pending_waiver_retirement_with_symlinked_ancestor(self, tmp_path):
+    @pytest.mark.parametrize("tracked", [False, True])
+    def test_rejects_pending_waiver_retirement_with_symlinked_ancestor(
+        self, tmp_path, tracked
+    ):
         relative = "us/regulations/example.yaml"
         repo, base_ref = self._waiver_retirement_repo(
             tmp_path,
@@ -48808,8 +48817,9 @@ class TestGuardGenerated:
         parent = (repo / relative).parent
         parent.rmdir()
         parent.symlink_to("missing-regulations")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "--amend", "--no-edit")
+        if tracked:
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--amend", "--no-edit")
 
         issues = guard_generated_change_issues(
             repo,
@@ -48818,11 +48828,13 @@ class TestGuardGenerated:
             head_ref="HEAD",
         )
 
-        assert any(
-            "pending state may be removed only with its deleted protected "
-            "RuleSpec module" in issue
-            for issue in issues
+        expected = (
+            "is a symbolic link in the head"
+            if tracked
+            else "pending state may be removed only with its deleted protected "
+            "RuleSpec module"
         )
+        assert any(expected in issue for issue in issues)
 
     def test_preexisting_guard_accepts_post_apply_waiver_retirement(self, tmp_path):
         relative = "us/regulations/example.yaml"

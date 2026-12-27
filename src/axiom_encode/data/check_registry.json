@@ -25,6 +25,18 @@
       "why": "A deferral-only module encodes no rule: a new signing of it would count as encoded law. Deferral-only modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
     },
     {
+      "category": "admission:zero-rule-module",
+      "cause": "encoder_output",
+      "fix": "Encode the whole section, page or letter as one module: its own rules beside the `source_relation` records of the amounts and terms that it repeats. A text that has no rule of its own needs no module.",
+      "gate": "workflow",
+      "id": "admission:zero-rule-module/pointers-only",
+      "requires": "A module offered for apply, reviewed-candidate promotion (new or replacement) or a review record has at least one rule beside its `source_relation` records. A record of type `sets` counts as a rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:zero_rule_admission_refusal",
+      "title": "A module that only points to other rules cannot land",
+      "why": "A `restates` record names a rule of another module and states none. A module that holds only such records encodes no law, so its signature would count text as encoded that has no rule. Modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
+    },
+    {
       "category": "apply-plan:validation-binding",
       "cause": "validator",
       "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
@@ -313,6 +325,18 @@
       "why": "A parameter-only module cannot compute what the source states."
     },
     {
+      "category": "complete-source-unit:formula",
+      "cause": "encoder_output",
+      "fix": "Check the selected cell and its source unit. Multiply the base amount by a percentage. Return 0 explicitly for a known-zero branch.",
+      "gate": "ci",
+      "id": "complete-source-unit:formula/rate-as-amount",
+      "requires": "A `Rate` that holds a percentage of the source multiplies or divides an amount. It isn't added to a `Money` value, taken off, a limit of one, compared with one, or the result of a `Money` rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/rate_as_amount.py:rate_as_amount_issues",
+      "title": "A formula uses a printed percentage as an amount of money",
+      "why": "A percentage has no unit. A formula such as `income + credit_rate` has the printed number in it, so it passes for the sentence, but its result is wrong."
+    },
+    {
       "category": "complete-source-unit:list",
       "cause": "encoder_output",
       "fix": "Encode one rule that applies the lead-in to its items: it reads the item rules, or the item rules read it, and its proof cites the lead-in. Do not leave the lead-in gate unread, and do not split a conjunctive list into rules that nothing combines.",
@@ -397,6 +421,20 @@
       "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
       "title": "The publisher's labels don't form one outline",
       "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
+    },
+    {
+      "category": "complete-source-unit:structure",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Look at each place. If a paragraph begins there that states a rule, and the module doesn't have the rule, encode it.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/paragraph-after-reference",
+      "people_only": true,
+      "requires": "The module covers each place where a paragraph may begin inside a line after a finished sentence and that the unit's outline doesn't have.",
+      "severity": "important",
+      "site": "axiom_encode/harness/paragraph_after_reference.py:paragraph_after_reference_issues",
+      "title": "The check couldn't tell whether a rule covers a place in the source",
+      "why": "The outline leaves a paragraph out when a reference stands shortly before it, so no other finding asks for it. This check reads few forms of citation, and the place can be no paragraph at all."
     },
     {
       "category": "complete-source-unit:t1170-evidence",
@@ -601,6 +639,18 @@
       "site": "axiom_encode/corpus_attestation_carry.py:guard_pin_move_issues",
       "title": "What a signed manifest rests on differs between two corpus pins",
       "why": "A signed module speaks for the texts it was encoded from. A text that differs at the new pin, or that cannot be compared, leaves the module without that evidence."
+    },
+    {
+      "category": "guard:files",
+      "cause": "encoder_output",
+      "fix": "Replace the link or submodule with the regular files themselves, with each rule module and its companion test listed in the module's encoder manifest, or move it out of the protected folder.",
+      "gate": "guard-generated",
+      "id": "guard:files/regular-only",
+      "requires": "No symbolic link and no submodule at a jurisdiction folder, at a protected root or anywhere below one, in the head and in the index.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_provenance_inventory_git_issues",
+      "title": "Protected folders hold regular files only",
+      "why": "The guard compares the bytes of each protected file with the manifest that lists it. A link or a submodule entry holds no such bytes of its own."
     },
     {
       "category": "guard:migration",
@@ -2354,6 +2404,30 @@
       "site": "axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
       "title": "Replacement drops the strict-proof requirement",
       "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
+    },
+    {
+      "category": "rulespec:requirement-mark",
+      "cause": "encoder_output",
+      "fix": "Correct what the message names. If the page states no requirement for the benefit, write `requirement: null`.",
+      "gate": "ci",
+      "id": "rulespec:requirement-mark/invalid",
+      "requires": "`metadata.requirement` is one mapping with exactly `benefit` (`snap`), `puts_out` (`household` or `person`) and `quote`. It stands on a rule of `kind: derived` and `dtype: Judgment` about the entity that it puts out (`Household` or `Person`). The quote stands word for word in the text of the module's own `corpus_citation_path`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
+      "title": "A requirement mark is wrong",
+      "why": "A program joins the marked rules and answers no when one of them fails. A wrong mark refuses a household or a person that the law lets in."
+    },
+    {
+      "category": "rulespec:source-relation",
+      "cause": "encoder_output",
+      "fix": "Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
+      "gate": "ci",
+      "id": "rulespec:source-relation/named-parameter-differs",
+      "requires": "A restatement naming a local parameter must match one upstream parameter in kind, effective intervals and exact amounts.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_source_relation_issues",
+      "title": "Named parameter differs from the rule it restates",
+      "why": "A correct verification record can conceal swapped or rounded local amounts."
     },
     {
       "category": "rulespec:unread-input",

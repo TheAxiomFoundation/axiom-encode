@@ -38,6 +38,14 @@ exist in an unchanged folder. Damage inside such a folder goes unseen
 because the candidate left it unchanged. As before, the new-module lane
 does not detect the addition or removal of an empty folder.
 
+Admission then reads each candidate module and test once. GitHub's contents
+API returns no text for a file over 1 MB, so a file whose tree entry states
+more than 1,000,000 bytes is read as `git/blobs/<id>`, with the ID of that
+entry. A test file of 1.2 MB is read this way, for example. The answer must
+name that ID, be base64, have the size that the tree states, and hash to the
+ID. Files over 10 MiB are refused. The number of reads is the same either
+way.
+
 ## Candidate requirements: the source pin
 
 A promotion signs the candidate bytes as they are; it does not stamp them. So
@@ -83,10 +91,13 @@ document marker (also a leading `---`), a comment on the `module:` or
 for a number. They cannot admit anything: a candidate that passes them still
 has to pass check 3.
 
-The binder and the command use the same reader as their last step. A module
-that carries the right values for a YAML parser but is not in the plain block
-form is refused as `not_plain_form`; it is never reported as bound. So "the
-command says bound" implies "admission reads the same pin".
+The binder and the command use the same reader as their last step. When
+only the form of a right value on one line keeps this reader from taking it (a
+hash without quotes that starts with `0b` or has digits only, a path with a
+colon, a string tag), the value is written again in the plain form. Any other
+module that carries the right values for a YAML parser but is not in the plain
+block form is refused as `not_plain_form`; it is never reported as bound. So
+"the command says bound" implies "admission reads the same pin".
 
 ### Where the pin comes from
 
@@ -1091,8 +1102,8 @@ Limits and conditions:
   two file digests bind the review. `encoder.commit` is the commit at the
   start of the run.
 - The reviewer inside `encode` also reads the advisory validator findings of
-  the run; `create` has none to show. `advisory_findings` in the output line
-  counts all of them; the prompt shows at most 10 and gives the number of the
+  the run, except those for people only; `create` has none to show.
+  `advisory_findings` in the output line counts all that it may read; the prompt shows at most 10 and gives the number of the
   others. The v1 record has no field for them, only the digest of the prompt
   really sent; a v2 schema should add one. The signing run compares neither.
   It takes the record in the pull request body, and refuses the unit when the
@@ -1289,6 +1300,14 @@ review binding. Before the dispatch, the local step
 (F holds exactly `generator` and `behavior_change_record`) runs the review in
 replacement mode on the subscription. It writes the pull request body record
 and `<record>.replacement-binding.json`, whose content is `review_binding`.
+The whole-tree validation of the writer takes hours, so try the candidate first:
+the workflow `whole-tree-validation-timing.yml` runs it on the same runner class
+without a signature, a secret or an approval (inputs `rulespec_ref`,
+`candidate_ref`, `module_path`, `citation`). Its report lists what the
+behaviour-change record must declare (`record_must_declare`) and, apart from it,
+the rules that the candidate adds (`added_rules`). Read both. A pass there is no
+admission: the signing run validates again
+(`docs/reviewed-replacement-cross-jurisdiction.md`, "Validation time").
 
 ```json
 {
