@@ -20,6 +20,7 @@ from axiom_encode import program_build, program_compiled
 from axiom_encode.program_compiled import CompileError, Tools, compile_program
 from axiom_encode.program_compiled import Program as Compiled
 from tests import program_stand_in
+from tests.environment_assertions import hides_environment
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.program_stand_in import (
     TOOLS,
@@ -126,6 +127,7 @@ def test_each_tool_runs_once_and_not_for_ever(
 ) -> None:
     runs, run = [], program_compiled.subprocess.run
 
+    @hides_environment
     def noted(command, **options):
         runs.append((Path(command[0]).name, options["timeout"]))
         return run(command, **options)
