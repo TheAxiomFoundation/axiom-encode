@@ -962,7 +962,8 @@ no start (`replacement_carry_refusal`). All of these hold:
   month with its year counts from its first day here. No record lifts this.
   Limits: a parent that has no stored row says nothing; a year without a month
   ("fiscal year 2021") and a date more than 30 characters after the start word
-  are not seen; an end ("does not apply after September 30, 2027", "begin on or
+  are not seen; "after October 2020" counts as a start in October, and "after
+  September 30, 2020" as one on that day; an end ("does not apply after September 30, 2027", "begin on or
   before December 31, 2020") reads as a start and refuses the carry; so does a
   dated sibling paragraph where the text above cannot be separated from it.
 
