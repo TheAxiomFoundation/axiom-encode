@@ -598,6 +598,52 @@ What a published attempt does:
   (`not published, a candidate on machine 1`): that would be a second
   candidate pull request for the same text.
 
+### Landed modules
+
+A module on RuleSpec main must keep every party from encoding its unit
+again. Inside the queue, `build` and `seed` already drop such units. For a
+unit outside the queue, publish the landed modules as attempts:
+
+```text
+uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
+  --ref origin/main --dry-run                  # the counts only; writes nothing
+uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
+  --ref origin/main --output landed.jsonl
+axiom-encode queue ... attempts publish --results run-r1=... ... \
+  --results rulespec-main=landed.jsonl --person <login>
+```
+
+- **Git only.** The script reads one commit with `git rev-parse`,
+  `git ls-tree` and one `git cat-file --batch`: no working tree, no network,
+  no GitHub API. No `GIT_*` variable of the caller reaches git. Fetch the
+  ref first.
+- **What is a landed citation.** Every `*.yaml` file outside a dot folder
+  that is not a `*.test.yaml` companion and starts with `format: rulespec/`:
+  its `module.source_verification.corpus_citation_path` and every entry of
+  `module.source_verification.corpus_citation_paths`. A
+  `corpus_citation_path` inside a rule (the source of one formula) names
+  text that the module uses, not its unit, and is not read.
+- **Fail closed.** A module file that is not valid YAML, a
+  `corpus_citation_paths` that is not a list, or a citation that is not a
+  valid queue citation refuses the whole run. No file is written.
+- **The output** is a runner `results.jsonl`: one line per citation, sorted,
+  with `outcome` `already_cited_on_main`, `ended_utc` = the commit time, and
+  no `encoder_version`. The publish maps it to `blocked` with no version,
+  which blocks **every** encoder version; the tree rule blocks the units
+  above and below the citation too. Extra fields (`rulespec_commit`,
+  `modules`) stay on the machine: the publish reads only the four fields.
+  The same commit gives the same file, so a publish with no new landing
+  writes nothing.
+- **Size** on `rulespec-us` main of 2026-12-27: 5,584 modules, 18,885
+  citations, about 5 seconds.
+- A module removed from main (for example by a replacement) drops its
+  citations. If the list loses an entry that applies to a unit of the queue,
+  the shrink guard asks for `--allow-shrink`.
+- **Known wording.** The `unblock` text of such a unit says "attempted on
+  machine 1 at an unknown version (blocked, rulespec-main, ...)". A source
+  kind of its own (for example `rulespec-main`) would fix the wording, but
+  code older than the kind would refuse the list. That is a follow-up.
+
 ### Free a unit
 
 No person override frees a unit that machine 1 attempted. To free it:
