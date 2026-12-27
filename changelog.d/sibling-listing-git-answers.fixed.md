@@ -1,1 +1,1 @@
-The list of rule names beside a target asks Git once for the checkout, not ten times for each module that defines a rule. Pages of the South Carolina SNAP manual, with 274 such modules in one directory, spent most of their preparation there before every model call.
+Preparing a workspace with repository context asks Git once for each checkout with an origin when it lists the rule names beside the target, not ten times for each module that defines a rule. Beside a page of the South Carolina SNAP manual, 274 such modules caused 2,740 Git calls.

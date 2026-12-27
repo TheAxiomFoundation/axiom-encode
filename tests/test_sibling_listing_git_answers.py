@@ -3,12 +3,13 @@
 The prompt lists the rule names of every other module in the target's
 directory. For each module the content root is looked up five times, and each
 look-up asks Git for the checkout's top level and its origin. Within one list
-Git's successful answers are kept. The reference is the same list with nothing
-kept.
+both answers are kept as long as neither call fails. The reference is the same
+list with nothing kept.
 """
 
 from __future__ import annotations
 
+import contextvars
 import os
 import subprocess
 from collections.abc import Callable
@@ -25,6 +26,7 @@ TARGET = DIRECTORY / "block-2.yaml"
 MODULES = f"us-ga:{DIRECTORY.as_posix()}"
 ORIGIN = "https://github.com/TheAxiomFoundation/rulespec-us.git"
 OTHER_ORIGIN = "https://github.com/TheAxiomFoundation/other.git"
+IDENTITY = "rulespec-us/us-ga"
 
 
 @pytest.fixture(autouse=True)
@@ -56,11 +58,12 @@ def _checkout(
     name: str = "rulespec-us",
     origin: str | None = ORIGIN,
     directory: Path = DIRECTORY,
+    content: str = "us-ga",
 ) -> Path:
     """Make a checkout with this many modules beside the target; return its root."""
 
     checkout = base / name
-    root = checkout / "us-ga"
+    root = checkout / content
     (root / directory).mkdir(parents=True)
     _git(checkout, "init", "-q")
     if origin is not None:
@@ -109,6 +112,31 @@ def test_git_is_asked_once_for_the_checkout(tmp_path, calls):
         assert calls == ["rev-parse", "remote"] * 5 * modules
 
 
+def test_outside_a_list_git_is_asked_each_time(tmp_path, calls):
+    root = _checkout(tmp_path)
+    for _ in range(2):
+        assert repo_routing.canonical_rulespec_root_identity(root) == IDENTITY
+    assert calls == ["rev-parse", "remote"] * 2
+
+
+def test_each_checkout_has_its_own_answers(tmp_path, calls):
+    """The inner checkout's origin doesn't fit, so the outer one decides."""
+
+    root = _checkout(tmp_path)
+    folder = _checkout(
+        root / "policies", name="rulespec-uk", origin=OTHER_ORIGIN, content="uk"
+    )
+    target = folder.relative_to(root) / TARGET
+    calls.clear()
+    listed = _listed(root, target)
+    assert calls == ["rev-parse", "remote"] * 2
+    assert listed == _listed(root, target, kept=False)
+    assert [item.import_path for item in listed] == [
+        f"us-ga:policies/rulespec-uk/uk/{DIRECTORY.as_posix()}/block-{index}"
+        for index in range(3, 7)
+    ]
+
+
 def _odd_files(base: Path) -> Path:
     root = _checkout(base)
     directory = root / DIRECTORY
@@ -137,33 +165,61 @@ def test_the_list_is_the_same(tmp_path, make):
     assert len(_listed(root)) >= 4
 
 
-def test_program_specs_stay_out(tmp_path):
-    root = _checkout(tmp_path, directory=Path("programs/snap"))
-    assert _listed(root, Path("programs/snap/new.yaml")) == ()
+def _fail(monkeypatch, failing: set[int], *, raises: bool) -> list[int]:
+    """Let these calls to Git fail; return the counter of the calls."""
 
-
-@pytest.mark.parametrize("origin", [ORIGIN, OTHER_ORIGIN])
-@pytest.mark.parametrize("raises", [False, True])
-@pytest.mark.parametrize("failing", [{1}, {2}, {1, 2}, {1, 2, 3}])
-def test_a_failed_call_is_made_again(tmp_path, monkeypatch, origin, raises, failing):
-    root = _checkout(tmp_path, origin=origin)
     original = repo_routing._run_git_probe
-    number = 0
+    number = [0]
 
     def sometimes_failing(command):
-        nonlocal number
-        number += 1
-        if number not in failing:
+        number[0] += 1
+        if number[0] not in failing:
             return original(command)
         if raises:
             raise subprocess.TimeoutExpired("git", 1)
         return subprocess.CompletedProcess(command, 128, "", "fatal: once")
 
     monkeypatch.setattr(repo_routing, "_run_git_probe", sometimes_failing)
-    kept = _listed(root)
-    assert number == 2 + len(failing)
-    number = 0
-    assert kept == _listed(root, kept=False)
+    return number
+
+
+def test_program_specs_stay_out(tmp_path):
+    root = _checkout(tmp_path, directory=Path("programs/snap"))
+    assert _listed(root, Path("programs/snap/new.yaml")) == ()
+
+
+@pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("directory", [DIRECTORY, Path("programs/snap")])
+@pytest.mark.parametrize("origin", [ORIGIN, OTHER_ORIGIN])
+@pytest.mark.parametrize(
+    ("failing", "made"),
+    [({1}, 3), ({2}, 4), ({1, 2}, 4), ({1, 3}, 5), ({2, 4}, 6), ({1, 2, 3}, 5)],
+)
+def test_after_a_failed_call_both_are_made_again(
+    tmp_path, monkeypatch, failing, made, origin, directory, raises
+):
+    root = _checkout(tmp_path, origin=origin, directory=directory)
+    number = _fail(monkeypatch, failing, raises=raises)
+    kept = _listed(root, directory / "block-2.yaml")
+    assert number == [made]
+    number[0] = 0
+    assert kept == _listed(root, directory / "block-2.yaml", kept=False)
+
+
+@pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("directory", [DIRECTORY, Path("programs/snap")])
+@pytest.mark.parametrize("failing", [set(), {3}, {4}, {5}, {7, 8}])
+def test_without_an_origin_every_call_is_made(
+    tmp_path, monkeypatch, failing, directory, raises
+):
+    root = _checkout(tmp_path, 1, origin=None, directory=directory)
+    number = _fail(monkeypatch, failing, raises=raises)
+    kept = _listed(root, directory / "block-2.yaml")
+    made = number[0]
+    assert made > 2
+    number[0] = 0
+    assert kept == _listed(root, directory / "block-2.yaml", kept=False)
+    assert number == [made]
 
 
 def _while_reading(monkeypatch, position: int, change: Callable[[], object]) -> None:
@@ -294,3 +350,25 @@ def test_nothing_is_kept_after_an_error(tmp_path, monkeypatch):
     with pytest.raises(UnicodeDecodeError):
         _listed(root)
     assert repo_routing._GIT_ANSWERS.get() is None
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_task_from_inside_the_list_asks_git_itself(tmp_path, monkeypatch, fails):
+    """A task or thread that starts during the list inherits its context."""
+
+    root = _checkout(tmp_path)
+    if fails:
+        (root / DIRECTORY / "block-6.yaml").write_bytes(b"rules: caf\xe9\n")
+    inherited: list[contextvars.Context] = []
+    with monkeypatch.context() as patch:
+        _while_reading(patch, 3, lambda: inherited.append(contextvars.copy_context()))
+        if fails:
+            with pytest.raises(UnicodeDecodeError):
+                _listed(root)
+        else:
+            assert len(_listed(root)) == 4
+    (context,) = inherited
+    identity = repo_routing.canonical_rulespec_root_identity
+    assert context.run(identity, root) == IDENTITY
+    _set_other_origin(root)
+    assert context.run(identity, root) is None

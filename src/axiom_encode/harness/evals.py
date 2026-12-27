@@ -8925,7 +8925,6 @@ Federal slots that this source unit may fill:
 """
 
 
-@_one_git_answer_per_checkout()
 def _same_directory_sibling_rule_names(
     target_rel: Path | None,
     policy_root: Path,
@@ -8982,28 +8981,31 @@ def _same_directory_sibling_rule_names(
     )
 
     inventory: list[SiblingModuleRuleNames] = []
-    for _position, sibling in by_distance:
-        if sibling.is_symlink() or not sibling.is_file():
-            continue
-        names = tuple(
-            sorted(
-                name
-                for name in _rulespec_rule_names_from_file(sibling)
-                if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+    with _one_git_answer_per_checkout():
+        for _position, sibling in by_distance:
+            if sibling.is_symlink() or not sibling.is_file():
+                continue
+            names = tuple(
+                sorted(
+                    name
+                    for name in _rulespec_rule_names_from_file(sibling)
+                    if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+                )
             )
-        )
-        if not names:
-            continue
-        try:
-            import_path = _context_import_target(
-                sibling,
-                _context_import_relative_target(sibling, policy_root),
+            if not names:
+                continue
+            try:
+                import_path = _context_import_target(
+                    sibling,
+                    _context_import_relative_target(sibling, policy_root),
+                )
+            except UnsafeRulespecContextPath:
+                continue
+            if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+                continue
+            inventory.append(
+                SiblingModuleRuleNames(import_path=import_path, names=names)
             )
-        except UnsafeRulespecContextPath:
-            continue
-        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
-            continue
-        inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
     return tuple(inventory)
 
 
