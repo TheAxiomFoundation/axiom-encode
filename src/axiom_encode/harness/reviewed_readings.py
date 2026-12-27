@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 from datetime import date
 from decimal import Decimal
 from functools import cache, lru_cache
@@ -12,6 +13,7 @@ import yaml
 
 from . import proven_readings
 from . import reviewed_alternative_lists as registry
+from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -26,6 +28,7 @@ EXTRA = {
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
     "joined_words": "pairs",
+    "no_amount": "numbers",
 }
 
 
@@ -184,8 +187,111 @@ def validate_joined(row):
     require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
 
 
+_NUMBER_KINDS = (
+    "section_number",
+    "form_number",
+    "label",
+    "page_number",
+    "telephone_number",
+    "year_in_name",
+    "public_law",
+)
+_RULE_NUMBER = re.compile(
+    r"(?:[0-9]{3,4}:|[0-9]{3}-)[0-9]{1,3}(?:-[0-9]{1,3}){1,2}(?:\.[0-9]{1,2})?"
+)
+_BEFORE_NUMBER = re.compile(r"\b(?:USD|EUR|GBP|kr)$", re.I)
+_AFTER_NUMBER = re.compile(
+    r"%|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
+    r"|dollars?|cents?|euros?|pounds?|kroner|kr|USD|EUR|GBP"
+    r"|minutes?|hours?|days?|weeks?|months?|years?|persons?|people|members?|child(?:ren)?"
+    r"|hundred|thousand|million|billion)\b",
+    re.I,
+)
+
+
+def validate_numbers(row):
+    text, numbers = row["text"], row["numbers"]
+    require(isinstance(text, str) and text.strip())
+    require(isinstance(numbers, list) and numbers)
+    end = 0
+    for item in numbers:
+        require(
+            isinstance(item, dict) and set(item) == {"at", "print", "kind", "names"}
+        )
+        at, printed, kind = item["at"], item["print"], item["kind"]
+        require(type(at) is int and at >= end and kind in _NUMBER_KINDS)
+        require(
+            isinstance(printed, str)
+            and (
+                re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", printed)
+                or kind == "section_number"
+                and _RULE_NUMBER.fullmatch(printed)
+            )
+            and text.startswith(printed, at)
+        )
+        registry._one_line(item["names"], "names")
+        require(item["names"].splitlines() == [item["names"]])
+        end = at + len(printed)
+
+
+def _whole_side(text, i, step, listed):
+    """Check one edge, allowing a chain only within this same entry."""
+    if not 0 <= i < len(text):
+        return True
+    if text[i].isnumeric():
+        return False
+    if text[i] in ".,/:'’⁄":
+        j = i + step
+        return not (0 <= j < len(text) and text[j].isnumeric())
+    edge = i
+    while 0 <= i < len(text) and (
+        text[i].isspace() or unicodedata.category(text[i]) in ("Pd", "Sm")
+    ):
+        i += step
+    return edge == i or not (
+        0 <= i < len(text) and text[i].isnumeric() and i not in listed
+    )
+
+
+def _unmarked(text, start, end, listed):
+    before = text[:start].rstrip()
+    if before and (
+        unicodedata.category(before[-1]) == "Sc" or _BEFORE_NUMBER.search(before)
+    ):
+        return False
+    after = text[end:].lstrip()
+    if after and unicodedata.category(after[0]) == "Pd":
+        after = after[1:].lstrip()
+    elif lead := re.match(r",?\s*in\b\s*", after, re.I):
+        after = after[lead.end() :]
+    return (
+        not _AFTER_NUMBER.match(after)
+        and _whole_side(text, start - 1, -1, listed)
+        and _whole_side(text, end, 1, listed)
+    )
+
+
+def number_discharges(cite, text) -> tuple[StructuralLabelDischarge, ...]:
+    """Use the whole page to check every number before accepting a clause."""
+    result = []
+    for row in matching(cite, text, numbers=True):
+        clause = span(row)
+        places = []
+        for item in row["numbers"]:
+            start = clause[0] + item["at"]
+            places.append((start, start + len(item["print"])))
+        listed = {i for a, b in places for i in range(a, b)}
+        if all(_unmarked(text, a, b, listed) for a, b in places):
+            result.extend(
+                StructuralLabelDischarge(RULE_NO_AMOUNT, place, clause)
+                for place in places
+            )
+    return tuple(result)
+
+
 def parse(raw):
     entries = {}
+    number_ranges = {}
     for line in raw.splitlines():
         if not line:
             continue
@@ -199,9 +305,12 @@ def parse(raw):
         )
         extra = EXTRA[row["reading"]]
         fields = FIELDS | ({extra} if extra else set())
-        if extra == "pairs":
+        if extra in ("pairs", "numbers"):
             require(set(row) == fields - {"operand_words"})
-            validate_joined(row)
+            if extra == "pairs":
+                validate_joined(row)
+            else:
+                validate_numbers(row)
         else:
             require(set(row) == fields)
             registry._literal(row["text"], "text")
@@ -214,6 +323,12 @@ def parse(raw):
         start = row["physical_start"]
         require(type(start) is int and start >= 0)
         key = (row["citation_path"], row["source_text_sha256"], start)
+        if extra == "numbers":
+            ranges = number_ranges.setdefault(key[:2], [])
+            end = start + len(row["text"])
+            require(all(end <= a or b <= start for a, b in ranges))
+            ranges.append((start, end))
+            key = (*key, "no_amount")
         require(key not in entries)
         entries[key] = row
         for field in ("author", "reviewer", "reason"):
@@ -285,7 +400,7 @@ def load():
     )
 
 
-def matching(cite, text, *, joined=False):
+def matching(cite, text, *, joined=False, numbers=False):
     try:
         digest = None
         rows = []
@@ -293,6 +408,8 @@ def matching(cite, text, *, joined=False):
             if not cite or cite != r["citation_path"]:
                 continue
             if (r["reading"] == "joined_words") != joined:
+                continue
+            if (r["reading"] == "no_amount") != numbers:
                 continue
             digest = digest or text_sha256(text)
             if digest == r["source_text_sha256"] and text.startswith(
