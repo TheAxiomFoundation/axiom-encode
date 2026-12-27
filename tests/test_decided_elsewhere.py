@@ -164,14 +164,17 @@ def test_the_entry_settles_its_condition_and_no_other(finding):
 def test_the_finding_names_what_would_meet_the_entry(finding):
     issue = finding(cases=CASES[1:])
     for words in (
-        f"one rule each hands on {'; '.join(ADDRESSES)}",
-        "One other derived rule quotes all of these words",
+        f"exactly one rule for each of {'; '.join(ADDRESSES)} hands the output on",
+        "One other derived rule quotes all of these words, in a passage that stands only once",
         "with one version and only the fields description, dtype, entity, kind, label,",
+        "on one line, in lower case, with single blanks and without a comment",
+        "no `source_relation` of the type `sets`",
         "as holds or not_holds",
-        "In a text of definitions this entry changes nothing",
+        "doesn't end before it starts",
+        "This entry changes nothing in a list of definitions, or if `means` stands in",
     ):
         assert words in issue
-    assert "hands on" not in finding(entries=[])
+    assert "hands the output on" not in finding(entries=[])
 
 
 @pytest.mark.parametrize("missing", range(4))
@@ -188,7 +191,7 @@ def test_facts_and_period_may_differ_in_a_pair(finding):
 def test_an_entry_for_a_part_or_for_more_changes_nothing(finding):
     for text in ("unless the taxpayer has no number", LAW):
         issue = finding(entries=[entry(text)])
-        assert BAR in issue and "hands on" not in issue
+        assert BAR in issue and "hands the output on" not in issue
 
 
 def test_the_text_is_the_one_that_the_finding_prints(finding):
@@ -349,9 +352,8 @@ def formula(text, name=BARRED):
     "text",
     [
         FORMULA,
-        f"({NO_OWN}) or {WED} and {NO_SPOUSE}  # brackets and a comment",
+        f"({NO_OWN}) or {WED} and {NO_SPOUSE}",
         f"not (not {NO_OWN} and not ({NO_SPOUSE} and {WED}))",
-        f"{NO_OWN}\nor ({WED}\nand {NO_SPOUSE})",
     ],
 )
 def test_the_condition_may_be_written_in_other_ways(text):
@@ -382,6 +384,12 @@ def test_the_condition_may_be_written_in_other_ways(text):
         f"holds({NO_OWN}) or ({WED} and {NO_SPOUSE})",
         f'"""x""" {FORMULA}',
         f"{NO_OWN} or ({WED} and",
+        # RuleSpec could read each of these otherwise than Python does.
+        f"{FORMULA}  # in both",
+        f"{NO_OWN} # one\r or ({WED} and {NO_SPOUSE})",
+        f"{NO_OWN}\nor ({WED} and {NO_SPOUSE})",
+        f"{FORMULA} or false",
+        f"{FORMULA}\n",
         # Python reads this wide letter as another way to write the name.
         FORMULA.replace("own", chr(0xFF4F) + "wn"),
         "",
@@ -424,18 +432,67 @@ def test_each_of_these_rules_has_one_version(name):
     assert not shown({name: {"versions": [version | {"values": {"1": 2}}]}})
     # The cases lie outside the one version.
     assert not shown({name: {"versions": [later]}})
+    assert not shown({name: {"versions": [version | {"effective_to": "2020-12-31"}]}})
 
 
-def test_a_copy_doesnt_count_as_a_second_output():
-    # "not (barred or copy_barred)" only turns one output round.
-    copy = made("copy", "not own_number")
+def test_one_rule_hands_on_each_output():
     row = entry(decided_by=[OWN, SPOUSE])
-    text = f"not ({NO_OWN} or copy)"
-    assert not shown(formula(text), [copy], row=row)
-    assert not shown(formula(f"{NO_OWN} or copy or ({WED} and {NO_SPOUSE})"), [copy])
+    # "not (barred or copy_barred)" only turns one output round.
+    for copied in (
+        "not own_number",
+        "own_number",
+        "not not own_number",
+        "(own_number)",
+    ):
+        copy = made("copy", copied)
+        assert not shown(formula(f"not ({NO_OWN} or copy)"), [copy], row=row)
+        assert not shown(
+            formula(f"{NO_OWN} or copy or ({WED} and {NO_SPOUSE})"), [copy]
+        )
+        # A second one is too many, also if nothing reads it.
+        assert not shown(rules=[copy])
     # A copy of a rule here isn't the output itself.
     again = made("copy", NO_OWN)
     assert not shown(formula(f"copy or ({WED} and {NO_SPOUSE})"), [again])
+
+
+def test_two_rules_for_one_output_dont_count_with_their_own_pairs():
+    names = (NO_OWN, "copy", NO_SPOUSE)
+    file = {
+        "imports": [OWN, SPOUSE],
+        "rules": [
+            made(NO_OWN, "not own_number"),
+            made("copy", "not own_number"),
+            made(NO_SPOUSE, "not spouse_number"),
+            made(BARRED, " or ".join(names), BAR),
+        ],
+    }
+    cases = []
+    for true in (None, *names):
+        stated = {n: n == true for n in names} | {BARRED: true is not None}
+        output = {f"{MODULE}#{n}": ("not_holds", "holds")[v] for n, v in stated.items()}
+        cases.append({"period": "2021-01", "input": {}, "output": output})
+    row = entry(decided_by=[OWN, SPOUSE])
+    assert not decided_elsewhere.shown(row, LAW, file, cases)
+    # Without the second rule, the other cases are enough.
+    del file["rules"][1], cases[2]
+    file["rules"][-1]["versions"][0]["formula"] = f"{NO_OWN} or {NO_SPOUSE}"
+    for one in cases:
+        del one["output"][f"{MODULE}#copy"]
+    assert decided_elsewhere.shown(row, LAW, file, cases)
+
+
+@pytest.mark.parametrize("name", [NO_OWN, WED])
+def test_a_rule_hands_an_output_on_with_one_not_at_most(name):
+    word = RULES[name].split()[-1]
+    assert shown(formula(f"not ({word})", name)) and shown(formula(f"({word})", name))
+    for text in (
+        f"not not {word}",
+        f"not (not {word})",
+        f"{word} # x",
+        f"{word} and {word}",
+    ):
+        assert not shown(formula(text, name))
 
 
 def test_the_addresses_are_the_ones_of_the_entry():
@@ -465,6 +522,16 @@ def test_exactly_one_rule_quotes_the_whole_condition():
     assert not shown(nobody)
     for quote in (BAR, LAW, BAR.replace(" ", "\n")):
         assert not shown(rules=[made("other", f"not {BARRED}", quote)])
+        # A quote counts under each of its two names.
+        other = made("other", f"not {BARRED}")
+        source = other["metadata"]["proof"]["atoms"][0]["source"]
+        source["quote"] = quote
+        assert not shown(rules=[other])
+        del source["corpus_citation_path"]
+        assert not shown(rules=[other])
+    # A rule that hands on what the entry doesn't list is one of the others.
+    late = made("late_there", "late", BAR)
+    assert not shown(rules=[late], imports=[*ADDRESSES, f"{OTHER}#late"])
     # The same words of another text are no quote of this one.
     elsewhere = made("other", f"not {BARRED}", BAR)
     source = elsewhere["metadata"]["proof"]["atoms"][0]["source"]
@@ -476,14 +543,30 @@ def test_exactly_one_rule_quotes_the_whole_condition():
     assert not shown(nobody, [made("other", "100", BAR, dtype="Money")])
 
 
-def test_no_relation_names_these_rules():
-    def sets(target):
-        relation = {"type": "sets", "target": target}
-        return [made("setter", "true", source_relation=relation)]
+def test_the_quote_belongs_to_the_place_of_the_entry():
+    twice = f"(1) For a parent:\n{BAR}\n(2) For a child:\n{BAR}"
+    second = entry(law=twice, physical_start=twice.rindex(BAR))
 
-    assert shown(rules=sets(f"{MODULE}#another"))
+    def quoted(quote):
+        return {BARRED: {"metadata": made(BARRED, "", quote)["metadata"]}}
+
+    # These words alone can stand for either place.
+    assert not shown(quoted(BAR), law=twice, row=second)
+    assert not shown(quoted(f"(1) For a parent: {BAR}"), law=twice, row=second)
+    assert shown(quoted(f"(2) For a child: {BAR}"), law=twice, row=second)
+
+
+def test_no_relation_sets_a_value_or_names_these_rules():
+    def relation(kind, target):
+        return [
+            made("setter", "true", source_relation={"type": kind, "target": target})
+        ]
+
+    for target in (f"{MODULE}#{BARRED}", OWN, f"{MODULE}#another", "us:statutes/7/1#x"):
+        assert not shown(rules=relation("sets", target))
+    assert shown(rules=relation("cites", f"{MODULE}#another"))
     for name in (BARRED, WED):
-        assert not shown(rules=sets(f"{MODULE}#{name}"))
+        assert not shown(rules=relation("cites", f"{MODULE}#{name}"))
 
 
 @pytest.mark.parametrize(
@@ -503,6 +586,19 @@ def test_no_relation_names_these_rules():
         {"input": {f"{MODULE}#{BARRED}": "holds"}},
         {"input": {BARRED: True}},
         {"input": {f"{OTHER}#input.own_number": True}},
+        {"input": {f"{OTHER}#own_number": "holds"}},
+        {"input": {f"{OTHER}#active.input.{BARRED}": True}},
+        {"input": {f"{OTHER}#insured.input.own_number": True}},
+        {"input": {f"{OTHER}#active/{WED}": True}},
+        {"input": {f"{OTHER}#relation.members": [{f"{OTHER}#a.input.{WED}": True}]}},
+        {
+            "period": {
+                "period_kind": "month",
+                "start": "2021-03-05",
+                "end": "2021-03-01",
+            }
+        },
+        {"period": {"period_kind": "week", "start": "2021-03-01", "end": "2021-03-05"}},
         {"input": {f"{OTHER}#relation.members": [{f"{MODULE}#input.{WED}": True}]}},
     ],
 )
@@ -601,7 +697,78 @@ def test_a_text_of_definitions_keeps_every_demand():
     first = DEFINED.split("\n")[0]
     held = {BARRED: {"metadata": made(BARRED, "", first)["metadata"]}}
     assert not shown(held, law=DEFINED, row=entry(first, law=DEFINED))
-    assert shown(held, law=first, row=entry(first, law=first))
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "kept"),
+    [
+        # In the words, or before them in their sentence or item.
+        ("", "", False),
+        ("Eligible worker means a person,", "", True),
+        ("Eligible worker\nmeans a person,", "", True),
+        ("The terms here mean this:", "", True),
+        ("(a) Eligible worker MEANS a person with a permit.", "", True),
+        ("Eligible worker means a member of a U.S. Force", "", True),
+        ("(1) Worker means a person\n(A) who works, or\n(B) who is paid,", "", True),
+        (
+            "(1) Worker means one of a U.S. Force\n(A) who works, or\n(B) paid,",
+            "",
+            True,
+        ),
+        ("(1) Worker means one under No. 5\n(A) who works, or\n(B) paid,", "", True),
+        ("a\nWorker means a person.\nb\nEmployer means a firm,", "", True),
+        # In another item, or after them.
+        ("(1) Worker means a person.\n(2) A credit is allowed,", "", False),
+        ("(1) A credit is allowed,", "\n(2) Worker means a person.", False),
+        ("(1) Worker means a person.\n(A) A credit is allowed,", "", False),
+    ],
+)
+def test_words_that_define_a_term_keep_their_demand(before, after, kept):
+    words = (
+        "unless the taxpayer has no number or, if married, the spouse has no number."
+    )
+    law = f"{before} {words}{after}".strip()
+    held = {BARRED: {"metadata": made(BARRED, "", words)["metadata"]}}
+    assert shown(held, law=law, row=entry(words, law=law)) == (not kept)
+
+
+def test_a_word_for_a_definition_in_the_condition_itself():
+    words = "Eligible worker means a person only if the person is active and insured."
+    held = {BARRED: {"metadata": made(BARRED, "", words)["metadata"]}}
+    law = f"{words}\nqualified employer means a firm unless its license has expired."
+    for text in (law, f"a\n{words}\nb\n{law}", words):
+        assert not shown(held, law=text, row=entry(words, law=text))
+
+
+def test_the_rows_of_a_list_are_no_result():
+    def given(key, rows=({"name": "one", f"{OTHER}#input.wed": True},), name="members"):
+        lists = [{"name": name, "kind": "data_relation"}] if name else []
+        return shown(rules=lists, more=lambda: {"input": {key: [*rows]}})
+
+    for address in (MODULE, OTHER):
+        assert given(f"{address}#relation.members")
+    # The file declares the list, and only this one key gives its rows.
+    assert not given(f"{MODULE}#relation.members", name=None)
+    assert not given(f"{MODULE}#relation.members", name="others")
+    for key in (
+        *(
+            f"{MODULE}#input.members",
+            f"{MODULE}#members",
+            "members",
+            "relation.members",
+        ),
+        *(f"{MODULE}#x.relation.members", f"{OTHER}#x#relation.members"),
+        *(f"{MODULE}#relation.{BARRED}", f"{MODULE}#relation.own_number"),
+    ):
+        assert not given(key)
+    # Every key in the rows is compared.
+    for key in (f"{MODULE}#input.{BARRED}", f"{MODULE}#input.members", "own_number"):
+        assert not given(f"{MODULE}#relation.members", [{key: True}])
+    # The list of another file is no matter of this one.
+    assert given(f"{OTHER}#relation.persons")
+    # A list has no name of a rule or of an output that decides the condition.
+    for taken in (BARRED, WED, "own_number", "married"):
+        assert not given(f"{MODULE}#relation.{taken}", name=taken)
 
 
 def test_twelve_outputs_are_joined():
