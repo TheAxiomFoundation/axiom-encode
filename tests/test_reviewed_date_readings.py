@@ -601,8 +601,8 @@ def test_a_listed_module_keeps_no_start_beside_an_amendment_document():
     [issue] = refusals(START)
     assert issue.found == START
     assert f"the replaced module already had `{START}`" in str(issue)
-    assert f"the `commencement_date` `{START}`" not in issue.expected
-    assert "the `commencement_date` `2009-04-01`" in issue.expected
+    assert f"the `commencement_date` `{START}`" not in str(issue)
+    assert "the `commencement_date` `2009-04-01`" in str(issue)
     # A new date that the document states passes; one that it does not state fails.
     assert refusals("2009-04-01") == []
     assert [i.found for i in refusals("2009-04-01", stated=())] == ["2009-04-01"]
@@ -828,6 +828,9 @@ def test_a_malformed_record_is_an_error(change):
         # The second place is a date only once the first one is blanked.
         ("Form 2008May 2", ["2008", "May 2"]),
         ("no later than 10 days", []),
+        ("for the 1994-95 school year", ["1994-95"]),
+        ("for 2008/2009", ["2008/2009"]),
+        ("in the years 2008-2010", ["2008-2010"]),
     ],
 )
 def test_the_places_of_the_printed_dates(text, places):
@@ -837,9 +840,7 @@ def test_the_places_of_the_printed_dates(text, places):
 
 
 MISSED = [
-    ("for the 1994-95 school year", ["1994-95"]),
-    ("for 2008/2009", ["2008/2009"]),
-    ("in the years 2008-2010", ["2008-2010"]),
+    ("for the years 1994-97", ["1994-97"]),
     ("Rev. 20081001", ["20081001"]),
     ("on 10.1.08", ["10.1.08"]),
     ("(Oct. \u201908)", ["Oct. \u201908"]),

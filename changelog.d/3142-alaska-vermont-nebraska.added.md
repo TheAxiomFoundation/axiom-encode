@@ -1,0 +1,1 @@
+Reviewed entries for SNAP manuals of Alaska, Vermont and Nebraska, and two more for Montana's, say which printed numbers are numbers of sections, addenda, procedures or a bulletin, or a telephone number.

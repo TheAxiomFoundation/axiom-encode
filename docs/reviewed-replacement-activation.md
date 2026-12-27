@@ -146,8 +146,8 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   switches 1, 3 and 5 as well, a replacement may also change the modules that
   pin the replaced module, but only by the derived `hash:` refresh.
 - Preconditions: switch 1.
-- Publication: the signing workflow stages and packages a cascade only through
-  `verify_publication`, which needs switches 1, 2, 3 and 5
+- Publication: the signing workflow stages every replacement, and packages a
+  cascade, only through `verify_publication`, which needs switches 1, 2, 3 and 5
   (`docs/reviewed-pr-promotion.md`, "Pin cascade publication"). Known-bad
   proof: `tests/test_reviewed_replacement_pin_cascade_publication.py`.
 - Known-bad proof: a cascade that edits an unrelated module, adds a module,
@@ -208,8 +208,8 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
 - Module: `src/axiom_encode/reviewed_replacement_admission.py`.
 - Enables: the writer. A candidate PR that modifies one module on main at the
   same path is admitted and can be signed with a receipt.
-- Preconditions: switches 1 and 3. Switch 2 is needed only for a primary that
-  other modules pin; without it such a primary refuses. Switch 4 is an owner
+- Preconditions: switches 1, 2 and 3; publication refuses every replacement
+  while one of them is off. Switch 4 is an owner
   decision and is not needed for a canary whose pinners all have generated
   owners. Also needed: the generalist review in replacement mode
   with a review record that binds the old digests (slice 4, measured on

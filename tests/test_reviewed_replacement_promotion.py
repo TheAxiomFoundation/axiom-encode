@@ -983,7 +983,9 @@ def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch, tools):
         "schema": "axiom-encode/replacement-behavior-change/v1",
         "replaced": PRIMARY,
         "source_change": {"citation": CITATION},
-        "removed_exports": [{"name": "limit", "reason": "repealed"}],
+        # Characters that only the review binding's canonical form escapes: a
+        # reader compares the receipt's digest of this record with the binding's.
+        "removed_exports": [{"name": "limit", "reason": "`limit` <repealed> & gone"}],
     }
     run.verifications = 0
     _bound_review(run, tmp_path)
@@ -991,7 +993,7 @@ def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch, tools):
     binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
     assert binding["replacement_check"]["removed_exports"] == ["limit"]
     assert binding["replacement_check"]["declared_changes_sha256"] == (
-        receipt.canonical_json_sha256(run.behavior_change_record)
+        replacement_review.canonical_sha256(run.behavior_change_record)
     )
 
 
@@ -1878,6 +1880,7 @@ def _local_step(run, tmp_path, *, output, reads: bytes = b"") -> dict:
         cwd,
         advisory_context,
         surrounding_context,
+        reviewed_unit,
     ):
         seen.append(
             {
@@ -1885,6 +1888,7 @@ def _local_step(run, tmp_path, *, output, reads: bytes = b"") -> dict:
                 "companion": companion,
                 "advisory_context": advisory_context,
                 "surrounding_context": surrounding_context,
+                "reviewed_unit": reviewed_unit,
             }
         )
         return real_review(
@@ -1895,6 +1899,7 @@ def _local_step(run, tmp_path, *, output, reads: bytes = b"") -> dict:
             cwd=cwd,
             advisory_context=advisory_context,
             surrounding_context=surrounding_context,
+            reviewed_unit=reviewed_unit,
         )
 
     def prompted(prompt, **_kwargs):
