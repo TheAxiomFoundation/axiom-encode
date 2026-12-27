@@ -18,6 +18,14 @@ registers and applies these rules.
     One number ``Public Act <year or General Assembly>-<n>`` (also ``P.A.``, ``Public
     Acts``, ``No.``) in a unit of Connecticut or Illinois, whose acts are numbered so. A
     second number of a list keeps its demand: ``24-81 and 24-82, 30-60 minutes``.
+``citation/state-rule-number``
+    A rule number of Ohio, on that State's pages only: ``rule 5101:4-5-07 of the
+    Administrative Code``. The word before it and the end that the State prints behind
+    it hold the number, or the whole list, on both sides. A list with anything else
+    behind it keeps its demand.
+``citation/cfr-title-before-sign``
+    The second 7 in ``Title 7 of the Code of Federal Regulations (7 § C.F.R. 273.4)``,
+    as Oklahoma prints it: the words before the bracket name the same title.
 ``date/year-before-amount``
     ``Effective <Month> <day>, <year>`` directly before a currency sign and its digits
     (``Effective October 1, 2026 $616``): the year. The number reader takes the
@@ -67,6 +75,8 @@ from collections.abc import Iterator
 
 RULE_OMB_NUMBER = "form-code/omb-control-number"
 RULE_PUBLIC_ACT = "citation/public-act-number"
+RULE_STATE_RULE = "citation/state-rule-number"
+RULE_CFR_TITLE = "citation/cfr-title-before-sign"
 RULE_DATE_YEAR = "date/year-before-amount"
 RULE_OWN_SECTION_HEADING = "heading/own-section-number"
 RULE_OWN_SECTION_REFERENCE = "reference/own-section-number"
@@ -79,6 +89,8 @@ RULE_SIGNATURE_ZONE = "date/signature-time-zone"
 IDENTIFIER_FORM_RULES = {
     RULE_OMB_NUMBER: "an OMB control number behind its label",
     RULE_PUBLIC_ACT: "the number of a Public Act of Connecticut or Illinois",
+    RULE_STATE_RULE: "the number of a rule of Ohio",
+    RULE_CFR_TITLE: "the title of a federal regulation before a section sign",
     RULE_DATE_YEAR: "the year of an effective date that stands before a dollar amount",
     RULE_OWN_SECTION_HEADING: "a section of the unit's own path behind its page header",
     RULE_OWN_SECTION_REFERENCE: "a section of the unit's own document in a reference",
@@ -114,6 +126,38 @@ _PUBLIC_ACT = re.compile(
     rf"(?P<number>{_ACT_NUMBER}){_END}"
 )
 _PUBLIC_ACT_STATES = ("us-ct/", "us-il/")
+# Every dash counts as a hyphen.
+_AS_HYPHEN = str.maketrans(dict.fromkeys("‐‑‒–—―−﹘﹣－", "-"))
+# A State's rule numbers: the word before a list, the number, what a later number needs
+# if the word doesn't stand before it again, and the end behind the list. The end is the
+# one that the State's own pages print, so that no unit, sign, colon or further digit
+# can stand behind a number that goes.
+_STATE_RULES = {
+    "us-oh": (
+        r"(?i:rules?|chapters?|divisions?)\s+",
+        r"(?>[0-9]{4}:[0-9](?:-[0-9]{1,2}(?:-[0-9]{2}(?:\.[0-9]{1,2})?)?)?)",
+        r"(?=[0-9]{4}:)",
+        r"\s+of\s+the\s+(?i:Administrative\s+Code)\b",
+    ),
+}
+_PARAGRAPH = r"(?: ?\([A-Za-z]\))?+(?:\((?:[A-Za-z]|[ivxIVX]{2,5}|[0-9]{1,2})\))*+"
+_LIST_GOES_ON = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|through|to)\s+)"
+_STATE_RULE = {
+    state: (
+        re.compile(
+            rf"(?<![A-Za-z]){cue}{number}{_PARAGRAPH}"
+            rf"(?:{_LIST_GOES_ON}(?:{cue}|{later}){number}{_PARAGRAPH})*+"
+        ),
+        re.compile(number),
+        re.compile(end),
+    )
+    for state, (cue, number, later, end) in _STATE_RULES.items()
+}
+_CFR_TITLE = re.compile(
+    r"(?<![A-Za-z])Title (?P<title>[1-9][0-9]?) of the Code of Federal Regulations "
+    r"\((?P<number>(?P=title)) §{1,2} ?C\.F\.R\. [1-9][0-9]{0,3}\.[0-9]{1,4}"
+    r"(?:\([A-Za-z0-9]{1,5}\))*+\)"
+)
 _MONTH = (
     r"(?i:jan(?:uary|\.)?|feb(?:ruary|\.)?|mar(?:ch|\.)?|apr(?:il|\.)?|may"
     r"|june?\.?|july?\.?|aug(?:ust|\.)?|sept?(?:ember|\.)?|oct(?:ober|\.)?"
@@ -566,6 +610,29 @@ def _heading_spans(
                 yield RULE_SECTION_RUN, number, number
 
 
+def _state_rule_spans(
+    text: str, *, corpus_citation_path: str
+) -> Iterator[tuple[str, _Span, _Span]]:
+    """The rule numbers of each closed list in a unit of Ohio. Each one is its own
+    evidence, so a long list stays short in the records."""
+
+    state = corpus_citation_path.partition("/")[0]
+    if state not in _STATE_RULE:
+        return
+    text = text.translate(_AS_HYPHEN)
+    numbers, number, end = _STATE_RULE[state]
+    # The search goes on behind a list, never inside it: each part is read once.
+    position = 0
+    while (found := numbers.search(text, position)) is not None:
+        position = found.end()
+        if end.match(text, position) is None:
+            continue
+        start = found.start()
+        for match in number.finditer(text, start, position):
+            yield RULE_STATE_RULE, match.span(), (start, match.end())
+            start = match.end()
+
+
 def identifier_form_spans(
     text: str, *, corpus_citation_path: str
 ) -> Iterator[tuple[str, _Span, _Span]]:
@@ -588,6 +655,10 @@ def identifier_form_spans(
         for match in _PUBLIC_ACT.finditer(text):
             if not _value_follows(text, match.end()):
                 yield RULE_PUBLIC_ACT, match.span("number"), match.span()
+    yield from _state_rule_spans(text, corpus_citation_path=corpus_citation_path)
+    if corpus_citation_path.startswith("us-ok/"):
+        for match in _CFR_TITLE.finditer(text):
+            yield RULE_CFR_TITLE, match.span("number"), match.span()
     dates = list(_DATE_BEFORE_AMOUNT.finditer(text))
     # Another date of the text can decide who gets the amount.
     if dates and len(set(_date_values(text))) > 1:
