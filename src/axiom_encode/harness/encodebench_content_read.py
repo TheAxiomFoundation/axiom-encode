@@ -110,7 +110,7 @@ MAX_PARALLEL = 4
 #: The reader command runs Claude models, so no maker may be one, by any name.
 _CLAUDE_NAME = re.compile(r"claude|anthropic|opus|sonnet|haiku|fable", re.IGNORECASE)
 VERDICTS = ("RIGHT", "FAULT", "UNSURE")
-START_ANSWERS = ("right", "wrong", "no_basis", "unsure")
+START_ANSWERS = ("right", "wrong", "no_basis", "basis_not_known", "unsure")
 #: The first five can show a start, the others can't.
 START_BASES = (
     "quoted",
@@ -119,6 +119,7 @@ START_BASES = (
     "unchanged-since",
     "snapshot",
     "edition-line",
+    "unknown-date",
     "person-or-deadline-date",
     "none",
 )
@@ -400,6 +401,11 @@ class CaseState:
         return sum(v["start"] == "no_basis" for v in self.votes.values()) >= 2
 
     @property
+    def start_basis_not_known(self) -> bool:
+        """Two readers find only a date whose kind the packet does not show."""
+        return sum(v["start"] == "basis_not_known" for v in self.votes.values()) >= 2
+
+    @property
     def start_not_shown(self) -> bool:
         """Two readers do not find that the text starts the rule on its date."""
         return sum(v["start"] != "right" for v in self.votes.values()) >= 2
@@ -657,6 +663,7 @@ def _count(cases: Sequence[CaseState]) -> dict[str, Any]:
         "close": sum(c.close for c in cases),
         "start_wrong": sum(c.start_wrong for c in cases),
         "start_no_basis": sum(c.start_no_basis for c in cases),
+        "start_basis_not_known": sum(c.start_basis_not_known for c in cases),
         "start_not_shown": sum(c.start_not_shown for c in cases),
         # Votes for a right start on a basis that shows no start.
         "start_contradicts": sum(
@@ -804,6 +811,7 @@ def case_results(state: ReadState) -> list[dict[str, Any]]:
             "close": c.close,
             "start_wrong": c.start_wrong,
             "start_no_basis": c.start_no_basis,
+            "start_basis_not_known": c.start_basis_not_known,
             "start_not_shown": c.start_not_shown,
             "votes": c.votes,
         }
@@ -922,20 +930,22 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
                 fault = _rate_text(
                     weighted_rate([(w, c["read"], c["fault"]) for w, c in items])
                 )
-            # A read under an older brief did not ask for this answer.
-            asked = all("start_no_basis" in cell for _, cell in items)
-            no_basis = total["start_no_basis"] if asked else "-"
+            # A read under an older brief did not ask for these answers.
+            no_basis, not_known = (
+                total[name] if all(name in cell for _, cell in items) else "-"
+                for name in ("start_no_basis", "start_basis_not_known")
+            )
             return (
                 f"| {name} | {passed} | {fault} | {total['fault']} of {total['read']} "
                 f"| {total['fault_run']} | {total['close']} | {total['unsettled']} "
-                f"| {total['start_wrong']} | {no_basis} "
+                f"| {total['start_wrong']} | {no_basis} | {not_known} "
                 f"| {total['start_not_shown']} |"
             )
 
         out += [
             "| Program and source | Pass rate of the queue | Fault rate behind a yes "
-            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start without basis | Start not shown |",
-            "|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
+            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start without basis | Start basis not known | Start not shown |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             table_row("**All, as run**" if mixed else "**All**", everything),
             *(
                 table_row(f"Demanded numbers: {name}", groups[name])

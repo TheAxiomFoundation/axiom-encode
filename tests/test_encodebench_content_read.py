@@ -726,7 +726,12 @@ def test_a_reader_can_name_each_start_basis_of_the_brief():
     assert [v["start_basis"] for v in parsed] == list(reads.START_BASES)
     assert "unchanged-since" in reads.START_BASES
     assert "revision-date" in reads.START_BASES
-    assert reads._SHOWS_NO_START == ("edition-line", "person-or-deadline-date", "none")
+    assert reads._SHOWS_NO_START == (
+        "edition-line",
+        "unknown-date",
+        "person-or-deadline-date",
+        "none",
+    )
 
 
 def test_the_brief_names_each_start_answer():
@@ -740,7 +745,7 @@ def test_a_change_of_the_brief_needs_a_new_version():
     """Update the number in the brief and the digest here together."""
     assert packets.brief().split("\n")[2] == "Brief version 5."
     assert packets.sha256(packets.brief()) == (
-        "e31d6340a80b26ddb7f0dceeb91dc3ae6f103f039e3907c262e31301985b2637"
+        "e64c74063dbf48a9b5fa5d03b699b3961a2b651b4ee8f75dbcfe398ab9b4dcef"
     )
 
 
@@ -1160,6 +1165,17 @@ def test_a_step_that_was_stopped_can_run_again(build):
     assert next_packets(folder) == ["q01-C"]
 
 
+def test_two_equal_votes_settle_a_start_and_mixed_ones_do_not():
+    def shown(*starts):
+        case = reads.CaseState("c", {}, {r: {"start": s} for r, s in zip("AB", starts)})
+        return case.start_no_basis, case.start_basis_not_known, case.start_not_shown
+
+    assert shown("basis_not_known", "basis_not_known") == (False, True, True)
+    assert shown("no_basis", "no_basis") == (True, False, True)
+    assert shown("basis_not_known", "no_basis") == (False, False, True)
+    assert shown("basis_not_known", "right") == (False, False, False)
+
+
 def test_a_whole_read(build, tmp_path):
     folder, key = build(5, controls=2)
     ids = {c["citation"]: i for i, c in key["cases"].items()}
@@ -1217,6 +1233,7 @@ def test_a_whole_read(build, tmp_path):
         "close": 1,
         "start_wrong": 1,
         "start_no_basis": 1,
+        "start_basis_not_known": 0,
         "start_not_shown": 2,
         "start_contradicts": 1,
     }
@@ -1355,15 +1372,19 @@ def _grouped(row, *groups):
     return row
 
 
-def test_the_report_shows_starts_without_a_basis_in_their_own_column(build):
+def test_the_report_shows_each_start_answer_in_its_own_column(build):
+    starts = ("start_wrong", "start_no_basis", "start_basis_not_known")
+    starts += ("start_not_shown",)
     row = _finished(build, "w1", (10, 17), 4)
     for cell in row["streams"]["production"]["cells"].values():
-        cell.update(start_wrong=0, start_no_basis=0, start_not_shown=0)
-    cell.update(start_wrong=1, start_no_basis=2, start_not_shown=3)
+        cell.update(dict.fromkeys(starts, 0))
+    cell.update({name: n for n, name in enumerate(starts, 1)})
     lines = report([row]).splitlines()
     head = next(line for line in lines if line.startswith("| Program"))
-    assert head.endswith("| Start wrong | Start without basis | Start not shown |")
-    assert next(line for line in lines if "**All" in line).endswith("| 1 | 2 | 3 |")
+    assert head.endswith(
+        "| Start wrong | Start without basis | Start basis not known | Start not shown |"
+    )
+    assert next(line for line in lines if "**All" in line).endswith("| 1 | 2 | 3 | 4 |")
 
 
 def test_the_report_keeps_the_groups_apart(build):
@@ -1385,7 +1406,7 @@ def test_the_report_keeps_the_groups_apart(build):
     ]
     assert "of 40 | 5% (1% to 24%) | 1 of 20 |" in lines[2]
     # The groups of `_grouped` stand for an older brief: it did not ask.
-    assert lines[2].endswith("| 0 | - | 0 |")
+    assert lines[2].endswith("| 0 | - | - | 0 |")
     assert "of 4 | fewer than 20 cases | 1 of 2 |" in lines[3]
     assert "| 4 of 22 |" in lines[4]
     assert "only inside one of the three counted groups" in text
