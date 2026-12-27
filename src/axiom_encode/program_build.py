@@ -8,7 +8,8 @@ then the program would answer 0 for people whom nobody stated.
 So each program that the assembler writes is built once. The composed file has to have
 the assembler's own rules and lists as a whole, as it wrote them, and no other ones. In
 the compiled program, only the days of these rules are compared, that a stop is still the
-stop, and that a check still reads its stops.
+stop, and that a check still reads its stops. For the rest of a compiled formula, the
+engine's pinned commit has to be right.
 """
 
 from __future__ import annotations
@@ -17,8 +18,10 @@ import argparse
 import functools
 import json
 import tempfile
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -91,20 +94,37 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
 
 def composed_as_written(assembly: Assembly, composed: Path) -> None:
     """A ``CompileError`` unless the composed file has the rules and the lists that the
-    assembler wrote: each as a whole, and no other one."""
+    assembler wrote: each as a whole, once, and no other one."""
 
     found = yaml.load(composed.read_bytes(), Loader=_UniqueKeySafeLoader)["rules"]
     wanted = [_as_composed(entry) for entry in assembly.spec["transformations"]]
-    came, written = (
-        {json.dumps(rule, sort_keys=True, default=repr): rule["name"] for rule in rules}
-        for rules in (found, wanted)
-    )
-    if len(found) != len(wanted) or came != written:
-        odd = sorted({name for _, name in came.items() ^ written.items()}) or ["a rule"]
+    came, written = (Counter(map(_as_text, rules)) for rules in (found, wanted))
+    if came != written:
+        odd = (came - written) + (written - came)
+        names = sorted({str(json.loads(text).get("name")) for text in odd})
         raise CompileError(
-            f"the composed program hasn't {', '.join(odd)} as the assembler wrote it, "
+            f"the composed program hasn't {', '.join(names)} as the assembler wrote it, "
             "or has it twice"
         )
+
+
+def _as_text(rule: Mapping[str, Any]) -> str:
+    """A composed rule as text to compare it by.
+
+    A day is the same with and without quotes. Without them YAML makes a date of it, and
+    a day with a time is something else.
+    """
+
+    versions = [
+        version
+        | {
+            key: str(version[key])
+            for key in ("effective_from", "effective_to")
+            if type(version.get(key)) is date
+        }
+        for version in rule["versions"]
+    ]
+    return json.dumps({**rule, "versions": versions}, sort_keys=True, default=repr)
 
 
 def _as_composed(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -123,14 +143,23 @@ def _as_composed(entry: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def build(root: Path, assembly: Assembly, means: Means) -> Program:
-    """The compiled program, with the assembler's own rules as they were written."""
+    """The compiled program, with the assembler's own rules as they were written.
 
-    with tempfile.TemporaryDirectory() as folder:
-        file = Path(folder) / "program.yaml"
-        file.write_bytes(assembly.text)
-        check = functools.partial(composed_as_written, assembly)
-        program = compile_program(root, file, means.tools, check)
-    need_as_written(program, assembly)
+    Whatever goes wrong here is one ``CompileError``: a tool fails, its result isn't
+    whole, or there's no room for it. Its callers keep the assembler's own refusals.
+    """
+
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "program.yaml"
+            file.write_bytes(assembly.text)
+            check = functools.partial(composed_as_written, assembly)
+            program = compile_program(root, file, means.tools, check)
+        need_as_written(program, assembly)
+    except CompileError:
+        raise
+    except Exception as error:
+        raise CompileError(f"no program came out: {error!r}") from error
     return program
 
 

@@ -7,6 +7,7 @@ asked in ``test_program_engine_stops.py``.
 from __future__ import annotations
 
 import copy
+import errno
 import os
 from pathlib import Path
 
@@ -24,7 +25,8 @@ from tests.program_stand_in import (
     without_the_tools,  # noqa: F401
 )
 from tests.test_program_assemble import write_facts
-from tests.test_program_assemble_check import COMMIT
+from tests.test_program_assemble_check import COMMIT, KEY
+from tests.test_program_assemble_joins import PROGRAM_FILE
 from tests.test_program_stops import FORMS, HELPERS, STOP, Program
 
 
@@ -51,11 +53,8 @@ def test_without_a_tool_nothing_is_assembled(
 def test_a_program_that_cannot_be_built_is_refused(
     program: Program, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    def broken(*_):
-        raise CompileError("the engine refuses the program: a reason")
-
     assert program.check() == []
-    monkeypatch.setattr(program_build, "compile_program", broken)
+    monkeypatch.setattr(program_build, "compile_program", _no_program)
     failed = "build us-xx/relief: the engine refuses the program: a reason"
     assert program.reasons() == [failed]
     assert any("a reason" in why for why in program.checked())
@@ -83,7 +82,7 @@ ARTIFACT = '{"artifact_format_version": 2, "program": {}}'
     ("composer", "engine"),
     [
         # What an earlier tool left is no result of the engine.
-        (f"cp $1 $3; echo '{ARTIFACT}' | tee compiled.json > ../compiled.json", ":"),
+        (f"cp $1 $3; echo '{ARTIFACT}' > compiled.json", ":"),
         ("cp $1 $3", ": > $5"),
         ("cp $1 $3", "echo '{' > $5"),
         ("cp $1 $3", "printf '\\377' > $5"),
@@ -103,6 +102,109 @@ def test_a_missing_or_broken_result_is_no_program(
         path.chmod(0o755)
     with pytest.raises(CompileError, match="no program came out"):
         compile_program(tmp_path / "rulespec-us", file, Tools(*scripts))
+
+
+def _refused(program: Program, monkeypatch, tmp_path: Path, text: str) -> str:
+    """Why nothing is built if a composer writes this text and the engine then dies.
+
+    A fact is missing on the list too, and that has to stay the first reason.
+    """
+
+    write_facts(program.root, {}, program.lists())
+    file, scripts = tmp_path / "composed.yaml", (tmp_path / "one", tmp_path / "two")
+    file.write_text(text)
+    for path, script in zip(scripts, (f"cp '{file}' $3", "kill -9 $$"), strict=True):
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+    monkeypatch.setattr(program_build, "compile_program", compile_program)
+    slot_map = pa.load_slot_map(program.slots)
+    inputs = pa._load_inputs(program.root, slot_map)
+    means = program_build.Means(Tools(*scripts))
+    refusals = program_build.assemble_and_build(
+        program.root, slot_map, inputs, means
+    ).refusals
+    assert "it is not on the list of facts" in refusals[0].reason
+    assert [one.op for one in refusals].index(pa.NOT_BUILT) == len(refusals) - 1
+    return refusals[-1].reason
+
+
+def _composed(program: Program) -> str:
+    entries = program.assemble().spec["transformations"]
+    rules = [program_build._as_composed(entry) for entry in entries]
+    return yaml.safe_dump({"imports": [], "rules": rules}, width=1000)
+
+
+def test_the_build_compares_what_the_composer_wrote(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    text = _composed(program)
+    # As it was written, the engine gets it. Its days need no quotes.
+    dies = "the engine refuses the program: it says nothing and returns -9"
+    assert "'9999-12-31'" in text
+    for same in (text, text.replace("'9999-12-31'", "9999-12-31")):
+        assert _refused(program, monkeypatch, tmp_path, same) == dies
+    timed = text.replace("'9999-12-31'", "9999-12-31T00:00:00")
+    assert STOP in _refused(program, monkeypatch, tmp_path, timed)
+    # Zero people are at least zero people.
+    assert text.count(") > 0") == 1
+    changed = _refused(program, monkeypatch, tmp_path, text.replace(") > 0", ") >= 0"))
+    assert "hasn't member_of_home_is_stated as" in changed
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["imports: []", "imports: []\nrules: [{kind: derived}]", "rules: 5", "[", ""],
+)
+def test_a_composed_file_that_isnt_whole_hides_no_other_refusal(
+    program: Program, monkeypatch, tmp_path: Path, text: str
+) -> None:
+    why = _refused(program, monkeypatch, tmp_path, text)
+    assert why.startswith("no program came out: ")
+
+
+def test_without_room_for_the_build_the_other_refusals_stay(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    def full(*_, **__):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    text = _composed(program)
+    monkeypatch.setattr(program_build.tempfile, "TemporaryDirectory", full)
+    assert "No space left" in _refused(program, monkeypatch, tmp_path, text)
+
+
+@pytest.mark.parametrize("mode", ["--check", "--check-all", "--dry-run"])
+@pytest.mark.parametrize("committed", ["as it was", "no text", "gone"])
+def test_a_failed_build_is_said_before_anything_is_read_or_written(
+    program: Program, monkeypatch, tmp_path: Path, capsys, mode: str, committed: str
+) -> None:
+    assert program.check() == []
+    file = program.root / PROGRAM_FILE
+    if committed == "no text":
+        file.write_bytes(b"\xff\xfe")
+    elif committed == "gone":
+        file.unlink()
+    slots = program.root / pa.slot_map_of(PROGRAM_FILE)
+    slots.parent.mkdir(parents=True, exist_ok=True)
+    slots.write_bytes(program.slots.read_bytes())
+    write_facts(program.root, {}, program.lists())
+    monkeypatch.setattr(program_build, "compile_program", _no_program)
+    report = tmp_path / "report"
+    options = ["--root", str(program.root), "--json", str(report), mode]
+    if mode != "--check-all":
+        options += ["--slot-map", str(program.slots)]
+    if mode != "--dry-run":
+        options += KEY
+    assert pa.run_programs(["assemble", *TOOLS, *options]) == 1
+    printed = capsys.readouterr()
+    said = printed.out + printed.err
+    fact, failed = "it is not on the list of facts", "the engine refuses the program"
+    assert 0 < said.index(fact) < said.index(failed)
+    assert not report.exists()
+
+
+def _no_program(*_):
+    raise CompileError("the engine refuses the program: a reason")
 
 
 def _version(rule: dict, **change) -> None:
@@ -145,22 +247,11 @@ def test_the_composed_file_has_the_rules_as_a_whole(
     composed.write_text(yaml.safe_dump({"rules": list(rules.values())}))
     program_build.composed_as_written(assembly, composed)
     assert name in refused([rule for rule in rules.values() if rule["name"] != name])
-    assert "has it twice" in refused([*rules.values(), rules[name]])
+    assert f"hasn't {name} as" in refused([*rules.values(), rules[name]])
     changed = copy.deepcopy(rules[name])
     change(changed)
     assert name in refused([changed if key == name else rules[key] for key in rules])
     assert changed["name"] in refused([*rules.values(), changed])
-
-
-def test_a_check_compares_with_the_right_sign(program: Program, tmp_path: Path) -> None:
-    # Zero people are at least zero people.
-    assembly, composed = program.assemble(), tmp_path / "composed.yaml"
-    rules = [program_build._as_composed(e) for e in assembly.spec["transformations"]]
-    text = yaml.safe_dump({"rules": rules}, width=1000)
-    assert text.count(") > 0") == 1
-    composed.write_text(text.replace(") > 0", ") >= 0"))
-    with pytest.raises(CompileError, match="member_of_home_is_stated"):
-        program_build.composed_as_written(assembly, composed)
 
 
 def test_two_names_of_one_file_are_one_file(
@@ -176,7 +267,7 @@ def test_two_names_of_one_file_are_one_file(
     assert one.read_text() == "of somebody else"
 
 
-@pytest.mark.parametrize("again", ["out", "other/../out"])
+@pytest.mark.parametrize("again", ["out", "other/../out", "OUT", "Out"])
 def test_one_file_isnt_written_twice(
     program: Program, tmp_path: Path, capsys, again: str
 ) -> None:

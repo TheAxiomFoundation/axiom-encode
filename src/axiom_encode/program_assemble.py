@@ -99,9 +99,12 @@ passes only when all of these hold, and lists every reason otherwise:
 * every name that nothing answers is a listed fact, about the entity and of the
   kind that its readers need, for one period and in one unit.
 
-Each program is built once with the composer and the engine, so the command needs both.
-It refuses a program in which one of them has changed a rule or a list that the
-assembler wrote, such as a stop for people whom nobody stated (``program_build``).
+Each program is built once with the composer and the engine, so the command needs both
+(``program_build``). The composed file has to have each rule and each list that the
+assembler wrote as it wrote them. In the compiled program only the days of these rules
+are compared, that a stop is still the stop, and that a check still reads its stops. The
+rest of a compiled formula rests on the engine's commit, which rulespec-us pins and this
+command doesn't check. If a program can't be built, nothing is written.
 
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
@@ -134,6 +137,7 @@ import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -2495,6 +2499,14 @@ def _committed_header(text: str) -> list[str]:
     return header
 
 
+def _not_built(assembly: Assembly) -> bool:
+    return any(item.op == NOT_BUILT for item in assembly.refusals)
+
+
+def _refused(assembly: Assembly) -> list[str]:
+    return [f"refused {one.op} {one.slot}: {one.reason}" for one in assembly.refusals]
+
+
 def check_generated(
     slot_map: SlotMap,
     modules: Mapping[str, Module],
@@ -2558,8 +2570,7 @@ def check_generated(
             + f"; the slot map is {slot_map.sha256}"
         )
 
-    for item in assembly.refusals:
-        failures.append(f"refused {item.op} {item.slot}: {item.reason}")
+    failures.extend(_refused(assembly))
 
     for target in input_modules(assembly, modules):
         module = modules.get(target)
@@ -2810,7 +2821,10 @@ def _parser() -> argparse.ArgumentParser:
             f"--{tool}",
             type=Path,
             required=True,
-            help=f"the {tool} that builds the program, to compare what comes out",
+            help=(
+                f"the {tool} that builds the program, at the commit that rulespec-us "
+                "pins; the command doesn't check the commit"
+            ),
         )
     return parser
 
@@ -2990,6 +3004,8 @@ def check_one(
         inputs = _load_inputs(root, slot_map)
         modules = inputs[0]
         assembly = assemble_and_build(root, slot_map, inputs, means)
+        if _not_built(assembly):
+            return _refused(assembly), dict(assembly.report)
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
@@ -3295,7 +3311,9 @@ def _run_check(options: argparse.Namespace) -> int:
             print(f"{label}: {line}" if label else line)
     payload["generator"] = GENERATOR_LINE.removeprefix("# Generator: ")
     payload["axiom_encode_version"] = _encoder_version()
-    if options.json is not None:
+    no_program = f"refused {NOT_BUILT} "
+    built = not any(why.startswith(no_program) for why in chain(*results.values()))
+    if options.json is not None and built:
         options.json.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     failed = {label: items for label, items in results.items() if items}
     if failed:
@@ -3322,9 +3340,11 @@ def _encoder_version() -> str:
 
 
 def _are_one_file(one: Path, other: Path) -> bool:
-    if one.exists() and other.exists():
-        return one.samefile(other)
-    return one.resolve() == other.resolve()
+    """Two names in other letter case count as one: on some computers they are."""
+
+    if one.exists() and other.exists() and one.samefile(other):
+        return True
+    return str(one.resolve()).casefold() == str(other.resolve()).casefold()
 
 
 def run_programs(argv: Iterable[str]) -> int:
@@ -3386,6 +3406,9 @@ def run_programs(argv: Iterable[str]) -> int:
         modules, *_, years = inputs
         means = load_means(options)
         assembly = assemble_and_build(root, slot_map, inputs, means)
+        if _not_built(assembly):
+            _print_report(assembly.report, None)
+            return 1
         comparison = None
         if not options.no_compare:
             current = root / slot_map.program_file
@@ -3394,9 +3417,6 @@ def run_programs(argv: Iterable[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
-    if any(item.op == NOT_BUILT for item in assembly.refusals):
-        _print_report(assembly.report, None)
-        return 1
     if options.emit is not None:
         options.emit.write_bytes(assembly.text)
     if options.json is not None:

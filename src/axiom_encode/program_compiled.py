@@ -425,6 +425,7 @@ def _run(what: str, command: Sequence[object], tree: Path, work: Path) -> None:
         raise CompileError(f"the {what} did not finish: {error}") from error
     if done.returncode:
         said = (done.stderr.strip() or done.stdout.strip()).splitlines()[-3:]
+        said = said or [f"it says nothing and returns {done.returncode}"]
         raise CompileError(f"the {what} refuses the program: {' '.join(said)[:1000]}")
 
 
