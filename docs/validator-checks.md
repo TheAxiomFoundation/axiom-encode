@@ -625,7 +625,9 @@ distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
 - `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
-  where the words around it deny a start, see the limits below), or the
+  where the words around it deny a start, see the limits below; nowhere as the
+  date of a register issue that the text cites, `13 DE Reg. 1335 (04/01/10)`,
+  see `_REGISTER_CITATION_DATE`), or the
   evidence text of an `effective_period` proof atom of the same rule whose
   `source.corpus_citation_path` is the unit's requested path prints it, and
   that text lies outside the unit text (`start_date_proof_texts`, such as a

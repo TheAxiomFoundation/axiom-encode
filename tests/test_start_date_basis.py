@@ -270,6 +270,67 @@ def test_printed_basis_in_the_body_and_in_a_proof_atom():
     assert found(other, evidence()) == [(WITHOUT, "2025-10-01")]
 
 
+_ISSUED = "The agency pays the allowance. "
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        ("13 DE Reg. 1335 (04/01/10)", "2010-04-01"),
+        ("13 DE Reg. 1335 (4/1/2010)", "2010-04-01"),
+        ("9 DE Reg. 1076 (Final) (01/01/06)", "2006-01-01"),
+        ("14 DE Reg. 304 (10/01/10) 15 DE Reg. 1498 (04/01/12)", "2010-10-01"),
+        ("14 DE Reg. 304 (10/01/10) 15 DE Reg. 1498 (04/01/12)", "2012-04-01"),
+        ("13 DE Reg.\n1335 (04/01/10)", "2010-04-01"),
+        ("62 Fed. Reg. 61344 (Nov. 17, 1997)", "1997-11-17"),
+        ("76 Fed. Reg. 9,976-77 (February 23, 2011)", "2011-02-23"),
+        ("51 Federal Register 98 (May 21, 1986)", "1986-05-21"),
+        ("41 Pa.B. 6999 (January 1, 2012)", "2012-01-01"),
+        # The rule has its own date beside the issue.
+        (
+            "Repealed, effective October 11, 2019 23 DE Reg. 308 (10/01/19)",
+            "2019-10-01",
+        ),
+    ],
+)
+def test_the_date_of_a_cited_register_issue_is_no_printed_start(text, start):
+    text = _ISSUED + text
+    day = date.fromisoformat(start)
+    assert sde.text_prints_date(text, day)
+    assert _basis(day, evidence(), text) is None
+    assert _basis(day, evidence(), proofs=(text,)) is None
+    (issue,) = sde.start_basis_issues(
+        module(start), text, corpus_citation_path=REGULATION, evidence=evidence()
+    )
+    assert "the date of the register issue, not a start of the rule" in str(issue)
+    # The date in the row metadata is a basis as before.
+    stated = evidence(stated_metadata=metadata_start_dates({"effective_date": start}))
+    assert _basis(day, stated, text) == "metadata"
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        (
+            "Repealed, effective October 11, 2019 23 DE Reg. 308 (10/01/19)",
+            "2019-10-11",
+        ),
+        ("Effective 10/01/19. 23 DE Reg. 308 (10/01/19)", "2019-10-01"),
+        ("23 DE Reg. 308 (10/01/19) (effective October 1, 2019)", "2019-10-01"),
+        # Words in the brackets say what the date is.
+        ("23 DE Reg. 308 (effective 10/01/19)", "2019-10-01"),
+        ("23 DE Reg. 308 (10/01/19, effective 10/11/19)", "2019-10-11"),
+        ("23 DE Reg. 308, effective 10/11/19", "2019-10-11"),
+        # No citation of a register that the list names.
+        ("Form 23 Rev. 308 (10/01/19)", "2019-10-01"),
+        ("The rate of DE Reg. (10/01/19)", "2019-10-01"),
+        ("Section 308 (10/01/19)", "2019-10-01"),
+    ],
+)
+def test_another_print_of_the_date_is_still_a_start(text, start):
+    assert _basis(date.fromisoformat(start), evidence(), _ISSUED + text) == "printed"
+
+
 def test_heading_basis():
     headed = evidence(publisher_heading="Effective: October 1, 2024")
     assert _basis(date(2024, 10, 1), headed) == "heading"
