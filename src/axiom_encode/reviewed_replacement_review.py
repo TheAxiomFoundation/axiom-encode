@@ -49,6 +49,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from axiom_encode.generalist_review_chunks import quoted_block
 from axiom_encode.generalist_review_record import (
     GENERALIST_REVIEW_SCHEMA,
     companion_test_manifest_path,
@@ -150,6 +151,24 @@ def _same_path_report(check_report: Mapping[str, Any], rulespec_path: str) -> No
         )
 
 
+#: The line after which a context quotes the two modules and the check's report.
+DIFFERENCE_LINE = "Rule-level difference (replacement_check):"
+
+
+def with_marked_quotes(context: str) -> str:
+    """The context of :func:`replacement_review_context` with its quotes in blocks.
+
+    One block holds the sentence with the path, the other what stands after
+    :data:`DIFFERENCE_LINE`. Without their marker lines, it is the context again.
+    """
+
+    title, path, rest = context.split("\n", 2)
+    ours, line, quoted = rest.partition(f"\n{DIFFERENCE_LINE}\n")
+    named = quoted_block("REPLACED PATH", path)
+    module = quoted_block("REPLACED MODULE", quoted.rstrip("\n"))
+    return f"{title}\n{named}{ours}{line}{module}"
+
+
 def replacement_review_context(
     *,
     rulespec_path: str,
@@ -219,7 +238,7 @@ def replacement_review_context(
         "- The old module is context. It is not an authority on the law; the "
         "source text is.",
         "",
-        "Rule-level difference (replacement_check):",
+        DIFFERENCE_LINE,
         f"- kept names: {listed(preserved)}",
         f"- removed names: {listed(removed)}",
         f"- added names: {listed(added)}",
