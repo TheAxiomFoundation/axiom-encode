@@ -1,0 +1,1 @@
+Let a reviewed entry for joined words cover “Nassau/Suffolk”, a slash with a blank behind it, and a clause that prints one table of dollar amounts right below the slashes. The slashes then ask for no division. Each printed value is asked for as before.

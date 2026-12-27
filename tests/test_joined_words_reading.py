@@ -10,6 +10,7 @@ from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.coverage_index import format_coverage_index
+from tests.test_reviewed_numbers import demands
 
 SOURCES = [
     json.loads(line)
@@ -331,6 +332,64 @@ def test_line_break_and_positions():
         (7, PAIR),
         (text.rindex("/"), "Elderly/Disabled"),
     ]
+
+
+TABLE = (
+    "Allowances October 1, 2026\n\n"
+    "Kind City Old City New Nassau/ Suffolk Old Nassau/Suffolk New\n"
+    "Heat & Air Conditioning $1,062 $1,100 $988 $1023\n"
+    "Phone $32 $33 $32 $33\n\n"
+    "These changes may affect the amount that you get."
+)
+COUNTIES = ["Nassau/Suffolk"] * 2
+
+
+def test_a_table_loses_only_the_slashes_of_its_head(monkeypatch):
+    before = formulas(TABLE)
+    assert [(found.start, found.end) for found in before] == [(0, len(TABLE))]
+    asked = demands(TABLE)
+    assert {1062, 1100, 988, 1023, 32, 33} <= set(asked[1])
+
+    install(monkeypatch, entry(TABLE, pairs=COUNTIES))
+
+    positions = set()
+    assert formulas(TABLE, positions=positions) == ()
+    assert positions == {i for i, sign in enumerate(TABLE) if sign == "/"}
+    assert demands(TABLE) == asked
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("Phone $32 $33 $32 $33", "Phone $32"),
+        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33 a month"),
+        ("Phone $32 $33 $32 $33", "Phone 32 33 32 33"),
+        ("Phone $32 $33 $32 $33", "Phone $32 - $33"),
+        ("Phone $32 $33 $32 $33", "3 people $32 $33 $32 $33"),
+        ("Phone $32 $33 $32 $33", "Phone - $32 $33 $32 $33"),
+        ("Phone $32 $33 $32 $33", "Each member $32 $33 $32 $33"),
+        ("Phone $32 $33 $32 $33", "Additional member $32 $33 $32 $33"),
+        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33\n\nHeating\nWood $5 $6"),
+        ("Kind City Old", "Kind City 2 Old"),
+        ("New\nHeat", "New\n\nHeat"),
+        ("October 1, 2026", "October 2026"),
+        ("October 1, 2026", "Nassau/Suffolk"),
+        ("These changes", "The first $50 is disregarded. These changes"),
+        ("These changes", "The basic amount is $900. These changes"),
+        ("These changes", "It is 3 percent. These changes"),
+        ("These changes", "The amount is shared by all. These changes"),
+        ("Nassau/ Suffolk", "Income/ Members"),
+    ],
+)
+def test_a_table_of_another_form_is_refused(old, new):
+    assert rr.parse(json.dumps(entry(TABLE, pairs=COUNTIES)))
+    text = TABLE.replace(old, new, 1)
+    assert text != TABLE
+    pairs = [
+        pair.replace("/ ", "/") for pair in re.findall("[a-zA-Z]+/ ?[a-zA-Z]+", text)
+    ]
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(text, pairs=pairs)))
 
 
 @pytest.mark.parametrize(

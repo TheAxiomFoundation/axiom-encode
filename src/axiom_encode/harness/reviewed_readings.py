@@ -151,18 +151,38 @@ def names_the_fact_alone(row):
     )
 
 
-_JOINED = {"heating/cooling", "elderly/disabled", "emergency/proposed"}
+_JOINED = {
+    "heating/cooling",
+    "elderly/disabled",
+    "emergency/proposed",
+    "nassau/suffolk",
+}
 _DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?"
 _STATED = re.compile(rf"\bis\s+(?:\[{_DOLLARS}\]\s+)?{_DOLLARS}[;.](?=\s|$)", re.I)
 _LABEL_OR_DATE = re.compile(
     r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
     r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
 )
+# A table of amounts: a head line, and right below it rows of words and then two
+# or more dollar amounts.
+_TABLE = re.compile(
+    r"^(?P<head>[^\n]+)\n"
+    rf"(?P<rows>(?:[^\W\d_](?:[^\W\d_]|[ \t&])*(?:[ \t]+{_DOLLARS}){{2,}}[ \t]*(?:\n|\Z))+)",
+    re.M,
+)
+_FULL_DATE = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|September|October|"
+    r"November|December) [0-9]{1,2}, [0-9]{4}\b"
+)
+# Words that make an amount of a table a part of a computation.
+_TABLE_COMPUTES = re.compile(
+    r"\b(?:each|every|per|first|additional|extra|less|plus|minus|half|shared?)\b", re.I
+)
 
 
 def joined_slashes(text):
     """Read both sides of every slash, including overlapping pairs in a chain."""
-    for match in re.finditer(r"(?<=[^\W\d_])/(?:\r?\n)?(?=[^\W\d_])", text):
+    for match in re.finditer(r"(?<=[^\W\d_])/(?: |\r?\n)?(?=[^\W\d_])", text):
         a, b = match.span()
         left, right = a, b
         while left and text[left - 1].isalpha():
@@ -176,14 +196,25 @@ def joined_slashes(text):
             yield a, pair
 
 
+def _without_table(text):
+    """The clause without the rows of a table whose head line holds every slash."""
+    table = _TABLE.search(text)
+    if table is None or _TABLE_COMPUTES.search(text):
+        return text
+    if any(not table.start() <= i < table.end("head") for i, _ in joined_slashes(text)):
+        return text
+    return _FULL_DATE.sub(" ", text[: table.start("rows")] + text[table.end() :])
+
+
 def validate_joined(row):
     text = row["text"]
     require(isinstance(text, str) and text.strip())
     printed = [pair for _, pair in joined_slashes(text)]
     require(printed and printed == row["pairs"])
     require(not re.search(r"%|per\s*cent", text, re.I))
-    rest, count = _STATED.subn(" ", text)
-    require(count <= 1 and "$" not in rest)
+    bare = _without_table(text)
+    rest, count = _STATED.subn(" ", bare)
+    require(count <= (bare == text) and "$" not in rest)
     require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
 
 
