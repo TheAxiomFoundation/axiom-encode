@@ -346,6 +346,8 @@ from .validator_pipeline import (
     repair_source_table_open_ended_bound_sentinels,
     source_backed_half_up_increment_spans,
     source_backed_half_up_rounding_helper_count,
+    unit_citation_path,
+    unit_source_text,
 )
 from .week_counts import read_week_counts_as_printed
 
@@ -11629,12 +11631,14 @@ def _evaluate_artifact_in_scope(
                 if reviewer_runs
                 else None
             ),
-            reviewed_entries=(
-                reviewed_entries_for_the_reviewer(
-                    source_citation_path, local_corpus_release
+            reviewed_unit=(
+                reviewed_unit_source(
+                    validation_file.read_text(),
+                    pipeline.source_citation_path,
+                    local_corpus_release,
                 )
                 if reviewer_runs
-                else ""
+                else None
             ),
         )
         review_context = review_source.single_call_context()
@@ -12023,7 +12027,7 @@ def generalist_review_source(
     *,
     advisory_context: str = "",
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
-    reviewed_entries: str = "",
+    reviewed_unit: tuple[str, str] | None = None,
 ) -> ReviewSource:
     """The source excerpt of a generalist review and the context around it.
 
@@ -12032,8 +12036,9 @@ def generalist_review_source(
     them. ``advisory_context`` is the text of advisory validator findings,
     empty when there are none. ``surrounding_context`` is the text
     around the slice, as the encoder got it; it stands outside the excerpt,
-    so it is no part of the reviewed source. ``reviewed_entries`` is the text
-    of :func:`reviewed_entries_for_the_reviewer`.
+    so it is no part of the reviewed source. ``reviewed_unit`` is what
+    :func:`reviewed_unit_source` gives. The review shows the entries for that
+    text, and none is made when ``source_text`` is another one.
     """
 
     context_after = _surrounding_context.reviewer_guidance(surrounding_context)
@@ -12049,6 +12054,14 @@ def generalist_review_source(
         )
     if advisory_context:
         context_after += "\n\n" + advisory_context
+    reviewed_entries = (
+        ""
+        if reviewed_unit is None
+        else reviewed_readings.for_the_reviewer(*reviewed_unit)
+    )
+    other_text = reviewed_entries and _one_line_ending(source_text) != _one_line_ending(
+        reviewed_unit[1]
+    )
     return ReviewSource(
         text=source_text.strip(),
         context_before=(
@@ -12060,24 +12073,35 @@ def generalist_review_source(
         ),
         context_after=context_after,
         reviewed_entries=reviewed_entries,
+        incomplete=(
+            "the reviewed entries of the unit are bound to another text than the "
+            "source excerpt"
+            if other_text
+            else ""
+        ),
     )
 
 
-def reviewed_entries_for_the_reviewer(
-    citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
-) -> str:
-    """The reviewer's text on the reviewed entries of one unit; empty without one.
+def _one_line_ending(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
 
-    The complete-source check looks an entry up by the unit's path and the
-    text that ``release`` holds for it. This reads the same two.
+
+def reviewed_unit_source(
+    content: str,
+    source_citation_path: str | None,
+    release: _corpus_resolver.LocalCorpusRelease,
+) -> tuple[str, str] | None:
+    """The path and text by which the complete-source check looks up entries.
+
+    None when the list has no entry for the path. ``content`` is the module; it
+    gives the path when no ``source_citation_path`` is bound.
     """
 
-    if not reviewed_readings.on_path(citation_path):
-        return ""
-    return reviewed_readings.for_the_reviewer(
-        citation_path,
-        _corpus_resolver.resolve_local_corpus_source(citation_path, release).body,
-    )
+    path = unit_citation_path(content, source_citation_path)
+    if not reviewed_readings.on_path(path):
+        return None
+    with _authoritative_corpus_scope(release):
+        return path, unit_source_text(content, source_citation_path) or ""
 
 
 #: The record of every deterministic pipeline step that changed the model's

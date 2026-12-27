@@ -66,7 +66,7 @@ def decides_alone(text: str) -> bool:
 def has_sign(
     words: str, rules: Mapping[str, dict[str, Any]], cases: Sequence[dict[str, Any]]
 ) -> bool:
-    """The least that rules of the place show; a necessary sign and no proof.
+    """Whether the rules of the place show the sign that its words ask for.
 
     For "(if any)", one of them holds a floor at zero, and cases assert it once at zero
     and once above. For a rounding, there is one.

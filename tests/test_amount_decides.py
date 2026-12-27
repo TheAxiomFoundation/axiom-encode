@@ -13,6 +13,7 @@ from axiom_encode.harness import amount_decides
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from tests.reviewed_entry_fixtures import places
 
 CITATION = "us/regulation/99/9999/6"
 MODULE = "us:regulations/99/9999/6"
@@ -83,7 +84,9 @@ def _entry(text, words=WORDS, **changes):
         "reading": "amount_decides",
         "reason": "The larger amount decides whether anything is left.",
         "not_examined": ["The amounts themselves."],
-        "reviewer_must_verify": ["Which case has the second amount larger?"],
+        "reviewer_must_verify": [
+            "Which case has the second amount larger, and is the result zero there?"
+        ],
         "author": "A",
         "reviewer": "B",
         "reviewed_at": "2026-01-01",
@@ -166,11 +169,13 @@ def test_without_that_sign_the_finding_stays_and_names_the_floor(
     assert "in one case at 0 and in another above 0" in finding
 
 
-def test_which_amounts_is_for_the_reviewer(monkeypatch):
-    turned = _rule("credit", "max(0, reduction_rate * wages - base_amount)")
-    cases = _cases(credit=lambda wages: max(0, -_raw(wages)))
-    assert _findings(monkeypatch, IF_ANY, turned, cases, _entry(IF_ANY)) == []
-    assert "Which case" in rr.for_the_reviewer(CITATION, IF_ANY)
+def test_the_question_on_the_amounts_goes_to_the_reviewer(monkeypatch):
+    monkeypatch.setattr(rr, "load", lambda: (_entry(IF_ANY),))
+    [place] = places(rr.for_the_reviewer(CITATION, IF_ANY))
+    assert place["text"] == WORDS
+    assert place["reviewer_must_verify"] == [
+        "Which case has the second amount larger, and is the result zero there?"
+    ]
 
 
 def test_a_second_condition_word_keeps_its_pair(monkeypatch):

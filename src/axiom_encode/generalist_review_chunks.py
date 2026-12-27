@@ -617,13 +617,14 @@ class ReviewSource:
     the start of the excerpt; a chunked call puts one chunk of ``text``
     between the same two context strings. Every call ends its context with
     ``reviewed_entries``, whole: with it, a prompt above the byte cap is
-    never sent.
+    never sent. No call is made either when ``incomplete`` gives a reason.
     """
 
     text: str
     context_before: str = ""
     context_after: str = ""
     reviewed_entries: str = ""
+    incomplete: str = ""
 
     def single_call_context(self) -> str:
         return (

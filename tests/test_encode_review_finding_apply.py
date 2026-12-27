@@ -30,6 +30,7 @@ from axiom_encode.harness.evals import (
 )
 from axiom_encode.signing_broker import SigningBroker
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.reviewed_entry_fixtures import entry, list_of, places
 from tests.surrounding_context_fixtures import (
     ancestor_text_of,
     stub_surrounding_context,
@@ -1167,7 +1168,11 @@ def test_finding_noop_feedback_survives_retries_until_exhaustion(run_encode_appl
     attempt.signer.apply_ed25519_sign.assert_not_called()
 
 
-def test_the_apply_review_reads_the_text_around_the_unit(run_encode_apply, monkeypatch):
+def test_the_apply_review_reads_the_text_around_the_unit_and_its_entries(
+    run_encode_apply, monkeypatch
+):
+    body = "authoritative test source"
+    list_of(monkeypatch, entry(CITATION_PATH, body, "test source"))
     shown = []
 
     def review(path, *, review_source, cwd):
@@ -1193,6 +1198,8 @@ def test_the_apply_review_reads_the_text_around_the_unit(run_encode_apply, monke
     text = ancestor_text_of(CITATION_PATH)
     assert text in source.single_call_context()
     assert text not in source.text
+    [place] = places(source.single_call_context())
+    assert place["reviewer_must_verify"] == [f"Is it a class of {CITATION_PATH}?"]
 
 
 def _rulespec_with_summary(summary, *, changed=False):

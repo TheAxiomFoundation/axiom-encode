@@ -37452,6 +37452,43 @@ def _extract_source_verification_text(
     )
 
 
+def unit_citation_path(content: str, source_citation_path: str | None) -> str:
+    """The corpus path of the unit: the bound one, else the one the module names.
+
+    The complete-source check and the reviewer's entries both take the path from
+    here, and the text of the unit from :func:`unit_source_text`.
+    """
+    if source_citation_path:
+        return source_citation_path
+    source_verification = None
+    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
+        payload = yaml.safe_load(content)
+        if isinstance(payload, dict):
+            source_verification = _source_verification_block(payload)
+    if source_verification is None:
+        return ""
+    citation_paths, _source_label = _source_verification_source_fields(
+        source_verification
+    )
+    return citation_paths[0] if citation_paths else ""
+
+
+def unit_source_text(
+    content: str,
+    source_citation_path: str | None,
+    *,
+    source_texts: dict[str, str] | None = None,
+) -> str | None:
+    """The text of the unit in the bound release, or in ``source_texts``."""
+    if source_citation_path:
+        return _source_verification_text(
+            citation_paths=(source_citation_path,),
+            source_label=source_citation_path,
+            source_texts=source_texts,
+        )
+    return _extract_source_verification_text(content, source_texts=source_texts)
+
+
 def _cited_page_text(content: str) -> str | None:
     """The body of the module's own page in the bound law release.
 
@@ -40661,31 +40698,10 @@ class ValidatorPipeline:
             if validation_source_texts is not None
             else None
         )
-        authoritative_source_text = (
-            _source_verification_text(
-                citation_paths=(self.source_citation_path,),
-                source_label=self.source_citation_path,
-                source_texts=source_texts,
-            )
-            if self.source_citation_path
-            else _extract_source_verification_text(
-                content,
-                source_texts=source_texts,
-            )
+        authoritative_source_text = unit_source_text(
+            content, self.source_citation_path, source_texts=source_texts
         )
-        source_verification = None
-        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
-            rulespec_payload = yaml.safe_load(content)
-            if isinstance(rulespec_payload, dict):
-                source_verification = _source_verification_block(rulespec_payload)
-        citation_paths, _source_label = (
-            _source_verification_source_fields(source_verification)
-            if source_verification is not None
-            else ((), "")
-        )
-        corpus_citation_path = self.source_citation_path or (
-            citation_paths[0] if citation_paths else ""
-        )
+        corpus_citation_path = unit_citation_path(content, self.source_citation_path)
         imported_export_bindings = self._complete_source_unit_import_bindings(
             rules_file
         )
@@ -46188,12 +46204,14 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. When the calls cannot show the whole candidate, or one
-        call cannot show the reviewed entries of the unit, no call
+        call passes. When the calls cannot show the whole candidate and the
+        reviewed entries of this source text, no call
         is made: the result has no score and its error starts with
         ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
         start = time.time()
+        if review_source is not None and review_source.incomplete:
+            return self._incomplete_review_result(review_source.incomplete, start=start)
 
         # Read RuleSpec file content
         review_evidence: dict[str, Any] = {}
