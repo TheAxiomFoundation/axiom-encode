@@ -2115,6 +2115,10 @@ precedence. Other explanations in prose can still escape these checks.
 
 ## Numbers that only name something
 
+An exact [reviewed reading](reviewed-readings.md#numbers-that-only-name-something)
+can exempt a printed number from the two counts of numbers. Formula and threshold
+checks and every other occurrence stay as they are.
+
 On US paths, both numeric recall checks ignore the later references in
 `106 CMR 364.950 and 364.970;` by position. The recall text stays intact.
 A three-digit title and CMR must precede a three-digit section with three

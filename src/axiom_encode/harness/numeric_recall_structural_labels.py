@@ -252,6 +252,7 @@ from axiom_encode.harness.running_header_witness import (
     running_header_items,
 )
 
+RULE_NO_AMOUNT = "reviewed-number/no-amount"
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_WHOLE_LIST_ORDINAL = "list-ordinal/whole-run"
@@ -280,6 +281,7 @@ RULE_LABELLED_FORM_REPEAT = "form-code/labelled-repeat"
 
 #: The registered rules and what each proves.
 STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
+    RULE_NO_AMOUNT: "a number identified by an exact reviewed source entry",
     RULE_LIST_ORDINAL: "a label of a proven consecutive list run 1..k",
     RULE_INLINE_LIST_ORDINAL: (
         "a label of a proven list run that is flattened into running text"
