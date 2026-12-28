@@ -9,6 +9,10 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from tests.program_stand_in import (
+    TOOLS,
+    without_the_tools,  # noqa: F401
+)
 from tests.test_program_assemble_joins import Program, _since, _usd, _yes
 
 YEAR = {"period": "2027-01", "until": "2027-12-31"}
@@ -169,7 +173,7 @@ def test_a_change_counts_on_each_day_of_the_program(
 
 def test_a_refused_program_isnt_said_to_answer(program: Program, capsys) -> None:
     program.map(outputs=("lives",), period="2027-01", until="2027-09-30")
-    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    options = ["--root", str(program.root), "--slot-map", str(program.slots), *TOOLS]
     assert pa.run_programs(["assemble", *options, "--dry-run"]) == 0
     assert "it answers from 2027-01-01 to 2027-09-30" in capsys.readouterr().out
     head = program.assemble().text.decode().partition("\nprogram:")[0]
