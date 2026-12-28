@@ -1,0 +1,1 @@
+`encode` asks for a description of each fact that a new file takes in (what counts, whose fact it is, for which day or month) and refuses a draft in which one is missing. A run that starts from an earlier candidate without descriptions gets a report instead.

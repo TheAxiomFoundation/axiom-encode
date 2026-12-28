@@ -252,6 +252,11 @@ from .importer_interface import (
 from .importer_interface import (
     RemovalRecord as ImporterInterfaceRemovalRecord,
 )
+from .input_descriptions import (
+    add_to_ci_result,
+    check_is_on,
+    find_input_description_issues,
+)
 from .non_computational import (
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_ERROR,
@@ -11503,6 +11508,38 @@ def _eval_import_guard_issues(
     return issues
 
 
+def _apply_input_description_issues(
+    ci_result: ValidationResult,
+    compile_result: ValidationResult,
+    *,
+    rulespec_file: Path,
+    policy_repo_root: Path,
+    validation_file: Path,
+    pipeline: ValidatorPipeline,
+) -> None:
+    """Add the findings on the facts of a draft for a path without a file."""
+
+    target = _relative_rulespec_source_path(rulespec_file)
+    root = pipeline.policy_repo_path
+    if (
+        not check_is_on()
+        or not validation_file.is_relative_to(root)
+        or (target is not None and (Path(policy_repo_root) / target).exists())
+    ):
+        return
+    module = validation_file.relative_to(root).with_suffix("").as_posix()
+    add_to_ci_result(
+        ci_result,
+        find_input_description_issues(
+            validation_file.read_text(),
+            module=f"{jurisdiction_prefix(root)}:{module}",
+            catalog=compile_result.details.get("input_catalog"),
+            module_path=pipeline._compile_issue_module(validation_file),
+        ),
+        unit=pipeline.source_citation_path,
+    )
+
+
 def _evaluate_artifact_in_scope(
     rulespec_file: Path,
     policy_repo_root: Path,
@@ -11606,6 +11643,14 @@ def _evaluate_artifact_in_scope(
             amendment_documents,
         )
         ci_result = pipeline._run_ci(validation_file)
+        _apply_input_description_issues(
+            ci_result,
+            compile_result,
+            rulespec_file=rulespec_file,
+            policy_repo_root=policy_repo_root,
+            validation_file=validation_file,
+            pipeline=pipeline,
+        )
 
         policyengine_result = None
         if oracle == "policyengine":
@@ -16957,7 +17002,8 @@ Primary legal authority:
   amounts described by that upstream source.
 - If an upstream output is already executable, do not replace it with a local
   placeholder fact or compatibility alias.
-- Do not encode simple unary factual inputs as `kind: data_relation` rules. If a formula needs a local true/false fact, reference a descriptive bare fact name in the formula, declare that fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`) with its `entity`, `dtype`, and `period`, and put that fact in tests as `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}`.
+- Do not encode simple unary factual inputs as `kind: data_relation` rules. If a formula needs a local true/false fact, reference a descriptive bare fact name in the formula, declare that fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`) with its `entity`, `dtype`, `period`, and `description`, and put that fact in tests as `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}`.
+- The `description` of an input says what counts, whose fact it is, and for which day or month where that matters. Whoever enters the fact doesn't see the page.
 - Use `kind: data_relation` only for structural runtime predicates with explicit `data_relation.predicate`, `data_relation.arity`, and `data_relation.arguments`. The arguments list must declare one entity kind per tuple slot in tuple order; for person-to-household membership, use `arguments: [Person, Household]`. The engine rejects an executed relation that declares only `arity`.
 - If the requested source text includes a limitation, cap, exception, or
   cross-referenced subparagraph that changes the final exported amount, the

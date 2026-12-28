@@ -336,6 +336,7 @@ from .harness.evals import (
     summarize_readiness,
     summarize_validation_failures,
 )
+from .harness.input_descriptions import checked_for_descriptions
 from .harness.non_computational import (
     DEFERRED_ONLY,
     DEFERRED_ONLY_STATUS,
@@ -49701,7 +49702,11 @@ def _run_encode_attempt(
     generate_from_repair_candidate = (
         getattr(args, "generate_from_repair_candidate", False) is True
     )
-    results = run_model_eval(
+    results = checked_for_descriptions(
+        run_model_eval,
+        candidate=getattr(initial_retry_candidate, "rulespec", None),
+        candidate_findings=initial_retry_feedback,
+    )(
         citations=[args.citation],
         runner_specs=[runner],
         codex_reasoning_effort=getattr(

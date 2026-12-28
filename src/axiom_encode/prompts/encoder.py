@@ -10,7 +10,7 @@ reword guarded content only with a benchmark run.
 
 import re
 
-__version__ = 14
+__version__ = 15
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -904,8 +904,11 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   a formula needs a local true/false fact, reference a descriptive bare fact
   name in the formula, declare that fact in the RuleSpec document-root `inputs`
   list (a sibling of `module` and `rules`, never nested under `module`) with its
-  `entity`, `dtype`, and `period`, and put that fact in tests as
+  `entity`, `dtype`, `period`, and `description`, and put that fact in tests as
   `<jurisdiction>:<repo-path>#input.<fact>`.
+- The `description` of an input says what counts, whose fact it is, and for which
+  day or month where that matters. Whoever enters the fact doesn't see the
+  page.
 - If an upstream output is already executable, do not replace it with a local
   placeholder fact or compatibility alias.
 - If the current source computes an amount by reference to an ancestor section
