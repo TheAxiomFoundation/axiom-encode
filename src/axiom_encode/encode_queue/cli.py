@@ -319,7 +319,8 @@ def _parser() -> argparse.ArgumentParser:
         "--repair",
         action="store_true",
         help="Publish over a stored list that fails its check, or is missing "
-        "although packages.json says the queue has one. Every such publish "
+        "although packages.json says the queue has one, or whose guard file "
+        "(lists/holds-guard.json) is damaged. Every such publish "
         "needs it, --clear too. The answer lists the blocked units it freed "
         "(repair_freed). With --clear it also removes the packages.json marker.",
     )

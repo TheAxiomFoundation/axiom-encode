@@ -460,8 +460,14 @@ def decide(queue, citations, claim_store):
 """
 
 
+# Main after the hold shards (#3409) and before this change: code that kits
+# and machine 1 may still run when the first list with dropped rows is out.
+_BEFORE_THIS_CHANGE = "9dbfbd2b5dcd4dbf0c003b047ed8b37ad390a0c1"
+
+
 def _code_before_this_change(tmp_path):
-    """``src/axiom_encode`` of main's merge base, from git (skip without it)."""
+    """``src/axiom_encode`` at :data:`_BEFORE_THIS_CHANGE`, from git (skip
+    in a checkout without that commit)."""
 
     root = Path(__file__).resolve().parents[1]
 
@@ -470,21 +476,18 @@ def _code_before_this_change(tmp_path):
             ["git", "-C", str(root), *argv], capture_output=True, check=False
         )
 
-    found = git("merge-base", "HEAD", "origin/main")
-    if found.returncode != 0:
-        pytest.skip("needs the git history of origin/main")
-    ref = found.stdout.decode().strip()
-    archive = git("archive", "--format=tar", ref, "src/axiom_encode")
+    archive = git("archive", "--format=tar", _BEFORE_THIS_CHANGE, "src/axiom_encode")
     if archive.returncode != 0:
-        pytest.skip("cannot read main's code from git")
+        pytest.skip(f"needs commit {_BEFORE_THIS_CHANGE[:12]} in the git history")
     target = tmp_path / "old"
     with tarfile.open(fileobj=BytesIO(archive.stdout)) as tar:
         tar.extractall(target, filter="data")
-    if (
-        "HOLDS_GUARD_DOC"
-        in (target / "src/axiom_encode/encode_queue/model.py").read_text()
-    ):
-        pytest.skip("main's merge base already has the guard file")
+    model_text = (target / "src/axiom_encode/encode_queue/model.py").read_text()
+    assert (
+        "HOLDS_GUARD_DOC" not in model_text
+        and "def join"
+        in (target / "src/axiom_encode/encode_queue/shards.py").read_text()
+    )
     return target / "src"
 
 

@@ -97,6 +97,7 @@ A worker that got no answer (a timeout) sends the same request again:
 | `units/<package>.json` | The derived units of one package, with build inputs (corpus ref, RuleSpec ref, bundle date) and document counts | `build` only |
 | `ledger/<package>.json` | One entry per unit of the package that is not simply `ready`: lease, owner, outcome, attempts, refused versions | `claim`, `heartbeat`, `release`, `report`, `build` |
 | `lists/holds.json` | The index of the hold list: units that must not be claimed, encoded or published now (see "Holds"). The rows are in its shards, `lists/holds/*.json` (see "Lists in shards") | `holds publish` only |
+| `lists/holds-guard.json` | The input of the hold list's shrink guard: per source, the holds that its files named at the last publish, and the SHA-256 of that list. Not part of the list: no reader opens it (see "Lists for every citation") | `holds publish` only |
 | `lists/attempts.json` | The index of the attempt list of machine 1: units that the owner's local chain attempted (see "Attempts of machine 1"); shards in `lists/attempts/` | `attempts publish` only |
 | `lists/direct_claims.json` | The index of the list of direct claims (see "Direct claims"); shards in `lists/direct_claims/` | `claim --citation`, `heartbeat --claim`, `release`, `report` of a direct claim, `direct-claims init` |
 
@@ -839,21 +840,36 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
   - No claim, check or kit decision changes: each asks whether
     `HoldIndex.holds_for` finds a hold, and the row above answers. Only the
     display loses the class of a row below (its source is the same).
-  - A source that lost rows records `named`: the holds that its files name,
-    before the drop. The answer gives the dropped rows per source
-    (`covered`), and stderr adds "N left out below a held row of the same
-    source". In December 2026 the drop took the owner's list from about
-    75,800 holds (18.3 MB) to about 53,200 (13.1 MB).
-  - Code older than `named` refuses such a list (an unknown field) and
-    claims nothing. **Every kit must update before the first `scope: all`
-    publish that drops a row.**
+  - The list keeps its format: no field is new. Code that has the shards
+    but not this rule reads such a list, and every `holds_for`, check,
+    claim and export decision is the same (a test runs the code of the
+    commit before this change on a list with dropped rows). So kits,
+    machine 1 and other checkouts can update in any order.
+  - The answer gives the dropped rows per source (`covered`), and stderr
+    adds "N left out below a held row of the same source". In December 2026
+    the drop took the owner's list from about 75,800 holds (18.3 MB) to
+    about 53,200 (13.1 MB).
 - The guards are the same. The shrink guard counts what the files name
-  (`named`), never what is stored, so the drop is no loss and cannot hide
-  one: a source is compared with the `named` of the last publish, or with
-  its stored holds when the last list has no `named` for it (a list written
-  before this rule stored every row, so the two counts agree). A publish
-  from `scope: all` back to the filter shrinks the list and needs
-  `--allow-shrink`.
+  (`named`, before the drop), never what is stored, so the drop is no loss
+  and cannot hide one. A source is compared with its `named` of the last
+  publish. A publish from `scope: all` back to the filter shrinks the list
+  and needs `--allow-shrink`.
+- **The guard file `lists/holds-guard.json`** keeps the `named` counts,
+  outside the list. Schema `axiom-encode/central-queue/holds-guard/v1`:
+  `list_sha256` (the SHA-256 of the whole list as the store writes it, the
+  shards joined) and `named` (per source, a count). The rules:
+  - It is written in the commit of the hold index, so the two change
+    together. It is not under `lists/holds/`, so the cleanup of old shards
+    never deletes it. Readers of the list never open it.
+  - A guard file whose `list_sha256` is not the stored list (a list that
+    code without the file wrote after it), or no guard file (the first
+    publish after this change), is not used: the guard counts the stored
+    holds of the last list. A list written before this rule stored every
+    row, so the two counts agree.
+  - A damaged guard file (not JSON, or not the schema) refuses the publish,
+    so that it cannot weaken the guard without a word. Check the hold files,
+    then publish with `--repair`: the guard then counts the stored holds and
+    the publish writes a new guard file.
 - Code older than the field refuses the list (an unknown field), so an older
   kit stops at the whole queue. **Every contributor must update the kit
   before the first `--scope all` publish.**
