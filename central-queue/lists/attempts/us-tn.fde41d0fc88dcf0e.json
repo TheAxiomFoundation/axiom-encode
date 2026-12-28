@@ -1,0 +1,1628 @@
+{
+ "jurisdiction": "us-tn",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-24T20:26:42Z",
+   "citation": "us-tn/guidance/revenue/gen-34-income-tax-withholding/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T20:26:42Z",
+   "citation": "us-tn/guidance/revenue/hall-income-tax/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-00/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-01/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-01/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-01/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-01/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-01/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-01/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-18",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-02/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-03/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-04/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-04/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-04/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-04/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-04/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-05/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-05/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-05/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-05/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-06/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-06/page-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-06/page-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-06/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-06/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-06/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-07/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-07/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-07/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-07/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-07/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-08/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-08/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-08/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-10/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-10/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-10/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-11/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-12/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-13/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-14/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-17/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-17/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-17/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-17/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-18",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-18/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-19/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-20/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-20/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-21/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-21/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-22/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-23/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-23/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-23/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-23/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-24/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-24/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-25/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-27/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-27/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-27/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-27/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-30/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-30/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-31/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-31/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-31/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/manual/dhs/snap/24-31/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/03/05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/03/10/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/03/13/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/03/15/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/03/44/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/03/46/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/03/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/07/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/09/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:04:55Z",
+   "citation": "us-tn/regulation/1240-01/04/14/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/15/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/16/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/17/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/18/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/04/24/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-15T01:46:33Z",
+   "citation": "us-tn/regulation/1240-01/04/27/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/08/01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/12/06/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/14/04/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/14/09/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/14/11/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-tn/regulation/1240-01/14/14/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-07-24T20:26:42Z",
+   "citation": "us-tn/statute/public-chapter/2017/181/pages-3-through-4/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
