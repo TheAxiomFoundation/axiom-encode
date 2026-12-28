@@ -207,7 +207,7 @@ def test_the_form_of_the_prompt_passes_the_check_on_sibling_imports(
             f"  - name: {name}\n    kind: derived\n    dtype: Judgment\n"
             "    versions:\n      - effective_from: '2026-01-01'\n"
             "        formula: expenses_paid and not "
-            "credit_disallowed_as_provided_in_subsection_c\n"
+            "credit_excepted_as_provided_in_subsection_c\n"
         )
     unit = _write(root / "statutes/26/21/a.yaml", content)
     issues = find_missing_same_section_subsection_import_issues(
@@ -220,15 +220,13 @@ def test_the_form_of_the_prompt_passes_the_check_on_sibling_imports(
     ("source", "guard", "accepted"),
     [
         (
-            "(2) Except as provided in paragraph (h) of this section, a household "
-            "may appeal.",
-            "household_appeal_barred_as_provided_in_paragraph_h",
+            "(2) Except as provided in paragraph (h) of this section, a household may appeal.",
+            "household_excepted_as_provided_in_paragraph_h",
             True,
         ),
         (
-            "(2) Except as provided in paragraph (h) of this section, a household "
-            "may appeal.",
-            "household_appeal_barred_under_paragraph_h",
+            "(2) Except as provided in paragraph (h) of this section, a household may appeal.",
+            "household_barred_under_paragraph_h",
             False,
         ),
         (
@@ -238,8 +236,18 @@ def test_the_form_of_the_prompt_passes_the_check_on_sibling_imports(
         ),
         (
             "(2) A household may appeal unless paragraph (h) of this section applies.",
-            "household_appeal_barred_under_paragraph_h",
+            "household_barred_under_paragraph_h",
             False,
+        ),
+        (
+            "(2) A household may appeal, except as specified in paragraph (h) of this section.",
+            "paragraph_h_applies",
+            True,
+        ),
+        (
+            "(2) Except for a household described in paragraph (h) of this section, a household may appeal.",
+            "paragraph_h_applies",
+            True,
         ),
     ],
 )
@@ -276,6 +284,5 @@ def test_an_input_for_a_cited_exception_needs_the_words_of_the_citation(
 
 def test_the_prompt_teaches_names_that_the_check_accepts():
     text = " ".join(sc._REFER_TO_LIMITS.split())
-    assert "the name repeats the words of that citation" in text
-    assert "credit_disallowed_as_provided_in_subsection_c" in text
+    assert "`credit_excepted_as_provided_in_subsection_c`" in text
     assert "`paragraph_h_applies`" in text
