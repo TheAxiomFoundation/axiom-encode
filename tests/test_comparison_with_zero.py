@@ -32,11 +32,9 @@ COMPARED = {
         "and\nb\nresolving, when it makes the bonus issue, the amount to be treated as a "
         "dividend, which must be more than zero;"
     ),
-    "La. R.S. 47:287.91(A)": (
-        "The Louisiana net income of a corporation is the sum produced by combining the "
-        "net allocable income or loss as provided in R.S. 47:287.93 and the net "
-        "apportionable income or loss as provided in R.S. 47:287.94 when the result is "
-        "more than zero."
+    "New York, Form IT-215 instructions, line 12": (
+        "If the amount on line 12 is more than zero and you are a full-year or part-year "
+        "New York City resident, also calculate your New York City EIC."
     ),
     "Wis. Stat. 71.54(3)": (
         "If the amount of a qualified claimant’s claim is more than zero but less than "
@@ -75,15 +73,26 @@ STATED = {
 }
 
 
+_numbers = functools.partial(
+    vp.extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
+)
+
+
+def _asked(clause):
+    """What the pair of cases has to show for this clause."""
+
+    return sc._pair_effect_requirement(clause, extract_numeric_occurrences=_numbers)
+
+
 @pytest.mark.parametrize("clause", COMPARED.values(), ids=COMPARED)
 def test_a_comparison_with_zero_asks_for_no_zero(clause):
     assert sc._source_exception_effect_requirement(clause) == "zero"
-    assert sc._pair_effect_requirement(clause) == "change"
+    assert _asked(clause) == "change"
 
 
 @pytest.mark.parametrize("clause", STATED.values(), ids=STATED)
 def test_a_clause_that_can_state_zero_still_asks_for_it(clause):
-    assert sc._pair_effect_requirement(clause) == "zero"
+    assert _asked(clause) == "zero"
 
 
 COMPARISONS = ("greater than", "more than", "above", "not")
@@ -103,14 +112,14 @@ def test_it_reads_like_a_comparison_with_another_number(clause, words):
     five = clause.replace("zero (0)", "five").replace("zero", "five")
     expected = sc._source_exception_effect_requirement(five.replace("Zero", "five"))
     assert sc._source_exception_effect_requirement(clause) == "zero"
-    assert sc._pair_effect_requirement(clause) == expected != "zero"
+    assert _asked(clause) == expected != "zero"
 
 
 def test_exceeds_is_a_comparison_too():
     clause = "The award is $20 if the rent exceeds {} in June."
-    assert sc._pair_effect_requirement(clause.format("zero")) == "change"
+    assert _asked(clause.format("zero")) == "change"
     for amount in ("0", "$0"):
-        assert sc._pair_effect_requirement(clause.format(amount)) == "zero"
+        assert _asked(clause.format(amount)) == "zero"
 
 
 @pytest.mark.parametrize(
@@ -120,8 +129,15 @@ def test_exceeds_is_a_comparison_too():
         "If the rent is more than zero, the award is zero.",
         "If the rent is above zero, the award is reduced to 0 for June.",
         "The award is set to zero when the wages are greater than zero.",
+        "If the rent is above zero, the award is reduced to $0.",
+        "If the rent is above zero, the award is reduced to $0.00.",
+        "If the rent is above zero, the award is 0.",
+        "The award shall be zero if the rent is greater than zero.",
+        "If the rent is greater than zero, an award of zero is payable.",
         # No comparison, or one that holds at zero too.
         "The award is $20 if the supply is not zero-rated.",
+        "The award is $20 if the supply is not zero\u2010rated.",
+        "The award is $20 if the supply is not zero\u2011rated.",
         "The award is $20 if the rent is equal to or greater than zero.",
         "The award is $20 if the rent is at zero or above zero, and is zero at $90.",
         "The award is $20 if the rent is at least zero.",
@@ -134,12 +150,14 @@ def test_exceeds_is_a_comparison_too():
         "The award is not to be more than zero if the worker is blind.",
         "If the rent is no greater than zero, the award is $20.",
         "If the rent is more than zero, the worker is ineligible.",
+        "If the rent is more than zero, the worker is disqualified.",
+        "Nothing is paid if the rent is more than zero.",
         "The award is $20 unless the rent is more than zero.",
     ],
 )
 def test_every_other_zero_is_read_as_before(clause):
     assert sc._source_exception_effect_requirement(clause) == "zero"
-    assert sc._pair_effect_requirement(clause) == "zero"
+    assert _asked(clause) == "zero"
 
 
 @pytest.mark.parametrize(
@@ -157,12 +175,27 @@ def test_every_other_zero_is_read_as_before(clause):
         "the case ends without an award",
         "the award isn't paid",
         "the award isn’t paid",
+        "the entire award is forfeited",
+        "the forfeiture of the award follows",
+        "the award is denied",
+        "the award is disallowed until the debt is repaid",
+        "the disallowance of the award follows",
+        "the worker loses the award",
+        "the loss of the award follows",
+        "the award is terminated",
+        "the termination of the award follows",
+        "the award ceases",
+        "the award shall cease",
+        "the cessation of the award follows",
+        "the award ends",
+        "the award shall end",
+        "the award ended",
     ],
 )
-def test_a_negation_beside_the_comparison_keeps_the_zero(words):
+def test_a_negation_or_an_ending_beside_the_comparison_keeps_the_zero(words):
     clause = f"If the rent is more than zero, {words}."
     assert sc._source_exception_effect_requirement(clause) == "zero"
-    assert sc._pair_effect_requirement(clause) == "zero"
+    assert _asked(clause) == "zero"
 
 
 @pytest.mark.parametrize(
@@ -172,11 +205,13 @@ def test_a_negation_beside_the_comparison_keeps_the_zero(words):
         "The award does not apply if the worker is blind.",
         "The award is payable if the worker is blind.",
         "The award increases if the rent goes above zero.",
+        # The greater of two amounts can change either way.
+        "The award shall be allowed at $50 (or, if greater, the balance above zero (0)).",
     ],
 )
 def test_a_clause_without_a_zero_is_read_as_before(clause):
     before = sc._source_exception_effect_requirement(clause)
-    assert sc._pair_effect_requirement(clause) == before != "zero"
+    assert _asked(clause) == before != "zero"
 
 
 CITATION = "us/regulation/99/9999/1"
@@ -219,7 +254,12 @@ def _pair_findings(text, formula):
         ],
         "rules": [rule],
     }
-    award = {"20 blind": (20, 0), "20 sighted": (0, 20), "20 always": (20, 20)}
+    award = {
+        "20 blind": (20, 0),
+        "20 sighted": (0, 20),
+        "20 always": (20, 20),
+        "5 blind": (5, 20),
+    }
     cases = [
         {
             "name": f"blind_{blind}",
@@ -241,9 +281,7 @@ def _pair_findings(text, formula):
         text,
         corpus_citation_path=CITATION,
         test_cases=cases,
-        extract_numeric_occurrences=functools.partial(
-            vp.extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
-        ),
+        extract_numeric_occurrences=_numbers,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
     ).issues
@@ -254,7 +292,13 @@ def _pair_findings(text, formula):
 PAID = "if worker_is_blind and rent > 0: 20 else: 0"
 TAKEN = "if worker_is_blind and rent > 0: 0 else: 20"
 ALWAYS = "if rent > 0: 20 else: 0"
-FORMULAS = {PAID: "20 blind", TAKEN: "20 sighted", ALWAYS: "20 always"}
+REDUCED = "if worker_is_blind and rent > 0: 5 else: 20"
+FORMULAS = {
+    PAID: "20 blind",
+    TAKEN: "20 sighted",
+    ALWAYS: "20 always",
+    REDUCED: "5 blind",
+}
 
 
 def test_the_pair_shows_the_amount_that_the_clause_states():
@@ -266,11 +310,22 @@ def test_the_pair_shows_the_amount_that_the_clause_states():
     assert "[change]" in missing
 
 
-def test_a_stated_zero_still_needs_a_pair_that_shows_it():
+@pytest.mark.parametrize(
+    "effect",
+    [
+        "the award is zero",
+        "the award is reduced to $0",
+        "the award shall be zero",
+        "the entire award is forfeited",
+        "the award ceases",
+    ],
+)
+def test_a_stated_zero_still_needs_a_pair_that_shows_it(effect):
     stated = (
         "The award is $20. If the worker is blind and the rent is greater than zero, "
-        "the award is zero."
+        f"{effect}."
     )
     assert _pair_findings(stated, TAKEN) == []
-    [missing] = _pair_findings(stated, PAID)
-    assert "[zero]" in missing
+    for formula in (PAID, REDUCED):
+        [missing] = _pair_findings(stated, formula)
+        assert "[zero]" in missing

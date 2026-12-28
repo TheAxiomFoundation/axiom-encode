@@ -2685,20 +2685,27 @@ answers the clause, so a second output that ignores the exception isn't refused 
 `complete-source-unit:tests/exception-pair-missing` reads from each clause what its pair
 of cases has to show. For "If the worker is blind, the award is zero" that is an award of
 zero, and the finding says `[zero]`. "If the claim is more than zero, the credit is $10"
-compares an amount with zero and makes nothing zero. The check reads it like "more than
-five", and the finding says `[change]` or `[enable]`.
+compares an amount with zero and makes nothing zero. A comparison with zero counts like one
+with any other number: the check reads the clause as if it said "more than five", and the
+finding says `[change]` or `[enable]`.
 
 It does so for "greater than zero", "more than zero", "above zero", "exceeds zero" and "not
-zero", also with "(0)" behind them. The pair still has to show a zero in these cases:
+zero", also with "(0)" behind them. The check takes these comparisons out and reads what is
+left. The pair still has to show a zero if that holds:
 
-- The clause holds another zero: "If the rent is more than zero, the award is zero."
-- It holds a negation: "... more than zero but less than $10, ... will not receive a
-  payment." The amount may be zero in other words.
-- With "five" in place of "zero", the clause would take something away, as with "unless"
-  or "ineligible".
-- "Or" stands before the comparison: "equal to or greater than zero" can be a floor.
+- Another zero, as a word or a number: "If the rent is more than zero, the award shall be
+  zero", "... is reduced to $0."
+- A negative effect: "not", "no", "unless", "denied", "forfeited" and the like. "... more
+  than zero but less than $10, ... will not receive a payment" gives nothing in other words.
 
-"Less than zero", "greater than 0" and "zero-rated" are read as before.
+A short list of fixed words is an extra on the safe side. With one of them the pair has to
+show a zero too, whatever the word means there: "nil", "none", "nothing", "cease",
+"cessation", "end", "termination", "loss", "disallowance" and "forfeiture". The list isn't
+meant to be complete.
+
+The pair also has to show a zero if the clause would take something away with "five" in
+place of "zero", or if "or" stands before the comparison: "equal to or greater than zero"
+can be a floor. "Less than zero", "greater than 0" and "zero-rated" are read as before.
 
 ## A companion period that begins before the start
 

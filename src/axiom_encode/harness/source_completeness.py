@@ -35665,6 +35665,10 @@ def _companion_test_issues(
                     "and distinct-condition witness allocation before adding cases. "
                     "Recognized test pairs alone do not establish source coverage."
                 )
+            pair_effect = functools.partial(
+                _pair_effect_requirement,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)} "
                 + (
@@ -35672,7 +35676,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_pair_effect_requirement(branch.text)}]: `"
+                + f"[{pair_effect(branch.text)}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -54085,7 +54089,9 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-    requirement = _pair_effect_requirement(branch.text)
+    requirement = _pair_effect_requirement(
+        branch.text, extract_numeric_occurrences=extract_numeric_occurrences
+    )
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -55919,27 +55925,40 @@ def _source_exception_effect_requirement(text: str) -> str:
 
 # "Equal to or greater than zero" can be a floor, so a comparison after "or" isn't here.
 _COMPARISON_WITH_ZERO = re.compile(
-    r"(?<!\bor )\b((?:greater|more) than|above|exceeds|not) zero(?: \(0\)|\b(?!-))",
+    r"(?<!\bor )\b((?:greater|more) than|above|exceeds|not) zero"
+    rf"(?: \(0\)|\b(?![{_US_LOCATOR_DASHES}]))",
     flags=re.IGNORECASE,
 )
-_NEGATION = re.compile(
-    r"\b(?:cannot|neither|never|nil|no|none|nor|not|nothing|without|\w+n['’]t)\b",
+# An extra on the safe side, not a complete list: beside one of these words the pair still
+# has to show a zero, whatever the word means there.
+_NOTHING_OR_ENDING = re.compile(
+    r"\b(?:nil|none|nothing|ceas(?:e|es|ed|ing)|cessations?|end(?:s|ed|ing)?|"
+    r"terminations?|loss(?:es)?|disallowances?|forfeitures?)\b",
     flags=re.IGNORECASE,
 )
 
 
-def _pair_effect_requirement(text: str) -> str:
+def _pair_effect_requirement(
+    text: str, *, extract_numeric_occurrences: NumericOccurrenceExtractor
+) -> str:
     """Return the effect that a pair of cases has to show for one clause.
 
-    "If the claim is more than zero, the credit is $10" compares an amount with zero
-    and states no zero. It is read like the same clause with "more than five". With a
-    negation or a bar beside the comparison, the pair still has to show a zero.
+    "If the claim is more than zero, the credit is $10" states no zero. A comparison with
+    zero counts like one with any other number, here "more than five". With
+    another zero, a negative effect or an ending beside the comparison, the pair still
+    has to show a zero.
     """
 
     requirement = _source_exception_effect_requirement(text)
+    if requirement != "zero":
+        return requirement
     clause = _collapse_text(text)
-    if requirement != "zero" or _NEGATION.search(
-        _COMPARISON_WITH_ZERO.sub(" ", clause)
+    rest = _COMPARISON_WITH_ZERO.sub(" ", clause)
+    if (
+        any(number.value == 0 for number in extract_numeric_occurrences(rest))
+        or any(_english_cardinal_value(word) == 0 for word in re.findall(r"\w+", rest))
+        or _states_negative_effect(rest)
+        or _NOTHING_OR_ENDING.search(rest)
     ):
         return requirement
     other = _source_exception_effect_requirement(
