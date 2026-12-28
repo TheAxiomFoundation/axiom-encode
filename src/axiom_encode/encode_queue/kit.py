@@ -110,7 +110,7 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # the runner's encode command or to the runtime output it reads, or a security
 # fix. The version is assigned after merge, so raise it in a follow-up pull
 # request, to the version of the bump that carries the change.
-CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2575"
 # The commit that a runtime at the floor must be built from: the merge of the
 # floor's version bump on main's first-parent line (the provisioner's
 # counted-from commit). The bump's own commit declares the same version but
@@ -120,7 +120,7 @@ CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
 # first-parent line, that does not declare the runtime's version, or that does
 # not contain this one. Raise it together with the floor, to the merge that
 # scripts/contributor_runtime_floor.py names.
-CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "1cbafb93c23502b88b3aeab088d8244b8a81314a"
+CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "adc0517187e46bd194e29b46103b833299c3d2d0"
 # Where the provisioner (scripts/provision_verification_supervisor.py) writes
 # the runtime's identity: ``axiom_encode.version`` and ``axiom_encode.commit``.
 RUNTIME_ATTESTATION = Path("python") / RUNTIME_ATTESTATION_FILENAME

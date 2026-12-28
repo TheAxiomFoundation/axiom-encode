@@ -1142,6 +1142,17 @@ def test_the_floor_commit_is_the_merge_of_the_floor_bump() -> None:
     assert kit.declared_version_at(kit.REPO_ROOT, FLOOR_COMMIT) == FLOOR
 
 
+def test_the_floor_commit_contains_the_list_shards() -> None:
+    # The merge of #3409: the central queue lists as an index and shards. Code
+    # from before it reads that layout as a damaged list, so every runtime that
+    # passes preflight must contain it, and so the floor commit must.
+    shards = "f2227842df8bf4273ffd82be48f2e06e2bc22a4c"
+    shallow = _repo_git(kit.REPO_ROOT, "rev-parse", "--is-shallow-repository")
+    if shallow == "true" or not (_checkout_has(FLOOR_COMMIT) and _checkout_has(shards)):
+        pytest.skip("the floor commit or the list-shards merge is not in this checkout")
+    assert kit.commit_is_ancestor(kit.REPO_ROOT, shards, FLOOR_COMMIT) is True
+
+
 def test_the_floor_line_check_on_main_and_on_a_branch(
     floor_history: dict[str, Path | str],
 ) -> None:
