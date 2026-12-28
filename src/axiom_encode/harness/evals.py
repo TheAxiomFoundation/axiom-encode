@@ -7951,6 +7951,14 @@ def prepare_eval_workspace(
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
+        limiting_only = _select_limiting_context_files(
+            citation,
+            surrounding_context,
+            context_corpus_root,
+            base_selected=[*selected, *cited_cfr_modules, *own_section_modules],
+            target_rel=target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
         selected.extend(cited_cfr_modules)
         selected.extend(own_section_modules)
         cited_paths.extend(cited_cfr_modules)
@@ -7973,6 +7981,10 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
+        expanded_context.extend(limiting_only)
+        selector_priorities |= {
+            path.resolve(): ContextPriority.LIMITING for path, _kind in limiting_only
+        }
         # The ancestor exclusion always runs: it is decided by corpus
         # containment alone, and the compile gate refuses every import of an
         # ancestor module. The load probe runs only while its arm is on.
@@ -10444,6 +10456,104 @@ def _select_own_cfr_section_context_files(
         max_added_files=_MAX_OWN_SECTION_CONTEXT_ADDED_FILES,
         max_added_chars=_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS,
     )
+
+
+# Modules of the text that is shown beside a unit (`surrounding_context`), so that
+# the encoder can import the outcome of a limit. At most 5 of them, and with all
+# files that only they bring in at most 30,000 characters.
+_MAX_LIMITING_CONTEXT_MODULES = 5
+_MAX_LIMITING_CONTEXT_ADDED_CHARS = 30_000
+
+
+def _limiting_modules(
+    path: str, unit_path: str, policy_root: Path, target: Path | None
+) -> list[Path]:
+    """The live modules of one shown part, else of the nearest unit that contains it.
+
+    A unit that also contains the unit to encode is not looked at: its module
+    already encodes this unit.
+    """
+
+    while path and not f"{unit_path}/".startswith(f"{path}/"):
+        try:
+            relative = _source_identifier_to_relative_rulespec_path(path)
+        except ValueError:
+            return []
+        live, _provision = _cfr_provision_context_modules(policy_root, relative)
+        live = [module for module in live if module.resolve() != target]
+        if live:
+            return live
+        path = path.rpartition("/")[0]
+    return []
+
+
+def _select_limiting_context_files(
+    citation: str,
+    surrounding_context: _surrounding_context.SurroundingContext | None,
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None = None,
+) -> list[tuple[Path, str]]:
+    """The context files that only the text shown beside the unit brings in.
+
+    The shown parts are taken in their order: the other blocks of the page, then
+    the limiting text. A module whose imports reach the unit's own module is left
+    out, because an import of it would close a circle. Companion tests are not
+    given.
+    """
+
+    if not surrounding_context or not _looks_like_corpus_citation_path(citation):
+        return []
+    target = (policy_root / target_rel).resolve() if target_rel is not None else None
+
+    def expanded(paths: list[Path]) -> list[tuple[Path, str]]:
+        return _expand_context_files(
+            paths,
+            policy_root,
+            target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
+
+    def reaches_target(module: Path) -> bool:
+        pending, seen = [module], set()
+        while pending:
+            path = pending.pop().resolve()
+            if path == target:
+                return True
+            if path not in seen:
+                seen.add(path)
+                pending += _resolve_context_imports(path, policy_root)
+        return False
+
+    base = {path.resolve() for path, _kind in expanded(base_selected)}
+    accepted: list[Path] = []
+    given: list[tuple[Path, str]] = []
+    shown = [item.citation_path for item in surrounding_context.page_blocks]
+    shown += [item.citation_path for item in surrounding_context.limiting]
+    candidates = dict.fromkeys(
+        module
+        for path in shown
+        for module in _limiting_modules(path, citation, policy_root, target)
+        if module.resolve() not in base
+    )
+    for module in candidates:
+        if len(accepted) == _MAX_LIMITING_CONTEXT_MODULES:
+            break
+        if reaches_target(module):
+            continue
+        added = [
+            (file, kind)
+            for file, kind in expanded([*base_selected, *accepted, module])
+            if file.resolve() not in base
+            and not file.name.endswith(RULESPEC_TEST_FILE_SUFFIX)
+        ]
+        size = sum(len(file.read_text()) for file, _kind in added)
+        if size <= _MAX_LIMITING_CONTEXT_ADDED_CHARS:
+            accepted.append(module)
+            given = added
+    return given
 
 
 def _cited_cfr_context_added_tests(

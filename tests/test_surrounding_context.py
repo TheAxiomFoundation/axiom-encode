@@ -683,7 +683,7 @@ def test_a_page_block_gives_no_start_date():
     guidance = " ".join(sc.encoder_guidance(context).split())
     assert guidance.count(START_EXCEPTION) == 1
     assert guidance.index(START_EXCEPTION) < guidance.index("effective 09/02/2025")
-    assert "not an amount, not a start date and not an `else: 0`" in guidance
+    assert "not a printed amount, not a start date and not an `else: 0`" in guidance
 
 
 def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(

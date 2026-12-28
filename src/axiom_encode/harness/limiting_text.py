@@ -40,12 +40,19 @@ they get none of these groups.
    or when they come from more than one source and not each has a number.
 
 A PDF page of a statute or regulation document gets its two neighbours too.
+
+**A unit of a manual with printed page numbers** (Illinois) can get more pages:
+``subject_pages`` lists them in a fixed order, from the page's number, the
+numbers that it cites, and the words that it shares with other pages. The caller
+gives whole pages in this order while they fit.
 """
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from axiom_encode.corpus_resolver import ActiveCorpusBodyRow, parent_citation_paths
@@ -59,6 +66,7 @@ NAMED = "paragraphs-that-the-unit-names"
 SIBLINGS = "sibling-paragraphs"
 PAGES_ABOVE = "pages-above-and-other-part"
 NEIGHBOURS = "pages-before-and-after"
+SUBJECT = "pages-on-the-subject"
 #: How a prompt names a group.
 GROUP_NAMES = {
     NAMING: (
@@ -72,6 +80,7 @@ GROUP_NAMES = {
         "part of the manual"
     ),
     NEIGHBOURS: "the page or section directly before and directly after this one",
+    SUBJECT: "pages that this page cites, pages near it by number, or by words",
 }
 
 _BLOCK = re.compile(r"(?P<page>.+)/block-[0-9]+")
@@ -416,6 +425,30 @@ def _printed_number(path: str, rows: Rows) -> tuple[str, str] | None:
     return found["part"], found["number"]
 
 
+def _other_pages(page: str, pages: _Pages) -> list[str]:
+    """The other pages with text beside ``page``; of each, the newest edition."""
+
+    unit_page, _ = _without_edition(page)
+    newest: dict[str, tuple[str, str]] = {}
+    for path in pages.rows:
+        if _parent(path) == _parent(page) and pages.text_rows(path):
+            name, edition = _without_edition(path)
+            if name != unit_page and edition >= newest.get(name, ("", ""))[0]:
+                newest[name] = (edition, path)
+    return [path for _edition, path in newest.values()]
+
+
+def _by_printed_number(
+    others: Iterable[str], rows: Rows
+) -> dict[tuple[str, str], list[str]]:
+    stated: dict[tuple[str, str], list[str]] = {}
+    for path in others:
+        printed = _printed_number(path, rows)
+        if printed is not None:
+            stated.setdefault(printed, []).append(path)
+    return stated
+
+
 def _pages_above_and_other_part(citation_path: str, pages: _Pages) -> list[str]:
     rows, page = pages.rows, _page_of(citation_path)
     number = _printed_number(page, rows)
@@ -423,18 +456,7 @@ def _pages_above_and_other_part(citation_path: str, pages: _Pages) -> list[str]:
         if page == citation_path:
             return []
         return [_parent(page)]
-    unit_page, _ = _without_edition(page)
-    newest: dict[str, tuple[str, str]] = {}
-    for path in rows:
-        if _parent(path) == _parent(page) and pages.text_rows(path):
-            name, edition = _without_edition(path)
-            if name != unit_page and edition >= newest.get(name, ("", ""))[0]:
-                newest[name] = (edition, path)
-    stated: dict[tuple[str, str], list[str]] = {}
-    for _edition, path in newest.values():
-        printed = _printed_number(path, rows)
-        if printed is not None:
-            stated.setdefault(printed, []).append(path)
+    stated = _by_printed_number(_other_pages(page, pages), rows)
     part, code = number
     [other] = [name for name in _PARTS[page.split("/")[0]] if name != part]
     steps = code.split("-")
@@ -453,6 +475,120 @@ def _pages_above_and_other_part(citation_path: str, pages: _Pages) -> list[str]:
             [],
         )
     return found
+
+
+#: The pages by words that ``subject_pages`` adds at its end.
+_NEAREST_PAGES = 12
+_CITED_PAGE = re.compile(
+    r"(?<![\w-])(?:PM|WAG)\s*(?P<number>\d+(?:-\d+)+(?:-[a-z]+)?)(?![\w-])"
+)
+
+
+def _words(text: str) -> list[str]:
+    """The words of a text, cut to six letters so that forms of a word agree."""
+
+    return [word[:6] for word in re.findall(r"[a-z]{3,}", text.lower())]
+
+
+def _shared_words(query: str, texts: Mapping[str, str]) -> dict[str, float]:
+    """How much each page shares the words of ``query`` (BM25); 0 is nothing."""
+
+    counts = {path: Counter(_words(text)) for path, text in texts.items()}
+    pages_with = Counter(word for count in counts.values() for word in count)
+    lengths = {path: sum(count.values()) for path, count in counts.items()}
+    mean = sum(lengths.values()) / max(1, len(lengths)) or 1.0
+    # Sorted: a sum of floats must not depend on the order of a set.
+    words = sorted(set(_words(query)))
+    scores = {}
+    for path, count in counts.items():
+        room = 1.2 * (0.25 + 0.75 * lengths[path] / mean)
+        scores[path] = sum(
+            math.log(
+                1 + (len(counts) - pages_with[word] + 0.5) / (pages_with[word] + 0.5)
+            )
+            * count[word]
+            * 2.2
+            / (count[word] + room)
+            for word in words
+            if word in count
+        )
+    return scores
+
+
+def subject_pages(citation_path: str, rows: Rows) -> tuple[tuple[str, ...], ...]:
+    """The other pages of a numbered manual that can limit a unit, best first.
+
+    Each page is given as the rows that hold its text. The order: the page above
+    and the page with the same number in the other part; pages that this page or
+    its other part cites; pages with the same number except the last step; pages
+    under a cited section ("03-05-00"); pages of the same section ("20-20"); and
+    the pages that share most words with the unit. In the three groups by number
+    the page with more shared words comes first.
+    """
+
+    page = _page_of(citation_path)
+    if (
+        citation_path.split("/")[1:2] != ["manual"]
+        or citation_path not in rows
+        or page not in rows
+    ):
+        return ()
+    number = _printed_number(page, rows)
+    if number is None:
+        return ()
+    pages = _Pages(rows)
+    others = _other_pages(page, pages)
+    stated = _by_printed_number(others, rows)
+    by_code: dict[str, list[str]] = {}
+    for (_part, code), paths in sorted(stated.items()):
+        by_code.setdefault(code, []).extend(paths)
+
+    def text(path: str) -> str:
+        return "\n".join(rows[row].body for row in pages.text_rows(path))
+
+    def heading(path: str) -> str:
+        return rows[path].heading or ""
+
+    texts = {path: f"{heading(path)} {heading(path)} {text(path)}" for path in others}
+    shared = _shared_words(f"{heading(page)} {rows[citation_path].body}", texts)
+    nearest = sorted(shared, key=lambda path: (-shared[path], path))
+    place = {path: at for at, path in enumerate(nearest)}
+    _part, own = number
+    twins = by_code.get(own, [])
+    cited = list(
+        dict.fromkeys(
+            match["number"]
+            for shown in (page, *twins)
+            for match in _CITED_PAGE.finditer(text(shown))
+        )
+    )
+
+    def below(prefix: str, last_steps: int) -> list[str]:
+        form = re.compile(rf"{re.escape(prefix)}(?:-[^-]+){{1,{last_steps}}}")
+        found = [
+            path
+            for code, paths in by_code.items()
+            if form.fullmatch(code)
+            for path in paths
+        ]
+        return sorted(found, key=place.__getitem__)
+
+    steps = own.split("-")
+    ordered = [
+        *_pages_above_and_other_part(citation_path, pages),
+        *(path for code in cited for path in by_code.get(code, ())),
+        *(below("-".join(steps[:-1]), 1) if len(steps) > 1 else ()),
+        *(
+            path
+            for code in cited
+            if code.endswith("-00")
+            for path in below(code.removesuffix("-00"), 2)
+        ),
+        *(by_code.get("-".join(steps[:2]), ()) if len(steps) > 1 else ()),
+        *(below("-".join(steps[:2]), len(steps) + 8) if len(steps) > 1 else ()),
+        *(path for path in nearest[:_NEAREST_PAGES] if shared[path]),
+    ]
+    return tuple(tuple(pages.text_rows(path)) for path in dict.fromkeys(ordered))
 
 
 def limiting_groups(

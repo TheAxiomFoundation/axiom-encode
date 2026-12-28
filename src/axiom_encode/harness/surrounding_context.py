@@ -67,6 +67,10 @@ that is left out is named in the prompt, with its paths, so it is never cut in
 silence; it does not stop the encode. A row whose own text is not proven is named
 in the same way. A row that stands inside another given row is given once.
 
+A unit of a manual with printed page numbers gets more pages: whole pages, in the
+order of ``subject_pages``, while all given pages stay within
+``SUBJECT_TEXT_LIMIT``. A page that does not fit is named with its heading.
+
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
 excerpt. A proof atom may quote it only under the citation path that prints
@@ -112,7 +116,7 @@ from axiom_encode.corpus_resolver import (
 )
 from axiom_encode.generalist_review_chunks import quoted_block
 
-from .limiting_text import GROUP_NAMES, limiting_groups
+from .limiting_text import GROUP_NAMES, SUBJECT, limiting_groups, subject_pages
 
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
@@ -136,6 +140,9 @@ PAGE_BLOCK_TEXT_LIMIT = 40_000
 CONTEXT_TEXT_LIMIT = PAGE_BLOCK_TEXT_LIMIT
 #: The most paths of a group that the prompt names when the group is left out.
 _NAMED_PATHS = 40
+#: The most characters of other manual pages that ``subject_pages`` may fill, with
+#: the pages of the two groups before it. 0 gives none of these pages.
+SUBJECT_TEXT_LIMIT = 60_000
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
@@ -241,6 +248,9 @@ class LeftOutText:
     group: str
     citation_paths: tuple[str, ...]
     characters: int | None = None
+    limit: int = CONTEXT_TEXT_LIMIT
+    #: The heading of each path, where the prompt names it.
+    headings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -345,7 +355,7 @@ class SurroundingContext:
                         if item.characters is None
                         else {
                             "characters": item.characters,
-                            "limit": CONTEXT_TEXT_LIMIT,
+                            "limit": item.limit,
                         }
                     ),
                 }
@@ -935,6 +945,46 @@ def _limiting_text(
     )
 
 
+def _with_subject_pages(
+    citation_path: str,
+    rows: Mapping[str, ActiveCorpusBodyRow],
+    given: dict[str, LimitingText],
+) -> LeftOutText | None:
+    """Add whole pages to ``given`` while they fit; the pages that do not fit."""
+
+    if not SUBJECT_TEXT_LIMIT:
+        return None
+    used = sum(len(piece) for item in given.values() for piece in item.pieces)
+    total, too_long = used, []
+    for page in subject_pages(citation_path, rows):
+        items = [
+            item
+            for path in page
+            if path not in given
+            and (item := _limiting_text(path, True, rows)[0]) is not None
+        ]
+        size = sum(len(piece) for item in items for piece in item.pieces)
+        total += size
+        if used + size <= SUBJECT_TEXT_LIMIT:
+            given.update((item.citation_path, item) for item in items)
+            used += size
+        elif items:
+            too_long.append(items[0].citation_path)
+    if not too_long:
+        return None
+    names = []
+    for path in too_long:
+        block = _PAGE_BLOCK_PATH.fullmatch(path)
+        names.append(block.group("page") if block else path)
+    return LeftOutText(
+        SUBJECT,
+        tuple(names),
+        total,
+        SUBJECT_TEXT_LIMIT,
+        tuple(_one_line(rows[name].heading) if name in rows else "" for name in names),
+    )
+
+
 def with_limiting_text(
     citation_path: str,
     rows: Mapping[str, ActiveCorpusBodyRow],
@@ -973,6 +1023,9 @@ def with_limiting_text(
         # A row of which only the own text is given is still missing.
         missing = [path for path, item in joined.items() if given.get(path) != item]
         left_out.append(LeftOutText(group.name, tuple(missing), used + size))
+    more = _with_subject_pages(citation_path, rows, given)
+    if more is not None:
+        left_out.append(more)
     # Another group can give a row whole, or the row around it. The own text of a
     # row is the whole row when no row with text stands below it.
     whole = [
@@ -988,7 +1041,15 @@ def with_limiting_text(
         )
     ]
     left_out = [
-        replace(item, citation_paths=missing)
+        replace(
+            item,
+            citation_paths=missing,
+            headings=tuple(
+                title
+                for path, title in zip(item.citation_paths, item.headings)
+                if path in missing
+            ),
+        )
         for item in left_out
         if (
             missing := tuple(
@@ -1048,39 +1109,49 @@ _ANCESTOR_USE = """\
   "only" or "unless". Never encode an exclusion as an inclusion or an exemption
   as a requirement."""
 _PAGE_BLOCK_USE = """\
-- Read which people, cases and costs this unit covers. When another block limits
-  the whole page or this unit's item (for example to elderly participants, or
-  to costs that nobody else pays), this unit's rule must carry that limit:
-  import that block's rule when the workspace has it, or else use an input that
-  names the real fact (the participant is elderly or disabled), never the block
-  that states it. A limit that a block states for its own item only does not
-  apply to this unit."""
-
-
+- Read which people, cases and costs this unit covers. Another block can limit
+  the whole page or this unit's item, for example to elderly participants."""
 _LIMITING_USE = f"""\
 - The parts under the label "[{LIMITING_LABEL}]" have rules of their
   own; do not encode those rules here. Read them for one question: does a
-  statement there limit a rule of this unit? It does when it says for whom, when
-  or under which condition this unit's rule holds, or when it excepts a case from
-  it. Then this unit's rule must carry that limit: import that part's rule when
-  the workspace has it, or else use an input that names the real fact, never the
-  paragraph or page that states it. When the limit is an amount that only that
-  part prints, such as a maximum, do not write the amount: import that part's rule,
-  or use an input that names the amount. A limit that a part states for its own
-  item only does not apply to this unit."""
-#: One line for all shown text. A separate constant, so that a measurement can
-#: compare the text with and without it.
-_EVERY_LIMIT = """\
-- Carry every limit that the shown text puts on this unit; one part, one sentence
-  or one list can hold several. Read the shown text to the end and test each
-  statement and each list item on its own: is there a case that this unit's text
-  covers for which the statement gives another result, or allows the result only
-  under a condition? A definition that narrows a word of this unit is such a
-  statement too. If yes, a condition of this unit's rule carries it, with the
-  exceptions that the statement gives. A proof excerpt that quotes the limit does
-  not carry it. A statement that does not mention the case changes nothing. A duty
-  of staff, and a later calculation that uses this unit's result, are not such
-  limits.
+  statement there limit a rule of this unit?"""
+#: One text for the limits that all shown text states. A module refers to the rule
+#: of another paragraph and never restates it: a rule stands in one place.
+_REFER_TO_LIMITS = """\
+- The shown text can state a limit for this unit: a statement that, for a case
+  that this unit's text covers, gives another result, allows the result only
+  under a condition, or changes an amount or a period. A definition that narrows
+  or widens a word of this unit is a limit too. Read the shown text to the end.
+  Test each statement and each list item on its own; one part, one sentence or one
+  list can hold several limits.
+- Refer to a limit. Do not restate it. The other rule stands in its own module;
+  this module only asks for its outcome. Import the exact output of that rule when
+  the context has it. Otherwise declare one local input for each limit:
+  - its name says the outcome in the text's own words and then the place as the
+    text prints it (a paragraph, a page number or a heading), for example
+    `late_filing_excused_under_paragraph_c_2` or
+    `interview_waived_under_wag_04_07_02`;
+  - its type follows the limit. A limit that takes a case out or lets a case in is
+    a Boolean: `and not` it, `and` it, or `or` it. A limit that is an amount, a
+    period or a defined quantity is an input of that type;
+  - one more source proof atom quotes the limit under the path of the part that
+    states it;
+  - two test cases differ only in this input and show both results.
+- No fact, amount, comparison, list item or step of the other rule comes into this
+  module. One input never stands for this unit's own rule: every condition and
+  amount that this unit's text states stays here.
+- Use the outcome in every output that the limit governs. When the limit takes a
+  case out of an amount, give the amount before the limit, with a name that says
+  so, and one Judgment output that says whether the amount applies.
+- When this unit itself cites the limiting paragraph or provision, and another
+  rule of this prompt gives an import or input form for it, use that form; it is a
+  reference too. In every other case use the form above, also where a later rule
+  says to defer, or not to create a local input, because a provision is not
+  encoded, or is encoded without an output for this limit.
+- These are no limits: a statement that does not mention the case, a duty of
+  staff, a later calculation that uses this unit's result, and a limit that a part
+  states for its own item only. The words above this unit that its own sentence
+  completes are not another rule: their conditions belong to this unit.
 """
 
 
@@ -1089,7 +1160,11 @@ def _left_out_note(context: SurroundingContext) -> str:
 
     notes = []
     for item in context.left_out:
-        paths = ", ".join(item.citation_paths[:_NAMED_PATHS])
+        titles = item.headings or ("",) * len(item.citation_paths)
+        paths = ", ".join(
+            f"{path} ({title})" if title else path
+            for path, title in list(zip(item.citation_paths, titles))[:_NAMED_PATHS]
+        )
         more = len(item.citation_paths) - _NAMED_PATHS
         rest = f", and {more} more" if more > 0 else ""
         notes.append(f"{GROUP_NAMES[item.group]} ({paths}{rest})")
@@ -1146,7 +1221,7 @@ unit applies.
 - The unit to encode is still `./source.txt` alone. Do not encode the other
   items, amounts or results that the surrounding context states.
 {use}
-{_EVERY_LIMIT}- Each rule still needs its proof excerpt from this unit. When the surrounding
+{_REFER_TO_LIMITS}- Each rule still needs its proof excerpt from this unit. When the surrounding
   context decides the effect of a rule, add one more source proof atom that
   quotes it verbatim, with `corpus_citation_path` set to that {owner}'s path
   below. Never quote it under this unit's own path: that excerpt is refused.
@@ -1157,10 +1232,11 @@ unit applies.
   basis for a start, also when a label calls it "effective" or "revised"; the
   same date stays valid when those instructions give it. A date that limits
   which cases this unit covers is still a condition. The quote is allowed although
-  this unit does not cite that {owner}; it supports a direction or a condition,
-  not an amount, not a start date and not an `else: 0`. Do not defer a rule, and
-  do not require an import, only because its direction or condition is printed
-  here and not in `./source.txt`.
+  this unit does not cite that {owner}; it supports a direction, a condition
+  or a reference to a limit, not a printed amount, not a start date and not an
+  `else: 0`. Do not defer a rule only because its direction, its condition or its
+  limit is printed here and not in `./source.txt`: import when the context has the
+  output, otherwise use the input.
 === BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
 {text.rstrip()}
 === END {SURROUNDING_CONTEXT_FILE_NAME} ===
@@ -1272,5 +1348,6 @@ Surrounding context: {what}, each part under its corpus citation path. It is aut
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
 - For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
+- A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
 {given}{left_out}"""

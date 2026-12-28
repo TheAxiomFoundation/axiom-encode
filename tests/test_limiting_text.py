@@ -418,7 +418,8 @@ ILLINOIS = [
 ]
 
 
-def test_a_page_gets_the_other_part_and_the_page_above_by_number(tmp_path):
+def test_a_page_gets_the_other_part_and_the_page_above_by_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "SUBJECT_TEXT_LIMIT", 0)
     context = _context(tmp_path, ILLINOIS, f"{MANUAL}/11/block-1", IL)
     assert _given(context) == [
         f"{MANUAL}/13/block-1",
@@ -431,13 +432,85 @@ def test_a_page_gets_the_other_part_and_the_page_above_by_number(tmp_path):
     assert "Loans are exempt." not in context.text
 
 
-def test_the_newest_edition_of_a_page_is_given(tmp_path):
+def test_a_page_with_a_printed_number_gets_more_pages_in_a_fixed_order(tmp_path):
+    """Known bad: 11 held Illinois units; the page with the limit was not shown."""
+
+    rows = [
+        *_page("11", "PM 07-02-18-a: Meals", "Meals are exempt. See WAG 03-05-00."),
+        *_page("13", "WAG 07-02-18-a: Meals", "Ask as in PM 09-01-02."),
+        *_page("10", "PM 07-02-18: Funds", "Separate."),
+        *_page("12", "PM 07-02-18-b: Loans", "Loans."),
+        *_page("16", "PM 07-02-18-c: Boarders", "Meals of boarders count."),
+        *_page("17", "PM 07-02-05: Cars", "Cars."),
+        *_page("18", "WAG 03-05-00: Caretaker", "Section."),
+        *_page("19", "WAG 03-05-03: Child", "At school."),
+        *_page("22", "PM 09-01-02: Letters", "Letters."),
+        *_page("23", "MR 26.1: News", "Exempt meals changed."),
+        *_page("24", "PM 11-01-01: Rent", "Rent."),
+    ]
+    context = _context(tmp_path, rows, f"{MANUAL}/11/block-1", IL)
+    assert [path.split("/")[-2] for path in _given(context)] == [
+        # the other part, and the page above
+        "13",
+        "10",
+        # cited by the page, and by its other part
+        "18",
+        "22",
+        # the same number except the last step; more shared words first
+        "16",
+        "12",
+        # under the cited section, and in the same section
+        "19",
+        "17",
+        # by words only; a page that shares no word is not given
+        "23",
+    ]
+    assert context.left_out == ()
+
+
+def test_pages_on_the_subject_are_whole_or_named_with_their_heading(
+    tmp_path, monkeypatch
+):
+    rows = [
+        *ILLINOIS[:4],
+        *_page("16", "PM 07-02-18-c: Boarders", "Meals. " * 40, "Of boarders."),
+        *_page("17", "PM 07-02-18-d: Guests", "Guests."),
+    ]
+    unit = f"{MANUAL}/11/block-1"
+    monkeypatch.setattr(sc, "SUBJECT_TEXT_LIMIT", 200)
+    context = _context(tmp_path / "short", rows, unit, IL)
+    # A page that is too long does not stop a shorter page after it.
+    assert f"{MANUAL}/17/block-1" in _given(context)
+    assert not any("/16/" in path for path in _given(context))
+    [left_out] = context.left_out
+    assert (left_out.group, left_out.citation_paths) == (lt.SUBJECT, (f"{MANUAL}/16",))
+    assert left_out.limit == 200 < left_out.characters
+    name = f"{MANUAL}/16 (PM 07-02-18-c: Boarders)"
+    assert name in sc.encoder_guidance(context)
+    assert name in sc.reviewer_guidance(context)
+    record = json.loads(json.dumps(context.manifest_payload()))
+    assert record["left_out"][0]["limit"] == 200
+
+    # 0 switches these pages off and changes nothing else.
+    monkeypatch.setattr(sc, "SUBJECT_TEXT_LIMIT", 0)
+    context = _context(tmp_path / "off", rows, unit, IL)
+    assert [path.split("/")[-2] for path in _given(context)] == ["10"]
+    assert context.left_out == ()
+
+
+def test_a_manual_without_printed_page_numbers_gets_no_pages_on_the_subject(tmp_path):
+    rows = [*_page("31", "Meals", "Meals."), *_page("32", "Meals", "Meals.")]
+    assert _given(_context(tmp_path, rows, f"{MANUAL}/31/block-1", IL)) == []
+
+
+def test_the_newest_edition_of_a_page_is_given(tmp_path, monkeypatch):
     rows = [
         *ILLINOIS[:4],
         *_page("13", "WAG 07-02-18-a: Meals", "Old amount."),
         *_page("13--edition-2026-10", "WAG 07-02-18-a: Meals", "New amount."),
         *_page("15", "WAG 07-02-18-a-1: Meals", "Longer number."),
     ]
+    monkeypatch.setattr(sc, "SUBJECT_TEXT_LIMIT", 0)
     context = _context(tmp_path, rows, f"{MANUAL}/11/block-1", IL)
     assert _given(context) == [
         f"{MANUAL}/13--edition-2026-10/block-1",
@@ -605,10 +678,10 @@ def test_encoder_reviewer_and_record_get_the_same_text(tmp_path, monkeypatch):
     ]
 
 
-def test_the_prompt_asks_for_every_limit_of_all_shown_text(tmp_path):
+def test_the_prompt_says_refer_to_a_limit_for_all_shown_text(tmp_path):
     """The line stands for each kind of text; without text there is no line."""
 
-    line = "Carry every limit that the shown text puts on this unit"
+    line = "- Refer to a limit. Do not restate it."
     above = sc.SurroundingContext(ancestors=(sc.AncestorText("a", ("Text.",)),))
     page = sc.SurroundingContext(page_blocks=(sc.PageBlock("a", "", "Text.", False),))
     beside = _context(tmp_path, _section(SECTION, PARAGRAPHS), UNIT_PATH)
@@ -637,13 +710,33 @@ def test_a_missed_limit_blocks_only_with_a_quote_and_a_case(tmp_path):
     assert "a duty of staff (what to ask for, record or send)" in blocking
 
 
-def test_the_encoder_does_not_copy_an_amount_or_a_staff_duty(tmp_path):
+def test_the_encoder_refers_to_a_limit_and_does_not_restate_it(tmp_path):
+    """Known bad: "names the real fact, never the paragraph" gave copies of the rule."""
+
     context = _context(tmp_path, _section(SECTION, PARAGRAPHS), UNIT_PATH)
     guidance = " ".join(sc.encoder_guidance(context).split())
-    assert "do not write the amount: import that part's rule, or use an input" in (
-        guidance
-    )
-    assert "A duty of staff, and a later calculation" in guidance
+    for words in (
+        "Import the exact output of that rule when the context has it.",
+        "its name says the outcome in the text's own words and then the place",
+        "one more source proof atom quotes the limit under the path of the part",
+        "two test cases differ only in this input",
+        "No fact, amount, comparison, list item or step of the other rule comes",
+        "One input never stands for this unit's own rule",
+        "or is encoded without an output for this limit",
+        "a duty of staff, a later calculation that uses this unit's result",
+    ):
+        assert words in guidance
+    # No line may say the opposite.
+    assert "never the paragraph" not in guidance
+    assert "never the block" not in guidance
+    assert "do not require an import" not in guidance
+
+
+def test_the_reviewer_does_not_ask_for_the_content_of_the_other_rule(tmp_path):
+    context = _context(tmp_path, _section(SECTION, PARAGRAPHS), UNIT_PATH)
+    guidance = sc.reviewer_guidance(context)
+    assert "whose name gives the outcome and the place of the limit" in guidance
+    assert "Do not ask for the facts, amounts or steps of that other rule" in guidance
 
 
 @pytest.mark.parametrize(
