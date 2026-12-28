@@ -1993,6 +1993,34 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## A unit's result that rests on a test of one member
+
+"A budgetary unit gets the deduction if at least one member is 60 years or older or has
+a verified disability" gives a unit the result and tests a member. The source scope
+check accepts such an excerpt for a rule on `Person` with the dtype `Judgment`, when all
+of this is true:
+
+- A rule about the unit in the same file asks for at least one member that passes this
+  rule: `count_where(relation, rule) >= 1` or `> 0`. The 1 can be a parameter of the
+  file. Another count, a sum, or a count of a rule that reads this one is not enough.
+- The excerpt is one sentence of a closed form (`_ONE_MEMBER_CONDITION`): the unit; its
+  result, which is "eligible", or a deduction, credit, allowance or benefit with the
+  words "standard", "excess", "medical" and "shelter" only; "if", "when" or "that has";
+  "at least one member"; and an age, a disability or the receipt of a named benefit,
+  joined by "or".
+- Each other excerpt is a piece of that sentence, or it is one sentence that names a
+  person with a state ("participants who have medical expenses") and holds no unit and no
+  word of a fixed list, such as income, resources or limit (`_CAN_TEST_THE_UNIT`).
+
+Every other rule and excerpt is read as before. Limits, still refused: a true judgment
+about the member in a file without a rule that counts it, a member test in other words
+("is a fleeing felon"), and a result in other words ("is disqualified"). Not seen, as
+before: the check reads the excerpts and not the formula, so a formula of such a
+judgment that also reads an income of the unit gives no finding here. Another excerpt can
+test the unit in words that the list does not hold ("Medical expenses of persons who are
+elderly must exceed $35 a month"). The words around the count are not read either, so
+`not (count_where(relation, rule) >= 1)` is a count.
+
 ## Roman numerals in U.S. Code units
 
 For `complete-source-unit:structure/branch-unencoded`, a clause ending in
