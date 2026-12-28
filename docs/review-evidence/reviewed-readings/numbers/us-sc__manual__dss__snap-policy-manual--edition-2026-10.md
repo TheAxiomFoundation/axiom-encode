@@ -39,6 +39,10 @@ Finding: YES. 2.2: §2.2 Special Household Requirements. Compared by the author 
 | 2 | 1210–1211 | section_number | section 2.4 of this manual, “Strikers”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 4 | 1214–1215 | section_number | section 2.4 of this manual, “Strikers”, which begins here; the number is printed with blanks and this is the second of its two digits |
 
+Not asked for by the two number checks: 2 (1210–1211), a closed form of references releases it.
+
+Not asked for by the two number checks: 4 (1214–1215), a closed form of references releases it.
+
 Finding: YES. 2, 4: §2.4 Strikers.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-35`
@@ -53,6 +57,10 @@ Finding: YES. 2, 4: §2.4 Strikers.
 |---|---|---|---|
 | 3 | 735–736 | section_number | section 3.6 of this manual, “Authorized Representatives”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 6 | 739–740 | section_number | section 3.6 of this manual, “Authorized Representatives”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 3 (735–736), a closed form of references releases it.
+
+Not asked for by the two number checks: 6 (739–740), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-35, 2026-12-26-snap-fy2027-state-documents): fingerprint `edc816bf48fd`, clause 735–790, 3 at 735, 6 at 739: agrees.
 
@@ -70,6 +78,8 @@ Finding: YES. 3, 6: §3.6 Authorized Representatives.
 |---|---|---|---|
 | 40 | 21–23 | page_number | page 40 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 40 (21–23), a closed form of references releases it.
+
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-40, 2026-12-26-snap-fy2027-state-documents): fingerprint `dd7b301ede65`, clause 0–23, 40 at 21: agrees.
 
 Finding: YES. 40: Page 40.
@@ -82,6 +92,10 @@ Finding: YES. 40: Page 40.
 |---|---|---|---|
 | 3 | 1319–1320 | section_number | section 3.9 of this manual, “Household Cooperation With SNAP Quality Control (QC) Reviewer”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 9 | 1323–1324 | section_number | section 3.9 of this manual, “Household Cooperation With SNAP Quality Control (QC) Reviewer”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 3 (1319–1320), a closed form of references releases it.
+
+Not asked for by the two number checks: 9 (1323–1324), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-40, 2026-12-26-snap-fy2027-state-documents): fingerprint `dd7b301ede65`, clause 1319–1432, 3 at 1319, 9 at 1323: agrees.
 
@@ -169,6 +183,8 @@ Finding: YES. 5.2: §5.2 Sources of Verification. Compared by the author with st
 |---|---|---|---|
 | 78 | 21–23 | page_number | page 78 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 78 (21–23), a closed form of references releases it.
+
 Finding: YES. 78: Page break within “month of application”.
 
 ### Characters 1822–1889
@@ -179,6 +195,10 @@ Finding: YES. 78: Page break within “month of application”.
 |---|---|---|---|
 | 7 | 1822–1823 | section_number | section 7.3 of this manual, “Citizenship and Non-Citizen Status”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 3 | 1826–1827 | section_number | section 7.3 of this manual, “Citizenship and Non-Citizen Status”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 7 (1822–1823), a closed form of references releases it.
+
+Not asked for by the two number checks: 3 (1826–1827), a closed form of references releases it.
 
 Finding: YES. 7, 3: §7.3 Citizenship and Non-Citizen Status.
 
@@ -193,6 +213,8 @@ Finding: YES. 7, 3: §7.3 Citizenship and Non-Citizen Status.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 79 | 21–23 | page_number | page 79 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 79 (21–23), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-79, 2026-12-26-snap-fy2027-state-documents): fingerprint `10d901c6db08`, clause 0–23, 79 at 21: agrees.
 
@@ -224,6 +246,8 @@ Finding: YES. 2: SNAP Tool Kit 2, citizenship and non-citizen verification. Comp
 |---|---|---|---|
 | 81 | 21–23 | page_number | page 81 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 81 (21–23), a closed form of references releases it.
+
 Finding: YES. 81: Page 81, preceding the separate five-year requirement.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-82`
@@ -238,6 +262,8 @@ Finding: YES. 81: Page 81, preceding the separate five-year requirement.
 |---|---|---|---|
 | 82 | 21–23 | page_number | page 82 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 82 (21–23), a closed form of references releases it.
+
 Finding: YES. 82: Page 82.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-83`
@@ -251,6 +277,8 @@ Finding: YES. 82: Page 82.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 83 | 21–23 | page_number | page 83 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 83 (21–23), a closed form of references releases it.
 
 Finding: YES. 83: Page 83.
 
@@ -276,6 +304,8 @@ Finding: YES. 2: SNAP Tool Kit 2, verification reference. Compared by the author
 |---|---|---|---|
 | 84 | 21–23 | page_number | page 84 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 84 (21–23), a closed form of references releases it.
+
 Finding: YES. 84: Page 84, continuing military connection categories.
 
 ### Characters 1600–1688
@@ -300,6 +330,8 @@ Finding: YES. 2: SNAP Tool Kit 2, Acceptable Verification of U.S. Citizenship an
 |---|---|---|---|
 | 85 | 21–23 | page_number | page 85 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 85 (21–23), a closed form of references releases it.
+
 Finding: YES. 85: Page 85.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-88`
@@ -313,6 +345,8 @@ Finding: YES. 85: Page 85.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 88 | 21–23 | page_number | page 88 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 88 (21–23), a closed form of references releases it.
 
 Finding: YES. 88: Page 88, continuing a sentence from an unavailable page. Compared by the author with stored page 87, where the sentence begins.
 
@@ -328,6 +362,8 @@ Finding: YES. 88: Page 88, continuing a sentence from an unavailable page. Compa
 |---|---|---|---|
 | 89 | 21–23 | page_number | page 89 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 89 (21–23), a closed form of references releases it.
+
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-89, 2026-12-26-snap-fy2027-state-documents): fingerprint `92b8b73f2b87`, clause 0–23, 89 at 21: agrees.
 
 Finding: YES. 89: Page break before “the entire household is ineligible”.
@@ -340,6 +376,10 @@ Finding: YES. 89: Page break before “the entire household is ineligible”.
 |---|---|---|---|
 | 7 | 304–305 | section_number | section 7.4 of this manual, “Students”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 4 | 308–309 | section_number | section 7.4 of this manual, “Students”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 7 (304–305), a closed form of references releases it.
+
+Not asked for by the two number checks: 4 (308–309), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-89, 2026-12-26-snap-fy2027-state-documents): fingerprint `92b8b73f2b87`, clause 304–325, 7 at 304, 4 at 308: agrees.
 
@@ -357,6 +397,8 @@ Finding: YES. 7, 4: §7.4 Students.
 |---|---|---|---|
 | 90 | 21–23 | page_number | page 90 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 90 (21–23), a closed form of references releases it.
+
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-90, 2026-12-26-snap-fy2027-state-documents): fingerprint `5f35a666899f`, clause 0–23, 90 at 21: agrees.
 
 Finding: YES. 90: Page 90.
@@ -373,6 +415,8 @@ Finding: YES. 90: Page 90.
 |---|---|---|---|
 | 92 | 21–23 | page_number | page 92 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 92 (21–23), a closed form of references releases it.
+
 Finding: YES. 92: Page 92.
 
 ### Characters 204–291
@@ -383,6 +427,10 @@ Finding: YES. 92: Page 92.
 |---|---|---|---|
 | 7 | 204–205 | section_number | section 7.5 of this manual, “Fleeing Felons and Probation/Parole Violators”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 5 | 208–209 | section_number | section 7.5 of this manual, “Fleeing Felons and Probation/Parole Violators”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 7 (204–205), a closed form of references releases it.
+
+Not asked for by the two number checks: 5 (208–209), a closed form of references releases it.
 
 Finding: YES. 7, 5: §7.5 Fleeing Felons and Probation/Parole Violators.
 
@@ -399,6 +447,10 @@ Finding: YES. 7, 5: §7.5 Fleeing Felons and Probation/Parole Violators.
 | 8 | 526–527 | section_number | section 8.2 of this manual, “Exemptions from Work Requirements”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 2 | 530–531 | section_number | section 8.2 of this manual, “Exemptions from Work Requirements”, which begins here; the number is printed with blanks and this is the second of its two digits |
 
+Not asked for by the two number checks: 8 (526–527), a closed form of references releases it.
+
+Not asked for by the two number checks: 2 (530–531), a closed form of references releases it.
+
 Finding: YES. 8, 2: §8.2 Exemptions from Work Requirements.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-96`
@@ -413,6 +465,8 @@ Finding: YES. 8, 2: §8.2 Exemptions from Work Requirements.
 |---|---|---|---|
 | 96 | 21–23 | page_number | page 96 of this manual, the number of the page itself; it stands inside the sentence “in which there is more than one child”, which began on page 95, and is no part of it |
 
+Not asked for by the two number checks: 96 (21–23), a closed form of references releases it.
+
 Finding: YES. 96: Page break within “more than one child”.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-97`
@@ -426,6 +480,8 @@ Finding: YES. 96: Page break within “more than one child”.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 97 | 21–23 | page_number | page 97 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 97 (21–23), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-97, 2026-12-26-snap-fy2027-state-documents): fingerprint `777ec44b8875`, clause 0–23, 97 at 21: agrees.
 
@@ -455,6 +511,8 @@ Finding: YES. 15.3: §15.3 Simplified Reporting Households. Compared by the auth
 |---|---|---|---|
 | 99 | 21–23 | page_number | page 99 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 99 (21–23), a closed form of references releases it.
+
 Finding: YES. 99: Page 99.
 
 ### Characters 361–444
@@ -465,6 +523,10 @@ Finding: YES. 99: Page 99.
 |---|---|---|---|
 | 8 | 361–362 | section_number | section 8.5 of this manual, “Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 5 | 365–366 | section_number | section 8.5 of this manual, “Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 8 (361–362), a closed form of references releases it.
+
+Not asked for by the two number checks: 5 (365–366), a closed form of references releases it.
 
 Finding: YES. 8, 5: §8.5 Failure to Comply with SNAP Work Requirements.
 
@@ -480,6 +542,8 @@ Finding: YES. 8, 5: §8.5 Failure to Comply with SNAP Work Requirements.
 |---|---|---|---|
 | 100 | 21–24 | page_number | page 100 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 100 (21–24), a closed form of references releases it.
+
 Finding: YES. 100: Page break within “he or she failed to comply”.
 
 ### Characters 1821–1956
@@ -490,6 +554,10 @@ Finding: YES. 100: Page break within “he or she failed to comply”.
 |---|---|---|---|
 | 8 | 1821–1822 | section_number | section 8.6 of this manual, “Disqualification Periods for Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 6 | 1825–1826 | section_number | section 8.6 of this manual, “Disqualification Periods for Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 8 (1821–1822), a closed form of references releases it.
+
+Not asked for by the two number checks: 6 (1825–1826), a closed form of references releases it.
 
 Finding: YES. 8, 6: §8.6 Disqualification Periods for Failure to Comply with SNAP Work Requirements.
 
@@ -506,6 +574,10 @@ Finding: YES. 8, 6: §8.6 Disqualification Periods for Failure to Comply with SN
 | 8 | 715–716 | section_number | section 8.7 of this manual, “Fair Hearings for Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 7 | 719–720 | section_number | section 8.7 of this manual, “Fair Hearings for Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the second of its two digits |
 
+Not asked for by the two number checks: 8 (715–716), a closed form of references releases it.
+
+Not asked for by the two number checks: 7 (719–720), a closed form of references releases it.
+
 Finding: YES. 8, 7: §8.7 Fair Hearings for Failure to Comply with SNAP Work Requirements.
 
 ### Characters 1457–1592
@@ -517,6 +589,10 @@ Finding: YES. 8, 7: §8.7 Fair Hearings for Failure to Comply with SNAP Work Req
 | 8 | 1457–1458 | section_number | section 8.8 of this manual, “Ending Disqualifications for Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 8 | 1461–1462 | section_number | section 8.8 of this manual, “Ending Disqualifications for Failure to Comply with SNAP Work Requirements”, which begins here; the number is printed with blanks and this is the second of its two digits |
 
+Not asked for by the two number checks: 8 (1457–1458), a closed form of references releases it.
+
+Not asked for by the two number checks: 8 (1461–1462), a closed form of references releases it.
+
 Finding: YES. 8, 8: §8.8 Ending Disqualifications for Failure to Comply with SNAP Work Requirements.
 
 ### Characters 2019–2060
@@ -527,6 +603,10 @@ Finding: YES. 8, 8: §8.8 Ending Disqualifications for Failure to Comply with SN
 |---|---|---|---|
 | 8 | 2019–2020 | section_number | section 8.9 of this manual, “Suitable Employment”, which begins here; the number is printed with blanks and this is the first of its two digits |
 | 9 | 2023–2024 | section_number | section 8.9 of this manual, “Suitable Employment”, which begins here; the number is printed with blanks and this is the second of its two digits |
+
+Not asked for by the two number checks: 8 (2019–2020), a closed form of references releases it.
+
+Not asked for by the two number checks: 9 (2023–2024), a closed form of references releases it.
 
 Finding: YES. 8, 9: §8.9 Suitable Employment.
 
@@ -559,6 +639,8 @@ Finding: YES. 104, 8, 1, 1: Page 104 and §8.11 Voluntary Quit and Reduction of 
 |---|---|---|---|
 | 106 | 21–24 | page_number | page 106 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 106 (21–24), a closed form of references releases it.
+
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-106, 2026-12-26-snap-fy2027-state-documents): fingerprint `8e5e348b97db`, clause 0–24, 106 at 21: agrees.
 
 Finding: YES. 106: Page 106.
@@ -587,6 +669,12 @@ Finding: YES. 109: Page 109.
 | 1 | 1616–1617 | section_number | section 8.15 of this manual, “Exceptions to ABAWD Work Requirement”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 5 | 1618–1619 | section_number | section 8.15 of this manual, “Exceptions to ABAWD Work Requirement”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 8 (1612–1613), a closed form of references releases it.
+
+Not asked for by the two number checks: 1 (1616–1617), stands beside another listed number.
+
+Not asked for by the two number checks: 5 (1618–1619), stands beside another listed number.
+
 Finding: YES. 8, 1, 5: §8.15 Exceptions to ABAWD Work Requirement.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-110`
@@ -600,6 +688,8 @@ Finding: YES. 8, 1, 5: §8.15 Exceptions to ABAWD Work Requirement.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 110 | 21–24 | page_number | page 110 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 110 (21–24), a closed form of references releases it.
 
 Finding: YES. 110: Page 110, continuing the medical certification list.
 
@@ -622,6 +712,12 @@ Finding: YES. 2.3: §2.3 Ineligible Household Members, confirmed on page 26.
 | 8 | 2159–2160 | section_number | section 8.16 of this manual, “Countable Months”, which begins here; the number is printed with blanks and this is the first of its three digits |
 | 1 | 2163–2164 | section_number | section 8.16 of this manual, “Countable Months”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 6 | 2165–2166 | section_number | section 8.16 of this manual, “Countable Months”, which begins here; the number is printed with blanks and this is the third of its three digits |
+
+Not asked for by the two number checks: 8 (2159–2160), a closed form of references releases it.
+
+Not asked for by the two number checks: 1 (2163–2164), stands beside another listed number.
+
+Not asked for by the two number checks: 6 (2165–2166), stands beside another listed number.
 
 Finding: YES. 8, 1, 6: §8.16 Countable Months.
 
@@ -669,6 +765,12 @@ Finding: YES. 8.22: §8.22 ABAWD Discretionary Exemptions, confirmed on page 114
 | 1 | 1836–1837 | section_number | section 8.17 of this manual, “ABAWD Reporting Requirements”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 7 | 1838–1839 | section_number | section 8.17 of this manual, “ABAWD Reporting Requirements”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 8 (1832–1833), a closed form of references releases it.
+
+Not asked for by the two number checks: 1 (1836–1837), stands beside another listed number.
+
+Not asked for by the two number checks: 7 (1838–1839), stands beside another listed number.
+
 Finding: YES. 8, 1, 7: §8.17 ABAWD Reporting Requirements.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-113`
@@ -684,6 +786,10 @@ Finding: YES. 8, 1, 7: §8.17 ABAWD Reporting Requirements.
 | 8 | 2378–2379 | section_number | section 8.20 of this manual, “Additional Three-Month Eligibility”, which begins here; the number is printed with blanks and this is the first of its three digits |
 | 2 | 2382–2383 | section_number | section 8.20 of this manual, “Additional Three-Month Eligibility”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 0 | 2384–2385 | section_number | section 8.20 of this manual, “Additional Three-Month Eligibility”, which begins here; the number is printed with blanks and this is the third of its three digits |
+
+Not asked for by the two number checks: 8 (2378–2379), a closed form of references releases it.
+
+Not asked for by the two number checks: 2 (2382–2383), stands beside another listed number.
 
 Not asked for by the two number checks: 0 (2384–2385), stands beside another listed number.
 
@@ -711,6 +817,8 @@ Finding: YES. 8.14: §8.14 ABAWD Work Requirement. Compared by the author with s
 |---|---|---|---|
 | 114 | 21–24 | page_number | page 114 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 114 (21–24), a closed form of references releases it.
+
 Finding: YES. 114: Page break within “no longer fulfilling the work requirement”.
 
 ### Characters 870–961
@@ -723,6 +831,12 @@ Finding: YES. 114: Page break within “no longer fulfilling the work requiremen
 | 2 | 874–875 | section_number | section 8.21 of this manual, “Good Cause for Not Meeting ABAWD Work Requirement”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 1 | 876–877 | section_number | section 8.21 of this manual, “Good Cause for Not Meeting ABAWD Work Requirement”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 8 (870–871), a closed form of references releases it.
+
+Not asked for by the two number checks: 2 (874–875), stands beside another listed number.
+
+Not asked for by the two number checks: 1 (876–877), stands beside another listed number.
+
 Finding: YES. 8, 2, 1: §8.21 Good Cause for Not Meeting ABAWD Work Requirement.
 
 ### Characters 1647–1710
@@ -734,6 +848,12 @@ Finding: YES. 8, 2, 1: §8.21 Good Cause for Not Meeting ABAWD Work Requirement.
 | 8 | 1647–1648 | section_number | section 8.22 of this manual, “ABAWD Discretionary Exemptions”, which begins here; the number is printed with blanks and this is the first of its three digits |
 | 2 | 1651–1652 | section_number | section 8.22 of this manual, “ABAWD Discretionary Exemptions”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 2 | 1653–1654 | section_number | section 8.22 of this manual, “ABAWD Discretionary Exemptions”, which begins here; the number is printed with blanks and this is the third of its three digits |
+
+Not asked for by the two number checks: 8 (1647–1648), a closed form of references releases it.
+
+Not asked for by the two number checks: 2 (1651–1652), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (1653–1654), stands beside another listed number.
 
 Finding: YES. 8, 2, 2: §8.22 ABAWD Discretionary Exemptions.
 
@@ -751,6 +871,12 @@ Finding: YES. 8, 2, 2: §8.22 ABAWD Discretionary Exemptions.
 | 2 | 1527–1528 | section_number | section 8.23 of this manual, “Benefits Received Erroneously by an ABAWD”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 3 | 1529–1530 | section_number | section 8.23 of this manual, “Benefits Received Erroneously by an ABAWD”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 8 (1523–1524), a closed form of references releases it.
+
+Not asked for by the two number checks: 2 (1527–1528), stands beside another listed number.
+
+Not asked for by the two number checks: 3 (1529–1530), stands beside another listed number.
+
 Finding: YES. 8, 2, 3: §8.23 Benefits Received Erroneously by an ABAWD.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-127`
@@ -764,6 +890,8 @@ Finding: YES. 8, 2, 3: §8.23 Benefits Received Erroneously by an ABAWD.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 127 | 21–24 | page_number | page 127 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 127 (21–24), a closed form of references releases it.
 
 Finding: YES. 127: Page 127.
 
@@ -793,6 +921,12 @@ Finding: YES. 1, 1, 1: §11.1 Income Eligibility Standards.
 | 1 | 342–343 | section_number | section 11.2 of this manual, “Definition of Income”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 2 | 346–347 | section_number | section 11.2 of this manual, “Definition of Income”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 1 (340–341), stands beside another listed number.
+
+Not asked for by the two number checks: 1 (342–343), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (346–347), a closed form of references releases it.
+
 Finding: YES. 1, 1, 2: §11.2 Definition of Income.
 
 ### Characters 602–633
@@ -804,6 +938,12 @@ Finding: YES. 1, 1, 2: §11.2 Definition of Income.
 | 1 | 602–603 | section_number | section 11.3 of this manual, “Earned Income”, which begins here; the number is printed with blanks and this is the first of its three digits |
 | 1 | 604–605 | section_number | section 11.3 of this manual, “Earned Income”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 3 | 608–609 | section_number | section 11.3 of this manual, “Earned Income”, which begins here; the number is printed with blanks and this is the third of its three digits |
+
+Not asked for by the two number checks: 1 (602–603), stands beside another listed number.
+
+Not asked for by the two number checks: 1 (604–605), stands beside another listed number.
+
+Not asked for by the two number checks: 3 (608–609), a closed form of references releases it.
 
 Finding: YES. 1, 1, 3: §11.3 Earned Income.
 
@@ -818,6 +958,8 @@ Finding: YES. 1, 1, 3: §11.3 Earned Income.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 158 | 21–24 | page_number | page 158 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 158 (21–24), a closed form of references releases it.
 
 Finding: YES. 158: Page header.
 
@@ -842,6 +984,12 @@ Finding: YES. 1, 2, 1: §12.1 Income Deductions/General begins here.
 | 1 | 1239–1240 | section_number | section 12.2 of this manual, “Standard Deduction”, which begins here; the number is printed with blanks and this is the first of its three digits |
 | 2 | 1241–1242 | section_number | section 12.2 of this manual, “Standard Deduction”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 2 | 1245–1246 | section_number | section 12.2 of this manual, “Standard Deduction”, which begins here; the number is printed with blanks and this is the third of its three digits |
+
+Not asked for by the two number checks: 1 (1239–1240), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (1241–1242), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (1245–1246), a closed form of references releases it.
 
 Finding: YES. 1, 2, 2: §12.2 Standard Deduction begins here.
 
@@ -873,6 +1021,12 @@ Finding: YES. 159, 1, 2, 3: Page header and §12.3 Earned Income Deduction.
 | 1 | 1620–1621 | section_number | section 12.4 of this manual, “Shelter Deduction”, which begins here; the number is printed with blanks and this is the first of its three digits |
 | 2 | 1622–1623 | section_number | section 12.4 of this manual, “Shelter Deduction”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 4 | 1626–1627 | section_number | section 12.4 of this manual, “Shelter Deduction”, which begins here; the number is printed with blanks and this is the third of its three digits |
+
+Not asked for by the two number checks: 1 (1620–1621), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (1622–1623), stands beside another listed number.
+
+Not asked for by the two number checks: 4 (1626–1627), a closed form of references releases it.
 
 Finding: YES. 1, 2, 4: §12.4 Shelter Deduction begins here.
 
@@ -920,6 +1074,8 @@ Finding: YES. 162, 1, 2, 5: Page header and §12.5 Utility Allowances.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 164 | 21–24 | page_number | page 164 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 164 (21–24), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-164, 2026-12-26-snap-fy2027-state-documents): fingerprint `081f53041927`, clause 0–24, 164 at 21: agrees.
 
@@ -982,6 +1138,8 @@ Finding: YES. 1, 2, 8: §12.8 Medical Deduction begins here.
 |---|---|---|---|
 | 168 | 21–24 | page_number | page 168 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 168 (21–24), a closed form of references releases it.
+
 Finding: YES. 168: Page header before effective-date provision.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-173`
@@ -998,6 +1156,12 @@ Finding: YES. 168: Page header before effective-date provision.
 | 3 | 555–556 | section_number | section 13.2 of this manual, “Determining Household Eligibility”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 2 | 559–560 | section_number | section 13.2 of this manual, “Determining Household Eligibility”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 1 (553–554), stands beside another listed number.
+
+Not asked for by the two number checks: 3 (555–556), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (559–560), a closed form of references releases it.
+
 Finding: YES. 1, 3, 2: §13.2 Determining Household Eligibility begins here.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-179`
@@ -1012,6 +1176,8 @@ Finding: YES. 1, 3, 2: §13.2 Determining Household Eligibility begins here.
 |---|---|---|---|
 | 179 | 21–24 | page_number | page 179 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 179 (21–24), a closed form of references releases it.
+
 Finding: YES. 179: Page header before continued expense provision. Compared by the author with stored page 178, where the sentence begins.
 
 ### Characters 847–926
@@ -1023,6 +1189,12 @@ Finding: YES. 179: Page header before continued expense provision. Compared by t
 | 1 | 847–848 | section_number | section 13.6 of this manual, “Calculating Net Income and Benefit Levels”, which begins here; the number is printed with blanks and this is the first of its three digits |
 | 3 | 849–850 | section_number | section 13.6 of this manual, “Calculating Net Income and Benefit Levels”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 6 | 853–854 | section_number | section 13.6 of this manual, “Calculating Net Income and Benefit Levels”, which begins here; the number is printed with blanks and this is the third of its three digits |
+
+Not asked for by the two number checks: 1 (847–848), stands beside another listed number.
+
+Not asked for by the two number checks: 3 (849–850), stands beside another listed number.
+
+Not asked for by the two number checks: 6 (853–854), a closed form of references releases it.
 
 Finding: YES. 1, 3, 6: §13.6 Calculating Net Income and Benefit Levels begins here.
 
@@ -1052,6 +1224,8 @@ Finding: YES. 13.6: Calculating Net Income and Benefit Levels reference, confirm
 |---|---|---|---|
 | 181 | 21–24 | page_number | page 181 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 181 (21–24), a closed form of references releases it.
+
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-181, 2026-12-26-snap-fy2027-state-documents): fingerprint `fa0b66a0ed47`, clause 0–24, 181 at 21: agrees.
 
 Finding: YES. 181: Page header before item (E).
@@ -1067,6 +1241,8 @@ Finding: YES. 181: Page header before item (E).
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 187 | 21–24 | page_number | page 187 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 187 (21–24), a closed form of references releases it.
 
 Finding: YES. 187: Page header.
 
@@ -1108,6 +1284,8 @@ Finding: YES. 188: Page header before subsection (2).
 |---|---|---|---|
 | 189 | 21–24 | page_number | page 189 of this manual, the number of the page itself; it stands inside the sentence “dividing the income evenly among the household members”, which began on page 188, and is no part of it |
 
+Not asked for by the two number checks: 189 (21–24), a closed form of references releases it.
+
 Finding: YES. 189: Page header interrupting income-proration sentence.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-199`
@@ -1136,6 +1314,8 @@ Finding: YES. 199: Page header before item (A).
 |---|---|---|---|
 | 200 | 21–24 | page_number | page 200 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 200 (21–24), a closed form of references releases it.
+
 Finding: YES. 200: Page header before TANF budgeting provision.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-202`
@@ -1149,6 +1329,8 @@ Finding: YES. 200: Page header before TANF budgeting provision.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 202 | 21–24 | page_number | page 202 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 202 (21–24), a closed form of references releases it.
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-202, 2026-12-26-snap-fy2027-state-documents): fingerprint `19994293261e`, clause 0–24, 202 at 21: agrees.
 
@@ -1164,6 +1346,12 @@ Finding: YES. 202: Page header before death-match provision.
 | 4 | 456–457 | section_number | section 14.10 of this manual, “Definition of Elderly or Disabled”, which begins here; the number is printed with blanks and this is the second of its four digits |
 | 1 | 460–461 | section_number | section 14.10 of this manual, “Definition of Elderly or Disabled”, which begins here; the number is printed with blanks and this is the third of its four digits |
 | 0 | 462–463 | section_number | section 14.10 of this manual, “Definition of Elderly or Disabled”, which begins here; the number is printed with blanks and this is the fourth of its four digits |
+
+Not asked for by the two number checks: 1 (454–455), stands beside another listed number.
+
+Not asked for by the two number checks: 4 (456–457), stands beside another listed number.
+
+Not asked for by the two number checks: 1 (460–461), stands beside another listed number.
 
 Not asked for by the two number checks: 0 (462–463), stands beside another listed number.
 
@@ -1182,6 +1370,14 @@ Finding: YES. 1, 4, 1, 0: §14.10 Definition of Elderly or Disabled begins here.
 | 1 | 966–967 | section_number | section 14.11 of this manual, “Disqualification for Substantial Lottery or Gambling Winnings”, which begins here; the number is printed with blanks and this is the third of its four digits |
 | 1 | 968–969 | section_number | section 14.11 of this manual, “Disqualification for Substantial Lottery or Gambling Winnings”, which begins here; the number is printed with blanks and this is the fourth of its four digits |
 
+Not asked for by the two number checks: 1 (960–961), stands beside another listed number.
+
+Not asked for by the two number checks: 4 (962–963), stands beside another listed number.
+
+Not asked for by the two number checks: 1 (966–967), stands beside another listed number.
+
+Not asked for by the two number checks: 1 (968–969), stands beside another listed number.
+
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-202, 2026-12-26-snap-fy2027-state-documents): fingerprint `19994293261e`, clause 960–1079, 1 at 960, 4 at 962, 1 at 966, 1 at 968: agrees.
 
 Finding: YES. 1, 4, 1, 1: §14.11 Disqualification for Substantial Lottery or Gambling Winnings begins here.
@@ -1198,6 +1394,8 @@ Finding: YES. 1, 4, 1, 1: §14.11 Disqualification for Substantial Lottery or Ga
 |---|---|---|---|
 | 203 | 21–24 | page_number | page 203 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 203 (21–24), a closed form of references releases it.
+
 Finding: YES. 203: Page header interrupting lottery-winnings sentence.
 
 ### Characters 315–325
@@ -1207,6 +1405,8 @@ Finding: YES. 203: Page header interrupting lottery-winnings sentence.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 2 | 324–325 | form_number | Appendix 2 of this manual, “Chapter 10 Resource Eligibility Standards”, page 447 |
+
+Not asked for by the two number checks: 2 (324–325), a closed form of references releases it.
 
 Finding: YES. 2: Appendix 2, Chapter 10 Resource Eligibility Standards, p.447.
 
@@ -1220,6 +1420,14 @@ Finding: YES. 2: Appendix 2, Chapter 10 Resource Eligibility Standards, p.447.
 | 4 | 895–896 | section_number | section 14.12 of this manual, “Disqualification for Certain Convicted Felons”, which begins here; the number is printed with blanks and this is the second of its four digits |
 | 1 | 899–900 | section_number | section 14.12 of this manual, “Disqualification for Certain Convicted Felons”, which begins here; the number is printed with blanks and this is the third of its four digits |
 | 2 | 901–902 | section_number | section 14.12 of this manual, “Disqualification for Certain Convicted Felons”, which begins here; the number is printed with blanks and this is the fourth of its four digits |
+
+Not asked for by the two number checks: 1 (893–894), stands beside another listed number.
+
+Not asked for by the two number checks: 4 (895–896), stands beside another listed number.
+
+Not asked for by the two number checks: 1 (899–900), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (901–902), stands beside another listed number.
 
 Finding: YES. 1, 4, 1, 2: §14.12 Disqualification for Certain Convicted Felons begins here.
 
@@ -1235,6 +1443,8 @@ Finding: YES. 1, 4, 1, 2: §14.12 Disqualification for Certain Convicted Felons 
 |---|---|---|---|
 | 204 | 21–24 | page_number | page 204 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 204 (21–24), a closed form of references releases it.
+
 Finding: YES. 204: Page header interrupting statutory title.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-241`
@@ -1249,6 +1459,8 @@ Finding: YES. 204: Page header interrupting statutory title.
 |---|---|---|---|
 | 241 | 21–24 | page_number | page 241 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 241 (21–24), a closed form of references releases it.
+
 Finding: YES. 241: Page header.
 
 ### Characters 803–898
@@ -1261,7 +1473,11 @@ Finding: YES. 241: Page header.
 | 0 | 805–806 | section_number | section 20.2 of this manual, “Definition of Intentional Program Violation (IPV)”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 2 | 809–810 | section_number | section 20.2 of this manual, “Definition of Intentional Program Violation (IPV)”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 2 (803–804), stands beside another listed number.
+
 Not asked for by the two number checks: 0 (805–806), stands beside another listed number.
+
+Not asked for by the two number checks: 2 (809–810), a closed form of references releases it.
 
 Finding: YES. 2, 0, 2: §20.2 Definition of Intentional Program Violation (IPV) begins here.
 
@@ -1275,7 +1491,11 @@ Finding: YES. 2, 0, 2: §20.2 Definition of Intentional Program Violation (IPV) 
 | 0 | 1408–1409 | section_number | section 20.3 of this manual, “Methods of Determination of an Intentional Program Violation (IPV)”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 3 | 1412–1413 | section_number | section 20.3 of this manual, “Methods of Determination of an Intentional Program Violation (IPV)”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 2 (1406–1407), stands beside another listed number.
+
 Not asked for by the two number checks: 0 (1408–1409), stands beside another listed number.
+
+Not asked for by the two number checks: 3 (1412–1413), a closed form of references releases it.
 
 Finding: YES. 2, 0, 3: §20.3 Methods of Determination of an Intentional Program Violation (IPV) begins here.
 
@@ -1320,7 +1540,11 @@ Finding: YES. 2408: DSS Brochure 2408, Administrative Disqualification Hearings.
 | 0 | 1115–1116 | section_number | section 20.5 of this manual, “Intentional Program Violation (IPV) Disqualification Time Periods”, which begins here; the number is printed with blanks and this is the second of its three digits |
 | 5 | 1119–1120 | section_number | section 20.5 of this manual, “Intentional Program Violation (IPV) Disqualification Time Periods”, which begins here; the number is printed with blanks and this is the third of its three digits |
 
+Not asked for by the two number checks: 2 (1113–1114), stands beside another listed number.
+
 Not asked for by the two number checks: 0 (1115–1116), stands beside another listed number.
+
+Not asked for by the two number checks: 5 (1119–1120), a closed form of references releases it.
 
 Finding: YES. 2, 0, 5: §20.5 Intentional Program Violation (IPV) Disqualification Time Periods begins here.
 
@@ -1335,5 +1559,7 @@ Finding: YES. 2, 0, 5: §20.5 Intentional Program Violation (IPV) Disqualificati
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 243 | 21–24 | page_number | page 243 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 243 (21–24), a closed form of references releases it.
 
 Finding: YES. 243: Page header preceding penalty table.

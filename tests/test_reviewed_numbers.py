@@ -10,6 +10,9 @@ import pytest
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.numeric_recall_reference_numbers import (
+    reference_number_spans,
+)
 
 extract = vp.extract_typed_numeric_inventory_occurrences_from_text
 CITE = "us/statute/99/777/a"
@@ -342,7 +345,15 @@ def _listed_values(text, spans):
     )
 
 
-def _why_uncounted(text, spans, uncounted):
+def _form_spans(text, cite):
+    """The printed places that a closed form of references releases by itself."""
+    return [
+        discharged
+        for _, discharged, _ in reference_number_spans(text, corpus_citation_path=cite)
+    ]
+
+
+def _why_uncounted(text, spans, uncounted, released=()):
     from unicodedata import category
 
     def beside(a, b):
@@ -352,8 +363,11 @@ def _why_uncounted(text, spans, uncounted):
 
     reasons = {}
     for a, b in sorted(uncounted):
-        assert any(beside(d, a) or beside(b, c) for c, d in spans)
-        reasons[a, b] = "stands beside another listed number"
+        if any(beside(d, a) or beside(b, c) for c, d in spans):
+            reasons[a, b] = "stands beside another listed number"
+        else:
+            assert any(c <= a and b <= d for c, d in released)
+            reasons[a, b] = "a closed form of references releases it"
     return reasons
 
 
@@ -390,7 +404,7 @@ def _check_page(monkeypatch, page):
     assert current == clauses
     # An entry leaves every formula clause with its operands and operations.
     assert after == before
-    return _why_uncounted(text, spans, uncounted)
+    return _why_uncounted(text, spans, uncounted, _form_spans(text, cite))
 
 
 def test_uncounted_needs_a_neighbor():
@@ -403,6 +417,9 @@ def test_uncounted_needs_a_neighbor():
     for alone in (five, seven):
         with pytest.raises(AssertionError):
             _why_uncounted(text, spans, [alone])
+        assert _why_uncounted(text, spans, [alone], [alone]) == {
+            alone: "a closed form of references releases it"
+        }
 
 
 def _words(page):
@@ -415,13 +432,17 @@ def _words(page):
 
 def _passed_by(page):
     """Why a listed number under "not_counted" is not asked for, from the entries' words."""
-    text, spans = "", []
+    text, spans, released = "", [], []
     for words, (a, _, items) in zip(_words(page), page["entries"], strict=True):
-        text = text.ljust(a) + words
+        text = text.ljust(a, "x") + words  # The words between are not held.
+        released += [
+            (a + c, a + d)
+            for c, d in _form_spans(words + " Example", page["citation_path"])
+        ]
         spans += [(a + i, a + i + len(p)) for i, p, _, _ in items]
     uncounted = {(a, a + len(p)) for a, p in page.get("not_counted", [])}
     assert uncounted <= set(spans)
-    return _why_uncounted(text, spans, uncounted)
+    return _why_uncounted(text, spans, uncounted, released)
 
 
 @pytest.mark.parametrize(
