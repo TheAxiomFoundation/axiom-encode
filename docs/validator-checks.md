@@ -2060,8 +2060,9 @@ one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
 `harness/publisher_spans.py` reads the parts. This check uses them, and
 `complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
 
-For a missing New Zealand branch, the finding shows the unit path with the
-paragraph marks for `reason` or `source:`, such as
+For a New Zealand branch without a rule or a deferral, and for one whose
+computation or control has no principal output, the finding shows the unit path
+with the paragraph marks for `reason` or `source:`, such as
 `nz/regulation/regulation/public/2018/0202/regulation/18(1)(a)`, when both
 fields accept that citation.
 
