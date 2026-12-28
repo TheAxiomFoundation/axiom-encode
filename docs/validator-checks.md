@@ -76,9 +76,10 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   that quotes the schedule needs a case. A rule that carries two schedules has
   to choose each one by a true or false input that is named for all the
   taxpayers in its title. Another rule that is named as a tax and quotes the
-  schedule has to follow it too, on `taxable_income` or on another amount it
-  reads. If it reads more than one amount, it has to do so with each setting of
-  the others that a case gives, in any order of the cases. So a rule that adds
+  schedule is compared with it at the same incomes, on `taxable_income` or on
+  another amount it reads, and has to give the printed tax there too. If it reads
+  more than one amount, this is done for each setting of the others that a case
+  gives, in any order of the cases. So a rule that adds
   something to the table's tax takes that tax from the table's own rule, by an
   import if it's in another file, and quotes its own sentence, not a row of the
   table. Each row then needs an asserted case inside it. The finding says which of
