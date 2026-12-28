@@ -12,6 +12,7 @@ import yaml
 
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_facts import FACTS_FILE, FACTS_SCHEMA
+from tests.program_stand_in import TOOLS, without_the_tools  # noqa: F401
 
 FEDERAL = "us/regulations/7-cfr/999/1.yaml"
 STATE = "us-xx/policies/agency/manual"
@@ -173,6 +174,7 @@ def _slot_map(path: Path, unfilled=None) -> Path:
         "schema": pa.SLOT_MAP_SCHEMA,
         "program": "us-xx/snap",
         "period": "2026-01",
+        "until": "2026-12-31",
         "program_file": "programs/us-xx/snap/fy-2026.yaml",
         "outputs": ["program_benefit"],
         "roots": ["us-xx:policies/agency/manual/root"],
@@ -345,13 +347,25 @@ def test_slot_map_schema_is_closed(tmp_path: Path) -> None:
         pa.load_slot_map(path)
 
 
+@pytest.mark.parametrize("note", [["a"], {"a": "b"}, 7, None, " "])
+def test_a_note_is_a_text(tmp_path: Path, note) -> None:
+    unfilled = {"slot": "rent", "unit": "us-xx/manual/rent"}
+    path = _slot_map(tmp_path / "slots.yaml", [{**unfilled, "note": note}])
+    with pytest.raises(pa.AssembleError, match=r"unfilled\[0\]\.note must be"):
+        pa.load_slot_map(path)
+    path = _slot_map(
+        tmp_path / "slots.yaml", [{**unfilled, "note": "a page"}, unfilled]
+    )
+    assert [item.note for item in pa.load_slot_map(path).unfilled] == ["a page", ""]
+
+
 def test_cli_is_dry_run_only_and_never_writes_into_the_checkout(
     repo: Path, tmp_path: Path, capsys
 ) -> None:
     write_facts(repo, FACTS)
     slots = _slot_map(tmp_path / "slots.yaml")
     before = {p: p.read_bytes() for p in sorted(repo.rglob("*")) if p.is_file()}
-    base = ["assemble", "--root", str(repo), "--slot-map", str(slots)]
+    base = ["assemble", *TOOLS, "--root", str(repo), "--slot-map", str(slots)]
 
     assert pa.run_programs(base) == 2
     assert pa.run_programs([*base, "--dry-run", "--emit", str(repo / "x.yaml")]) == 2
@@ -389,7 +403,15 @@ def _second_base_amount(root: Path) -> None:
 
 def test_cli_exits_1_on_an_open_name(repo: Path, tmp_path: Path, capsys) -> None:
     slots, out = _slot_map(tmp_path / "slots.yaml"), tmp_path / "generated.yaml"
-    argv = ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(repo),
+        "--slot-map",
+        str(slots),
+        "--dry-run",
+    ]
     assert pa.run_programs([*argv, "--emit", str(out)]) == 1
     assert "REFUSED open rent_paid: read by" in capsys.readouterr().out
     write_facts(repo, FACTS)
@@ -399,7 +421,15 @@ def test_cli_exits_1_on_an_open_name(repo: Path, tmp_path: Path, capsys) -> None
 def test_cli_exits_1_on_a_refusal(repo: Path, tmp_path: Path) -> None:
     _second_base_amount(repo)
     slots = _slot_map(tmp_path / "slots.yaml")
-    argv = ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(repo),
+        "--slot-map",
+        str(slots),
+        "--dry-run",
+    ]
     assert pa.run_programs(argv) == 1
 
 
@@ -454,7 +484,15 @@ def test_cli_refuses_a_json_report_inside_the_checkout(
     repo: Path, tmp_path: Path
 ) -> None:
     slots = _slot_map(tmp_path / "slots.yaml")
-    argv = ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(repo),
+        "--slot-map",
+        str(slots),
+        "--dry-run",
+    ]
     assert pa.run_programs([*argv, "--json", str(repo / "report.json")]) == 2
     assert not (repo / "report.json").exists()
 
@@ -471,6 +509,7 @@ def _probe_slots(path: Path) -> Path:
                 "schema": pa.SLOT_MAP_SCHEMA,
                 "program": "us-xx/snap",
                 "period": "2026-01",
+                "until": "2026-12-31",
                 "program_file": "programs/us-xx/snap/fy-2026.yaml",
                 "outputs": ["out"],
                 "roots": ["us-xx:policies/agency/manual/root"],
