@@ -316,10 +316,9 @@ def test_a_claims_list_edited_by_hand_is_refused(store):
     queue = make_queue(store)
     seed_open(queue, {"snap-us-az": [A]})
     direct(queue, OUTSIDE, hold_hours=2)
-    snapshot = store.snapshot()
-    document = snapshot.read("lists/direct_claims.json")
+    document = base.read_list(store, "direct_claims")
     document["direct_claims"][0]["expires_at"] = "2027-12-31T00:00:00Z"
-    store.commit(snapshot.revision, {"lists/direct_claims.json": document}, "hand")
+    base.write_list(store, "direct_claims", document)
     with pytest.raises(QueueError, match="hold seconds"):
         claim(queue, count=1)
 
@@ -420,7 +419,7 @@ def test_the_cli_claims_reports_and_releases_a_citation(tmp_path, capsys):
         "--category", "run-stopped-before-model", *who,
     )  # fmt: skip
     assert code == 0 and answer["state"] == "released"
-    stored = json.loads((store_dir / "lists" / "direct_claims.json").read_text())
+    stored = base.read_list(base.LocalFileStore(store_dir), "direct_claims")
     assert stored["schema"] == model.CLAIMS_SCHEMA
     assert model.CLAIMS_SCHEMA == "axiom-encode/central-queue/direct-claims/v1"
 

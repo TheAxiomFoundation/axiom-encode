@@ -142,9 +142,9 @@ MAX_HOLD_CLASS = 120
 # so a seed or build never makes it stale.
 LIST_SCOPE_ALL = "all"
 LIST_SCOPES = (LIST_SCOPE_ALL,)
-# A published list is one document, written in one commit. Over this size
-# (serialized as the store writes it) a publish is refused: the list must
-# then be split into shards, which this milestone does not build.
+# A published list, all its rows together, serialized as one document. The
+# store keeps it in shards of at most 3 MB (``shards.py``); over this total a
+# publish is refused, since every claim reads the whole list.
 MAX_LIST_BYTES = 25_000_000
 # An attempt of machine 1 (the owner's own encode chain), as the attempt
 # list publishes it. ``candidate``: the unit is encoded there. ``refused``:
@@ -767,11 +767,16 @@ def join_hold_classes(classes: list[str]) -> str:
     return "+".join(kept) + f"+{len(unique) - len(kept)} more"
 
 
+def document_text(document: dict[str, Any]) -> str:
+    """A document as the stores write it."""
+
+    return json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
 def document_bytes(document: dict[str, Any]) -> int:
     """The size of a document as the stores write it (UTF-8 bytes)."""
 
-    text = json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
-    return len(text.encode("utf-8"))
+    return len(document_text(document).encode("utf-8"))
 
 
 def check_list_size(document: dict[str, Any], label: str) -> int:
@@ -781,9 +786,9 @@ def check_list_size(document: dict[str, Any], label: str) -> int:
     if size > MAX_LIST_BYTES:
         raise QueueError(
             f"the {label} is {size:,} bytes serialized, over the limit of "
-            f"{MAX_LIST_BYTES:,}: one document in one commit cannot carry it. "
-            "Split the list into shards (for example one per jurisdiction; "
-            "not built yet), or publish it filtered to the queue (no --scope)"
+            f"{MAX_LIST_BYTES:,} for a whole list (stored in shards of at most "
+            "3,000,000 bytes, one jurisdiction each); publish it filtered to "
+            "the queue (no --scope)"
         )
     return size
 
