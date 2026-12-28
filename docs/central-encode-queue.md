@@ -303,6 +303,7 @@ attempts publish [--results [LABEL=]FILE ...] [--drop-source LABEL ...]
          [--allow-shrink] [--repair] [--clear] [--scope all] --person P
 attempts show [--json]
 attempts export --format tsv [--git-remote URL [--git-cache DIR]] [--output FILE]
+         [--person P]
 check    --citation C [--encoder-version V] [--git-remote URL [--git-cache DIR]]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
          [--request-id ID]
@@ -502,7 +503,7 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
 axiom-encode queue ... attempts show [--json]
 axiom-encode queue --branch central-queue-state attempts export --format tsv \
   --git-remote https://github.com/OWNER/NAME.git --git-cache <folder> \
-  --output central-attempts.tsv
+  --output central-attempts.tsv [--person <login>]
 ```
 
 ### The attempt list
@@ -706,13 +707,15 @@ The same steps remove an `unknown` attempt from `infra_error` or
 `attempts export --format tsv` prints one row per unit of the queue that is
 `reserved`, `encoding`, a candidate or a later landing step, `refused`,
 `blocked`, or `ready` after an attempt (an earlier attempt, a refused
-version, or an expired `encoding` lease). A `ready` unit with no attempt, and
-an expired `reserved` lease, are not rows. The file is a signing hold file,
-the second format of "Holds":
+version, or an expired `encoding` lease). It also prints one row per `ready`
+member with no attempt of a package assigned to a person (see "Members of an
+assigned package" below). A `ready` unit with no attempt in a package with no
+assignee, and an expired `reserved` lease there, are not rows. The file is a
+signing hold file, the second format of "Holds":
 
 ```text
 # The units of the central encode queue that machine 1 must not encode:
-# claimed, encoding, candidate, refused, blocked or attempted there.
+# claimed, encoding, candidate, refused, blocked, attempted or assigned there.
 # schema: axiom-encode/central-queue/attempts-export/v1
 # revision: <commit of the state branch>
 # at: <time of the read>
@@ -725,9 +728,26 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
 - `class` is `central-<state>` (`central-reserved`, `central-encoding`,
   `central-candidate`, `central-signing`, `central-in-train`,
   `central-landed`, `central-refused`, `central-blocked`,
-  `central-attempted`). `reason` names the package, the attempts, the
-  versions, the category and a candidate pull request. `date` is the time of
-  the ledger entry.
+  `central-attempted`, `central-assigned`). `reason` names the package, the
+  attempts, the versions, the category, a candidate pull request and the
+  assignee. `date` is the time of the ledger entry (for `central-assigned`,
+  the time that the package's units were built).
+- **Members of an assigned package.** `queue check` and a direct claim refuse
+  every member of a package assigned to another person, on the member, above
+  it and below it. So the export writes a `central-assigned` row with `match`
+  `tree` for each such member that has no other row (a `ready` member with no
+  attempt). A member that has a row already (claimed, encoding, decided or
+  attempted) keeps that row and its class, and has no second row. A unit
+  that is a member of two assigned packages has one row, from the first
+  package in rank order. `--person P` leaves out the members of packages
+  assigned to `P`, as `queue check --person P` judges them; without it every
+  assigned package gives rows. Machine 1 encodes outside the packages, so its
+  export runs without `--person`.
+- **Schema.** `central-assigned` is a new class value, and the schema stays
+  `attempts-export/v1`. `read_hold_file` takes `class` as a label and checks
+  no list of values, and machine 1's filter skips each row with the class as
+  its rule. A reader that keeps a closed list of `central-*` classes must add
+  this one.
 - A row names one unit, and its `match` column says how far it reaches.
   Every row is `tree` today: it blocks the unit, every unit above it and
   every unit below it, as the queue's own tree rule does. A filter that
