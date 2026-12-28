@@ -4,11 +4,10 @@ Somebody who enters a fact sees its name and, where a tool shows it, the
 ``description`` of its entry in the document-root ``inputs`` list. A name alone
 leaves open what counts, whose fact it is and for which day.
 
-:func:`find_input_description_issues` refuses a fact of the file without a
-description. It runs where ``encode`` judges its own draft for a path at which no
-file stands yet (:func:`checked_for_descriptions`), and nowhere else. A run that
-starts from an earlier candidate, made when nobody asked for descriptions, gets
-the finding as a report.
+:func:`find_input_description_issues` refuses a fact of a new file without a
+description. It runs where ``encode`` judges what it is about to hand over, first on
+the draft and with ``--apply`` once more on the final files before they are signed. A
+file that stands in the checkout already gets the same findings as a report.
 
 Facts of the file are the entries of its list and the inputs that the compiled
 file reads under the file's own name. An input that only an imported file reads is
@@ -21,12 +20,14 @@ The rules engine doesn't read them.
 
 from __future__ import annotations
 
+import ast
 import functools
 import logging
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import textwrap
+import warnings
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
 from typing import Any, TypeVar
 
 import yaml
@@ -40,7 +41,11 @@ from axiom_encode.checks import (
     partition_by_enforcement,
 )
 
-from .source_completeness import _rulespec_formula_tokens, _rulespec_string_token_value
+from .source_completeness import (
+    _first_formula_branch_node,
+    _formula_with_body,
+    _parse_formula_expression,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,51 +108,27 @@ CHECK_LOOK_AGAIN = declare_check(
 )
 
 
-@dataclass(frozen=True)
-class _Run:
-    """One ``encode`` run: the earlier candidate that it starts from, if any."""
-
-    candidate: str | None = None
-    #: The findings on that candidate.
-    findings: tuple[str, ...] = ()
-
-    def asked_for(self, check: Check) -> bool:
-        return any(f"[{check.category}]" in text for text in self.findings)
-
-
-#: None outside ``encode``: no other caller gets the check.
-_RUN: ContextVar[_Run | None] = ContextVar(
-    "axiom_encode_input_descriptions", default=None
-)
+#: False outside ``encode``: no other caller gets the check.
+_ON: ContextVar[bool] = ContextVar("axiom_encode_input_descriptions", default=False)
 _T = TypeVar("_T")
 
 
-def checked_for_descriptions(
-    run: Callable[..., _T],
-    *,
-    candidate: str | None = None,
-    candidate_findings: Sequence[str] = (),
-) -> Callable[..., _T]:
-    """``run`` with the check on, for one try of ``encode``.
-
-    ``candidate`` is the RuleSpec of the earlier candidate from which the whole
-    command starts, not that of an earlier try of the same command.
-    """
-    findings = tuple(str(text) for text in candidate_findings)
+def checked_for_descriptions(run: Callable[..., _T]) -> Callable[..., _T]:
+    """``run`` with the check on, for one try of ``encode``."""
 
     @functools.wraps(run)
     def checked(*args: Any, **kwargs: Any) -> _T:
-        token = _RUN.set(_Run(candidate, findings))
+        token = _ON.set(True)
         try:
             return run(*args, **kwargs)
         finally:
-            _RUN.reset(token)
+            _ON.reset(token)
 
     return checked
 
 
 def check_is_on() -> bool:
-    return _RUN.get() is not None
+    return _ON.get()
 
 
 def _load(content: str) -> dict[Any, Any]:
@@ -185,32 +166,34 @@ def _description(entry: Mapping[Any, Any]) -> str:
 
 
 def _read_facts(
-    catalog: Any, module: str, payload: Mapping[Any, Any]
-) -> tuple[set[str], set[str]] | None:
-    """The inputs that the compiled file reads: its own, and those of others.
+    compiled: Mapping[str, Any], module: str, payload: Mapping[Any, Any]
+) -> tuple[dict[str, set[str]], set[str]] | None:
+    """The inputs that the compiled file reads: its own with all their request
+    names, and those of others alone.
 
-    None without a readable catalog, as after a failed compile. The catalog also
-    holds each ``indexed_by`` of a table, which can name a rule. A local rule is
-    left out here; with imports, an unlisted one may be an imported rule and is
-    left out too.
+    ``compiled`` is the compile step's ``details``. None without a readable catalog,
+    as after a failed compile. The catalog also holds each ``indexed_by`` of a table,
+    which can name a rule; ``rule_names`` are those of the whole compiled program,
+    imports included.
     """
+    catalog = compiled.get("input_catalog")
     if not isinstance(catalog, list):
         return None
-    listed = {name for name, _entry in listed_facts(payload)}
-    rules = _rules(payload)
-    unsure = {rule.get("name") for rule in rules}
-    if payload.get("imports"):
-        unsure |= {rule.get("indexed_by") for rule in rules} - listed
-    own: set[str] = set()
+    rules = {rule.get("name") for rule in _rules(payload)}
+    rules.update(compiled.get("rule_names") or ())
+    own: dict[str, set[str]] = {}
     others: set[str] = set()
     for entry in catalog:
         slot = entry.get("slot") if isinstance(entry, dict) else None
         names = entry.get("request_names") if isinstance(entry, dict) else None
         if not isinstance(slot, str) or not isinstance(names, list):
             return None
-        if slot in unsure:
+        if slot in rules:
             continue
-        (own if f"{module}#input.{slot}" in names else others).add(slot)
+        if f"{module}#input.{slot}" in names:
+            own[slot] = {name for name in names if isinstance(name, str)}
+        else:
+            others.add(slot)
     return own, others
 
 
@@ -229,27 +212,55 @@ def _repeats_the_name(name: str, description: str) -> bool:
     return _words(description) <= _words(name)
 
 
-def _came_without(run: _Run, missing: Sequence[str]) -> bool:
-    """Whether the earlier candidate already had such a fact, unasked."""
-    if run.candidate is None or run.asked_for(CHECK_MISSING):
-        return False
-    payload = _load(run.candidate)
-    listed = listed_facts(payload)
-    if any(not _description(entry) for _name, entry in listed):
-        return True
-    names = {name for name, _entry in listed}
-    return any(
-        name not in names and re.search(rf"\b{re.escape(name)}\b", run.candidate)
-        for name in missing
-    )
+def _parsed(text: str) -> ast.expr | None:
+    # The parser reads Python's grammar, which knows more warnings than RuleSpec.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return _parse_formula_expression(text)
+
+
+def _word(node: ast.AST | None) -> str | None:
+    is_text = isinstance(node, ast.Constant) and isinstance(node.value, str)
+    return node.value if is_text else None
+
+
+def _comparisons_in(formula: str) -> Iterator[tuple[str, str]]:
+    """Each name that a formula compares with a word, and the word.
+
+    A comparison is ``==`` or ``!=``, either way round, or an arm of ``match name:``.
+    """
+    todo = [formula]
+    while todo:
+        text = textwrap.dedent(todo.pop()).strip()
+        node = _first_formula_branch_node(text) if text else None
+        if node is not None:
+            todo += (*node.selectors, *node.choices)
+            # The rest of the expression, with a number in the branch's place.
+            if text[: node.start].strip() or text[node.end :].strip():
+                todo.append(_formula_with_body(text, node, "0"))
+            subject = _parsed(node.selectors[0]) if node.kind == "match" else None
+            if isinstance(subject, ast.Name):
+                for pattern in node.patterns:
+                    if (word := _word(_parsed(pattern))) is not None:
+                        yield subject.id, word
+            continue
+        for part in ast.walk(_parsed(text) or ast.Pass()):
+            if not isinstance(part, ast.Compare):
+                continue
+            sides = [part.left, *part.comparators]
+            for operator, left, right in zip(part.ops, sides, sides[1:], strict=False):
+                if not isinstance(operator, (ast.Eq, ast.NotEq)):
+                    continue
+                for name, other in ((left, right), (right, left)):
+                    if (
+                        isinstance(name, ast.Name)
+                        and (word := _word(other)) is not None
+                    ):
+                        yield name.id, word
 
 
 def _compared_words(payload: Mapping[Any, Any]) -> dict[str, list[str]]:
-    """Each name that a formula of the file compares with a word, and the words.
-
-    Read from ``name == "word"``, ``!=``, the same the other way round, and the arms
-    of a formula's only ``match name:``.
-    """
+    """Each name that a formula of the file compares with a word, and the words."""
     found: dict[str, dict[str, None]] = {}
     for rule in _rules(payload):
         versions = rule.get("versions")
@@ -260,46 +271,15 @@ def _compared_words(payload: Mapping[Any, Any]) -> dict[str, list[str]]:
             if isinstance(version, dict)
         ]
         for text in texts:
-            tokens = _rulespec_formula_tokens(text) if isinstance(text, str) else None
-            pairs = [(kind, value) for kind, value, _start, _end in tokens or ()]
-            kinds = [kind for kind, _value in pairs]
-            for index, (kind, value) in enumerate(pairs):
-                if kind != "STRING":
-                    continue
-                name = None
-                if kinds[max(0, index - 2) : index] in (
-                    ["IDENT", "EQ"],
-                    ["IDENT", "NE"],
-                ):
-                    name = pairs[index - 2][1]
-                elif kinds[index + 1 : index + 3] in (["EQ", "IDENT"], ["NE", "IDENT"]):
-                    name = pairs[index + 2][1]
-                elif (
-                    kinds[index + 1 : index + 2] == ["ARROW"]
-                    and kinds.count("MATCH") == 1
-                ):
-                    start = kinds.index("MATCH")
-                    if kinds[start + 1 : start + 3] == ["IDENT", "COLON"]:
-                        name = pairs[start + 1][1]
-                if name is not None:
-                    word = _rulespec_string_token_value(value)
+            if isinstance(text, str) and ('"' in text or "'" in text):
+                for name, word in _comparisons_in(text):
                     found.setdefault(name, {})[word] = None
     return {name: list(words) for name, words in found.items()}
 
 
-def _has_no_choices(candidate: str) -> bool:
-    """Whether the earlier candidate compares a fact with a word, without choices."""
-    payload = _load(candidate)
-    entries = dict(listed_facts(payload))
-    rules = {rule.get("name") for rule in _rules(payload)}
-    return any(
-        name not in rules and "choices" not in entries.get(name, {})
-        for name in _compared_words(payload)
-    )
-
-
-def _tested_words(tests: str | None, request_name: str) -> list[str]:
-    """The words that the companion tests give to one input."""
+def _tested_words(tests: str | None, request_names: Iterable[str]) -> list[str]:
+    """The words that the companion tests give to one input, by any of its names."""
+    wanted = set(request_names)
     try:
         todo = [yaml.safe_load(tests or "")]
     except (yaml.YAMLError, ValueError, RecursionError):
@@ -311,8 +291,10 @@ def _tested_words(tests: str | None, request_name: str) -> list[str]:
         if not isinstance(node, (dict, list)) or id(node) in seen:
             continue
         seen.add(id(node))
-        if isinstance(node, dict) and isinstance(node.get(request_name), str):
-            words[node[request_name]] = None
+        if isinstance(node, dict):
+            for name in wanted & node.keys():
+                if isinstance(node[name], str):
+                    words[node[name]] = None
         todo.extend(node.values() if isinstance(node, dict) else node)
     return sorted(words)
 
@@ -338,21 +320,23 @@ def _choices(entry: Mapping[Any, Any]) -> dict[str, str] | None:
 def _choice_findings(
     payload: Mapping[Any, Any],
     entries: Mapping[str, Mapping[Any, Any]],
-    facts: Iterable[str],
+    facts: Mapping[str, Iterable[str]],
     *,
-    module: str,
     tests: str | None,
 ) -> tuple[list[str], list[str]]:
-    """What is missing, and what needs a look, each as a sentence."""
+    """What is missing, and what needs a look, each as a sentence.
+
+    ``facts`` holds the request names of each fact.
+    """
     compared = _compared_words(payload)
     missing: list[str] = []
     look: list[str] = []
-    for name in facts:
-        if name not in compared:
-            continue
-        tested = _tested_words(tests, f"{module}#input.{name}")
-        used = list(dict.fromkeys([*compared[name], *tested]))
+    for name, request_names in facts.items():
         choices = _choices(entries.get(name, {}))
+        if name not in compared and choices is None:
+            continue
+        tested = _tested_words(tests, request_names)
+        used = list(dict.fromkeys([*compared.get(name, ()), *tested]))
         if choices is None:
             missing.append(
                 f"A formula compares `{name[:120]}` with a word. Give its entry "
@@ -360,7 +344,8 @@ def _choice_findings(
                 f"value twice. The words in use: {_quoted(used)}."
             )
             continue
-        if left_out := [word for word in used if word not in choices]:
+        left_out = [word for word in used if word not in choices]
+        if left_out and name in compared:
             missing.append(
                 f"The `choices` of `{name[:120]}` leave out {_quoted(left_out)}, which "
                 "a formula or a test uses."
@@ -385,29 +370,43 @@ def _shown(names: Iterable[str]) -> str:
     return ", ".join(f"`{name[:120]}`" for name in names)
 
 
+def _input_issue(
+    check: Check,
+    text: str,
+    module_path: str | None,
+    category: str = CHECK_MISSING.category,
+) -> ValidationIssue:
+    return ValidationIssue(
+        f"[{category}] {text}",
+        check=check,
+        subject=IssueSubject(module=module_path, field="inputs"),
+    )
+
+
 def find_input_description_issues(
     content: str,
     *,
     module: str,
-    catalog: Any = None,
+    compiled: Mapping[str, Any],
     tests: str | None = None,
     module_path: str | None = None,
+    new_file: bool = True,
 ) -> list[ValidationIssue]:
-    """The findings on the facts of a new file; empty while the check is off.
+    """The findings on the facts of a file.
 
-    ``module`` is the file's own name (``us-xx:policies/…``) and ``catalog`` the
-    ``input_catalog`` of the compiled file. Without one, only the entries of the
-    list are looked at. ``tests`` is the text of the companion tests.
+    ``module`` is the file's own name (``us-xx:policies/…``) and ``compiled`` the
+    ``details`` of its compile step. Without a catalog there, only the entries of the
+    list are looked at. ``tests`` is the text of the companion tests. All findings on a
+    file that isn't new are reports.
     """
-    run = _RUN.get()
     payload = _load(content)
     head = payload.get("module")
-    if run is None or (isinstance(head, dict) and head.get("kind") == "composition"):
+    if isinstance(head, dict) and head.get("kind") == "composition":
         return []
     entries = listed_facts(payload)
-    read = _read_facts(catalog, module, payload)
-    own, others = read if read is not None else (set(), set())
-    foreign = others - own
+    read = _read_facts(compiled, module, payload)
+    own, others = read if read is not None else ({}, set())
+    foreign = others - own.keys()
     missing = list(
         dict.fromkeys(
             name
@@ -415,17 +414,7 @@ def find_input_description_issues(
             if name not in foreign and not _description(entry)
         )
     )
-    unlisted = sorted(own - {name for name, _entry in entries})
-
-    def issue(
-        check: Check, text: str, category: str = CHECK_MISSING.category
-    ) -> ValidationIssue:
-        return ValidationIssue(
-            f"[{category}] {text}",
-            check=check,
-            subject=IssueSubject(module=module_path, field="inputs"),
-        )
-
+    unlisted = sorted(own.keys() - {name for name, _entry in entries})
     issues = []
     if missing or unlisted:
         parts = []
@@ -442,9 +431,12 @@ def find_input_description_issues(
             "or month where that matters. Whoever enters the fact doesn't see the "
             "page."
         )
-        came = _came_without(run, [*missing, *unlisted])
         issues.append(
-            issue(CHECK_LOOK_AGAIN if came else CHECK_MISSING, " ".join(parts))
+            _input_issue(
+                CHECK_MISSING if new_file else CHECK_LOOK_AGAIN,
+                " ".join(parts),
+                module_path,
+            )
         )
     repeated = [
         name
@@ -457,31 +449,31 @@ def find_input_description_issues(
     unexplained, look = _choice_findings(
         payload,
         dict(entries),
-        dict.fromkeys([*local, *unlisted]),
-        module=module,
+        {
+            name: own.get(name, {f"{module}#input.{name}"})
+            for name in dict.fromkeys([*local, *unlisted])
+        },
         tests=tests,
     )
     if unexplained:
-        came = (
-            run.candidate is not None
-            and not run.asked_for(CHECK_CHOICES)
-            and _has_no_choices(run.candidate)
-        )
         issues.append(
-            issue(
-                CHECK_LOOK_AGAIN if came else CHECK_CHOICES,
+            _input_issue(
+                CHECK_CHOICES if new_file else CHECK_LOOK_AGAIN,
                 " ".join(unexplained),
+                module_path,
                 CHECK_CHOICES.category,
             )
         )
     issues.extend(
-        issue(CHECK_LOOK_AGAIN, text, CHECK_CHOICES.category) for text in look
+        _input_issue(CHECK_LOOK_AGAIN, text, module_path, CHECK_CHOICES.category)
+        for text in look
     )
     if repeated:
         issues.append(
-            issue(
+            _input_issue(
                 CHECK_LOOK_AGAIN,
                 f"These descriptions only repeat the name: {_shown(repeated)}.",
+                module_path,
             )
         )
     unused = (
@@ -489,9 +481,10 @@ def find_input_description_issues(
     )
     if unused:
         issues.append(
-            issue(
+            _input_issue(
                 CHECK_LOOK_AGAIN,
                 f"No rule of this file reads these listed facts: {_shown(unused)}.",
+                module_path,
             )
         )
     return issues

@@ -11517,15 +11517,14 @@ def _apply_input_description_issues(
     validation_file: Path,
     pipeline: ValidatorPipeline,
 ) -> None:
-    """Add the findings on the facts of a draft for a path without a file."""
+    """Add the findings on the facts of a draft.
+
+    They refuse a new file and are reports for one that the checkout has already.
+    """
 
     target = _relative_rulespec_source_path(rulespec_file)
     root = pipeline.policy_repo_path
-    if (
-        not check_is_on()
-        or not validation_file.is_relative_to(root)
-        or (target is not None and (Path(policy_repo_root) / target).exists())
-    ):
+    if not check_is_on() or not validation_file.is_relative_to(root):
         return
     module = validation_file.relative_to(root).with_suffix("").as_posix()
     tests = _rulespec_test_path(validation_file)
@@ -11534,9 +11533,10 @@ def _apply_input_description_issues(
         find_input_description_issues(
             validation_file.read_text(),
             module=f"{jurisdiction_prefix(root)}:{module}",
-            catalog=compile_result.details.get("input_catalog"),
+            compiled=compile_result.details,
             tests=tests.read_text() if tests.is_file() else None,
             module_path=pipeline._compile_issue_module(validation_file),
+            new_file=target is None or not (Path(policy_repo_root) / target).exists(),
         ),
         unit=pipeline.source_citation_path,
     )
@@ -15592,6 +15592,9 @@ companion test file required by the task and deterministic validation.
             "re-emit each such entry, complete and with its own id, or remove it by "
             "its id; otherwise the repair is refused. A marker for a shared id "
             "removes every entry that has it. "
+            "Every input of the result needs its `description`, and its `choices` "
+            "where a formula compares it with a word, also when no finding names "
+            "it: write such an entry complete. "
             "To remove an obsolete deferred output, emit an exact YAML item "
             "containing only `output: <existing output>` and "
             "`repair_remove: true`. Other deferred-output records may contain "
@@ -16161,7 +16164,7 @@ Test file rules:
 - Put `#relation.<name>` test inputs under the test case's top-level `input:`, not inside `tables.<Entity>` rows. If a table-row entity output depends on a relation, write separate scalar cases with the row's scalar facts and relation list under `input:` instead of a row-ordered `tables` case.
 - Each `.test.yaml` case may assert derived outputs for only one entity type. If a module defines outputs on multiple entities, create separate cases for each entity pair, such as `Person`/`TaxUnit`, `Person`/`Employer`, or `Employer`/`Payment`. For example: `Person` cases set person facts at the top level and assert person outputs; `TaxUnit` cases use relation rows to supply person facts and assert only tax-unit outputs. Do not assert relation-child outputs in the parent entity's case.
 - Use `holds` and `not_holds` for actual `dtype: Judgment` rule keys in test inputs and outputs; do not use YAML booleans for Judgment rule values.
-- Use YAML booleans `true` and `false` for local factual `#input.<fact>` keys referenced directly by formulas.
+- Use YAML booleans `true` and `false` for local factual `#input.<fact>` keys referenced directly by formulas where the fact is true or false. A fact with `choices` gets one of its words.
 - Compute each expected `output:` value by evaluating the emitted RuleSpec
   formula against the case inputs step by step. Do not guess expected outputs
   from nearby statutory thresholds or caps. For formulas that combine a flat
@@ -17008,7 +17011,7 @@ Primary legal authority:
 - If an upstream output is already executable, do not replace it with a local
   placeholder fact or compatibility alias.
 - Do not encode simple unary factual inputs as `kind: data_relation` rules. If a formula needs a local true/false fact, reference a descriptive bare fact name in the formula, declare that fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`) with its `entity`, `dtype`, `period`, and `description`, and put that fact in tests as `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}`.
-- The `description` of an input says what counts, whose fact it is, and for which day or month where that matters. Whoever enters the fact doesn't see the page.
+- Every input has a `description`, whatever its `dtype`. It says what counts, whose fact it is, and for which day or month where that matters. Whoever enters the fact doesn't see the page. Descriptions and labels rest on the page's own words and add no condition that it doesn't state.
 - An input that a formula compares with a word also has `choices` in its entry: a list of `value` and `label` with every word that a formula or a test uses, and no other. The `label` says what belongs under the word.
 - Use `kind: data_relation` only for structural runtime predicates with explicit `data_relation.predicate`, `data_relation.arity`, and `data_relation.arguments`. The arguments list must declare one entity kind per tuple slot in tuple order; for person-to-household membership, use `arguments: [Person, Household]`. The engine rejects an executed relation that declares only `arity`.
 - If the requested source text includes a limitation, cap, exception, or

@@ -3010,18 +3010,18 @@ the file with a word and
 - a word that a formula of the file or its companion tests use isn't among them.
 
 The comparisons that it reads are `name == "word"`, `!=`, the same the other way round,
-and the arms of a formula's only `match name:`.
+and the arms of `match name:`, with or without brackets and in each branch of a formula.
+A word that the tests give to the fact counts under each request name of the input.
 
-**When it counts:** where `encode` judges its own draft for a path at which the RuleSpec
-checkout has no file, from the first version of the encoder that holds the check. A new
-encode of an existing file, `validate`, a promotion and an evaluation suite don't run it.
+**When it counts:** where `encode` judges what it is about to hand over for a path at
+which the RuleSpec checkout has no file, from the first version of the encoder that holds
+the check. It looks at the draft, and with `--apply` once more at the final files before
+they are signed. A run that repairs an earlier candidate is held to the same, and its
+instruction says so. `validate`, a promotion and an evaluation suite don't run it.
 
-**A run that starts from an earlier candidate** (`--repair-candidate-root`) gets a report
-instead of a refusal if a fact had no description in that candidate, and in the same way
-for `choices`. If the findings stored with the candidate already asked for them, the
-refusal stays.
+**A new encode of an existing file** gets the same findings as a report.
 
-The report is the advisory check `rulespec:input-description/look-again`. It also names
+The report is the advisory check `rulespec:input-description/look-again`. For new and existing files it also names
 
 - a description that only repeats the words of the name, or a label its word;
 - a choice that no formula and no test uses;

@@ -906,9 +906,10 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   list (a sibling of `module` and `rules`, never nested under `module`) with its
   `entity`, `dtype`, `period`, and `description`, and put that fact in tests as
   `<jurisdiction>:<repo-path>#input.<fact>`.
-- The `description` of an input says what counts, whose fact it is, and for which
-  day or month where that matters. Whoever enters the fact doesn't see the
-  page.
+- Every input has a `description`, whatever its `dtype`. It says what counts, whose
+  fact it is, and for which day or month where that matters. Whoever enters the
+  fact doesn't see the page. Descriptions and labels rest on the page's own words
+  and add no condition that it doesn't state.
 - An input that a formula compares with a word also has `choices` in its entry: a
   list of `value` and `label` with every word that a formula or a test uses, and no
   other. The `label` says what belongs under the word.
@@ -1121,7 +1122,8 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 - Use `holds` and `not_holds` for actual `dtype: Judgment` rule keys in test
   inputs and outputs; do not use YAML booleans for Judgment rule values.
 - Use YAML booleans `true` and `false` for local factual `#input.<fact>` keys
-  referenced directly by formulas.
+  referenced directly by formulas where the fact is
+  true or false. A fact with `choices` gets one of its words.
 - Compute each expected `output:` value by evaluating the emitted RuleSpec
   formula against the case inputs step by step. Do not guess expected outputs
   from nearby statutory thresholds or caps. For formulas that combine a flat

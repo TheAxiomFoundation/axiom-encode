@@ -30151,6 +30151,21 @@ def find_current_year_final_amount_table_issues(
     return issues
 
 
+def _compiled_rule_names(payload: Any) -> list[str]:
+    """The rules of a compiled program, those of its imports included."""
+    program = payload.get("program") if isinstance(payload, dict) else None
+    if not isinstance(program, dict):
+        return []
+    return sorted(
+        {
+            rule["name"]
+            for key in ("parameters", "derived")
+            for rule in program.get(key) or ()
+            if isinstance(rule, dict) and isinstance(rule.get("name"), str)
+        }
+    )
+
+
 def _rulespec_rule_names(payload: dict[str, Any]) -> set[str]:
     rules = payload.get("rules")
     if not isinstance(rules, list):
@@ -41981,7 +41996,8 @@ class ValidatorPipeline:
                         metadata.get("input_catalog")
                         if isinstance(metadata, dict)
                         else None
-                    )
+                    ),
+                    "rule_names": _compiled_rule_names(payload),
                 },
             )
         except Exception as exc:

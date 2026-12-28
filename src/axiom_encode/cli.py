@@ -140,6 +140,7 @@ from .checks import (
     IssueSubject,
     ValidationIssue,
     advisory_review_context,
+    issue_is_advisory,
     issues_from_document,
     registry_document,
     retype,
@@ -336,7 +337,10 @@ from .harness.evals import (
     summarize_readiness,
     summarize_validation_failures,
 )
-from .harness.input_descriptions import checked_for_descriptions
+from .harness.input_descriptions import (
+    checked_for_descriptions,
+    find_input_description_issues,
+)
 from .harness.non_computational import (
     DEFERRED_ONLY,
     DEFERRED_ONLY_STATUS,
@@ -49364,6 +49368,34 @@ def _encode_apply_unread_input_record(
     )
 
 
+def _encode_apply_input_description_issues(
+    planned_bytes: Mapping[Path, bytes],
+    planned_module: Path | None,
+    *,
+    policy_repo_path: Path,
+    compiled: Mapping[str, Any],
+) -> list[ValidationIssue]:
+    """The refusals of a new file's facts, on the bytes to review and sign.
+
+    The overlay's own validation doesn't hold this check, and its repairs can rewrite
+    the draft that has passed it. Reports are the draft's.
+    """
+
+    if planned_module is None or (policy_repo_path / planned_module).exists():
+        return []
+    tests = planned_bytes.get(_rulespec_test_path(planned_module))
+    issues = find_input_description_issues(
+        planned_bytes[planned_module].decode("utf-8"),
+        module=_relative_output_to_anchor(
+            planned_module, policy_repo_path=policy_repo_path
+        ),
+        compiled=compiled,
+        tests=tests.decode("utf-8") if tests is not None else None,
+        module_path=planned_module.as_posix(),
+    )
+    return [issue for issue in issues if not issue_is_advisory(issue)]
+
+
 def _replacement_comparison_pair(
     target: _EncodeReplacementTarget,
 ) -> tuple[bytes, bytes | None] | None:
@@ -49569,6 +49601,8 @@ def _run_encode_attempt(
     amendment_source_texts: dict[str, str] | None = None
     visible_amendment_documents: tuple[object, ...] = ()
     unread_input_record: tuple[list[str] | None, ValidationIssue | None] | None = None
+    # The compile step's `details` of the last overlay that passed.
+    final_compile_details: Mapping[str, Any] = {}
     companion_actuals: RuleSpecCompanionActuals | None = None
 
     @timed_phase(PHASE_OVERLAY_VALIDATION)
@@ -49592,13 +49626,15 @@ def _run_encode_attempt(
             validations: Sequence[tuple[Path, object]],
             overlay_pipeline: ValidatorPipeline | None = None,
         ) -> None:
-            nonlocal unread_input_record, companion_actuals
+            nonlocal unread_input_record, companion_actuals, final_compile_details
             if validations and all(
                 validation.all_passed for _, validation in validations
             ):
                 target_validation = validations[0][1]
                 ci = getattr(target_validation, "results", {}).get("ci")
                 companion_actuals = getattr(ci, "companion_actuals", None)
+                compiled = getattr(target_validation, "results", {}).get("compile")
+                final_compile_details = getattr(compiled, "details", None) or {}
                 unread_input_record = _encode_apply_unread_input_record(
                     validations,
                     relative_output=_relative_generated_output_path(
@@ -49702,11 +49738,7 @@ def _run_encode_attempt(
     generate_from_repair_candidate = (
         getattr(args, "generate_from_repair_candidate", False) is True
     )
-    results = checked_for_descriptions(
-        run_model_eval,
-        candidate=getattr(initial_retry_candidate, "rulespec", None),
-        candidate_findings=initial_retry_feedback,
-    )(
+    results = checked_for_descriptions(run_model_eval)(
         citations=[args.citation],
         runner_specs=[runner],
         codex_reasoning_effort=getattr(
@@ -52615,6 +52647,12 @@ def _run_encode_attempt(
                             issue
                             for issue in (review_issue, unread_issue)
                             if issue is not None
+                        ),
+                        *_encode_apply_input_description_issues(
+                            planned_bytes,
+                            planned_module,
+                            policy_repo_path=policy_repo_path,
+                            compiled=final_compile_details,
                         ),
                     ]
                     if final_issues:
