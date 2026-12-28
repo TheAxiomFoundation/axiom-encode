@@ -166,7 +166,13 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
-from axiom_encode.program_forms import FORM, NOT_FOLLOWED, is_a_day, load_law_file
+from axiom_encode.program_forms import (
+    FORM,
+    NOT_FOLLOWED,
+    NotRead,
+    is_a_day,
+    load_law_file,
+)
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -343,8 +349,6 @@ class Module:
     sha256: str = ""
     #: (rule, form) of each form that the assembler doesn't follow.
     other_forms: tuple[tuple[str, str], ...] = ()
-    #: Every name that one of its rules may have, in whatever form.
-    names: frozenset[str] = frozenset()
 
     @property
     def provision_backed(self) -> bool:
@@ -446,8 +450,10 @@ def load_slot_map(path: Path) -> SlotMap:
         program_file=_string(raw.get("program_file"), "program_file"),
         outputs=outputs,
         roots=tuple(_normalize_target(item) for item in roots),
+        # What the request names as its roots is in the pool too.
         pool=tuple(
-            _normalize_target(item) for item in _strings(raw.get("pool"), "pool")
+            _normalize_target(item)
+            for item in (*_strings(raw.get("pool"), "pool"), *roots)
         ),
         report_unread=tuple(
             _normalize_target(item)
@@ -652,7 +658,9 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data, other_forms, names = load_law_file(data_bytes)
+        data, other_forms = load_law_file(data_bytes)
+    except NotRead as exc:
+        raise AssembleError(f"{path}: {exc}") from exc
     except (AttributeError, LookupError, ValueError, yaml.YAMLError) as exc:
         # PyYAML has no error of its own for a value like ``!!bool maybe``.
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
@@ -684,7 +692,6 @@ def _read_module(
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
         other_forms=other_forms,
-        names=names,
     )
 
 
@@ -712,11 +719,6 @@ def _sets(rule: Mapping[str, Any]) -> tuple[str, str] | None:
 
 def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
-
-
-def _table_index(rule: Mapping[str, Any]) -> str | None:
-    a_table = any(version.get("values") for version in _versions(rule))
-    return _as_text(rule.get("indexed_by")) if a_table else None
 
 
 def _module_rules(
@@ -749,7 +751,7 @@ def _module_rules(
                 members=_relation_members(raw),
                 source=_source_relation(raw),
                 counts=_counted_relations(raw),
-                index=_table_index(raw),
+                index=_as_text(raw.get("indexed_by")),
                 line=(lines or {}).get(raw["name"], 0),
                 sets=_sets(raw),
             )
@@ -1244,8 +1246,8 @@ def walk(
     if discover:
         for target in sorted(files):
             if _target_matches(target, pool):
-                for name in files[target].names if files[target].other_forms else ():
-                    refused.setdefault(name, []).append(target)
+                for rule in files[target].rules if files[target].other_forms else ():
+                    refused.setdefault(rule.name, []).append(target)
                 for rule in files[target].value_rules():
                     pool_index.setdefault(rule.name, []).append(rule)
     while True:
@@ -2370,8 +2372,7 @@ def assemble(
             item
             for target in closure
             for item in modules[target].imports
-            if item not in modules
-            or not _target_matches(item, [*slot_map.pool, *slot_map.roots])
+            if item not in modules or not _target_matches(item, slot_map.pool)
         }
     )
     why = (
@@ -3290,7 +3291,7 @@ def _load_inputs(
     """The modules, the facts and lists, who else works out a fact, and the years."""
 
     years = load_years(root)
-    named = sorted({*slot_map.pool, *slot_map.roots, *slot_map.report_unread})
+    named = sorted({*slot_map.pool, *slot_map.report_unread})
     modules = index_modules(root, sorted({*named, *years.modules()}))
     facts = load_facts(root)
     # A declared year is read for the join. That puts it into nobody's pool.
