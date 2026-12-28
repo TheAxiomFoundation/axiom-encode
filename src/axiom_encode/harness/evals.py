@@ -10887,6 +10887,7 @@ def evaluate_artifact(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    target_relative_output: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate an artifact inside one exact named corpus release."""
 
@@ -10923,6 +10924,11 @@ def evaluate_artifact(
             **(
                 {"axiom_rules_engine_ref": axiom_rules_engine_ref}
                 if axiom_rules_engine_ref is not None
+                else {}
+            ),
+            **(
+                {"target_relative_output": target_relative_output}
+                if target_relative_output is not None
                 else {}
             ),
             axiom_compose_path=axiom_compose_path,
@@ -11563,31 +11569,28 @@ def _apply_input_description_issues(
     ci_result: ValidationResult,
     compile_result: ValidationResult,
     *,
-    rulespec_file: Path,
+    target: Path,
     policy_repo_root: Path,
     validation_file: Path,
     pipeline: ValidatorPipeline,
 ) -> None:
-    """Add the findings on the facts of a draft.
+    """Add the findings on the facts of a draft for ``target``.
 
     They refuse a new file and are reports for one that the checkout has already.
     """
 
-    target = _relative_rulespec_source_path(rulespec_file)
     root = pipeline.policy_repo_path
-    if not check_is_on() or not validation_file.is_relative_to(root):
+    if not validation_file.is_relative_to(root):
         return
     module = validation_file.relative_to(root).with_suffix("").as_posix()
-    tests = _rulespec_test_path(validation_file)
     add_to_ci_result(
         ci_result,
         find_input_description_issues(
             validation_file.read_text(),
             module=f"{jurisdiction_prefix(root)}:{module}",
             compiled=compile_result.details,
-            tests=tests.read_text() if tests.is_file() else None,
             module_path=pipeline._compile_issue_module(validation_file),
-            new_file=target is None or not (Path(policy_repo_root) / target).exists(),
+            new_file=not (Path(policy_repo_root) / target).exists(),
         ),
         unit=pipeline.source_citation_path,
     )
@@ -11614,6 +11617,7 @@ def _evaluate_artifact_in_scope(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    target_relative_output: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
@@ -11696,14 +11700,15 @@ def _evaluate_artifact_in_scope(
             amendment_documents,
         )
         ci_result = pipeline._run_ci(validation_file)
-        _apply_input_description_issues(
-            ci_result,
-            compile_result,
-            rulespec_file=rulespec_file,
-            policy_repo_root=policy_repo_root,
-            validation_file=validation_file,
-            pipeline=pipeline,
-        )
+        if target_relative_output is not None:
+            _apply_input_description_issues(
+                ci_result,
+                compile_result,
+                target=target_relative_output,
+                policy_repo_root=policy_repo_root,
+                validation_file=validation_file,
+                pipeline=pipeline,
+            )
 
         policyengine_result = None
         if oracle == "policyengine":
@@ -12485,6 +12490,7 @@ def _evaluate_generated_artifact_with_repairs(
     axiom_rules_engine_ref: str | None = None,
     repair_log: list[str] | None = None,
     bind_source: Callable[[], Exception | None] | None = None,
+    target_relative_output: Path | None = None,
 ) -> EvalArtifactMetrics | None:
     evaluated_states: set[tuple[bytes | None, bytes | None]] = set()
     reviews = 0
@@ -12506,6 +12512,11 @@ def _evaluate_generated_artifact_with_repairs(
             **(
                 {"axiom_rules_engine_ref": axiom_rules_engine_ref}
                 if axiom_rules_engine_ref is not None
+                else {}
+            ),
+            **(
+                {"target_relative_output": target_relative_output}
+                if target_relative_output is not None
                 else {}
             ),
             axiom_compose_path=axiom_compose_path,
@@ -13736,6 +13747,10 @@ def _run_single_eval_once(
             fallback=citation_to_relative_rulespec_path,
         )
     )
+    # Only `encode` asks for descriptions.
+    description_target = (
+        {"target_relative_output": relative_output} if check_is_on() else {}
+    )
     review_contract = _eval_review_contract_manifest_payload(
         citation=citation,
         rulespec_path=(Path(policy_path.name) / relative_output).as_posix(),
@@ -13872,6 +13887,7 @@ def _run_single_eval_once(
         mark_encode_phase(PHASE_CANDIDATE_VALIDATION)
         retained_candidate_metrics = _evaluate_generated_artifact_with_repairs(
             rulespec_file=output_file,
+            **description_target,
             policy_repo_root=policy_path,
             axiom_rules_path=runtime_axiom_rules_path,
             **(
@@ -13917,6 +13933,7 @@ def _run_single_eval_once(
             mark_encode_phase(PHASE_CANDIDATE_VALIDATION)
             retained_candidate_metrics = _evaluate_generated_artifact_with_repairs(
                 rulespec_file=output_file,
+                **description_target,
                 policy_repo_root=policy_path,
                 axiom_rules_path=runtime_axiom_rules_path,
                 **(
@@ -14120,6 +14137,7 @@ def _run_single_eval_once(
         mark_encode_phase(PHASE_CANDIDATE_VALIDATION)
         metrics = _evaluate_generated_artifact_with_repairs(
             rulespec_file=output_file,
+            **description_target,
             policy_repo_root=policy_path,
             axiom_rules_path=runtime_axiom_rules_path,
             **(
@@ -15643,9 +15661,8 @@ companion test file required by the task and deterministic validation.
             "re-emit each such entry, complete and with its own id, or remove it by "
             "its id; otherwise the repair is refused. A marker for a shared id "
             "removes every entry that has it. "
-            "Every input of the result needs its `description`, and its `choices` "
-            "where a formula compares it with a word, also when no finding names "
-            "it: write such an entry complete. "
+            "Every input of the result needs its `description`, also when no "
+            "finding names it: write such an entry complete. "
             "To remove an obsolete deferred output, emit an exact YAML item "
             "containing only `output: <existing output>` and "
             "`repair_remove: true`. Other deferred-output records may contain "
@@ -15673,6 +15690,8 @@ Repair candidate that passes the checks:
   the findings do not name stays word for word: leave it out and the encoder
   restores it exactly, or repeat it exactly. That holds for named items and for
   other keys, such as `module.summary`.
+- One exception: an input without a `description` gets one, also when no finding
+  names it. Nothing else in its entry changes, and this alone answers no finding.
 - Leaving something out never removes it. A named item goes only with its
   `repair_remove: true` marker, also a deferred output for which you add a rule
   of the same name. Another key, such as `module.status`, goes only when you

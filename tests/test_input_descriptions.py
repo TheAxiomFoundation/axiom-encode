@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import functools
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,10 +10,11 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from axiom_encode import cli
 from axiom_encode.checks import issue_is_advisory
 from axiom_encode.harness import evals, input_descriptions, validator_pipeline
+from axiom_encode.harness.evals import EvalPromptResponse
 from axiom_encode.harness.input_descriptions import (
-    CHECK_CHOICES,
     CHECK_LOOK_AGAIN,
     CHECK_MISSING,
     checked_for_descriptions,
@@ -24,6 +24,7 @@ from axiom_encode.harness.validator_pipeline import ValidationResult
 from axiom_encode.prompts import encoder
 from tests import test_check_enforcement as enforcement
 from tests import test_encode_unread_input_apply as unread
+from tests import test_evals as full_run
 from tests import test_generate_from_repair_candidate as repair
 
 run_encode_apply = unread.run_encode_apply
@@ -51,12 +52,11 @@ def _read(*names, module=MODULE):
     return [{"slot": n, "request_names": [f"{module}#input.{n}"]} for n in names]
 
 
-def _find(content, catalog=None, tests=None, rule_names=(), new_file=True):
+def _find(content, catalog=None, rule_names=(), new_file=True):
     return find_input_description_issues(
         content,
         module=MODULE,
         compiled={"input_catalog": catalog, "rule_names": list(rule_names)},
-        tests=tests,
         module_path="us-zz/grant.yaml",
         new_file=new_file,
     )
@@ -175,17 +175,28 @@ def test_other_files_give_nothing(content):
     assert _find(content) == []
 
 
-@pytest.mark.parametrize("content", [_file(_fact()), "unlisted", "choices"])
-def test_a_file_that_is_not_new_gets_reports_only(content):
-    content = {
-        "unlisted": _file(_fact(description=WORDS)),
-        "choices": _heating(description=WORDS),
-    }.get(content, content)
+@pytest.mark.parametrize("words", [None, WORDS])
+def test_a_file_that_is_not_new_gets_reports_only(words):
+    content = _file(_fact(description=words))
     catalog = _read("child_counts", "heating")
     old = _find(content, catalog, new_file=False)
     new = _find(content, catalog)
     assert [str(issue) for issue in old] == [str(issue) for issue in new] != []
-    assert not all(map(issue_is_advisory, new)) and all(map(issue_is_advisory, old))
+    assert not any(map(issue_is_advisory, new)) and all(map(issue_is_advisory, old))
+
+
+HEATING = 'if heating == "metered": 40 else: 25'
+
+
+@pytest.mark.parametrize(
+    "choices", [None, [], "metered", [{"value": "metered", "label": "A bill."}]]
+)
+def test_no_check_demands_choices(choices):
+    fact = _fact("heating", dtype="String", description=WORDS)
+    if choices is not None:
+        fact["choices"] = choices
+    rule = {"name": "grant", "versions": [{"formula": HEATING}]}
+    assert _find(_file(fact, rules=[rule]), _read("heating")) == []
 
 
 def test_the_check_is_on_during_a_try_only():
@@ -200,191 +211,15 @@ def test_the_check_is_on_during_a_try_only():
     assert not input_descriptions.check_is_on()
 
 
-# Words that a fact can have
-
-METERED = {"value": "metered", "label": "A bill for the amount used."}
-STORED = {"value": "delivered", "label": "Fuel bought in advance, such as oil."}
-FORMULA = 'if heating == "metered": 40 else: 25'
-
-
-def _heating(formula=FORMULA, **fields):
-    fact = _fact("heating", dtype="String", description="What the heating bill is for.")
-    rule = {"name": "grant", "kind": "derived", "versions": [{"formula": formula}]}
-    return _file({**fact, **fields}, rules=[rule])
-
-
-def _case(*words, name="heating", module=MODULE):
-    key = f"{module}#input.{name}"
-    return yaml.safe_dump([{"name": w, "input": {key: w}} for w in words])
-
-
-def test_a_fact_compared_with_a_word_needs_choices():
-    [issue] = _find(_heating(), _read("heating"), _case("metered", "delivered"))
-    assert issue.check == CHECK_CHOICES.id and not issue_is_advisory(issue)
-    assert "A formula compares `heating` with a word." in issue
-    assert "The words in use: 'metered', 'delivered'." in issue
-
-
-@pytest.mark.parametrize(
-    "formula",
-    [
-        FORMULA,
-        "if heating != 'metered': 40 else: 25",
-        'if "metered" == heating: 40 else: 25',
-        'match heating:\n  "metered" => 40\n  _ => 25',
-        'if (cold and heating == "metered"): 40 else: 25',
-    ],
-)
-def test_each_form_of_the_comparison_is_read(formula):
-    assert _checks(_find(_heating(formula))) == [CHECK_CHOICES.id]
-    choices = [METERED, STORED]
-    assert _find(_heating(formula, choices=choices), tests=_case("delivered")) == []
-
-
-@pytest.mark.parametrize(
-    "formula",
-    [
-        "if heating == other: 40 else: 25",
-        "if heating: 40 else: 25",
-        '# heating == "metered"\n40',
-        'if grant_kind == "metered": 40 else: 25',
-        "",
-    ],
-)
-def test_without_a_comparison_with_a_word_nothing_is_asked(formula):
-    assert _find(_heating(formula)) == []
-
-
-@pytest.mark.parametrize(
-    "formula",
-    [
-        'if (heating) == "metered": 40 else: 25',
-        'if heating == ("metered"): 40 else: 25',
-        'if "metered" != (heating): 25 else: 40',
-        'if not (rent > 5 and (heating == "metered")): 25 else: 40',
-        '10 + (if heating == "metered": 40 else: 25)',
-        '(if rent > 5: 1 else: 2) * holds(heating == "metered")',
-        'if rent > 5:\n  match (heating):\n    "metered" => 40\n    _ => 25\nelse: 10',
-        "match rent_kind:\n  1 => match heating:\n"
-        '    "metered" => 40\n    _ => 25\n  _ => 10',
-    ],
-)
-def test_brackets_and_nesting_hide_no_comparison(formula):
-    [issue] = _find(_heating(formula))
-    assert issue.check == CHECK_CHOICES.id
-    assert "`heating` with a word" in issue and "in use: 'metered'." in issue
-
-
-def test_each_arm_of_nested_matches_belongs_to_its_own_name():
-    formula = (
-        "match heating:\n"
-        '  "metered" => match cooling:\n    "fan" => 1\n    _ => 2\n'
-        "  _ => 3"
-    )
-    content = _heating(formula)
-    assert input_descriptions._compared_words(yaml.safe_load(content)) == {
-        "heating": ["metered"],
-        "cooling": ["fan"],
-    }
-
-
-def test_a_rule_compared_with_a_word_is_no_fact():
-    rules = [
-        {"name": "kind", "kind": "derived"},
-        {"name": "grant", "versions": [{"formula": 'if kind == "a": 1 else: 2'}]},
-    ]
-    content = _file(_fact(description=WORDS), rules=rules)
-    assert _find(content, _read("child_counts")) == []
-
-
-@pytest.mark.parametrize(
-    "choices",
-    [
-        [],
-        "metered",
-        ["metered"],
-        [{"value": "metered"}],
-        [{**METERED, "label": " "}],
-        [{**METERED, "note": "x"}],
-        [{"value": True, "label": "Yes."}],
-        [METERED, {**METERED, "label": "Again."}],
-        {"metered": "A bill for the amount used."},
-    ],
-)
-def test_choices_in_another_form_are_refused(choices):
-    [issue] = _find(_heating(choices=choices), tests=_case("metered"))
-    assert issue.check == CHECK_CHOICES.id and "exactly `value` and `label`" in issue
-
-
-def test_an_unlisted_fact_needs_choices_too():
-    rule = {"name": "grant", "kind": "derived", "versions": [{"formula": FORMULA}]}
-    unlisted, choices = _find(_file(rules=[rule]), _read("heating"))
-    assert _checks([unlisted, choices]) == [CHECK_MISSING.id, CHECK_CHOICES.id]
-    assert "The words in use: 'metered'." in choices
-
-
-def test_a_word_of_a_formula_or_a_test_has_to_be_among_them():
-    [issue] = _find(_heating(choices=[STORED]), tests=_case("delivered", "wood"))
-    assert issue.check == CHECK_CHOICES.id
-    assert "`choices` of `heating` leave out 'metered', 'wood'" in issue
-
-
-def test_words_of_other_facts_in_the_tests_do_not_count():
-    other = _case("coal", module="us-zz:policies/heating/income")
-    more = _case("oil", name="heating_before")
-    [issue] = _find(_heating(), tests=other + more)
-    assert "The words in use: 'metered'." in issue
-
-
-def test_a_word_by_another_name_of_the_same_input_counts():
-    """A slot that this file and an imported one read has two request names."""
-    other = "us-zz:policies/heating/income"
-    names = [f"{other}#input.heating", f"{MODULE}#input.heating"]
-    catalog = [{"slot": "heating", "request_names": names}]
-    tests = _case("wood", module=other)
-    [issue] = _find(_heating(choices=[METERED]), catalog, tests)
-    assert "leave out 'wood'" in issue
-
-
-def test_a_word_in_a_row_of_a_list_counts():
-    row = {f"{MODULE}#input.heating": "wood"}
-    tests = yaml.safe_dump([{"input": {f"{MODULE}#relation.homes": [row]}}])
-    [issue] = _find(_heating(choices=[METERED]), tests=tests)
-    assert "leave out 'wood'" in issue
-
-
-def test_an_unused_choice_and_a_bare_label_are_reported():
-    bare = {"value": "metered", "label": "Metered."}
-    issues = _find(_heating(choices=[bare, STORED]), tests=_case("metered"))
-    assert _checks(issues) == [CHECK_LOOK_AGAIN.id] * 2
-    assert "uses these choices of `heating`: 'delivered'" in issues[0]
-    assert "only repeat the word: 'metered'" in issues[1]
-
-
-def test_choices_are_looked_at_also_without_a_comparison():
-    issues = _find(_heating("heating", choices=[METERED, STORED]))
-    assert _checks(issues) == [CHECK_LOOK_AGAIN.id]
-    assert "uses these choices of `heating`: 'metered', 'delivered'" in issues[0]
-    tests = _case("metered", "wood")
-    [issue] = _find(_heating("heating", choices=[METERED, STORED]), tests=tests)
-    assert issue.check == CHECK_LOOK_AGAIN.id and "'delivered'." in issue
-
-
 # The place in `encode`
 
 
-def _judge(tmp_path, monkeypatch, content, *, existing=False, on=True):
+def _judge(tmp_path, monkeypatch, content, *, target=Path("policies/new.yaml")):
     """What the encoder's own judgement of a draft says, without engine or model."""
     monkeypatch.setattr(enforcement, "CONTENT", content)
-    run = enforcement._evaluate
+    options = {} if target is None else {"target_relative_output": target}
     ci = ValidationResult("ci", passed=True)
-    if not existing:
-        monkeypatch.setattr(
-            evals, "_relative_rulespec_source_path", lambda _path: tmp_path / "none"
-        )
-    if on:
-        run = checked_for_descriptions(run)
-    return run(tmp_path, monkeypatch, ci)
+    return enforcement._evaluate(tmp_path, monkeypatch, ci, **options)
 
 
 def test_encode_refuses_the_draft_of_a_new_file(tmp_path, monkeypatch, caplog):
@@ -402,7 +237,8 @@ def test_encode_refuses_the_draft_of_a_new_file(tmp_path, monkeypatch, caplog):
 
 
 def test_an_existing_file_gets_a_report(tmp_path, monkeypatch):
-    metrics = _judge(tmp_path, monkeypatch, _file(_fact()), existing=True)
+    target = Path("policies/guidance/candidate.yaml")
+    metrics = _judge(tmp_path, monkeypatch, _file(_fact()), target=target)
     assert (metrics.ci_pass, metrics.ci_issues) == (True, [])
     [record] = metrics.advisory_issues
     assert record["check"] == CHECK_LOOK_AGAIN.id
@@ -410,7 +246,7 @@ def test_an_existing_file_gets_a_report(tmp_path, monkeypatch):
 
 
 def test_other_callers_get_nothing(tmp_path, monkeypatch):
-    metrics = _judge(tmp_path, monkeypatch, _file(_fact()), on=False)
+    metrics = _judge(tmp_path, monkeypatch, _file(_fact()), target=None)
     assert (metrics.ci_pass, metrics.ci_issues) == (True, [])
     assert metrics.advisory_issues == []
 
@@ -439,40 +275,53 @@ def test_encode_has_the_check_on_in_each_try(tmp_path):
     assert seen and all(seen)
 
 
-GRANT = Path("policies/heating/grant.yaml")
-
-
-@pytest.mark.parametrize(
-    ("content", "tests", "checks"),
-    [
-        (_heating(), None, [CHECK_CHOICES.id]),
-        (_heating(description=None), None, [CHECK_MISSING.id, CHECK_CHOICES.id]),
-        (_heating(choices=[METERED]), None, []),
-        (_heating(choices=[METERED]), _case("wood"), [CHECK_CHOICES.id]),
-        # Only a report, which the draft had already.
-        (_heating(description="Heating.", choices=[METERED]), None, []),
-    ],
-)
-def test_the_final_files_are_judged_again(tmp_path, content, tests, checks):
-    from axiom_encode import cli
-
-    root = tmp_path / "rulespec-us" / "us-zz"
-    root.mkdir(parents=True)
-    planned = {GRANT: content.encode()}
-    if tests is not None:
-        planned[GRANT.with_name("grant.test.yaml")] = tests.encode()
-    judge = functools.partial(
-        cli._encode_apply_input_description_issues,
-        planned,
-        policy_repo_path=root,
-        compiled={"input_catalog": _read("heating"), "rule_names": ["grant"]},
+@pytest.mark.parametrize("retained", [None, "kept", "rebound"])
+@pytest.mark.parametrize("on", [False, True])
+def test_a_run_judges_by_the_path_of_its_rule_file(tmp_path, monkeypatch, on, retained):
+    """Not by its output folder, which can have the name of a rule folder."""
+    page, target = "us-nc/statute/105/105-153.7", Path("statutes/42/x.yaml")
+    release, _unit = full_run._write_test_source_unit(
+        tmp_path, "Authoritative source.", citation_path=page
     )
-    assert _checks(judge(GRANT)) == checks
-    assert judge(None) == []
-    # A file that stands there already is not refused.
-    (root / GRANT).parent.mkdir(parents=True)
-    (root / GRANT).write_text(content)
-    assert judge(GRANT) == []
+    seen = []
+
+    def judge(**kwargs):
+        seen.append(kwargs.get("target_relative_output"))
+        return full_run._yaml_parse_only_metrics(**kwargs)
+
+    def generate(output_file, **_kwargs):
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text("rules: []\n")
+        return EvalPromptResponse("x", 1), True, 0, frozenset({output_file})
+
+    monkeypatch.setattr(evals, "_evaluate_artifact_in_scope", judge)
+    monkeypatch.setattr(evals, "_run_prompt_eval_with_empty_artifact_retry", generate)
+    options = {}
+    if retained:
+        options["validation_retry_candidate"] = evals.ValidationRetryCandidate(
+            "rules: []\n", "[]\n"
+        )
+        options["accept_valid_retry_candidate"] = True
+    if retained == "rebound":
+        monkeypatch.setattr(
+            evals,
+            "_rebind_retained_candidate_proof_import_hashes",
+            lambda **_kwargs: ["hash"],
+        )
+    run = evals.run_model_eval
+    (checked_for_descriptions(run) if on else run)(
+        citations=[page],
+        runner_specs=["openai:model-a"],
+        output_root=tmp_path / "policies" / "run",
+        policy_path=full_run._canonical_rulespec_content_root(tmp_path, "us-nc"),
+        runtime_axiom_rules_path=tmp_path / "engine",
+        corpus_release=release,
+        mode="repo-augmented",
+        target_relative_output=target,
+        **options,
+    )
+    judged = 2 if retained == "rebound" else 1
+    assert seen == [target if on else None] * judged
 
 
 def _heat_rule(description=None, formula="heat_requested"):
@@ -481,14 +330,14 @@ def _heat_rule(description=None, formula="heat_requested"):
     return yaml.safe_dump(payload)
 
 
-def _apply_heat_rule(run_encode_apply, final, **options):
+def _apply_heat_rule(run_encode_apply, final, extra=(), more=None, **options):
     """One `encode --apply` whose overlay repairs a described draft to ``final``."""
 
     def validate(result, **kwargs):
         if observer := kwargs.get("validation_observer"):
-            catalog = [unread._catalog_entry("heat_requested")]
+            catalog = [unread._catalog_entry("heat_requested"), *extra]
             observer([(Path(result.output_file), unread._validation(catalog))])
-        return True, [], {unread.RELATIVE_TARGET: final}
+        return True, [], {unread.RELATIVE_TARGET: final, **(more or {})}
 
     return run_encode_apply(
         _heat_rule("Whether the household asks for heat in the month of the claim."),
@@ -499,15 +348,54 @@ def _apply_heat_rule(run_encode_apply, final, **options):
     )
 
 
-def test_apply_refuses_final_files_that_lost_their_words(run_encode_apply):
-    result = _apply_heat_rule(run_encode_apply, _heat_rule())
+ASKED = "Whether the household asked for heat in the month."
+ALSO = Path("statutes/26/1/j/3.yaml")
+
+
+def _assert_refused(result, *words):
     outcome = result.run.outcome
     assert result.exit_code == 1, outcome
     assert outcome["status"] == "apply_blocked_validation"
-    assert outcome["apply_error"].startswith("[rulespec:input-description] These ")
-    assert "`heat_requested`" in outcome["apply_error"]
+    for text in words:
+        assert text in outcome["apply_error"]
     result.apply.assert_not_called()
     result.signer.apply_ed25519_sign.assert_not_called()
+
+
+def test_apply_refuses_final_files_that_lost_their_words(run_encode_apply):
+    result = _apply_heat_rule(run_encode_apply, _heat_rule())
+    _assert_refused(
+        result, "[rulespec:input-description] These facts", "`heat_requested`"
+    )
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_apply_refuses_a_fact_that_only_the_compiled_list_shows(
+    run_encode_apply, shared
+):
+    entry = unread._catalog_entry("rooms")
+    if shared:
+        entry = unread._catalog_entry("rooms", "us:statutes/other")
+        entry["request_names"].append(f"{unread.ANCHOR}#input.rooms")
+    result = _apply_heat_rule(run_encode_apply, _heat_rule(ASKED), [entry])
+    _assert_refused(result, "`inputs` doesn't list them: `rooms`.")
+
+
+def test_apply_stops_when_the_plan_of_a_new_file_cannot_be_read(
+    run_encode_apply, monkeypatch
+):
+    """Also when a second look could read it."""
+    read, calls = cli._planned_apply_file_bytes, []
+
+    def fails_once(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise OSError("read error")
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "_planned_apply_file_bytes", fails_once)
+    result = _apply_heat_rule(run_encode_apply, _heat_rule(ASKED))
+    _assert_refused(result, "read error")
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -520,10 +408,24 @@ def test_apply_takes_described_and_existing_files(run_encode_apply, existing):
             replaced_tests=unread._tests(),
         )
     else:
-        result = _apply_heat_rule(run_encode_apply, _heat_rule("Asked for heat."))
+        # Words that only repeat the name are a report and stop nothing.
+        result = _apply_heat_rule(
+            run_encode_apply,
+            _heat_rule("Heat is requested."),
+            more={ALSO: "rules: []\n"},
+        )
     assert result.exit_code == 0, result.run.outcome
     assert result.run.outcome["status"] == "apply_applied"
     result.apply.assert_called_once()
+    plan = result.apply.call_args.kwargs["apply_plan"]
+    if existing:
+        assert plan is None
+    else:
+        # The writer gets the bytes that the check has read, with every other file.
+        assert plan[0][ALSO] == b"rules: []\n"
+        assert (
+            plan[0][unread.RELATIVE_TARGET] == _heat_rule("Heat is requested.").encode()
+        )
 
 
 # What the encoder is told
@@ -560,14 +462,21 @@ def test_both_prompts_say_it_once(tmp_path):
 @pytest.mark.parametrize("role", ["rejected", "passing"])
 def test_a_repair_is_told_to_add_what_no_finding_names(role):
     candidate = evals.ValidationRetryCandidate(
-        _heating(), _case("metered"), context_role=role
+        _file(_fact()), "[]\n", context_role=role
     )
 
     def told(**options):
         text = evals._format_validation_retry_candidate(
             candidate, target_file_name="grant.yaml", **options
         )
-        return "Every input of the result needs its `description`" in text
+        flat = " ".join(text.split())
+        # The rule that the rest stays as it is, with this exception next to it.
+        stays = flat.find("the findings do not name stays word for word")
+        assert (stays >= 0) == (role == "passing")
+        if stays >= 0:
+            exception = "One exception: an input without a `description` gets one"
+            assert 0 < flat.index(exception) - stays < 300
+        return "Every input of the result needs its `description`" in flat
 
     assert told()
     # Such a repair can't change the module.
@@ -591,8 +500,7 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
     root = tmp_path / "rulespec-us" / "us-zz"
     draft = root / "policies" / "heating" / "grant.yaml"
     draft.parent.mkdir(parents=True)
-    draft.write_text(_heating(choices=[METERED]))
-    draft.with_name("grant.test.yaml").write_text(_case("wood"))
+    draft.write_text(_file(_fact("heating", description=WORDS)))
     pipeline = SimpleNamespace(
         policy_repo_path=root,
         source_citation_path=None,
@@ -602,14 +510,13 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
     compiled = ValidationResult(
         "compile", True, details={"input_catalog": _read("heating", "rent")}
     )
-    checked_for_descriptions(evals._apply_input_description_issues)(
+    evals._apply_input_description_issues(
         ci,
         compiled,
-        rulespec_file=tmp_path / "out" / "policies" / "heating" / "grant.yaml",
+        target=Path("policies/heating/grant.yaml"),
         policy_repo_root=tmp_path / "empty",
         validation_file=draft,
         pipeline=pipeline,
     )
-    first, second = ci.issues
-    assert "`rent`" in first and "`heating`" not in first
-    assert second.check == CHECK_CHOICES.id and "leave out 'wood'" in second
+    [issue] = ci.issues
+    assert "`rent`" in issue and "`heating`" not in issue

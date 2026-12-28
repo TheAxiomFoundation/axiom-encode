@@ -141,7 +141,6 @@
     "rulespec:engine-unread-key/rule": "structure",
     "rulespec:engine-unread-key/rule-field-beside-versions": "structure",
     "rulespec:engine-unread-key/version": "structure",
-    "rulespec:input-choices/missing": "structure",
     "rulespec:input-description/look-again": "structure",
     "rulespec:input-description/missing": "structure",
     "rulespec:proof-requirement-dropped": "proof",

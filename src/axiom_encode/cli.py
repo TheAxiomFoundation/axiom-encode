@@ -49421,32 +49421,47 @@ def _encode_apply_unread_input_record(
     )
 
 
-def _encode_apply_input_description_issues(
-    planned_bytes: Mapping[Path, bytes],
-    planned_module: Path | None,
+def _encode_apply_new_file_plan(
+    result,
+    apply_plan: tuple[dict[Path, bytes], bool] | None,
     *,
+    output_file: Path,
+    relative_output: Path,
+    supplemental_files: Mapping[Path, str],
     policy_repo_path: Path,
     compiled: Mapping[str, Any],
-) -> list[ValidationIssue]:
-    """The refusals of a new file's facts, on the bytes to review and sign.
+) -> tuple[tuple[dict[Path, bytes], bool] | None, list[ValidationIssue]]:
+    """The plan of a new file's bytes, and what keeps them from being signed.
 
-    The overlay's own validation doesn't hold this check, and its repairs can rewrite
-    the draft that has passed it. Reports are the draft's.
+    The repairs of the overlay can rewrite a draft that has its descriptions. So the
+    check reads the plan that is then signed and written; the writer compares it with
+    the validation snapshot. Reports are the draft's.
     """
 
-    if planned_module is None or (policy_repo_path / planned_module).exists():
-        return []
-    tests = planned_bytes.get(_rulespec_test_path(planned_module))
-    issues = find_input_description_issues(
-        planned_bytes[planned_module].decode("utf-8"),
-        module=_relative_output_to_anchor(
-            planned_module, policy_repo_path=policy_repo_path
-        ),
-        compiled=compiled,
-        tests=tests.decode("utf-8") if tests is not None else None,
-        module_path=planned_module.as_posix(),
-    )
-    return [issue for issue in issues if not issue_is_advisory(issue)]
+    module_path = relative_output.as_posix()
+    if (policy_repo_path / relative_output).exists():
+        return apply_plan, []
+    try:
+        if apply_plan is None:
+            apply_plan = _planned_apply_file_bytes(
+                output_file,
+                relative_output=relative_output,
+                supplemental_files=supplemental_files,
+                synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(
+                    result
+                ),
+            )
+        issues = find_input_description_issues(
+            apply_plan[0][relative_output].decode("utf-8"),
+            module=_relative_output_to_anchor(
+                relative_output, policy_repo_path=policy_repo_path
+            ),
+            compiled=compiled,
+            module_path=module_path,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        return None, [apply_plan_capture_issue(exc, module_path=module_path)]
+    return apply_plan, [issue for issue in issues if not issue_is_advisory(issue)]
 
 
 def _replacement_comparison_pair(
@@ -52692,6 +52707,15 @@ def _run_encode_attempt(
                                 companion_actuals=companion_actuals,
                             )
                             outcome["review_finding_noop"] = record
+                    apply_plan, new_file_issues = _encode_apply_new_file_plan(
+                        result,
+                        apply_plan,
+                        output_file=output_file,
+                        relative_output=relative_output,
+                        supplemental_files=supplemental_files,
+                        policy_repo_path=policy_repo_path,
+                        compiled=final_compile_details,
+                    )
                     unread_issue = None
                     if unread_input_record is not None:
                         names, unread_issue = unread_input_record
@@ -52719,12 +52743,7 @@ def _run_encode_attempt(
                             for issue in (review_issue, unread_issue)
                             if issue is not None
                         ),
-                        *_encode_apply_input_description_issues(
-                            planned_bytes,
-                            planned_module,
-                            policy_repo_path=policy_repo_path,
-                            compiled=final_compile_details,
-                        ),
+                        *new_file_issues,
                     ]
                     if final_issues:
                         can_apply = False
