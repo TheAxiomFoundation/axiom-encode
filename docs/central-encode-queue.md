@@ -674,25 +674,41 @@ axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
   when its top-level `rules` is missing, `null` or `[]`; `status`
   (`deferred` too), `module.deferred_outputs`, `inputs` and `imports` are
   not rules, and any other `rules` value counts as rules (fail closed). A
-  citation that only zero-rule modules name (no module with rules names it,
-  also not in the source of a rule) goes to `--empty-output`. Its source
-  `rulespec-main-empty` (`model.ATTEMPT_UNIT_ONLY_SOURCES`) blocks the
-  citation's own unit, for every version, and never the units above or
-  below it: such a module encodes nothing, so the text around it is not
-  encoded. A new encode of the empty unit itself goes through the
-  replacement lane. Only a version-less `blocked` entry that no other
-  source names is unit-only; every other entry keeps the tree rule. The
-  publish refuses a line under that label that is not a landed citation
-  with no version. `build`, `seed` and the kit's re-check use the same
-  rule (`build.scan_rulespec_landed`). Without `--empty-output`, every
-  citation goes to `--output` and blocks the tree, as before. The label is
-  a plain `local-runner` source: code without this rule reads the list and
-  blocks the tree for it (more, never less).
-  The first publish with the split moves those entries from `rulespec-main`
-  to `rulespec-main-empty` (no entry is lost); when `rulespec-main` shrinks
-  by more than 20 percent of what it named, the guard asks for
-  `--allow-shrink`. On `rulespec-us` main of 2026-12-27 (scope all): 718 of
-  18,897 citations, 3.8 percent.
+  zero-rule module counts as empty only when its file is the target path
+  of every citation it names (`build.at_own_target`). One that cites a
+  broader citation than its file (`.../275/24/a/3.yaml` citing
+  `us/regulation/7/275/24`) or a narrower one keeps the tree rule: its file
+  blocks the unit at its own path in the build and the kit, so the attempt
+  list must block it too. A citation that only such empty modules name (no
+  module with rules names it, also not in the source of a rule) goes to
+  `--empty-output`. Its source `rulespec-main-empty`
+  (`model.ATTEMPT_UNIT_ONLY_SOURCES`) blocks the citation's own unit, for
+  every version, and never the units above or below it: such a module
+  encodes nothing, so the text around it is not encoded. A new encode of
+  the empty unit itself goes through the replacement lane. Only a
+  version-less `blocked` entry that no other source names is unit-only;
+  every other entry keeps the tree rule.
+- **The label takes only the landed import.** The publish refuses a line
+  under `rulespec-main-empty` that is not `already_cited_on_main` with no
+  version, that lacks `rulespec_commit` or `modules`, or that has
+  `runner_version` or `citing_modules` (a runner's skip line).
+- **The build uses the same rule** (`build.scan_rulespec_landed`, in
+  `build`, `seed` and the kit's `units_on_main`). Its citation regex stops
+  at a space, so a citation with a space (4 New Hampshire `He-W` rows on
+  2026-12-27) is not empty there: 706 empty paths against the import's
+  710, fail closed. The scan now reads every module as YAML: about 3.8 s
+  against 0.5 s on `rulespec-us`, once per kit screen batch and per build
+  or seed.
+- **Without `--empty-output`**, every citation goes to `--output` and
+  blocks the tree, as before. The label is a plain `local-runner` source:
+  code without this rule reads the list and blocks the tree for it (more,
+  never less).
+- **The first split publish needs `--allow-shrink` once.** It moves entries
+  from `rulespec-main` to `rulespec-main-empty`. No entry is lost, but an
+  entry that moves from the tree rule to its own unit blocks less: the
+  publish counts it as a downgrade, as a weaker outcome. So a wrong split
+  (a citation with rules in the empty file) is refused the same way. On
+  `rulespec-us` main of 2026-12-27 (scope all): 710 of 18,897 citations.
 - **Known wording.** The `unblock` text of such a unit says "attempted on
   machine 1 at an unknown version (blocked, rulespec-main, ...)". A source
   kind of its own (for example `rulespec-main`) would fix the wording, but

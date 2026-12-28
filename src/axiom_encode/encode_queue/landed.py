@@ -23,8 +23,11 @@ kind of its own would fix the wording later, but older kits would refuse it.
 rules name (``build.has_rules``) to a second file, for ``--results
 rulespec-main-empty=FILE``. Their attempts block their own unit only, never
 the units above or below it (``model.ATTEMPT_UNIT_ONLY_SOURCES``): such a
-module encodes nothing, so the text around it is not encoded. Without the
-option every citation goes to ``--output`` and blocks the tree, as before.
+module encodes nothing, so the text around it is not encoded. A zero-rule
+module counts only at the target path of each citation it names
+(``build.at_own_target``); one at another path keeps the tree rule. Without
+the option every citation goes to ``--output`` and blocks the tree, as
+before.
 
 The citations of a module are ``module.source_verification.corpus_citation_path``
 and every entry of ``module.source_verification.corpus_citation_paths``. A
@@ -54,7 +57,7 @@ from typing import Any
 import yaml
 
 from axiom_encode.encode_queue import model
-from axiom_encode.encode_queue.build import has_rules
+from axiom_encode.encode_queue.build import at_own_target, has_rules
 from axiom_encode.encode_queue.model import QueueError
 
 LANDED_OUTCOME = "already_cited_on_main"
@@ -273,12 +276,18 @@ def landed(
             raise QueueError(f"{path}: {error}") from None
         counts[f"modules_{how}"] += 1
         ruled = has_rules(document)
+        if not ruled:
+            counts["modules_zero_rules"] += 1
+            if not at_own_target(path, found):
+                # A zero-rule module at another path than the target of its
+                # citation keeps the tree rule (fail closed): its file
+                # blocks the unit at its own path in the build and the kit.
+                counts["modules_zero_rules_off_target"] += 1
+                ruled = True
         if ruled:
             # A path that a module with rules names, also in the source of
             # one rule, is not empty (as in the build).
             with_rules.update(_named_anywhere(document))
-        else:
-            counts["modules_zero_rules"] += 1
         if not found:
             uncited.append(path)
         for citation in found:

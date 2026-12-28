@@ -1526,6 +1526,11 @@ class EncodeQueue:
                     lost_set.add(entry["citation"])
                 elif (
                     _ATTEMPT_RANK[new[key]["outcome"]] > _ATTEMPT_RANK[entry["outcome"]]
+                ) or (
+                    # A move from the tree rule to its own unit only
+                    # (model.ATTEMPT_UNIT_ONLY_SOURCES) blocks less too.
+                    not model.attempt_unit_only(entry)
+                    and model.attempt_unit_only(new[key])
                 ):
                     downgraded_set.add(entry["citation"])
             lost_attempts = sorted(lost_set)

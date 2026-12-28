@@ -139,13 +139,37 @@ def has_rules(document: Any) -> bool:
     return not (rules is None or (isinstance(rules, list) and not rules))
 
 
+def at_own_target(path: str, citations: Iterable[str]) -> bool:
+    """Whether the module file ``path`` is the target path of every citation
+    it names (``model.target_path``), and it names one at least.
+
+    A zero-rule module counts as empty only there. One at another path (it
+    cites a broader or a narrower citation than its file) keeps the tree
+    rule: its file blocks the unit at its own path (``target in
+    main_modules``), which the attempt list of its citation would not do
+    (fail closed). A citation with no target path is not at it.
+    """
+
+    named = list(citations)
+    if not named:
+        return False
+    for citation in named:
+        try:
+            if model.target_path(citation) != path:
+                return False
+        except QueueError:
+            return False
+    return True
+
+
 def scan_rulespec_landed(rulespec_root: Path) -> tuple[set[str], set[str], set[str]]:
     """Module files, cited corpus paths, and the cited paths that only
     modules with zero rules name (``empty``), of a RuleSpec checkout.
 
     A path is in ``empty`` only when every module whose text names it has
-    zero rules (:func:`has_rules`). A module that is not valid YAML counts
-    as one with rules (fail closed).
+    zero rules (:func:`has_rules`) and sits at the target path of every
+    citation it names (:func:`at_own_target`). A module that is not valid
+    YAML counts as one with rules (fail closed).
     """
 
     modules: set[str] = set()
@@ -167,7 +191,7 @@ def scan_rulespec_landed(rulespec_root: Path) -> tuple[set[str], set[str], set[s
             document = yaml.load(text, Loader=_LOADER)  # noqa: S506 - safe loader
         except yaml.YAMLError:
             document = None
-        if has_rules(document):
+        if has_rules(document) or not at_own_target(relative.as_posix(), named):
             with_rules.update(named)
     return modules, cited, cited - with_rules
 

@@ -685,6 +685,11 @@ RUNNER_OUTCOMES = {
 }
 # Records of results.jsonl that are not attempts: not published.
 RUNNER_NOTES = ("review_retry_not_run",)
+# The fields of a line of the landed import (landed_attempts.py), and fields
+# that only a runner writes: a file under a unit-only label needs the first
+# and refuses the second.
+LANDED_LINE_FIELDS = ("rulespec_commit", "modules")
+RUNNER_LINE_FIELDS = ("runner_version", "citing_modules")
 
 
 def _runner_time(row: dict[str, Any]) -> str | None:
@@ -741,11 +746,15 @@ def read_results_file(path: Path, label: str) -> tuple[list[dict[str, str]], dic
             continue
         version = record.get("encoder_version") or ""
         if label in model.ATTEMPT_UNIT_ONLY_SOURCES and (
-            outcome != "already_cited_on_main" or version
+            outcome != "already_cited_on_main"
+            or version
+            or not all(key in record for key in LANDED_LINE_FIELDS)
+            or any(key in record for key in RUNNER_LINE_FIELDS)
         ):
             # Its attempts block their own unit only: only the landed import
             # of zero-rule modules writes this label (landed_attempts.py
-            # --empty-output), never a runner.
+            # --empty-output), never a runner (a runner's skip line also says
+            # already_cited_on_main, with its own fields).
             raise QueueError(
                 f"results file {label}: line {number} is not a landed citation "
                 f"with no version; the label {label} is only for the zero-rule "
