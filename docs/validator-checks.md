@@ -78,19 +78,31 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   taxpayers in its title. Another rule that is named as a tax and quotes the
   schedule has to follow it too, on `taxable_income` or on another amount it
   reads. If it reads more than one amount, it has to do so with each setting of
-  the others that a case gives, in any order of the cases. Each row then needs an
-  asserted case inside it. The finding says which
-  of these a quoting rule missed. A schedule whose last row runs on into more
+  the others that a case gives, in any order of the cases. So a rule that adds
+  something to the table's tax takes that tax from the table's own rule, by an
+  import if it's in another file, and quotes its own sentence, not a row of the
+  table. Each row then needs an asserted case inside it. The finding says which of
+  these a quoting rule missed. A schedule whose last row runs on into more
   words, such as `, but not more than $5,000`, keeps the ordinary reading. Two
   printed forms are read: that of the yearly IRS papers, and that of the U.S.
   Code. In both, a table has at least three rows, and its rates are whole
   percentages. The second form has the column heads `If taxable income is:` and
   `The tax is:`, bars between the cells, and below the heads only whole rows, one
-  a line, from `Not over` to a last `Over` without an upper bound. The page has to
-  end with this table. With any other line in it, or with any text after it, a new
-  paragraph such as `(b)` included, the ordinary reading stays. That
-  reading runs first on every page, and a module that it accepts stays accepted,
-  also with an advisory finding.
+  a line, from `Not over` to a last `Over` without an upper bound:
+
+  ```
+  | If taxable income is: | The tax is: |
+  | ---------- | ---------- |
+  | Not over $1,000 | 10% of taxable income. |
+  | Over $1,000 but not over $4,000 | $100, plus 20% of the excess over $1,000. |
+  | Over $4,000 | $700, plus 30% of the excess over $4,000. |
+  ```
+
+  The line of dashes below the heads is needed, and so are the full stop and the bar
+  that end each row. The page has to end with this table. With any other line in it,
+  or with any text after it, a new paragraph such as `(b)` included, the ordinary
+  reading stays. That reading runs first on every page, and a module that it accepts
+  stays accepted, also with an advisory finding.
 - A schedule boundary needs a case at that exact income for that same schedule.
   At a shared endpoint the row that ends there gives the result. When a
   schedule starts on an earlier page, its first printed bound needs a case with

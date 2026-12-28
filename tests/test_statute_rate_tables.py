@@ -149,8 +149,21 @@ def test_refuse(wrong):
 
 def test_each_row_and_each_bound_needs_a_case():
     payload, cases = example()
+
+    def missing(kept):
+        """The checks that refuse the module, and the place that each one names."""
+        issues = partition_by_enforcement(_analyze(LAW, payload, kept).issues)[0]
+        return {(issue.check, issue.subject.span) for issue in issues}
+
+    words = LINES[2].strip("| .\n")
+    start = LAW.index(words)
+    row = f"{start}:{start + len(words)}"
+    bound = ("complete-source-unit:tests/boundary-unexercised", row)
+    inside = ("complete-source-unit:tests/formula-branch-unwitnessed", row)
     kept = [c for c in cases if not 4000 < c["input"][X] <= 9000]
-    assert any("$700, plus 30%" in s for s in findings(LAW, payload, kept))
+    assert missing(kept) == {inside, bound}
+    # The case a dollar below the bound still shows the row.
+    assert missing([c for c in cases if c["input"][X] != 9000]) == {bound}
     kept = [c for c in cases if c["input"][X] != 4000]
     (issue,) = findings(LAW, payload, kept)
     assert "boundary input" in issue and "=4000" in issue
