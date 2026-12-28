@@ -79,7 +79,12 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   schedule has to follow it too, on `taxable_income` or on another amount it
   reads. Each row then needs an asserted case inside it. The finding says which
   of these a quoting rule missed. A schedule whose last row runs on into more
-  words, such as `, but not more than $5,000`, keeps the ordinary reading. That
+  words, such as `, but not more than $5,000`, keeps the ordinary reading. Two
+  printed forms are read: that of the yearly IRS papers, and that of the U.S.
+  Code. The second has the column heads `If taxable income is:` and
+  `The tax is:`, bars between the cells, and below the heads only whole rows, one
+  a line, from `Not over` on. A table with any other line keeps the ordinary
+  reading. The ordinary
   reading runs first on every page, and a module that it accepts stays accepted,
   also with an advisory finding.
 - A schedule boundary needs a case at that exact income for that same schedule.
