@@ -1,3 +1,21 @@
+## 0.2.2576
+
+- A printed last day is no start (#3425)
+- Test the floor commit against main's line also on a dispatched branch (#3420)
+
+## 0.2.2575
+
+- An expression date is a start only when the corpus says that it is one (#3006)
+- Programs: refuse one in which a tool changed the assembler's own rules (#3369)
+- Programs: a first and a last day for each program and each of its rules (#3368)
+- Store central queue lists as an index and content-named shards (#3409)
+- Programs: refuse a program about anything but people and their units (#3364)
+
+## 0.2.2574
+
+- Let an entry settle words that only describe an arithmetic step (#3348)
+- Test assembled programs with the composer pinned for them (#3366)
+
 ## 0.2.2573
 
 - Give the content read one standard for start dates (#3410)
