@@ -103,8 +103,10 @@ def test_a_us_statute_or_regulation_prompt_offers_an_input(tmp_path, citation):
         "When a filing-status rule forbids the input and no export exists, defer only "
         "that output",
         "an exception in the opening words of a parent paragraph applies only to the "
-        "result that the parent states: when this unit states another result, leave that "
-        "exception out;",
+        "result that the parent states. This explains the surrounding-context lines and "
+        "has the same rank. Keep the exception when this unit completes the parent's "
+        "sentence, states a part of the same result, or is covered by the exception's own "
+        "words. When this unit states another result, leave it out;",
         "name the input for the limit being met or exceeded, never `subject_to_...`",
         "A number, rate, or date that this unit prints is a `kind: parameter` rule",
         "Only when the whole unit says nothing but that another provision applies "

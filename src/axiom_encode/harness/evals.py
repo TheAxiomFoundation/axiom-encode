@@ -14983,8 +14983,10 @@ _NAMED_PROVISION_INPUT_RULE = """\
     Boolean of the exception. For such an amount this form replaces the rule against an
     exception that stands only in a standalone helper;
   - an exception in the opening words of a parent paragraph applies only to the
-    result that the parent states: when this unit states another result, leave
-    that exception out;
+    result that the parent states. This explains the surrounding-context lines
+    and has the same rank. Keep the exception when this unit completes the
+    parent's sentence, states a part of the same result, or is covered by the
+    exception's own words. When this unit states another result, leave it out;
   - `subject to` a cited limit: name the input for the limit being met or
     exceeded, never `subject_to_...`. `Notwithstanding section X` needs no
     input;
