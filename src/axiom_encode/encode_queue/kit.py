@@ -13,7 +13,8 @@ Per batch it
    attestation names a build commit on origin/main's first-parent line that
    declares the runtime's version and contains
    ``CONTRIBUTOR_RUNTIME_FLOOR_COMMIT``, and this
-   checkout is the signing version; no API key, provider, R2 or Supabase variable is
+   checkout is the signing version and contains the merge of that version's
+   bump on origin/main (not only the bump's own commit); no API key, provider, R2 or Supabase variable is
    set; the Codex subscription login file exists (it is never read); no other
    encode, runner or signing supervisor runs; enough disk; the lid is open
    and the battery is not low;
@@ -408,6 +409,10 @@ class Probe:
     declared_version: Callable[[str], str | None] = lambda commit: None
     # Whether the fetch of origin main in this checkout succeeded; None: unknown.
     main_fetched: bool | None = None
+    # This axiom-encode checkout (:func:`checkout_state`): its HEAD, whether it
+    # is shallow, the merge of the signing version's bump on origin/main, and
+    # whether HEAD contains it. None: not read, which preflight refuses.
+    checkout: dict[str, Any] | None = None
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -451,6 +456,7 @@ class Probe:
             ),
             declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
             main_fetched=main_fetched,
+            checkout=checkout_state(REPO_ROOT, signing_version),
         )
 
 
@@ -537,6 +543,111 @@ def declared_version_at(repo: Path, ref: str) -> str | None:
     return match.group(1) if match else None
 
 
+# How far back origin/main's first-parent commits that change
+# src/axiom_encode/__init__.py are read to find where the version arrived.
+VERSION_ARRIVAL_DEPTH = 50
+
+
+def version_arrival(repo: Path, ref: str, version: str) -> str | None:
+    """The commit on ``ref``'s first-parent line where it reached ``version``.
+
+    That is the merge of the version's bump: the first first-parent commit that
+    declares ``version`` while its first parent does not (the commit that the
+    install steps call ``COMMIT``). Only version bumps change the version, so
+    it holds every pull request that merged before the bump's merge. None when
+    the history cannot be read or does not show the arrival (a missing ref, a
+    shallow boundary, or ``ref`` at another version).
+    """
+
+    commits = _git_out(
+        repo,
+        "log",
+        "--first-parent",
+        f"--max-count={VERSION_ARRIVAL_DEPTH}",
+        "--format=%H",
+        ref,
+        "--",
+        "src/axiom_encode/__init__.py",
+    )
+    for commit in (commits or "").split():
+        if declared_version_at(repo, commit) != version:
+            return None
+        parent = _git_out(repo, "rev-parse", "--verify", "-q", f"{commit}^1")
+        if parent is None:
+            return None
+        if declared_version_at(repo, parent) != version:
+            return commit
+    return None
+
+
+def checkout_state(repo: Path, signing_version: str | None) -> dict[str, Any]:
+    """This checkout's HEAD and whether it contains the signing version's merge.
+
+    Read from the local git data only (after the fetch of origin main). A
+    checkout at a bump's own commit declares the signing version but lacks the
+    pull requests that merged between the bump's base and its merge; only a
+    checkout that contains the merge has them.
+    """
+
+    shallow = _git_out(repo, "rev-parse", "--is-shallow-repository")
+    state: dict[str, Any] = {
+        "head": _git_out(repo, "rev-parse", "--verify", "-q", "HEAD^{commit}"),
+        "shallow": {"true": True, "false": False}.get(shallow or ""),
+        "signing_merge": None,
+        "contains": None,
+    }
+    if signing_version and state["shallow"] is False and state["head"]:
+        merge = version_arrival(repo, MAIN_REF, signing_version)
+        state["signing_merge"] = merge
+        if merge:
+            state["contains"] = commit_is_ancestor(repo, merge, state["head"])
+    return state
+
+
+def _checkout_commit_problems(
+    signing: str, probe: Probe, report: dict[str, Any]
+) -> list[str]:
+    """Problems when this checkout lacks the merge of the signing bump."""
+
+    state = probe.checkout or {}
+    head = state.get("head")
+    merge = state.get("signing_merge")
+    report["checkout_commit"] = head
+    report["signing_version_merge"] = merge
+    if state.get("shallow") is True:
+        return [
+            "this axiom-encode checkout is shallow, so preflight cannot check "
+            f"that it contains the merge of the {signing} version bump: run "
+            "`git fetch --unshallow origin`, then pull main"
+        ]
+    if state.get("shallow") is not False or not isinstance(head, str):
+        return [
+            "cannot read the commit of this axiom-encode checkout with git: "
+            "use a full git clone of axiom-encode and pull main"
+        ]
+    if not isinstance(merge, str):
+        return [
+            f"cannot find the merge of the {signing} version bump on "
+            "origin/main in this axiom-encode checkout: fetch origin main, "
+            "then pull main"
+        ]
+    contains = state.get("contains")
+    if contains is True:
+        return []
+    if contains is None:
+        return [
+            f"cannot check that this axiom-encode checkout ({head[:12]}) "
+            f"contains {merge[:12]}, the merge of the {signing} version bump: "
+            "fetch origin main, then pull main"
+        ]
+    return [
+        f"this axiom-encode checkout ({head[:12]}) declares {signing} but does "
+        f"not contain {merge[:12]}, the merge of the {signing} version bump "
+        "on main; a bump's own commit lacks the pull requests that merged "
+        "before its merge: pull main"
+    ]
+
+
 def _fetch_main(repo: Path) -> bool:
     return _git_out(repo, "fetch", "--quiet", "origin", "main") is not None
 
@@ -611,6 +722,8 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
             f"this axiom-encode checkout is {probe.checkout_version}, main is "
             f"{signing}: pull main"
         )
+    elif signing:
+        problems.extend(_checkout_commit_problems(signing, probe, report))
     if runtime and version_tuple(runtime) < version_tuple(MINIMUM_RUNTIME_VERSION):
         problems.append(
             f"runtime {runtime} is older than {MINIMUM_RUNTIME_VERSION}, "
