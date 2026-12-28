@@ -53,6 +53,7 @@ STATUTES_NEXT = ("us", "statute", "2026-02-01-statutes-next")
 SECOND = ("us", "statute", "2026-01-02-second")
 SECOND_NEXT = ("us", "statute", "2026-02-02-second-next")
 AMENDING = ("us", "statute", "2026-01-03-amending")
+THIRD = ("us", "statute", "2026-01-20-third")
 AMENDING_NEXT = ("us", "statute", "2026-02-03-amending-next")
 UNIT = "us/manual/ssa/poms/si/1/block-14"
 SECTION = "us/statute/8/1641"
@@ -213,6 +214,40 @@ def test_two_cited_texts_of_two_moved_files_carry_and_name_both(tmp_path):
         (_file(STATUTES), _file(STATUTES_NEXT)),
         (_file(SECOND), _file(SECOND_NEXT)),
     )
+
+
+def _own_set(root: Path, texts, next_texts, more=()):
+    """The unit (OTHER) and the cited text stand in one file, which moves."""
+
+    _write_rows(root, STATUTES, _rows(STATUTES, texts))
+    _write_rows(root, STATUTES_NEXT, _rows(STATUTES_NEXT, next_texts))
+    old, new = [STATUTES, *more], [STATUTES_NEXT, *more]
+    attestation = _real_attestation(root, old, OTHER)
+    return _classify(root, attestation, old=old, new=new, cited_paths=[OTHER, CITED])
+
+
+@pytest.mark.parametrize("cut_out", [False, True])
+def test_a_cited_text_in_the_units_own_file_moves_with_it(tmp_path, cut_out):
+    texts = {**_cut_out("(a) In general."), OTHER: "The unit."}
+    texts = texts if cut_out else _statutes()
+    verdict = _own_set(tmp_path, texts, texts)
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+    assert verdict.successor_file == _file(STATUTES_NEXT)
+    assert verdict.cited_successor_files == ()
+
+
+def test_a_row_of_a_set_that_both_releases_have_does_not_matter(tmp_path):
+    texts = _statutes(texts={NINTH: {"body": "Title 9.", "version": SECOND[2]}})
+    _world(tmp_path, texts, texts)
+    _write_rows(tmp_path, SECOND, _rows(SECOND, {NINTH + "/a": "(a) One."}))
+    old = [MANUAL, STATUTES, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, STATUTES_NEXT, SECOND],
+    )
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
 
 
 def test_the_new_release_may_lie_in_a_folder_without_the_old_file(tmp_path):
@@ -486,12 +521,47 @@ def test_another_replaced_file_near_the_cited_text_still_refuses(tmp_path):
     )
 
 
-def test_a_file_that_stays_with_a_row_of_the_new_set_still_refuses(tmp_path):
-    """The successor's scope makes a row active in a file that didn't change."""
+def _dormant_reason(scope, *others) -> str:
+    return (
+        f"{_file(scope)} holds rows of a scope that only one of the releases has: "
+        + ", ".join("/".join(other) for other in others)
+    )
+
+
+@pytest.mark.parametrize("unit", [UNIT, CITED], ids=["cited", "own text"])
+@pytest.mark.parametrize(
+    "place", [CITED + "/9", "us/statute/8", NINTH], ids=["below", "above", "elsewhere"]
+)
+@pytest.mark.parametrize("wakes", [True, False], ids=["wakes", "falls asleep"])
+def test_a_row_of_a_third_set_in_a_moved_file_refuses(tmp_path, wakes, place, unit):
+    """The row is the same in both files, but only one release reads it."""
+
+    texts = _statutes(texts={place: {"body": "Another row.", "version": THIRD[2]}})
+    _world(tmp_path, texts, texts)
+    _write_rows(tmp_path, THIRD, _rows(THIRD, {"us/statute/10/1": "Title 10."}))
+    old, new = [MANUAL, STATUTES], [MANUAL, STATUTES_NEXT]
+    (new if wakes else old).append(THIRD)
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, unit),
+        old=old,
+        new=new,
+        cited_paths=[unit, CITED],
+    )
+    _assert_refused(verdict)
+    assert verdict.reasons == (_dormant_reason(STATUTES_NEXT, THIRD),)
+
+
+@pytest.mark.parametrize("named", [STATUTES, STATUTES_NEXT], ids=["left", "came"])
+@pytest.mark.parametrize("place", [CITED + "/9", NINTH], ids=["below", "elsewhere"])
+def test_a_file_that_stays_with_a_row_of_a_set_that_moved_refuses(
+    tmp_path, place, named
+):
+    """The moved scope is what decides whether the unchanged row is read."""
 
     _world(tmp_path)
-    waiting = {"body": "Section 1.", "version": STATUTES_NEXT[2]}
-    _write_rows(tmp_path, SECOND, _rows(SECOND, {NINTH: waiting}))
+    row = {"body": "Another row.", "version": named[2]}
+    _write_rows(tmp_path, SECOND, _rows(SECOND, {place: row}))
     old = [MANUAL, STATUTES, SECOND]
     verdict = _classify(
         tmp_path,
@@ -500,8 +570,7 @@ def test_a_file_that_stays_with_a_row_of_the_new_set_still_refuses(tmp_path):
         new=[MANUAL, STATUTES_NEXT, SECOND],
     )
     _assert_refused(verdict)
-    (reason,) = verdict.reasons
-    assert reason.startswith(f"{_file(SECOND)} holds rows of a scope")
+    assert verdict.reasons == (_dormant_reason(SECOND, named),)
 
 
 def test_without_both_corpora_a_moved_cited_text_is_not_followed(tmp_path):
@@ -536,6 +605,36 @@ def test_another_source_document_of_the_section_itself_refuses(tmp_path):
     attestation = _world(tmp_path, texts(STATUTES), texts(STATUTES_NEXT))
     verdict = _classify(tmp_path, attestation, cited_paths=[UNIT, SECTION])
     _assert_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
+
+
+def test_another_heading_beside_a_cut_out_text_in_the_units_file_refuses(tmp_path):
+    row = {"body": "(a) In general.", "heading": "One"}
+    unit = {OTHER: "The unit."}
+    verdict = _own_set(
+        tmp_path,
+        {**_cut_out(row), **unit},
+        {**_cut_out({**row, "heading": "Two"}), **unit},
+    )
+    _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+
+
+def test_another_source_document_of_a_text_in_the_units_file_refuses(tmp_path):
+    def texts(scope):
+        source = "sources/{}/{}/{}/second.txt".format(*scope)
+        row = {"body": _statutes()[CITED], "source_path": source}
+        return _statutes(texts={CITED: row})
+
+    _source(tmp_path, STATUTES, "second.txt", "one document\n")
+    _source(tmp_path, STATUTES_NEXT, "second.txt", "another document\n")
+    verdict = _own_set(tmp_path, texts(STATUTES), texts(STATUTES_NEXT))
+    _assert_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
+
+
+def test_a_second_file_that_holds_a_text_in_the_units_file_refuses(tmp_path):
+    second = {CITED: {"body": "The same path.", "version": "2026-01-30-nowhere"}}
+    _write_rows(tmp_path, SECOND, _rows(SECOND, second))
+    verdict = _own_set(tmp_path, _statutes(), _statutes(), more=[SECOND])
+    _assert_refused(verdict, SuccessorRefusal.AMBIGUOUS)
 
 
 # --- the readings that get no such proof ---------------------------------------
@@ -783,14 +882,18 @@ def test_the_dry_run_reads_the_two_releases_from_two_folders(tmp_path, capsys):
     assert row["cited_successor_files"] == [[_file(STATUTES), _file(STATUTES_NEXT)]]
 
 
-@pytest.mark.parametrize("changed", [False, True])
-def test_the_guard_carries_only_a_cited_text_with_its_twins(tmp_path, changed):
-    texts = {CITED: "(b) Other words."} if changed else {}
-    attestation = _world(tmp_path, next_texts=_statutes(texts=texts))
+@pytest.mark.parametrize("case", ["same", "changed", "wakes"])
+def test_the_guard_carries_only_a_cited_text_with_its_twins(tmp_path, case):
+    carried = case == "same"
+    third = {CITED + "/9": {"body": "(9) one more.", "version": THIRD[2]}}
+    texts = _statutes(texts=third if case == "wakes" else {})
+    words = {CITED: "(b) Other words."} if case == "changed" else {}
+    attestation = _world(tmp_path, texts, {**texts, **words})
+    _write_rows(tmp_path, THIRD, _rows(THIRD, {NINTH: "Title 9."}))
     repo, manifest = _repo(tmp_path, attestation)
     old = bind_test_corpus_release(tmp_path, "rel-a", [MANUAL, STATUTES])
     later = "2026-08-01T00:00:00Z"
-    new = _release(tmp_path, "rel-b", [MANUAL, STATUTES_NEXT], later)
+    new = _release(tmp_path, "rel-b", [MANUAL, STATUTES_NEXT, THIRD], later)
     base = {WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}
     opened, report = carry.open_guard_carry(
         repo,
@@ -806,7 +909,7 @@ def test_the_guard_carries_only_a_cited_text_with_its_twins(tmp_path, changed):
         accepted = carry.guard_carry_accepts(
             attestation, manifest, manifest_label="block-14.json"
         )
-    assert accepted is not changed, report
-    assert report["carried"] == ([] if changed else ["block-14.json"])
+    assert accepted is carried, report
+    assert report["carried"] == (["block-14.json"] if carried else [])
     refused = {"block-14.json": CarryStatus.CONTEXT_CHANGED.value}
-    assert report["refused"] == (refused if changed else {})
+    assert report["refused"] == ({} if carried else refused)

@@ -40,7 +40,9 @@ release objects' signatures, and from them:
    unit's A resolution equals the manifest's attestation; the unit's amendment
    context (documents and request) is absent in both or identical in both, and
    every amendment document resolves identically; and no row of an unchanged
-   closed-pair artifact names a scope that B adds (a dormant row).
+   closed-pair artifact or of a successor file (rule 5) names another scope
+   that only one of the two releases has (a dormant row: only a release that
+   lists the scope reads it).
 5. Successor file (rule 4 required): when the attested unit file is not in B,
    the unit is re-resolved in B by its requested citation. It carries only
    when the file it resolves to is a successor proven by the two signed
@@ -54,14 +56,15 @@ release objects' signatures, and from them:
    its own file masked, and every row of either file in a reference's lineage
    has an identical twin in the other. Each failed condition is refused with
    a ``SuccessorRefusal`` code. Components must still be byte-identical.
-   The same proof holds for a citation of the module files that the manifest
-   binds (``_cited_successor``): when the file it reads left B, every row the
-   reading takes from that file must be proven against one successor file, the
-   reading must be the same at the same relative place, and the lineage rows of
-   the two files must be twins. Every row of the reading counts as a reference
-   there, also one beside a text that is cut out of a row above it. A cited
-   text composed of several rows may move, unlike the unit's own. Amendment
-   documents, import candidates and probe paths get no such proof of their own.
+   The same proof holds for every citation of the module files that the
+   manifest binds (``_cited_successor``), in the unit's own file or in another
+   one: when the file it reads left B, every row the reading takes from that
+   file must be proven against one successor file, the reading must be the same
+   at the same relative place, and the lineage rows of the two files must be
+   twins. Every row of the reading counts as a reference there, also one beside
+   a text that is cut out of a row above it. A cited text composed of several
+   rows may move, unlike the unit's own. Amendment documents, import candidates
+   and probe paths get no such proof of their own.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -514,6 +517,12 @@ def _file_version(provision_file: str) -> str | None:
     return provision_file[: -len(_PROVISIONS_SUFFIX)].rsplit("/", 1)[1]
 
 
+def _file_scope(provision_file: str) -> str:
+    """``<jurisdiction>/<class>/<version>`` of a canonical provisions path."""
+
+    return provision_file[len(_PROVISIONS_PREFIX) : -len(_PROVISIONS_SUFFIX)]
+
+
 def _source_root(provision_file: str) -> str | None:
     """``sources/<jurisdiction>/<class>/<version>/`` of a provisions path."""
 
@@ -909,28 +918,30 @@ def classify_attestation_carry(
             reasons.append(f"{reference} does not resolve in both releases")
             continue
         proven = successor
-        if not _same_reading(result_a, result_b, successor):
-            found: _SuccessorPair | str | None = None
-            if not may_be_absent and reference not in amendment_citations:
-                found = _cited_successor(
-                    result_a,
-                    result_b,
-                    attested=attested,
-                    target=target,
-                    old_files=old_files,
-                    new_files=new_files,
-                    view_b=view_b,
-                )
-            if not isinstance(found, _SuccessorPair):
+        cited = not may_be_absent and reference not in amendment_citations
+        if cited and result_a != result_b:
+            found = _cited_successor(
+                result_a,
+                result_b,
+                attested=attested,
+                target=target,
+                old_files=old_files,
+                new_files=new_files,
+                view_b=view_b,
+            )
+            if isinstance(found, str):
                 reasons.append(f"{reference} resolves differently in the two releases")
-                reasons.extend([found] if found else [])
+                reasons.append(found)
                 continue
             proven = found
             # A reading can be cut out of a row above it or put together from
             # others. Those rows are references too, as for the unit's own text.
             read_rows.extend(row["citation_path"] for row in _read_rows(result_a))
-            if found not in cited_successors:
+            if found not in (successor, *cited_successors):
                 cited_successors.append(found)
+        elif not _same_reading(result_a, result_b, successor):
+            reasons.append(f"{reference} resolves differently in the two releases")
+            continue
         if not result_b.files:
             reasons.append(f"{reference} resolved to no provisions file")
         for path, digest in result_b.files:
@@ -959,9 +970,8 @@ def classify_attestation_carry(
         *amendment_citations,
         *read_rows,
     )
-    for pair in (successor, *cited_successors):
-        if pair is None:
-            continue
+    pairs = [pair for pair in (successor, *cited_successors) if pair is not None]
+    for pair in pairs:
         # The attested file and its successor are compared row by row on
         # every row in a reference's lineage; every other replaced file keeps
         # the rule that none of its rows may be in that lineage.
@@ -997,15 +1007,24 @@ def classify_attestation_carry(
             and _same_reading(probe_a[0], probe_b[0], successor)
         ):
             reasons.append(f"{probe} reads differently in the two releases")
-    gained_set = set(gained)
-    for path, _digest in closed_files:
-        if path in replaced or path not in new_files:
-            # The new release reads only the files that it lists.
-            continue
-        dormant = sorted(view_b.row_scopes(path) & gained_set)
+    # A release reads a row only when it lists the scope that the row names. So
+    # no row of a file that stays or of a successor may name another scope that
+    # only one of the two releases has. The moved file needs no look of its
+    # own: its rows near a reference have their twins in the successor.
+    one_sided = _scopes_in_pairs(attested, closed_pairs) ^ _scopes_in_pairs(
+        target, closed_pairs
+    )
+    compared = [
+        path
+        for path, _digest in closed_files
+        if path in new_files and path not in replaced
+    ]
+    compared += [pair.b_file[0] for pair in pairs]
+    for path in compared:
+        dormant = sorted((view_b.row_scopes(path) & one_sided) - {_file_scope(path)})
         if dormant:
             reasons.append(
-                f"{path} holds rows of a scope the new release adds: "
+                f"{path} holds rows of a scope that only one of the releases has: "
                 + ", ".join(dormant)
             )
     if reasons:
