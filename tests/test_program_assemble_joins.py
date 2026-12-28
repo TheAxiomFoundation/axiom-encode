@@ -871,7 +871,9 @@ def test_what_a_table_is_indexed_by_can_be_answered(
     program.map()
     write_facts(program.root, {**FACTS, "age": ("Person", "number")})
     why = f"only the filter {MANUAL}/root#grown reads it"
-    assert [why in one for one in program.reasons()] == [True] * (not known)
+    # The 18 has no first day in a filter, and that has a refusal of its own.
+    said = [one for one in program.reasons() if not one.startswith("amount ")]
+    assert [why in one for one in said] == [True] * (not known)
 
 
 @pytest.mark.usefixtures("with_filters")
