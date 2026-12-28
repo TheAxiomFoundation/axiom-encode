@@ -281,6 +281,10 @@ RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
 #: requirement"); the grammar and the module test are in
 #: `numeric_recall_requirement_references`.
 RULE_REQUIREMENT_REFERENCE = "requirement-reference/module-named-compound"
+RULE_FIRST_BEHIND_HEADING = "list-ordinal/first-behind-lettered-heading"
+RULE_LETTERED_TABLE = "reference/lettered-table"
+RULE_NAMED_DIVISION = "citation/federal-code-named-division"
+RULE_REPEATED_HEAD_COUNTER = "running-header/repeated-head-page-counter"
 RULE_FOOTNOTE_MARKER = "footnote/table-cell-marker"
 RULE_FOOTNOTE_DEFINITION = "footnote/definition-label"
 RULE_SENTENCE_ENUMERATION = "list-ordinal/sentence-enumeration"
@@ -320,6 +324,20 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
     RULE_REQUIREMENT_REFERENCE: (
         "the number of a definite requirement phrase that the module names"
+    ),
+    RULE_FIRST_BEHIND_HEADING: (
+        "the label 1 directly behind a lettered heading; the module does not use the 1"
+    ),
+    RULE_LETTERED_TABLE: (
+        "the number of a table named by a letter; the module does not use the number"
+    ),
+    RULE_REPEATED_HEAD_COUNTER: (
+        "the page counter behind a head that the nearest pages repeat; the module does "
+        "not use the number"
+    ),
+    RULE_NAMED_DIVISION: (
+        "the title of a federal code in front of a named chapter, part or section; the "
+        "module does not use the number"
     ),
     RULE_FOOTNOTE_MARKER: (
         "a one-digit table cell between two amounts that a footnote 1..k defines"

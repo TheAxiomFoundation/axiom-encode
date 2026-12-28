@@ -115,6 +115,9 @@ from axiom_encode.harness.non_computational import (
     is_delegates_record,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_document_labels import (
+    document_label_discharges,
+)
 from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
@@ -3999,10 +4002,18 @@ def complete_source_numeric_recall_occurrences(
         source_text, corpus_citation_path=corpus_citation_path
     ) + reviewed_readings.number_discharges(corpus_citation_path, source_text)
     if rulespec_content is not None:
-        label_discharges = label_discharges + requirement_reference_discharges(
-            source_text,
-            rulespec_content,
-            corpus_citation_path=corpus_citation_path,
+        label_discharges = (
+            label_discharges
+            + requirement_reference_discharges(
+                source_text,
+                rulespec_content,
+                corpus_citation_path=corpus_citation_path,
+            )
+            + document_label_discharges(
+                source_text,
+                rulespec_content,
+                corpus_citation_path=corpus_citation_path,
+            )
         )
     exempt.update(
         reviewed_readings.inventory_positions(corpus_citation_path, source_text)
@@ -12121,6 +12132,9 @@ def _analyze_rulespec_payload(
         )
         + reviewed_readings.number_discharges(corpus_citation_path, source_text)
         + requirement_reference_discharges(
+            source_text, content, corpus_citation_path=corpus_citation_path
+        )
+        + document_label_discharges(
             source_text, content, corpus_citation_path=corpus_citation_path
         )
     )
