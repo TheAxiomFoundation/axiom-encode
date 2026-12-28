@@ -202,12 +202,18 @@ def names_the_fact_alone(row):
     )
 
 
-_JOINED = {"heating/cooling", "elderly/disabled", "emergency/proposed"}
+_JOINED = {
+    "heating/cooling",
+    "elderly/disabled",
+    "emergency/proposed",
+    "works/temporary",
+}
 _DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?"
 _STATED = re.compile(rf"\bis\s+(?:\[{_DOLLARS}\]\s+)?{_DOLLARS}[;.](?=\s|$)", re.I)
 _LABEL_OR_DATE = re.compile(
     r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
-    r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
+    r"\bOctober 1, (?:2025|\[2025\] 2026)\b|"
+    r"\bone additional time thereafter during each 12-month period\b"
 )
 # New York's notice of its SNAP utility allowances, whole. From one year to the next
 # only its date and its amounts can differ.

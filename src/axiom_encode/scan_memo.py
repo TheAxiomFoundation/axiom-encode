@@ -22,6 +22,10 @@ used before. libyaml (``yaml.CSafeLoader``) is not used: it accepts text that
 ``yaml.safe_load`` rejects (for example ``"a:\\tb"`` or ``"x: |#-"``), and a
 caller cannot tell those cases apart without the pure-Python parse.
 
+The concept and duplicate scans first check whether the text can contribute.
+An error in a module, such as ``RecursionError``, stops these scans only when
+they parse the module.
+
 Nothing is written to disk and nothing outlives the process. When a fact
 function raises, nothing is stored for it and the caller runs its unmemoized
 code, which raises the same exception from the same place.
