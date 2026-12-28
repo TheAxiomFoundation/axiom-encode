@@ -2789,11 +2789,11 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
 
-## An older version that comes back
+## An earlier version that comes back
 
-The engine runs the version with the latest start among those whose dates hold the
-first day of the period. `effective_to` (`to`) is the last day. A version without one
-holds until a later version replaces it, and holds again once that one has ended:
+The engine runs the version that began last, of those whose dates hold the first day of
+the period. `effective_to` (`to`) is the last day. A version without one keeps holding.
+A later version replaces it, and once that one has ended, it's in force again:
 
 ```yaml
 versions:
@@ -2805,21 +2805,26 @@ versions:
 ```
 
 From October 1, 2026 this rule gives 455, not "no amount". The check
-`rulespec:version/older-returns` refuses it, with the rule, both versions and the first
-day on which the older one answers.
+`rulespec:version/older-returns`
+([`returning_versions.py`](../src/axiom_encode/harness/returning_versions.py)) refuses
+it. It names the rule, both versions and the first day on which the earlier one is back.
 
-- Give the older version the last day that the law gives it. If the older amount
-  really applies again, write it as a version of its own with its first day.
-- An open version that the next one replaces is no fault as long as a later version
-  is in force on every day after that. Nor is a gap in which none is in force.
-- The versions of a rule are those that the engine reads: its `versions`, or the
-  dates beside its `formula` where it has none. Declarations of one name and one
-  kind are one rule, and a name is read as it is written (`yes` and `on` are two).
+- Give the amount that came back its own version if the source says that it applies
+  again; otherwise the earlier version needs its last day. If the source gives no day,
+  stop and say so.
+- An earlier version without a last day is no fault as long as a later one is in force
+  on every day after. Nor is a time in which no version is in force.
+- **Which versions a rule has, the engine says.** The check reads them, with their
+  days, from the program that the validator compiles anyway. So an empty table is no
+  version, and two entries that the engine joins are one rule. If the file doesn't
+  compile, the check says nothing. It judges the rules of the file itself, not those of
+  the files that it imports.
+- `static_ci_findings` runs no engine, so it doesn't have this check.
 
-The engine also reads dates that the validator can't: in the year 0000, with a short
-or a signed year, and with spaces (`23-1-1`, `+2023-01-01`, `2023 - 01 - 01`). The
-check `rulespec:version/unread-date` refuses them, because no check would see such a
-version. A version that has always been in force starts on 0001-01-01.
+The engine also reads days that the checks here can't, such as `+2023-01-01`,
+`2023 - 01 - 01` and `23-1-1` (the year 23). Such a version would go unseen. So
+`rulespec:version/other-day` refuses a day in the compiled program that the file writes
+in another way.
 
 ## The engine's record of a test case
 

@@ -4171,41 +4171,6 @@ def _engine_start_payload(content: str) -> Mapping[str, Any]:
     return payload
 
 
-class _AsWrittenLoader(_EngineStartLoader):
-    """Every plain scalar as the text that was written, but for a null.
-
-    The engine reads a rule name as text, so ``yes`` and ``on`` are two names,
-    and it reads a date as text, also ``0000-01-01``, which Python has no date
-    for.
-    """
-
-    yaml_implicit_resolvers = {
-        first: [entry for entry in entries if entry[0] == "tag:yaml.org,2002:null"]
-        for first, entries in yaml.SafeLoader.yaml_implicit_resolvers.items()
-    }
-
-
-def stated_versions(
-    content: str,
-) -> list[tuple[str, list[tuple[date | str, date | str | None]]]]:
-    """Each rule's name as it is written, and its versions' first and last days.
-
-    The versions are those of :func:`_stated_starts`. Declarations of one name
-    and one kind are one rule, and its versions come in the engine's order: by
-    the first day, then by the last, one without a last day first. A date that
-    can't be read is a text.
-    """
-
-    payload = yaml.load(content, Loader=_AsWrittenLoader)
-    rules: dict[tuple[str, str], list[tuple[date | str, date | str | None]]] = {}
-    for stated in _stated_starts(payload if isinstance(payload, Mapping) else {}):
-        rule = (stated.rule_label, str(stated.rule.get("kind")))
-        rules.setdefault(rule, []).append((stated.start, stated.end))
-    for versions in rules.values():
-        versions.sort(key=lambda days: (str(days[0]), str(days[1] or "")))
-    return [(name, versions) for (name, _kind), versions in rules.items()]
-
-
 def _import_symbols(imports: object) -> set[str]:
     """The ``#symbol`` names of an ``imports`` list."""
 

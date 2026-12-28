@@ -2444,26 +2444,26 @@
     {
       "category": "rulespec:version",
       "cause": "encoder_output",
-      "fix": "Give the older version the last day that the law gives it. If the older amount really applies again, write it as a version of its own with its first day.",
+      "fix": "Give the amount that came back its own version if the source says that it applies again; otherwise the earlier version needs its last day. If the source gives no day, stop and say so.",
       "gate": "ci",
       "id": "rulespec:version/older-returns",
-      "requires": "After the last day of a version, no version of the rule that began before it is in force.",
+      "requires": "On the day after a version ends, no version that began before it is in force.",
       "severity": "important",
-      "site": "axiom_encode/harness/validator_pipeline.py:find_returning_version_issues",
-      "title": "An older version of a rule is in force again after a later one has ended",
-      "why": "The engine runs the version with the latest start among those whose dates hold the first day of the period. A version without an `effective_to` never stops holding, so an older amount answers where the rule should have none."
+      "site": "axiom_encode/harness/returning_versions.py:find_returning_version_issues",
+      "title": "An earlier version of a rule is in force again after a later one has ended",
+      "why": "The engine runs the version that began last, of those whose dates hold the first day of the period. A version without an `effective_to` never stops holding, so the earlier amount answers again when the later version has ended."
     },
     {
       "category": "rulespec:version",
       "cause": "encoder_output",
-      "fix": "Write the day that the law states as YYYY-MM-DD. Where a version has always been in force, start it on 0001-01-01.",
+      "fix": "Write each first and last day as YYYY-MM-DD, as the source states it.",
       "gate": "ci",
-      "id": "rulespec:version/unread-date",
-      "requires": "The first and the last day of a version are written as YYYY-MM-DD, from 0001-01-01 on.",
+      "id": "rulespec:version/other-day",
+      "requires": "Each first and last day of a version is written as YYYY-MM-DD.",
       "severity": "important",
-      "site": "axiom_encode/harness/validator_pipeline.py:find_returning_version_issues",
-      "title": "A version has a date that only the engine can read",
-      "why": "The engine also reads a date in the year 0000, with a short or a signed year, or with spaces in it. The validator can't, so no check would see from when to when the version is in force."
+      "site": "axiom_encode/harness/returning_versions.py:find_returning_version_issues",
+      "title": "The engine reads a day that the file writes in another way",
+      "why": "The engine also takes a day with a short year, with a sign or with spaces. The checks here can't read such a day, so they would pass over the version."
     },
     {
       "category": "source-binding",

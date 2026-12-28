@@ -268,6 +268,7 @@ from .proof_validator import (
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
 from .requirement_marks import find_requirement_mark_issues
+from .returning_versions import find_returning_version_issues
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -305,7 +306,6 @@ from .start_date_evidence import (
     corpus_publisher_heading,
     is_manual_citation,
     start_date_evidence_from_metadata,
-    stated_versions,
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
@@ -434,47 +434,6 @@ CHECK_TEMPORAL_DEPENDENCY_COVERAGE = declare_check(
         "axiom_encode/harness/validator_pipeline.py:"
         "find_local_dependency_temporal_coverage_issues"
     ),
-)
-CHECK_OLDER_VERSION_RETURNS = declare_check(
-    "rulespec:version/older-returns",
-    title="An older version of a rule is in force again after a later one has ended",
-    requires=(
-        "After the last day of a version, no version of the rule that began before "
-        "it is in force."
-    ),
-    why=(
-        "The engine runs the version with the latest start among those whose dates "
-        "hold the first day of the period. A version without an `effective_to` never "
-        "stops holding, so an older amount answers where the rule should have none."
-    ),
-    fix=(
-        "Give the older version the last day that the law gives it. If the older "
-        "amount really applies again, write it as a version of its own with its "
-        "first day."
-    ),
-    cause="encoder_output",
-    gate="ci",
-    site=("axiom_encode/harness/validator_pipeline.py:find_returning_version_issues"),
-)
-CHECK_VERSION_DATE_UNREAD = declare_check(
-    "rulespec:version/unread-date",
-    title="A version has a date that only the engine can read",
-    requires=(
-        "The first and the last day of a version are written as YYYY-MM-DD, from "
-        "0001-01-01 on."
-    ),
-    why=(
-        "The engine also reads a date in the year 0000, with a short or a signed "
-        "year, or with spaces in it. The validator can't, so no check would see "
-        "from when to when the version is in force."
-    ),
-    fix=(
-        "Write the day that the law states as YYYY-MM-DD. Where a version has "
-        "always been in force, start it on 0001-01-01."
-    ),
-    cause="encoder_output",
-    gate="ci",
-    site=("axiom_encode/harness/validator_pipeline.py:find_returning_version_issues"),
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
     "tests:value/not-scalar",
@@ -23200,68 +23159,6 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
     return issues
 
 
-# What the engine reads as a date, apart from a year of four digits from 0001 on
-# without spaces: that is the validator's form, or no day of the calendar.
-_DATE_ONLY_THE_ENGINE_READS = re.compile(
-    r"(?!(?!0000)[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}$)"
-    r"(?:[+-][0-9]+|[0-9]{1,4})\s*-\s*[0-9]{1,2}\s*-\s*[0-9]{1,2}"
-)
-
-
-def find_returning_version_issues(content: str) -> list[str]:
-    """Flag a rule that answers with an older version after a later one has ended.
-
-    A version comes into force on its own first day. An interval that begins on
-    another day is a return. Only the first return of a rule is named: its older
-    version is the one to end.
-    """
-
-    try:
-        rules = stated_versions(content)
-    except (yaml.YAMLError, ValueError):
-        return []
-    issues: list[str] = []
-    for name, stated in rules:
-        versions = [{"from": start, "to": end} for start, end in stated]
-        for day in (day for days in stated for day in days if isinstance(day, str)):
-            if _DATE_ONLY_THE_ENGINE_READS.fullmatch(day.strip()):
-                issues.append(
-                    ValidationIssue(
-                        f"[rulespec:version] Rule `{name}`: a version has the date "
-                        f"{day.strip()}, which the validator can't read. Write "
-                        "the day that the law states as YYYY-MM-DD, or 0001-01-01 "
-                        "for a version that has always been in force.",
-                        check=CHECK_VERSION_DATE_UNREAD,
-                        subject=IssueSubject(rule=name),
-                    )
-                )
-                break
-        dated = _dated_versions(versions)
-        starts = {index: start for index, start, _end in dated}
-        for index, _version, day, _end in _rule_effective_intervals(
-            {"versions": versions}
-        ):
-            if day == starts[index]:
-                continue
-            last_day = day - timedelta(days=1)
-            ended = _version_index_in_force(dated, last_day)
-            assert ended is not None  # The older version itself holds that day.
-            issues.append(
-                ValidationIssue(
-                    f"[rulespec:version] Rule `{name}`: the version from "
-                    f"{starts[index]} is in force again on {day}, after the version "
-                    f"from {starts[ended]} ended on {last_day}. Give the older "
-                    "version the last day that the law gives it. If the older amount "
-                    "really applies again, write it as a version of its own with its "
-                    "first day.",
-                    check=CHECK_OLDER_VERSION_RETURNS,
-                    subject=IssueSubject(rule=name),
-                )
-            )
-            break
-    return issues
-
-
 def _dated_versions(
     versions: Sequence[object],
 ) -> list[tuple[int, date, date | None]]:
@@ -43925,7 +43822,18 @@ class ValidatorPipeline:
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
-        issues.extend(find_returning_version_issues(content))
+        if compiled_payload is not None:
+            issues.extend(
+                find_returning_version_issues(
+                    compiled_payload,
+                    content,
+                    _canonical_rulespec_file_target(
+                        policy_repo_path=self.policy_repo_path,
+                        rules_file=rules_file,
+                        symbol="",
+                    ),
+                )
+            )
         issues.extend(
             find_existing_target_oracle_contract_issues(
                 content,
@@ -51563,8 +51471,9 @@ def static_ci_findings(
     ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
     for an untyped issue), ``subject`` and ``expected`` (the typed fields that
     a fingerprint is made of) and ``message``. The static checks of the
-    companion cases are in the list. The compile finding and the findings of
-    executed companion tests are not: this function
+    companion cases are in the list. The compile finding, the findings of
+    executed companion tests and those of ``find_returning_version_issues``, which
+    reads the compiled program, are not: this function
     runs no engine, no oracle and no model.
 
     An error of the stage is raised, never turned into a finding, so a caller
