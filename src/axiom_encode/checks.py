@@ -97,6 +97,7 @@ PEOPLE_ONLY_CHECKS: frozenset[str] = frozenset(
 #: :func:`declare_check` is missing here.
 CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.source_completeness",
+    "axiom_encode.harness.returning_versions",
     "axiom_encode.harness.start_date_evidence",
     "axiom_encode.harness.publisher_history_notes",
     "axiom_encode.harness.proof_validator",
