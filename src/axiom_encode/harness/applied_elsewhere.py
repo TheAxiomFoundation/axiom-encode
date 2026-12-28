@@ -82,15 +82,17 @@ def valid(row):
     )
 
 
-def number(words):
-    """Where the words print their one number."""
-    (found,) = _NUMBER.finditer(words)
-    return found
+def place(row):
+    """Where the one number of these words stands in the stored text, with its percent."""
+    (found,) = _NUMBER.finditer(row["text"])
+    share = _SHARE.match(row["text"], found.end())
+    start = row["physical_start"]
+    return start + found.start(), start + (share or found).end()
 
 
 def _value(words):
     """The number that the words print, a share as a part of one."""
-    found = number(words)
+    (found,) = _NUMBER.finditer(words)
     value = Decimal(found.group().strip("$").replace(",", ""))
     return value / 100 if _SHARE.match(words, found.end()) else value
 
@@ -120,16 +122,25 @@ def shown(row, text, payload):
         for rule in rules
         if rule is not holder
     ]
+    value = _value(row["text"])
     return (
         len(holder["versions"]) == 1
         and holder["versions"][0].keys()
         <= {"effective_from", "effective_to", "formula"}
         and re.fullmatch(r"\d+(?:\.\d+)?", str(holder["versions"][0]["formula"]))
         is not None
-        and Decimal(str(holder["versions"][0]["formula"])) == _value(row["text"])
+        and Decimal(str(holder["versions"][0]["formula"])) == value
         and row["applied_by"]["address"] in str(holder.get("description")).split()
         and [rule["name"] for rule in rules].count(name) == 1
         and re.search(rf"\b{re.escape(name)}\b", str(read)) is None
+        # Nor does another rule write the number itself.
+        and not any(
+            Decimal(written) == value
+            for rule in read
+            for written in re.findall(
+                r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?![\w.])", str(rule.get("versions"))
+            )
+        )
         and any(
             evidence.covers(text, quote, start, end, once=True)
             for _path, _source, quote in evidence.quotes(holder)
@@ -145,5 +156,5 @@ def steps(row):
         " passage that stands only once in the text. Its formula is the number alone, a"
         " percentage as a part of one, and its description names that address, between"
         " blanks. No other rule quotes all of these words, and no rule of this file reads"
-        " the parameter."
+        " the parameter or writes the number itself."
     )

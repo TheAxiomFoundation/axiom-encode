@@ -289,6 +289,53 @@ Record a listed place absent from both counts in `not_counted` only if it stands
 beside another listed number. Include the reason under its evidence table and
 replace each open finding during review.
 
+## Numbers that another module applies
+
+"Housing expenses in excess of 40 percent of the household's income after all other
+deductions" sounds like a limit. The check therefore wants a case at exactly 40 percent.
+Where a second module computes that income and takes the share of it, no case of this file
+can stand there. An `applied_elsewhere` entry names the output that applies the number.
+It takes away the demand for that case and nothing else.
+
+`text` holds exactly one number, and a printed number has one entry. In place of
+`operand_words`, `applied_by` holds:
+
+```json
+{
+  "address": "us:statutes/7/9998/b#excess_housing_expense",
+  "named_in": {
+    "citation_path": "us/statute/7/9998/b",
+    "text": "after the deductions of section 9999"
+  }
+}
+```
+
+The address has the same spelling as in `decided_by` below and lies in another module. `named_in`
+holds the words by which one of the two sections names the other, and says where they stand:
+in the section of this page or in the section of the address. The check sees that they hold
+the other section's number, such as `9999` or `273.9`. It doesn't open the page. An address
+in a manual or a policy can't be used, because its text has no such number.
+
+The entry counts if the file has this form:
+
+* **One parameter holds the number.** It has one version, and its formula is the number
+  alone, a percentage as a part of one: `0.40`. Its proof quotes all of `text`, in a passage
+  that stands only once in the stored text. No other rule quotes all of these words.
+* **No rule of the file reads the parameter** or writes the number itself. A rule that does can
+  show a case at the number, so the demand stays.
+* **The parameter's description** names the address, between blanks. While the other file
+  isn't there, it also says that nothing applies the number yet.
+
+`reviewer_must_verify` holds these questions word for word, here for the entry above:
+
+* "Does the file at us:statutes/7/9998/b#excess_housing_expense apply exactly this number, to
+  exactly this quantity, in the direction the page says?"
+* "Does that file take the number from this one, and not write it a second time?"
+* "Do the words in `named_in` stand in that text, and is the step of these words the one that
+  the named provision prescribes?"
+* "Does the parameter's description say what that file does with the number, and as long as that
+  file isn't there, that nothing applies the number yet?"
+
 ## Conditions that other modules decide
 
 A case can't set another module's output, so the check can't see that a pair of cases
@@ -362,53 +409,6 @@ Everything else is asked as before, the readings of numbers and the formula clau
 name counts for anything. Whether an address is the right one, how the addresses are
 joined, and whether an asserted value is what the other module gives is for the reviewer to
 say. State what stays open under `not_examined`.
-
-## Numbers that another module applies
-
-"Housing expenses in excess of 40 percent of the household's income after all other
-deductions" sounds like a limit. The check therefore wants a case at exactly 40 percent.
-Where a second module computes that income and takes the share of it, no case of this file
-can stand there. An `applied_elsewhere` entry names the output that applies the number.
-It takes away the demand for that case and nothing else.
-
-`text` holds exactly one number, and a printed number has one entry. In place of
-`operand_words`, `applied_by` holds:
-
-```json
-{
-  "address": "us:statutes/7/9998/b#excess_housing_expense",
-  "named_in": {
-    "citation_path": "us/statute/7/9998/b",
-    "text": "after the deductions of section 9999"
-  }
-}
-```
-
-The address has the same spelling as in `decided_by` and lies in another module. `named_in`
-holds the words by which one of the two sections names the other, and says where they stand:
-in the section of this page or in the section of the address. The check sees that they hold
-the other section's number, such as `9999` or `273.9`. It doesn't open the page. An address
-in a manual or a policy can't be used, because its text has no such number.
-
-The entry counts if the file has this form:
-
-* **One parameter holds the number.** It has one version, and its formula is the number
-  alone, a percentage as a part of one: `0.40`. Its proof quotes all of `text`, in a passage
-  that stands only once in the stored text. No other rule quotes all of these words.
-* **No rule of the file reads the parameter.** A rule that does can show a case at the number,
-  so the demand stays.
-* **The parameter's description** names the address, between blanks. While the other file
-  isn't there, it also says that nothing applies the number yet.
-
-`reviewer_must_verify` holds these questions word for word, here for the entry above:
-
-* "Does the file at us:statutes/7/9998/b#excess_housing_expense apply exactly this number, to
-  exactly this quantity, in the direction the page says?"
-* "Does that file take the number from this one, and not write it a second time?"
-* "Do the words in `named_in` stand in that text, and is the step of these words the one that
-  the named provision prescribes?"
-* "Does the parameter's description say what that file does with the number, and as long as that
-  file isn't there, that nothing applies the number yet?"
 
 ## Slashes that join words
 

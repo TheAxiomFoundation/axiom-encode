@@ -115,6 +115,10 @@ def test_no_rule_here_reads_or_repeats_it():
     assert not shown(share(), other)
     assert not shown(share(), made("other", "rent", WORDS))
     assert not shown(share(), share())
+    # Another rule that writes the number applies it too.
+    for number in ("0.4", ".40", "0.400"):
+        assert not shown(total=f"rent + taxes - {number} * income")
+    assert shown(total="rent + taxes - 0.04 * income")
     assert not shown(made("other", "rent", ALLOWED))
 
 
@@ -125,7 +129,7 @@ def test_the_quote_belongs_to_the_place_of_the_entry():
     assert shown(law=twice, row=second, quote=f"(2) For a child: {WORDS}")
 
 
-def findings(monkeypatch, entries, held=None, law=LAW):
+def findings(monkeypatch, entries, held=None, law=LAW, value="=0.4"):
     """The findings of the whole check that ask for a case at a number."""
     lines = "\n".join(map(json.dumps, entries))
     monkeypatch.setattr(rr, "load", lambda: rr.parse(lines))
@@ -148,7 +152,7 @@ def findings(monkeypatch, entries, held=None, law=LAW):
         ReplayCase("made-up", "0", CITATION, path, *texts, law, None, "us", {})
     )
     assert report["error"] is None
-    return [issue for issue in report["issues"] if "=0.4" in issue]
+    return [issue for issue in report["issues"] if value in issue]
 
 
 def test_the_whole_check_asks_for_no_case_at_the_number(monkeypatch):
@@ -161,6 +165,15 @@ def test_the_whole_check_asks_for_no_case_at_the_number(monkeypatch):
     # So it does for another number of the same text.
     more = f"{LAW} Expenses in excess of 40 percent of the wages are not paid."
     assert findings(monkeypatch, [entry(law=more)], law=more)
+
+
+def test_another_number_of_the_same_words_keeps_its_case(monkeypatch):
+    words = f"For a household of more than two persons, housing{WORDS[7:]}"
+    law = f"Housing costs. {words} {ALLOWED}"
+    row, held = entry(words, law=law), share(quote=words)
+    assert shown(held, row=row, law=law)
+    assert findings(monkeypatch, [], held, law, "=2")
+    assert findings(monkeypatch, [row], held, law, "=2")
 
 
 @pytest.mark.parametrize(

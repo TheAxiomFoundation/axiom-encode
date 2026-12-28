@@ -474,7 +474,7 @@ def parse(raw):
         entries[key] = row
         if extra == "applied_by":
             # A printed number has one entry, so no two addresses apply it.
-            place = (*key[:2], start + applied_elsewhere.number(row["text"]).start())
+            place = (*key[:2], applied_elsewhere.place(row))
             require(place not in applied)
             applied.add(place)
         registry._one_line(row["reason"], "reason")
@@ -628,7 +628,8 @@ def numeric(rows):
 
 def without_a_case(rows):
     """The places whose numbers need no case that stands exactly at them."""
-    return (*numeric(rows), *(span(r) for r in rows if "applied_by" in r))
+    applied = (applied_elsewhere.place(r) for r in rows if "applied_by" in r)
+    return (*numeric(rows), *applied)
 
 
 def local(branch, text, spans):
