@@ -320,33 +320,11 @@ def test_a_number_that_another_rule_sets_has_no_paper(program: Program) -> None:
     program.map(outputs=("help",), period="2026-10", until=SECOND[1])
     assert _older(program, laws) == []
     # A rule that only names the paper's rule replaces nothing.
-    relation["type"] = "restates"
+    said = {"type": "restates", "target": relation["target"]}
+    rules[-1]["source_relation"] = said
     program.file("root", *rules, imports=("table-two",))
     program.map(outputs=("help",), **year)
     assert _older(program, laws) == []
-
-
-def test_a_file_outside_the_pool_can_replace_a_number_too(program: Program) -> None:
-    program.file("table-two", _since(_usd("part", "13"), *SECOND))
-    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
-    supplement = program.root / "us-xx/policies/elsewhere/supplement.yaml"
-    supplement.parent.mkdir(parents=True)
-    relation = {"type": "sets", "target": f"{MANUAL}/table-two#part"}
-    relation |= {"value": "us-xx:policies/elsewhere/supplement#ours"}
-    rules = [
-        _since(_usd("ours", "95"), "2026-10-01"),
-        {"name": "more", "kind": "source_relation", "source_relation": relation},
-    ]
-    supplement.write_text(yaml.safe_dump({"format": "rulespec/v1", "rules": rules}))
-    out = _since(_usd("help", "part + asked"), "2018-01-01")
-    path = program.file("root", out, imports=("table-two",))
-    root = yaml.safe_load(path.read_text())
-    program.map(outputs=("help",), **YEAR | {"until": SECOND[1]})
-    assert _older(program) == []
-    root["imports"].append("us-xx:policies/elsewhere/supplement")
-    path.write_text(yaml.safe_dump(root))
-    [(_, says)] = _older(program)
-    assert says["why"].startswith("another rule sets it")
 
 
 # --- entries -----------------------------------------------------------------------

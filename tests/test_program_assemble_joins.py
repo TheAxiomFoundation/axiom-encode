@@ -25,6 +25,7 @@ from axiom_encode.program_facts import (
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_stand_in import (
     MEANS,
+    with_filters,  # noqa: F401
     without_the_tools,  # noqa: F401
 )
 from tests.test_program_assemble import STATE, _module, _rule, write_facts
@@ -802,6 +803,7 @@ def test_what_a_parameter_reads_is_read_too(program: Program) -> None:
 
 def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program: Program,
+    with_filters,  # noqa: F811
 ) -> None:
     def filtered(test: str) -> dict:
         return {
