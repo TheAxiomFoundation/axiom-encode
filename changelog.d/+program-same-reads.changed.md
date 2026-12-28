@@ -1,0 +1,1 @@
+`axiom-encode programs assemble` and its `--check` now compare each rule of a program's files with what the engine reads there: its versions with their days, and the names that each version reads. A difference refuses the program and says both sides.

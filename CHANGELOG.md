@@ -1,3 +1,8 @@
+## 0.2.2574
+
+- Let an entry settle words that only describe an arithmetic step (#3348)
+- Test assembled programs with the composer pinned for them (#3366)
+
 ## 0.2.2573
 
 - Give the content read one standard for start dates (#3410)
