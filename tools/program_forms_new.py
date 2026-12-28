@@ -61,7 +61,9 @@ _TEXTS = ("entity", "dtype", "period", "unit", "indexed_by")
 _NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 #: Words without quotes that aren't text, and that both readers take for the same.
-_ALIKE = re.compile(r"|~|true|false|\d{4}-\d{2}-\d{2}|-?(0|[1-9]\d*)(\.\d+)?", re.ASCII)
+_ALIKE = re.compile(
+    r"|~|true|false|\d{4}-\d{2}-\d{2}|-?((0|[1-9]\d*)(\.\d*)?|\.\d+)", re.ASCII
+)
 #: The engine rounds a number with more digits.
 _DIGITS = 15
 _TEXT = "tag:yaml.org,2002:str"
@@ -91,16 +93,15 @@ class _LawFile(_LIBYAML or yaml.SafeLoader):
 
 
 def _refuse_other_writing(text: bytes) -> None:
-    file, inside, whole = _LawFile(text), [], set()
+    file, inside = _LawFile(text), []
     while file.check_event():
         event = file.get_event()
         if isinstance(event, yaml.CollectionStartEvent):
             inside.append(event.anchor)
         elif isinstance(event, yaml.CollectionEndEvent):
-            whole.add(inside.pop())
+            inside.pop()
         if isinstance(event, yaml.AliasEvent):
-            # Only for a list or a table that has its end: none stands in itself.
-            if event.anchor not in whole:
+            if event.anchor in inside:  # It would stand in itself.
                 raise _not_read(f"the alias *{event.anchor}", event)
         elif getattr(event, "tag", None) is not None:
             raise _not_read(f"the tag {event.tag}", event)

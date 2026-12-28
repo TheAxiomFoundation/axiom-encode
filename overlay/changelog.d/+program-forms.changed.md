@@ -1,0 +1,1 @@
+`axiom-encode programs assemble` refuses a program if a file that it loads has a form that isn't on a closed list, and names the file, the rule and the form. The list has the keys of a file, the kind of value under each, and one body for each version. An import outside the request's pool is refused too.

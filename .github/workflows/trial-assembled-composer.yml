@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: a6154a20ed4956208142cb3b1f63dd3c75e3023a
+          ref: f7a6f812205a4b7b2ff8cebb4d087a32ef42d47e
           persist-credentials: false
 
       - name: Install uv, first try
@@ -155,6 +155,16 @@ jobs:
             chmod 0755 "$launcher"
             "$launcher" --help > /dev/null
           done
+
+      - name: Check out the files of this branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: trial
+          persist-credentials: false
+          sparse-checkout: overlay
+
+      - name: Put the new files in their places
+        run: cp -R trial/overlay/. .
 
       - name: Run real-engine tests
         env:
