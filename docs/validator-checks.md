@@ -2690,8 +2690,13 @@ with any other number: the check reads the clause as if it said "more than five"
 finding says `[change]` or `[enable]`.
 
 It does so for "greater than zero", "more than zero", "above zero", "exceeds zero" and "not
-zero", also with "(0)" behind them. The check takes these comparisons out and reads what is
-left. The pair still has to show a zero if that holds:
+zero", also with "(0)" behind them, if a word or a stop such as a comma follows. This is
+only about clauses that the check takes for an effect of zero as they are printed, because
+"is", "equals", "becomes" or "set to" has a zero behind it. It reads every other clause as
+before.
+
+In such a clause the check takes the comparisons out and reads what is left. The pair still
+has to show a zero if that holds:
 
 - Another zero, as a word or a number: "If the rent is more than zero, the award shall be
   zero", "... is reduced to $0."
@@ -2705,7 +2710,10 @@ meant to be complete.
 
 The pair also has to show a zero if the clause would take something away with "five" in
 place of "zero", or if "or" stands before the comparison: "equal to or greater than zero"
-can be a floor. "Less than zero", "greater than 0" and "zero-rated" are read as before.
+can be a floor. "Less than zero", "greater than 0" and "zero-rated", with a hyphen of any
+kind or a blank, are read as before. So is a relation between two amounts: for "If the
+credit exceeds the tax, the refund is greater than zero" the pair on that relation still
+has to show a refund of zero.
 
 ## A companion period that begins before the start
 

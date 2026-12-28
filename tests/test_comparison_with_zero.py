@@ -136,8 +136,9 @@ def test_exceeds_is_a_comparison_too():
         "If the rent is greater than zero, an award of zero is payable.",
         # No comparison, or one that holds at zero too.
         "The award is $20 if the supply is not zero-rated.",
-        "The award is $20 if the supply is not zero\u2010rated.",
-        "The award is $20 if the supply is not zero\u2011rated.",
+        # The comparison is a whole word.
+        "If the worker is blind, the agency cannot zero the award.",
+        "If the rent is above zero, the account is not zeroed.",
         "The award is $20 if the rent is equal to or greater than zero.",
         "The award is $20 if the rent is at zero or above zero, and is zero at $90.",
         "The award is $20 if the rent is at least zero.",
@@ -158,6 +159,59 @@ def test_exceeds_is_a_comparison_too():
 def test_every_other_zero_is_read_as_before(clause):
     assert sc._source_exception_effect_requirement(clause) == "zero"
     assert _asked(clause) == "zero"
+
+
+# A hyphen of any kind, a line end or an invisible sign beside it, or a blank alone.
+JOINED = [
+    *"-\u058a\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d\u00ad\u200b\u2060",
+    *(
+        "\n-",
+        "-\n",
+        " - ",
+        "\u00ad-",
+        " \u00ad-",
+        "\u200b\n\uff0d",
+        " (0)-",
+        " ",
+        "\n",
+        "\u00a0",
+    ),
+]
+
+
+@pytest.mark.parametrize("sign", JOINED, ids=ascii)
+def test_not_zero_rated_is_no_comparison(sign):
+    for clause in (
+        "The award is $20 if the supply is not zero{}rated.",
+        # Read as a comparison, it would hide its "not" beside the real one.
+        "If the price is above zero, the supply is not zero{}rated.",
+    ):
+        clause = clause.format(sign)
+        assert sc._source_exception_effect_requirement(clause) == "zero"
+        assert _asked(clause) == "zero"
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "",
+        ", the award is $20.",
+        "; the award is $20.",
+        ": the award is $20.",
+        "? The award is $20.",
+        ") the award is $20.",
+        " (0), the award is $20.",
+        " the award is $20.",
+        " “the award” is $20.",
+        " (as line 3 shows), the award is $20.",
+        " $20 is the award.",
+        " 20 dollars are paid.",
+    ],
+)
+def test_a_comparison_ends_with_a_word_or_a_stop(end):
+    clause = f"The award changes if the rent is more than zero{end}"
+    assert sc._source_exception_effect_requirement(clause) == "zero"
+    assert _asked(clause) == "change"
 
 
 @pytest.mark.parametrize(

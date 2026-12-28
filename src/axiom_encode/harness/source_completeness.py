@@ -55924,9 +55924,11 @@ def _source_exception_effect_requirement(text: str) -> str:
 
 
 # "Equal to or greater than zero" can be a floor, so a comparison after "or" isn't here.
+# Behind it stands a full stop, a comma or the like, or a blank and a word. With any other
+# sign, such as a hyphen of any kind, or with "rat" it can be "not zero-rated".
 _COMPARISON_WITH_ZERO = re.compile(
-    r"(?<!\bor )\b((?:greater|more) than|above|exceeds|not) zero"
-    rf"(?: \(0\)|\b(?![{_US_LOCATOR_DASHES}]))",
+    r"(?<!\bor )\b((?:greater|more) than|above|exceeds|not) zero(?: \(0\))?"
+    r"(?=$|[,.;:?)]| (?!rat)[a-z0-9$(“])",
     flags=re.IGNORECASE,
 )
 # An extra on the safe side, not a complete list: beside one of these words the pair still
