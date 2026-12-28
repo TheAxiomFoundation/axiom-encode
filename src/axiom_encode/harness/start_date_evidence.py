@@ -609,6 +609,9 @@ class ReplacedModule:
     # The checkout-relative path, with the jurisdiction directory.
     path: str
     content: str
+    # The rules that may carry a start; ``None``: every rule. An encode of one
+    # paragraph of a split names the rules of that paragraph (``split_offer``).
+    carried_names: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -3543,6 +3546,8 @@ def replacement_carry_refusal(
     replaced = evidence.replaced_module
     if replaced is None:
         return "no replaced module was given"
+    if replaced.carried_names is not None and rule_name not in replaced.carried_names:
+        return f"the replaced section does not place `{rule_name}` in this unit"
     if not isinstance(start, date):
         return "it is not a readable date"
     if start == SCAFFOLD_START:

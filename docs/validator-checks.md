@@ -1108,6 +1108,10 @@ evidence of the validation, also the title months that the rest of the prompt
 leaves out. A unit with an `unchanged_since` basis is offered nothing: that proof
 is a metadata date.
 
+An encode of one paragraph of a split (`encode --split-section-file`) gives the
+landed section as the replaced module in the same way. Only the names that the
+section places in that paragraph may then carry a start.
+
 Known limits of the rule:
 
 - A date in the surrounding text (`surrounding-context.txt`: the parent's own

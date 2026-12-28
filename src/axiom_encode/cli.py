@@ -395,6 +395,7 @@ from .harness.source_completeness import (
     recognize_source_structure,
     split_imprecise_deferral_branches,
 )
+from .harness.split_offer import check_split_section_request, load_split_section
 from .harness.start_date_evidence import ReplacedModule, version_bound
 from .harness.unique_key_yaml import safe_load_unique_keys_with_position
 from .harness.validator_pipeline import (
@@ -4600,6 +4601,26 @@ def main():
             "trial: nothing is written to the RuleSpec checkout, and the output "
             "is marked so that --repair-candidate-root refuses it. See "
             "axiom_encode.replacement_trial."
+        ),
+    )
+    encode_parser.add_argument(
+        "--split-section-file",
+        type=Path,
+        help=(
+            "Without --apply, encode one paragraph of a split: this file is the "
+            "landed module of the whole section, which is no longer in the "
+            "RuleSpec checkout. The prompt gets the rule names of the section that "
+            "can belong to the paragraph, and a rule that keeps its name may keep "
+            "its start. Requires --split-section-path. See "
+            "axiom_encode.harness.split_offer."
+        ),
+    )
+    encode_parser.add_argument(
+        "--split-section-path",
+        type=Path,
+        help=(
+            "The checkout-relative path that the module of --split-section-file "
+            "has on the base branch, such as us/regulations/7-cfr/273/5.yaml."
         ),
     )
     encode_parser.add_argument(
@@ -43951,6 +43972,7 @@ def cmd_encode(args):
         raise ValueError(landing_refusal)
     check_encode_review_record_request(args)
     check_replacement_trial_request(args)
+    check_split_section_request(args)
     local_roots = _local_verification_encode_roots(args)
     if local_roots is None:
         return _cmd_encode_under_current_trust(args)
@@ -45489,6 +45511,8 @@ _REVIEWED_REPLACEMENT_BASELINE_ATTR = "_axiom_reviewed_replacement_baseline_root
 # The module that a reviewed replacement replaces (`ReplacedModule`): the start
 # check may carry its start when the source states no date.
 _REPLACED_MODULE_ATTR = "_axiom_replaced_module"
+# On the encode arguments: the section of a split, loaded by the first try.
+_SPLIT_SECTION_ATTR = "_axiom_split_section"
 
 
 def _reviewed_replacement_baseline_root(
@@ -49725,6 +49749,19 @@ def _run_encode_attempt(
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
     write_replacement_trial_marker(args)
     replaced_module = _trial_replaced_module(args, replacement_target)
+    # Read once: every try of this encode gets the same section.
+    split_section = vars(args).get(_SPLIT_SECTION_ATTR)
+    if split_section is None and isinstance(
+        getattr(args, "split_section_file", None), (str, Path)
+    ):
+        split_section = load_split_section(
+            args.split_section_file,
+            args.split_section_path,
+            unit_citation=source_unit.requested,
+            policy_repo_path=policy_repo_path,
+            module_path=_resolve_eval_output_path,
+        )
+        setattr(args, _SPLIT_SECTION_ATTR, split_section)
     generate_from_repair_candidate = (
         getattr(args, "generate_from_repair_candidate", False) is True
     )
@@ -49804,6 +49841,7 @@ def _run_encode_attempt(
         ),
         replacement_overlay_scope=replacement_target is not None,
         **({"replaced_module": replaced_module} if replaced_module is not None else {}),
+        **({"split_section": split_section} if split_section is not None else {}),
         # A candidate that is not applied here is promoted later as it stands,
         # so it is bound before validation. --apply keeps its own stamp.
         bind_source_verification=getattr(args, "apply", False) is not True,
@@ -49924,6 +49962,8 @@ def _run_encode_attempt(
     if not apply_requested:
         _record_encode_source_binding(result, outcome)
         mark_replacement_trial_outcome(args, outcome)
+    if split_section is not None:
+        outcome["split_offer"] = split_section.record()
     if (
         replacement_target is not None
         and replacement_target.retired_source_admission is not None
