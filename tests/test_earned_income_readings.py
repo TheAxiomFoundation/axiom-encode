@@ -101,11 +101,13 @@ OTHER_FACTS = {
 
 
 def entries():
-    # tests/test_arithmetic_step_entries.py has the entries for the steps of section 32.
+    # tests/test_arithmetic_step_entries.py has the entries for the steps of section 32,
+    # and tests/test_spouse_number_reading.py the one for (c)(1)(E)(ii).
     return tuple(
         r
         for r in rr.load()
-        if r["citation_path"].startswith(SECTION) and r["reading"] != "arithmetic_step"
+        if r["citation_path"].startswith(SECTION)
+        and r["reading"] not in ("arithmetic_step", "decided_elsewhere")
     )
 
 
