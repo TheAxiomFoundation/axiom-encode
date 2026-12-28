@@ -3076,9 +3076,13 @@ draft with a fact that has no description or a blank one. That goes for the entr
 the list and for each input that a rule of the file reads and the list leaves out. A
 fact that only an imported file reads is that file's fact and isn't asked for. A fact
 that a formula of this file reads is listed here too, also if an imported file lists it,
-so that a caller of this file sees it. The
-label of a table (`indexed_by`) is asked for where a formula of the file reads it, as in
-`amount_table[household_size]`. Where every lookup uses another name, it is only a label.
+so that a caller of this file sees it.
+
+What a formula reads stands in the compiled file, and the check takes it from there. So
+the label of a table (`indexed_by`) is asked for where a formula of the file reads it, as
+in `amount_table[household_size]`. Where every lookup uses another name, it is only a
+label, and `inputs` can leave it out. If the list has an entry for it all the same, that
+entry needs its words too.
 
 **When it counts:** where `encode` judges what it is about to hand over for a path at
 which the RuleSpec checkout has no file, from the first version of the encoder that holds
@@ -3093,7 +3097,8 @@ The report is the advisory check `rulespec:input-description/look-again`. For ne
 
 - a description that only repeats the words of the name;
 - a listed fact that no rule of the file reads. `encode --apply` refuses such a fact as
-  `rulespec:unread-input`.
+  `rulespec:unread-input`, unless the test file of another file in the run gives it under
+  this file's name.
 
 Reports stand in the log (a `WARNING` of `axiom_encode.harness.input_descriptions`) and
 in the result's `advisory_issues`. No model reviewer gets them.

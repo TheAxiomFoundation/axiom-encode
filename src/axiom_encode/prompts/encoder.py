@@ -1654,6 +1654,12 @@ rules:
 
 Indexed table shape:
 
+inputs:
+  - name: household_size
+    entity: Household
+    dtype: Integer
+    period: Month
+    description: How many people belong to the household in the month.
 rules:
   - name: example_amount_by_household_size
     kind: parameter
@@ -1678,6 +1684,17 @@ rules:
 
 Derived membership shape:
 
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived
@@ -1732,6 +1749,12 @@ rules:
 
 Indexed table shape:
 
+inputs:
+  - name: household_size
+    entity: Household
+    dtype: Integer
+    period: Month
+    description: How many people belong to the household in the month.
 rules:
   - name: example_amount_by_household_size
     kind: parameter
@@ -1756,6 +1779,17 @@ rules:
 
 Derived membership shape:
 
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived

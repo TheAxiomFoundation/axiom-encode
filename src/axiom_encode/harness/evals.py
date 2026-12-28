@@ -15692,7 +15692,7 @@ Repair candidate that passes the checks:
   other keys, such as `module.summary`.
 - One exception: an input that `inputs` leaves out gets an entry, and one without a
   `description` gets that, also when no finding names it. Nothing else in an entry
-  changes, and this alone answers no finding.
+  changes. Do this besides what the findings name, not in its place.
 - Leaving something out never removes it. A named item goes only with its
   `repair_remove: true` marker, also a deferred output for which you add a rule
   of the same name. Another key, such as `module.status`, goes only when you
@@ -17575,6 +17575,12 @@ module:
     corpus_citation_path: <corpus citation path from this prompt>
   summary: |-
     <concise exact audit excerpt from the source text>
+inputs:
+  - name: example_condition
+    entity: Household
+    dtype: Judgment
+    period: Month
+    description: <what counts, whose fact it is, and for which day or month>
 rules:
   - name: example_amount
     kind: parameter
@@ -17607,6 +17613,17 @@ rules:
 
 Derived membership shape:
 ```yaml
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived
@@ -25178,6 +25195,16 @@ def _normalize_repair_deferred_source_roots(
     return normalized, repairs
 
 
+def _list_the_inputs(payload: dict[str, object]) -> None:
+    """Bring the mapping form of ``inputs``, a name and its entry, into the list form."""
+
+    inputs = payload.get("inputs")
+    if isinstance(inputs, dict) and all(isinstance(e, dict) for e in inputs.values()):
+        payload["inputs"] = [
+            {"name": name} | entry | {"name": name} for name, entry in inputs.items()
+        ]
+
+
 def _repair_overlay_candidate_base_issue(
     candidate: ValidationRetryCandidate,
 ) -> str | None:
@@ -25190,6 +25217,7 @@ def _repair_overlay_candidate_base_issue(
     if not isinstance(preserved, dict):
         return "preserved repair overlay RuleSpec must be a YAML mapping"
 
+    _list_the_inputs(preserved)
     imports = preserved.get("imports", [])
     if not isinstance(imports, list) or any(
         not isinstance(import_target, str) for import_target in imports
@@ -25881,6 +25909,8 @@ def _overlay_validation_retry_candidate(
         raise _PreservedRepairOverlayError(
             "preserved repair overlay RuleSpec must be a YAML mapping"
         )
+    for payload in (generated, preserved):
+        _list_the_inputs(payload)
 
     repairs: list[str] = (
         _keep_omitted_keys(generated, preserved) if keep_omitted else []

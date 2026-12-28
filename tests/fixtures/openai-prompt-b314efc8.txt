@@ -1248,6 +1248,12 @@ module:
     corpus_citation_path: <corpus citation path from this prompt>
   summary: |-
     <concise exact audit excerpt from the source text>
+inputs:
+  - name: example_condition
+    entity: Household
+    dtype: Judgment
+    period: Month
+    description: <what counts, whose fact it is, and for which day or month>
 rules:
   - name: example_amount
     kind: parameter
@@ -1280,6 +1286,17 @@ rules:
 
 Derived membership shape:
 ```yaml
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived

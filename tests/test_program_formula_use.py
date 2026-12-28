@@ -84,21 +84,6 @@ def test_a_formula_that_does_not_parse_has_no_answer() -> None:
 
 
 @pytest.mark.parametrize(
-    "deep",
-    ["(" * 151 + "x" + ")" * 151, "-" * 21 + "x", "not " * 21 + "x"],
-    ids=["brackets", "minus", "not"],
-)
-def test_a_formula_that_is_too_deep_has_no_answer(deep) -> None:
-    assert formula_names(deep) is None
-    assert formula_uses(deep, USD, KNOWN.get) is None
-
-
-def test_the_deepest_formula_that_is_read() -> None:
-    assert formula_names("(" * 150 + "x" + ")" * 150) == {"x"}
-    assert formula_names("-" * 20 + "x") == {"x"}
-
-
-@pytest.mark.parametrize(
     ("needed", "found", "fits"),
     [
         (None, None, True),

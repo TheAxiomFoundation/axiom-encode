@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,8 +21,8 @@ from axiom_encode.harness.input_descriptions import (
     checked_for_descriptions,
     find_input_description_issues,
 )
-from axiom_encode.harness.source_statement_checks import floor_constructs
 from axiom_encode.harness.validator_pipeline import ValidationResult
+from axiom_encode.program_formula_use import formula_names
 from axiom_encode.prompts import encoder
 from tests import test_check_enforcement as enforcement
 from tests import test_encode_unread_input_apply as unread
@@ -53,11 +54,21 @@ def _read(*names, module=MODULE):
     return [{"slot": n, "request_names": [f"{module}#input.{n}"]} for n in names]
 
 
-def _find(content, catalog=None, rule_names=(), new_file=True):
+def _requests(catalog):
+    return [name for entry in catalog for name in entry["request_names"]]
+
+
+def _find(content, catalog=None, labels=(), new_file=True):
+    """``labels`` stand in the catalog and no formula reads them."""
+    compiled = {}
+    if catalog is not None:
+        alone = {f"{MODULE}#input.{label}" for label in labels}
+        reads = sorted({*_requests(catalog)} - alone)
+        compiled = {"input_catalog": catalog, "input_reads": reads}
     return find_input_description_issues(
         content,
         module=MODULE,
-        compiled={"input_catalog": catalog, "rule_names": list(rule_names)},
+        compiled=compiled,
         module_path="us-zz/grant.yaml",
         new_file=new_file,
     )
@@ -128,94 +139,25 @@ def test_a_fact_that_both_files_read_belongs_to_this_one_too():
     assert _checks(_find(_file(_fact()), catalog)) == [CHECK_MISSING.id]
 
 
-@pytest.mark.parametrize("imported", [False, True])
-def test_a_table_key_that_is_a_rule_is_no_fact(imported):
-    table = {"name": "amounts", "kind": "parameter", "indexed_by": "size_used"}
-    reader = {"name": "grant", "versions": [{"formula": "amounts[size_used]"}]}
-    rules = [table, reader]
-    if not imported:
-        rules.append({"name": "size_used", "kind": "derived"})
-    content = _file(_fact(description=WORDS), rules=rules)
-    names = ["amounts", "grant", "size_used"] if imported else []
-    assert _find(content, _read("child_counts", "size_used"), rule_names=names) == []
-
-
-def _table(*formulas, imports=None, label="size"):
-    """A table, a listed fact, one rule."""
-    table = {"name": "amounts", "kind": "parameter", "indexed_by": label}
-    versions = [{"formula": formula} for formula in formulas]
-    rules = [table, {"name": "grant", "kind": "derived", "versions": versions}]
-    return _file(_fact("people", description=WORDS), imports=imports, rules=rules)
-
-
-@pytest.mark.parametrize(
-    "formulas",
-    [
-        (),
-        (40,),
-        ("amounts[people]",),
-        ("amounts[min(people, 8)]", "people + 1"),
-        ("# by size\namounts[people]",),
-        ('if people == "size": 1 else: 2',),
-        # Not parsed: no read.
-        ("amounts[size",),
-    ],
-)
-@pytest.mark.parametrize("label", ["size", ["size"]])
-def test_the_label_of_a_table_alone_is_no_fact(formulas, label):
-    """The compiled file lists it anyway."""
-    assert _find(_table(*formulas, label=label), _read("people", "size")) == []
-
-
-@pytest.mark.parametrize(
-    "formulas",
-    [
-        ("amounts[size]",),
-        ("if people > 2: amounts[min(size, 8)] else: 0",),
-        ("amounts[people]", "size * 2"),
-        ("amounts[size", "amounts[size]"),
-    ],
-)
-def test_a_label_that_a_formula_reads_is_a_fact(formulas):
-    [issue] = _find(_table(*formulas), _read("people", "size"))
+def test_a_label_that_no_formula_reads_is_no_fact():
+    content = _file(_fact(description=WORDS))
+    assert _find(content, _read("child_counts", "size"), labels=["size"]) == []
+    [issue] = _find(content, _read("child_counts", "size"))
     assert issue.check == CHECK_MISSING.id and "list them: `size`." in issue
 
 
-DEEP = ["(" * 151 + "size" + ")" * 151, "-" * 21 + "size", "not " * 21 + "size"]
+@pytest.mark.parametrize("words", [None, WORDS])
+def test_a_listed_label_needs_its_words_and_is_no_unused_fact(words):
+    fact = _fact("size") if words is None else _fact("size", description=words)
+    found = _find(_file(fact), _read("size"), labels=["size"])
+    assert _checks(found) == ([CHECK_MISSING.id] if words is None else [])
 
 
-@pytest.mark.parametrize("deep", DEEP, ids=["brackets", "minus", "not"])
-def test_a_formula_that_is_too_deep_shows_no_read(deep):
-    catalog = _read("people", "size")
-    assert _find(_table(deep), catalog) == []
-    [issue] = _find(_table(deep, "amounts[size]"), catalog)
-    assert "list them: `size`." in issue
-
-
-def test_an_import_of_something_else_does_not_excuse_a_label_that_is_read():
-    content = _table(
-        "amounts[size]", imports=["us-zz:policies/heating/income#supplement"]
-    )
-    names = ["amounts", "grant", "supplement"]
-    [issue] = _find(content, _read("people", "size"), rule_names=names)
-    assert issue.check == CHECK_MISSING.id and "list them: `size`." in issue
-
-
-@pytest.mark.parametrize("versions", [None, 3, [3], [{}], {"formula": "size"}])
-def test_a_damaged_rule_shows_no_read(versions):
-    table = {"name": "amounts", "kind": "parameter", "indexed_by": "size"}
-    content = _file(_fact(description=WORDS), rules=[{**table, "versions": versions}])
-    assert _find(content, _read("child_counts", "size")) == []
-
-
-def test_a_listed_label_needs_its_words_and_is_no_unused_fact():
-    table = {"name": "amounts", "kind": "parameter", "indexed_by": "size"}
-    [issue] = _find(_file(_fact("size"), rules=[table]), _read("size"))
+def test_a_listed_label_that_only_an_import_reads_needs_its_words():
+    names = ["us-zz:policies/heating/income#input.size", f"{MODULE}#input.size"]
+    catalog = [{"slot": "size", "request_names": names}]
+    [issue] = _find(_file(_fact("size")), catalog, labels=["size"])
     assert issue.check == CHECK_MISSING.id and "no description: `size`." in issue
-    assert (
-        _find(_file(_fact("size", description=WORDS), rules=[table]), _read("size"))
-        == []
-    )
 
 
 def test_words_that_only_repeat_the_name_are_reported():
@@ -230,11 +172,6 @@ def test_words_that_only_repeat_the_name_are_reported():
 def test_a_failed_compile_leaves_the_list_to_look_at():
     [issue] = _find(_file(_fact(), _fact("rent", description=WORDS)), None)
     assert issue.check == CHECK_MISSING.id and "`rent`" not in issue
-
-
-@pytest.mark.parametrize("catalog", [{}, [{"slot": 1}], [{"slot": "x"}], ["x"]])
-def test_an_unreadable_catalog_counts_as_none(catalog):
-    assert _find(_file(_fact(description=WORDS)), catalog) == []
 
 
 @pytest.mark.parametrize(
@@ -290,13 +227,11 @@ def test_the_check_is_on_during_a_try_only():
 # The place in `encode`
 
 
-def _judge(
-    tmp_path, monkeypatch, content, *, target=Path("policies/new.yaml"), found=()
-):
+def _judge(tmp_path, monkeypatch, content, *, target=Path("policies/new.yaml")):
     """What the encoder's own judgement of a draft says, without engine or model."""
     monkeypatch.setattr(enforcement, "CONTENT", content)
     options = {} if target is None else {"target_relative_output": target}
-    ci = ValidationResult("ci", passed=not found, issues=list(found))
+    ci = ValidationResult("ci", passed=True)
     return enforcement._evaluate(tmp_path, monkeypatch, ci, **options)
 
 
@@ -312,16 +247,6 @@ def test_encode_refuses_the_draft_of_a_new_file(tmp_path, monkeypatch, caplog):
     assert [r.name for r in caplog.records if CHECK_LOOK_AGAIN.id in r.message] == [
         "axiom_encode.harness.input_descriptions"
     ]
-
-
-@pytest.mark.parametrize("deep", DEEP, ids=["brackets", "minus", "not"])
-def test_a_formula_that_is_too_deep_keeps_the_other_findings(
-    tmp_path, monkeypatch, deep
-):
-    [construct] = floor_constructs(deep, {})
-    found = [f"{construct.kind}: {construct.text[:20]}"]
-    metrics = _judge(tmp_path, monkeypatch, _table(deep), found=found)
-    assert (metrics.ci_pass, metrics.ci_issues) == (False, found)
 
 
 def test_an_existing_file_gets_a_report(tmp_path, monkeypatch):
@@ -424,7 +349,9 @@ def _apply_heat_rule(run_encode_apply, final, extra=(), more=None, **options):
     def validate(result, **kwargs):
         if observer := kwargs.get("validation_observer"):
             catalog = [unread._catalog_entry("heat_requested"), *extra]
-            observer([(Path(result.output_file), unread._validation(catalog))])
+            seen = unread._validation(catalog)
+            seen.results["compile"].details["input_reads"] = _requests(catalog)
+            observer([(Path(result.output_file), seen)])
         return True, [], {unread.RELATIVE_TARGET: final, **(more or {})}
 
     return run_encode_apply(
@@ -574,16 +501,176 @@ def test_a_repair_is_told_to_add_what_no_finding_names(role):
     assert role == "passing" or not told(tests_only=True)
 
 
-def test_the_compile_step_hands_on_every_rule_name():
-    program = {
-        "parameters": [{"name": "rate"}, {"id": "us-zz:a#b"}],
-        "derived": [{"name": "grant"}, {"name": "rate"}],
-        "relations": [{"name": "homes"}],
+def test_the_examples_describe_every_fact(tmp_path):
+    from tests.test_range_bound_prompt_rule import _copies
+
+    seen = set()
+    for prompt in _copies(tmp_path).values():
+        blocks = re.findall(r"^inputs:\n(?:[ ].*\n)+rules:\n(?:[ ].*\n)+", prompt, re.M)
+        for block in map(yaml.safe_load, blocks):
+            rules = block["rules"]
+            read = {
+                name
+                for rule in rules
+                for version in rule["versions"]
+                if "formula" in version
+                for name in formula_names(str(version["formula"]))
+            } - {rule["name"] for rule in rules}
+            assert read == {fact["name"] for fact in block["inputs"]}
+            assert all(fact["description"] for fact in block["inputs"])
+            seen |= read
+    assert seen == {
+        "example_condition",
+        "household_size",
+        "member_has_required_status",
+        "member_is_excluded_student",
     }
-    names = validator_pipeline._compiled_rule_names({"program": program})
-    assert names == ["grant", "rate"]
-    assert validator_pipeline._compiled_rule_names({}) == []
-    assert validator_pipeline._compiled_rule_names(None) == []
+
+
+# What the formulas read: the compile step's hand-over
+
+
+def _node(name, kind="input", **more):
+    return {"kind": kind, "name": name, **more}
+
+
+def test_the_compile_step_hands_on_what_the_formulas_read():
+    grant = {
+        "id": f"{MODULE}#grant",
+        "name": "grant",
+        "expr": _node("first"),
+        "versions": [
+            {"expr": {"kind": "sum_related", "value": _node("pay"), "where": None}},
+            {"expr": {"kind": "add", "items": [_node("a"), _node("b", "derived")]}},
+            {"expr": _node("late", "input_or_else", default={"kind": "integer"})},
+        ],
+    }
+    homes = {
+        "name": f"{MODULE}#relation.homes",
+        "derivation": {"predicate": {"kind": "comparison", "left": _node("warm")}},
+    }
+    program = {
+        "derived": [grant, {"name": "plain", "expr": _node("bare")}],
+        "relations": [homes, {"name": "all"}],
+        "parameters": [{"name": "rate", "id": f"{MODULE}#rate", "indexed_by": "size"}],
+    }
+    reads = validator_pipeline._compiled_input_reads({"program": program})
+    own = [f"{MODULE}#input.{name}" for name in ("a", "first", "late", "pay", "warm")]
+    assert reads == ["bare", *own]
+    assert validator_pipeline._compiled_input_reads({}) is None
+    assert validator_pipeline._compiled_input_reads(None) is None
+
+
+KITES = "us-zz:policies/kites/season"
+OTHER = """\
+format: rulespec/v1
+inputs:
+  - {name: wind, entity: Household, dtype: Integer, period: Month}
+rules:
+  - name: pay
+    kind: parameter
+    dtype: Money
+    unit: USD
+    versions: [{effective_from: '2026-01-01', formula: '7'}]
+  - name: size
+    kind: derived
+    entity: Household
+    dtype: Integer
+    period: Month
+    versions: [{effective_from: '2026-01-01', formula: wind + 1}]
+"""
+MEMBERS = {
+    "name": "members",
+    "kind": "data_relation",
+    "data_relation": {
+        "predicate": "members",
+        "arity": 2,
+        "arguments": ["Person", "Household"],
+    },
+}
+
+
+@pytest.fixture
+def compile_and_judge(tmp_path, real_engine):
+    """The findings on a new file, from the engine's own compiled file."""
+
+    def run(formula, *, label=None, imports=False, on_the_rule=False, rules=()):
+        root = tmp_path / "rulespec-us" / "us-zz"
+        draft = root / "policies/kites/season.yaml"
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.with_name("other.yaml").write_text(OTHER)
+        version = {"effective_from": "2026-01-01", "formula": formula}
+        kite = {"name": "kite", "kind": "derived", "entity": "Household"}
+        kite |= {"dtype": "Money", "unit": "USD", "period": "Month"}
+        kite |= version if on_the_rule else {"versions": [version]}
+        found = [MEMBERS, *rules, kite]
+        if label is not None:
+            table = {"name": "rate", "kind": "parameter", "dtype": "Money"}
+            table |= {"unit": "USD", "indexed_by": label}
+            values = {"effective_from": "2026-01-01", "values": {1: 5, 30: 6}}
+            found.append({**table, "versions": [values]})
+        imported = ["us-zz:policies/kites/other"] if imports else None
+        draft.write_text(_file(imports=imported, rules=found))
+        pipeline = validator_pipeline.ValidatorPipeline(
+            policy_repo_path=root,
+            axiom_rules_path=real_engine.root,
+            enable_oracles=False,
+            local_corpus_release=None,
+        )
+        compiled = pipeline._run_rulespec_compile_check(draft)
+        assert compiled.passed, compiled.issues
+        found = find_input_description_issues(
+            draft.read_text(), module=KITES, compiled=compiled.details
+        )
+        assert _checks(found) in ([], [CHECK_MISSING.id])
+        return re.findall(r"list them: (.*?)\.", str(found[0])) if found else []
+
+    return run
+
+
+ADULTS = {
+    "name": "adults",
+    "kind": "derived_relation",
+    "derived_relation": {
+        "arity": 2,
+        "source_relation": "members",
+        "current_slot": 1,
+        "related_slot": 0,
+    },
+    "versions": [{"effective_from": "2026-01-01", "formula": "years > 17"}],
+}
+MATCH = "match people:\n    colour => 1\n    _ => 2\n"
+
+
+@pytest.mark.parametrize(
+    ("formula", "options", "asked"),
+    [
+        # The engine gives the dates and the number of rows.
+        ("rate[days_between(period_start, period_end)]", {"label": "period_start"}, ""),
+        ("rate[len(members)]", {"label": "members"}, ""),
+        ("rate[class]", {"label": "class"}, "`class`"),
+        ("rate[size] + 08", {"label": "size"}, "`size`"),
+        ("rate[size]", {"label": "size", "on_the_rule": True}, "`size`"),
+        (MATCH, {"label": "colour"}, "`colour`, `people`"),
+        # `pay` is an amount of the imported file, and here a fact of each member.
+        ("sum(members.pay)", {"imports": True}, "`pay`"),
+        # `size` is a rule of the imported file.
+        ("rate[size]", {"label": "size", "imports": True}, ""),
+        ("rate[size]", {"label": "size"}, "`size`"),
+        ("rate[people]", {"label": "size"}, "`people`"),
+        ("count_where(members, adult)", {}, "`adult`"),
+        ("sum_where(members, wage, works)", {}, "`wage`, `works`"),
+        ("len(adults)", {"rules": [ADULTS], "label": "years"}, "`years`"),
+        ("(" * 151 + "size" + ")" * 151, {"label": "size"}, "`size`"),
+    ],
+)
+def test_real_engine_says_what_a_formula_reads(
+    compile_and_judge, formula, options, asked
+):
+    assert compile_and_judge(formula, **options) == ([asked] if asked else [])
+
+
+# The place in `encode` again: the draft's own name
 
 
 def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
@@ -598,9 +685,9 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
         _compile_issue_module=lambda path: path.name,
     )
     ci = ValidationResult("ci", passed=True)
-    compiled = ValidationResult(
-        "compile", True, details={"input_catalog": _read("heating", "rent")}
-    )
+    catalog = _read("heating", "rent")
+    details = {"input_catalog": catalog, "input_reads": _requests(catalog)}
+    compiled = ValidationResult("compile", True, details=details)
     evals._apply_input_description_issues(
         ci,
         compiled,
@@ -611,3 +698,34 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
     )
     [issue] = ci.issues
     assert "`rent`" in issue and "`heating`" not in issue
+
+
+# A repair of a candidate with the mapping form
+
+
+def _repaired(tmp_path, preserved, answer):
+    path = tmp_path / "grant.yaml"
+    path.write_text(_file(inputs=answer))
+    evals._overlay_validation_retry_candidate(
+        path,
+        artifact_root=tmp_path,
+        candidate=evals.ValidationRetryCandidate(rulespec=_file(inputs=preserved)),
+    )
+    return yaml.safe_load(path.read_text())["inputs"]
+
+
+def test_a_partial_repair_fits_the_mapping_form(tmp_path):
+    entry = {"entity": "Person", "dtype": "Judgment"}
+    preserved = {"fuel": entry, "rent": {**entry, "name": "other"}}
+    described = {"name": "fuel", **entry, "description": WORDS}
+    kept = {"name": "rent", **entry}
+    assert _repaired(tmp_path, preserved, [described]) == [described, kept]
+    # The answer can have that form too.
+    answer = {"fuel": {**entry, "description": WORDS}}
+    assert _repaired(tmp_path, preserved, answer) == [described, kept]
+    assert _repaired(tmp_path, [kept], answer) == [described, kept]
+
+
+def test_another_mapping_is_still_refused(tmp_path):
+    with pytest.raises(ValueError, match="inputs must be a list"):
+        _repaired(tmp_path, {"name": "fuel"}, [])

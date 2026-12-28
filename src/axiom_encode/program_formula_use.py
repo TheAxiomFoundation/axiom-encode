@@ -95,14 +95,11 @@ def misfit(needed: Measure | None, found: Measure | None) -> str | None:
 def _tree(formula: str):
     # The parser lives in the encoder's validation harness, which takes
     # seconds to import; a caller that never asks does not pay for it.
-    from axiom_encode.harness.source_statement_checks import (
-        _ParseExhausted,
-        formula_tree,
-    )
+    from axiom_encode.harness.source_statement_checks import formula_tree
 
     try:
         return formula_tree(formula)
-    except (_ParseExhausted, RecursionError, ValueError):
+    except (RecursionError, ValueError):
         return None
 
 

@@ -9,10 +9,10 @@ description. It runs where ``encode`` judges what it is about to hand over, firs
 the draft and with ``--apply`` once more on the final files before they are signed. A
 file that stands in the checkout already gets the same findings as a report.
 
-Facts of the file are the entries of its list and the inputs that the compiled
-file reads under the file's own name. An input that only an imported file reads is
-that file's fact. The label of a table (``indexed_by``) is a fact where a formula of
-the file reads it. Whether a description is right is for a reader to say.
+Facts of the file are the entries of its list and the inputs that its formulas read.
+What they read stands in the compiled file. An input that only an imported file reads
+is that file's fact, and the label of a table (``indexed_by``) is a fact where a
+formula of this file reads it. Whether a description is right is for a reader to say.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ from axiom_encode.checks import (
     declare_check,
     partition_by_enforcement,
 )
-from axiom_encode.program_formula_use import formula_names
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +106,6 @@ def _load(content: str) -> dict[Any, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
-def _rules(payload: Mapping[Any, Any]) -> list[dict[Any, Any]]:
-    rules = payload.get("rules")
-    return [r for r in rules if isinstance(r, dict)] if isinstance(rules, list) else []
-
-
 def listed_facts(payload: Mapping[Any, Any]) -> list[tuple[str, Mapping[Any, Any]]]:
     """Name and entry of each listed input, from the list or the mapping form."""
     block = payload.get("inputs")
@@ -133,53 +127,14 @@ def _description(entry: Mapping[Any, Any]) -> str:
     return text.strip() if isinstance(text, str) else ""
 
 
-def _read_facts(
-    compiled: Mapping[str, Any], module: str, payload: Mapping[Any, Any]
-) -> tuple[set[str], set[str]] | None:
-    """The inputs that the compiled file reads: its own and those of others alone.
-
-    ``compiled`` is the compile step's ``details``. None without a readable catalog,
-    as after a failed compile. The catalog also holds each ``indexed_by`` of a table,
-    which can name a rule; ``rule_names`` are those of the whole compiled program,
-    imports included.
-    """
-    catalog = compiled.get("input_catalog")
-    if not isinstance(catalog, list):
-        return None
-    rules = {rule.get("name") for rule in _rules(payload)}
-    rules.update(compiled.get("rule_names") or ())
+def _own_and_others(names: Iterable[str], module: str) -> tuple[set[str], set[str]]:
+    """The inputs among request names that belong to the file, and the others."""
     own: set[str] = set()
     others: set[str] = set()
-    for entry in catalog:
-        slot = entry.get("slot") if isinstance(entry, dict) else None
-        names = entry.get("request_names") if isinstance(entry, dict) else None
-        if not isinstance(slot, str) or not isinstance(names, list):
-            return None
-        if slot not in rules:
-            (own if f"{module}#input.{slot}" in names else others).add(slot)
+    for name in names:
+        target, _, slot = name.rpartition("#input.")
+        (own if target == module else others).add(slot)
     return own, others
-
-
-def _labels_alone(payload: Mapping[Any, Any]) -> set[str]:
-    """The labels of tables (``indexed_by``) that no formula of the file reads.
-
-    The compiled file lists each label as an input, also where every lookup uses
-    another name (``amount_table[people_who_count]``). A formula that doesn't parse
-    shows no read.
-    """
-    labels: set[str] = set()
-    read: set[str] = set()
-    for rule in _rules(payload):
-        keys = rule.get("indexed_by")
-        for key in keys if isinstance(keys, list) else [keys]:
-            if isinstance(key, str):
-                labels.add(key.strip())
-        versions = rule.get("versions")
-        for version in versions if isinstance(versions, list) else []:
-            formula = version.get("formula") if isinstance(version, dict) else None
-            if isinstance(formula, str):
-                read |= formula_names(formula) or set()
-    return labels - read
 
 
 _SMALL_WORDS = frozenset(
@@ -220,7 +175,7 @@ def find_input_description_issues(
     """The findings on the facts of a file.
 
     ``module`` is the file's own name (``us-xx:policies/…``) and ``compiled`` the
-    ``details`` of its compile step. Without a catalog there, only the entries of the
+    ``details`` of its compile step. After a failed compile only the entries of the
     list are looked at. All findings on a file that isn't new are reports.
     """
     payload = _load(content)
@@ -228,9 +183,13 @@ def find_input_description_issues(
     if isinstance(head, dict) and head.get("kind") == "composition":
         return []
     entries = listed_facts(payload)
-    read = _read_facts(compiled, module, payload)
-    own, others = read if read is not None else (set(), set())
-    foreign = others - own
+    catalog, reads = compiled.get("input_catalog"), compiled.get("input_reads")
+    # The catalog also has the labels of the file's tables, read or not.
+    known, _ = _own_and_others(
+        (name for entry in catalog or () for name in entry["request_names"]), module
+    )
+    read, others = _own_and_others(reads or (), module)
+    foreign = others - known
     missing = list(
         dict.fromkeys(
             name
@@ -239,7 +198,7 @@ def find_input_description_issues(
         )
     )
     listed = {name for name, _entry in entries}
-    unlisted = sorted(own - listed - _labels_alone(payload))
+    unlisted = sorted(read - listed)
     issues = []
     if missing or unlisted:
         parts = []
@@ -279,9 +238,9 @@ def find_input_description_issues(
                 module_path,
             )
         )
-    unused = (
-        [] if read is None else [name for name, _entry in entries if name not in own]
-    )
+    unused = [
+        name for name, _entry in entries if catalog is not None and name not in known
+    ]
     if unused:
         issues.append(
             _input_issue(
