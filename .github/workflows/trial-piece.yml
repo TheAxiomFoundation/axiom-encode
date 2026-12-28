@@ -1,0 +1,98 @@
+name: Trial, one piece of the tests on two versions
+
+# A trial on a branch of its own, never merged. It prints counts only.
+
+on:
+  push:
+    branches: [claude/trial-one-piece-of-the-tests]
+    paths:
+      - .github/workflows/trial-piece.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-piece
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        piece: ["5/8"]
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 6cb7d9d6988130c7daf8f701b6f8c7d38d45d177
+          path: after
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 4c7badf7588f65d94328fdea9fdbbd2a59a61e46
+          path: before
+          persist-credentials: false
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-1.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Install locked dependencies
+        working-directory: after
+        run: |
+          set -euo pipefail
+          cmp uv.lock ../before/uv.lock
+          uv python install 3.13
+          uv sync --locked --python 3.13 --extra dev
+
+      - name: Check out the scripts of this branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: trial
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Compare
+        env:
+          PIECE: ${{ matrix.piece }}
+        run: |
+          set -euo pipefail
+          python3 -I trial/tools/trial_tests.py files "$PIECE" > files.txt
+          wc -l < files.txt
+          one() {
+            out="$RUNNER_TEMP/$1$3"
+            mkdir -p "$out"
+            split -n "r/$2/2" files.txt > "$1$3-$2.txt"
+            # Without a name pytest would run every test.
+            [ -s "$1$3-$2.txt" ] || return 0
+            cd "$1"
+            PYTHONHASHSEED=0 TRIAL_RECORD="$out" PYTHONPATH="$GITHUB_WORKSPACE/$1/src:$GITHUB_WORKSPACE/trial/tools" \
+              ../after/.venv/bin/python -m pytest -q -o addopts= -p trial_record -p no:cacheprovider \
+              -m "not real_engine" --tb=no --hypothesis-seed=0 $(cat "../$1$3-$2.txt") > "$RUNNER_TEMP/$1$3-$2.out" 2>&1 || true
+            echo "$1$3 $2: $(tail -1 "$RUNNER_TEMP/$1$3-$2.out")"
+          }
+          for half in 1 2; do (one before "$half" "") & (one after "$half" "") & done
+          wait
+          for half in 1 2; do (one before "$half" -again) & done
+          wait
+          python3 -I trial/tools/trial_tests.py compare "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+          echo "Control: main against itself."
+          python3 -I trial/tools/trial_tests.py compare "$RUNNER_TEMP/before" "$RUNNER_TEMP/before-again"
