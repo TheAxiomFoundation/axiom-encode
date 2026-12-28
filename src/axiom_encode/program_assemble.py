@@ -71,9 +71,9 @@ relation that the reader's own file doesn't declare, where the engine may find
 nobody; of a person's household, unless that person was counted in it; of the
 people of somebody else than the answer is about.
 
-The command never writes into the checkout. ``--dry-run`` or ``--check`` is
-required. ``--dry-run`` prints the report (slots, fills, unfilled slots, landed modules that no
-output reads, refusals) and the difference against the hand-written program
+The command writes no program and no report into the checkout. ``--dry-run`` or
+``--check`` is required. ``--dry-run`` prints the report (slots, fills, unfilled slots,
+landed modules that no output reads, refusals) and the difference against the hand-written program
 file, with each removed hand-written transformation mapped to the unit the
 slot map names for it or to "unfilled". ``--emit PATH`` writes the generated
 program file outside the checkout, for a compile check. The output is the
@@ -103,6 +103,14 @@ passes only when all of these hold, and lists every reason otherwise:
 * every name that nothing answers is a listed fact, about the entity and of the
   kind that its readers need, for one period and in one unit.
 
+Each program is built once with the composer and the engine, so the command needs both
+(``program_build``). The composed file has to have each rule and each list that the
+assembler wrote as it wrote them. In the compiled program only the days of these rules
+are compared, that a stop is still the stop, and that the formula of an answer still
+names its checks and that of a check its stops. The rest of a compiled formula rests on
+the engine's commit, which rulespec-us pins and this command doesn't check. If a program
+can't be built, nothing is written.
+
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
 ``.axiom/composer/<program>/<period>.slot-map.yaml``, because ``programs/`` holds
@@ -130,12 +138,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import chain
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -150,7 +160,6 @@ from axiom_encode.program_facts import (
     EVERYBODY,
     FACTS_FILE,
     Fact,
-    FactsError,
     StatedList,
     load_facts,
     load_lists,
@@ -183,6 +192,9 @@ from axiom_encode.program_years import (
     load_years,
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
+
+if TYPE_CHECKING:
+    from axiom_encode.program_build import Means
 
 SLOT_MAP_SCHEMA = "axiom-encode/program-slot-map/v3"
 REPORT_SCHEMA = "axiom-encode/program-assemble-report/v2"
@@ -1253,6 +1265,10 @@ class Refusal:
 
     def to_dict(self) -> dict[str, str]:
         return {"slot": self.slot, "op": self.op, "reason": self.reason}
+
+
+#: The refusal of a program that couldn't be built. Nothing is written then.
+NOT_BUILT = "build"
 
 
 @dataclass
@@ -2499,7 +2515,7 @@ def tool_pin_issue(root: Path) -> str | None:
     path = root.joinpath(*WORKFLOW_TOOLCHAIN)
     try:
         table = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, RecursionError, ValueError) as exc:
         return f"tool pin cannot be read from {label}: {exc}"
     section = table.get("workflow_toolchain")
     pinned = section.get(COMPOSER_PIN) if isinstance(section, dict) else None
@@ -2537,6 +2553,14 @@ def _committed_header(text: str) -> list[str]:
     return header
 
 
+def _not_built(assembly: Assembly) -> bool:
+    return any(item.op == NOT_BUILT for item in assembly.refusals)
+
+
+def _refused(assembly: Assembly) -> list[str]:
+    return [f"refused {one.op} {one.slot}: {one.reason}" for one in assembly.refusals]
+
+
 def check_generated(
     slot_map: SlotMap,
     modules: Mapping[str, Module],
@@ -2558,10 +2582,7 @@ def check_generated(
     if location is not None:
         return [location]
     committed_path = root / slot_map.program_file
-    failures: list[str] = list(evidence.failures)
-    pin = tool_pin_issue(root)
-    if pin is not None:
-        failures.append(pin)
+    failures = input_failures(modules, assembly, root, evidence)
     try:
         committed = committed_path.read_bytes()
     except OSError as exc:
@@ -2599,10 +2620,24 @@ def check_generated(
             + (", ".join(slot_lines) or "no slot map line")
             + f"; the slot map is {slot_map.sha256}"
         )
+    return [
+        *failures,
+        *_content_failures(slot_map, assembly, committed, committed_text),
+    ]
 
-    for item in assembly.refusals:
-        failures.append(f"refused {item.op} {item.slot}: {item.reason}")
 
+def input_failures(
+    modules: Mapping[str, Module],
+    assembly: Assembly,
+    root: Path,
+    evidence: SigningEvidence,
+) -> list[str]:
+    """What is wrong whatever the committed file says: refusals, pins, signatures."""
+
+    failures = [*_refused(assembly), *evidence.failures]
+    pin = tool_pin_issue(root)
+    if pin is not None:
+        failures.append(pin)
     for target in input_modules(assembly, modules):
         module = modules.get(target)
         if module is None:
@@ -2637,7 +2672,15 @@ def check_generated(
                     else "no root encoding manifest lists its current sha256"
                 )
             )
+    return failures
 
+
+def _content_failures(
+    slot_map: SlotMap, assembly: Assembly, committed: bytes, committed_text: str
+) -> list[str]:
+    """How the committed file differs from what the script writes."""
+
+    failures = []
     try:
         spec = yaml.load(committed_text, Loader=_NoAliasLoader) or {}  # noqa: S506
     except yaml.YAMLError as exc:
@@ -2803,7 +2846,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="required: the command never writes into the checkout",
+        help="required: the command writes no program into the checkout",
     )
     parser.add_argument("--json", type=Path, help="write the report as JSON")
     parser.add_argument(
@@ -2847,6 +2890,16 @@ def _parser() -> argparse.ArgumentParser:
             "base64, 32 bytes); default: the signing broker's"
         ),
     )
+    for tool in ("composer", "engine"):
+        parser.add_argument(
+            f"--{tool}",
+            type=Path,
+            required=True,
+            help=(
+                f"the {tool} that builds the program, at the commit that rulespec-us "
+                "pins; the command doesn't check the commit"
+            ),
+        )
     return parser
 
 
@@ -3011,6 +3064,7 @@ def check_one(
     root: Path,
     slot_map_path: Path,
     verifier: Any,
+    means: Means,
     base: Sequence[tuple[str, Any]] = (),
 ) -> tuple[list[str], dict[str, Any]]:
     """``--check`` for one slot map: (failures, report). Never raises.
@@ -3018,24 +3072,35 @@ def check_one(
     When the inputs do not load, that is the report's one refusal.
     """
 
+    from axiom_encode.program_build import assemble_and_build
+
     try:
         slot_map = load_slot_map(slot_map_path)
-        modules, *listed, years = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, *listed, years)
+        inputs = _load_inputs(root, slot_map)
+        modules = inputs[0]
+        assembly = assemble_and_build(root, slot_map, inputs, means)
+    except Exception as exc:  # fail closed: any error is a failure
+        why = f"inputs do not load: {type(exc).__name__}: {exc}"
+        refusal = Refusal(slot_map_path.name, "inputs", why)
+        report = {"lists": [], "facts": {}, "notes": []}
+        return [why], {"refusals": [refusal.to_dict()], **report}
+    report = dict(assembly.report)
+    try:
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
             if target in modules
         }
         evidence = signing_evidence(root, wanted, verifier, base)
-        return check_generated(slot_map, modules, assembly, root, evidence), dict(
-            assembly.report
-        )
-    except Exception as exc:  # fail closed: any error is a failure
-        why = f"inputs do not load: {type(exc).__name__}: {exc}"
-        refusal = Refusal(slot_map_path.name, "inputs", why)
-        report = {"lists": [], "facts": {}, "notes": []}
-        return [why], {"refusals": [refusal.to_dict()], **report}
+        if not _not_built(assembly):
+            return check_generated(slot_map, modules, assembly, root, evidence), report
+        failures = input_failures(modules, assembly, root, evidence)
+        if (location := _program_file_issue(root, slot_map)) is not None:
+            failures.append(location)
+        return failures, report
+    except Exception as exc:  # What the assembler has refused is said all the same.
+        why = f"the check stopped: {type(exc).__name__}: {exc}"
+        return [*_refused(assembly), why], report
 
 
 def _git(root: Path, *args: str, text: bytes | None = None) -> bytes | None:
@@ -3138,6 +3203,7 @@ def not_checked(root: Path) -> list[str]:
 def check_all(
     root: Path,
     verifier: Any,
+    means: Means,
     base_ref: str | None = None,
     said: dict[str, list[str]] | None = None,
 ) -> dict[str, list[str]]:
@@ -3228,7 +3294,7 @@ def check_all(
                 f"slot map names program_file {named!r}; it must be {sibling!r}"
             )
         if not failures and not results.get(label):
-            failures, report = check_one(root, path, verifier, records)
+            failures, report = check_one(root, path, verifier, means, records)
             if said is not None:
                 said[label] = _said(report)
         # Merge: a symlink failure recorded above must never be overwritten.
@@ -3258,6 +3324,8 @@ def check_all(
 def _run_check(options: argparse.Namespace) -> int:
     """``--check`` / ``--check-all``: 0 pass, 1 any failure, 2 bad command line."""
 
+    from axiom_encode.program_build import load_means
+
     root = options.root.resolve()
     if options.emit is not None:
         print("programs assemble: --check takes no --emit", file=sys.stderr)
@@ -3274,11 +3342,9 @@ def _run_check(options: argparse.Namespace) -> int:
     if options.check_all and options.slot_map is not None:
         print("programs assemble: --check-all takes no --slot-map", file=sys.stderr)
         return 2
-    if options.json is not None:
-        target = options.json.resolve()
-        if target == root or root in target.parents:
-            print("programs assemble: --json must be outside --root", file=sys.stderr)
-            return 2
+    if options.json is not None and is_inside(options.json, root):
+        print("programs assemble: --json must be outside --root", file=sys.stderr)
+        return 2
     try:
         verifier = _apply_verifier(options.apply_public_key)
     except AssembleError as exc:
@@ -3289,13 +3355,18 @@ def _run_check(options: argparse.Namespace) -> int:
             f"programs assemble: no apply-manifest trust root: {exc}", file=sys.stderr
         )
         verifier = None
+    try:
+        means = load_means(options)
+    except (OSError, ValueError) as exc:
+        print(f"programs assemble: {exc}", file=sys.stderr)
+        return 2
     if options.check:
         try:
             records = _base_records(root, options.base_ref)
         except (AssembleError, OSError, ValueError) as exc:
             print(f"programs assemble: {exc}", file=sys.stderr)
             return 2
-        failures, report = check_one(root, options.slot_map, verifier, records)
+        failures, report = check_one(root, options.slot_map, verifier, means, records)
         said = {"": _said(report)}
         results = {str(options.slot_map): failures}
         payload: dict[str, Any] = {
@@ -3305,7 +3376,7 @@ def _run_check(options: argparse.Namespace) -> int:
         }
     else:
         said = {}
-        results = check_all(root, verifier, options.base_ref, said)
+        results = check_all(root, verifier, means, options.base_ref, said)
         payload = {
             "check": "fail" if any(results.values()) else "pass",
             "results": results,
@@ -3319,7 +3390,9 @@ def _run_check(options: argparse.Namespace) -> int:
             print(f"{label}: {line}" if label else line)
     payload["generator"] = GENERATOR_LINE.removeprefix("# Generator: ")
     payload["axiom_encode_version"] = _encoder_version()
-    if options.json is not None:
+    no_program = f"refused {NOT_BUILT} "
+    built = not any(why.startswith(no_program) for why in chain(*results.values()))
+    if options.json is not None and built:
         options.json.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     failed = {label: items for label, items in results.items() if items}
     if failed:
@@ -3345,6 +3418,29 @@ def _encoder_version() -> str:
     return str(__version__)
 
 
+def is_inside(path: Path, folder: Path) -> bool:
+    """Whether a path is a folder or below it. The disk may know the folder by other
+    spellings too, so the files are compared and not the names."""
+
+    path = path.resolve()
+    there = (one for one in (path, *path.parents) if one.exists())
+    return folder.exists() and any(one.samefile(folder) for one in there)
+
+
+def _are_one_file(one: Path, other: Path) -> bool:
+    """Whether both names are one file. Only the disk knows which names it takes for one,
+    so it's asked in a new folder beside them. The named files aren't touched."""
+
+    one, other = one.resolve(), other.resolve()
+    if one.exists() or other.exists():
+        return one.exists() and other.exists() and one.samefile(other)
+    if not one.parent.samefile(other.parent):
+        return False
+    with tempfile.TemporaryDirectory(dir=one.parent) as folder:
+        (Path(folder) / one.name).touch()
+        return (Path(folder) / other.name).exists()
+
+
 def run_programs(argv: Iterable[str]) -> int:
     """Entry point of ``axiom-encode programs``."""
 
@@ -3364,7 +3460,7 @@ def run_programs(argv: Iterable[str]) -> int:
     if not args or args[0] != "assemble":
         print(
             "usage: axiom-encode programs assemble --root R --slot-map S "
-            "(--dry-run | --check)\n"
+            "--composer C --engine E (--dry-run | --check)\n"
             "       axiom-encode programs slots --root R --program P\n"
             "       axiom-encode programs amounts --root R --program-file P "
             "--composer C --engine E --from DAY --to DAY\n"
@@ -3381,28 +3477,34 @@ def run_programs(argv: Iterable[str]) -> int:
     if not options.dry_run:
         print(
             "programs assemble: only --dry-run or --check is available; the command "
-            "never writes into the checkout",
+            "writes no program into the checkout",
             file=sys.stderr,
         )
         return 2
+    from axiom_encode.program_build import assemble_and_build, load_means
+
     root = options.root.resolve()
     for flag, path in (("--emit", options.emit), ("--json", options.json)):
-        if path is None:
-            continue
-        target = path.resolve()
-        if target == root or root in target.parents:
+        if path is not None and is_inside(path, root):
             print(f"programs assemble: {flag} must be outside --root", file=sys.stderr)
             return 2
     try:
+        if options.emit and options.json and _are_one_file(options.emit, options.json):
+            raise AssembleError("--emit and --json name one file")
         slot_map = load_slot_map(options.slot_map)
-        modules, *listed, years = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, *listed, years)
+        inputs = _load_inputs(root, slot_map)
+        modules, *_, years = inputs
+        means = load_means(options)
+        assembly = assemble_and_build(root, slot_map, inputs, means)
+        if _not_built(assembly):
+            _print_report(assembly.report, None)
+            return 1
         comparison = None
         if not options.no_compare:
             current = root / slot_map.program_file
             if current.is_file():
                 comparison = compare(slot_map, modules, assembly, current, years)
-    except (OSError, AssembleError, FactsError, DatedRuleJoinError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
     if options.emit is not None:
