@@ -164,7 +164,7 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
-from axiom_encode.program_forms import FORMULA_WORDS, other_forms
+from axiom_encode.program_forms import FORMULA_WORDS, load_rule_file, other_forms
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -619,9 +619,10 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data = yaml.safe_load(data_bytes) or {}
+        data, signs = load_rule_file(data_bytes)
     except yaml.YAMLError as exc:
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
+    data = data or {}
     if not isinstance(data, Mapping):
         raise AssembleError(f"{path}: module root must be a mapping")
     meta = data.get("module") if isinstance(data.get("module"), Mapping) else {}
@@ -648,7 +649,11 @@ def _read_module(
         signed=digest in hashes.get(rel_path, set()),
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
-        other_forms=tuple(dict.fromkeys(other_forms(data, data_bytes))),
+        other_forms=tuple(
+            dict.fromkeys(
+                [*(("", sign) for sign in signs), *other_forms(data, data_bytes)]
+            )
+        ),
     )
 
 
@@ -1671,6 +1676,54 @@ def _output_refusals(slot_map: SlotMap, result: Walk) -> list[Refusal]:
     return refusals
 
 
+#: Whom a program may answer for, and whom its lists may name.
+_UNITS = frozenset(
+    {
+        PERSON,
+        "AssistanceUnit",
+        "Family",
+        "Household",
+        "SnapUnit",
+        "TanfUnit",
+        "TaxUnit",
+    }
+)
+_NO_THINGS = f": a program is only about {', '.join(sorted(_UNITS))}"
+
+
+def _thing_refusals(
+    asked: Iterable[Rule], result: Walk, loaded: Iterable[Module]
+) -> list[Refusal]:
+    """What the program has to do with things that are neither people nor their units.
+
+    The engine takes a list that nobody gave for an empty one. And it works out a rule
+    about a payment on the record of the household whose rule reads it. So two things are
+    refused: a list with such a thing among the indexed declarations of the loaded files,
+    in the forms that the assembler follows, and a rule about one that the walk from the
+    outputs finds. An unused scalar adds no refusal of its own.
+    """
+
+    found = []
+    for rule in (rule for module in loaded for rule in module.rules):
+        if not _is_relation(rule):
+            continue
+        if rule.members is None:
+            why = (
+                "is a list, and its file doesn't say which two it relates in a form "
+                "that can be read here"
+            )
+        elif things := sorted(set(rule.members) - _UNITS):
+            why = f"is a list with {' and '.join(things)}"
+        else:
+            continue
+        found.append(Refusal(rule.name, "list", f"{rule.ref} {why}{_NO_THINGS}"))
+    for rule in sorted(_way(result).on(asked, None), key=lambda rule: rule.ref):
+        if rule.entity is not None and rule.entity not in _UNITS:
+            why = f"is about {rule.entity}, and an output rests on it"
+            found.append(Refusal(rule.name, "rule", f"{rule.ref} {why}{_NO_THINGS}"))
+    return found
+
+
 def _base_relation(
     relation: Rule, homes: Mapping[str, Sequence[Rule]]
 ) -> tuple[Rule | None, str]:
@@ -1690,11 +1743,6 @@ def _base_relation(
     return relation, ""
 
 
-#: What a household, a unit or a person can have none of. A count of zero is an
-#: answer there. Everything else that is counted is people, or has people.
-_THINGS = frozenset({"Asset", "CoverageMonth", "Payment"})
-
-
 def _count_misfit(
     reader: Rule, base: Rule, output: Rule, through: Rule | None
 ) -> str | None:
@@ -1707,8 +1755,9 @@ def _count_misfit(
     if member is None:
         return f"{reader.ref} is about {own}, and {base.ref} relates {pair}"
     if member != PERSON:
-        # Somebody who is counted in this relation has at least that household.
-        if member in _THINGS or through == base:
+        # Somebody who is counted in this relation has at least that household. A list
+        # of anything but people and their units is refused as a whole.
+        if member not in _UNITS or through == base:
             return None
         way_out = (
             f"ask about the {member} instead, with a rule that counts the {own} in "
@@ -2207,6 +2256,7 @@ def assemble(
         for target in sorted(_import_closure(scope_targets, modules))
         if target in modules
     ]
+    refusals.extend(_thing_refusals(asked, final, loaded))
     refusals.extend(_open_names(slot_map.outputs, final, facts, loaded))
     spec: dict[str, Any] = {
         "program": slot_map.program,

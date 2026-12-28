@@ -135,6 +135,28 @@ def test_another_key_of_the_file_is_refused(program: Program, key: str) -> None:
     assert reason.startswith(f"form {MANUAL}/root: the key {key}: ")
 
 
+@pytest.mark.parametrize(
+    ("text", "sign"),
+    [
+        ("rules: &all []\nimports: *all", "the alias all"),
+        ("rules: !!seq []", "the tag tag:yaml.org,2002:seq"),
+        ("rules: []\nimports: []\nimports: []", "the key imports twice"),
+        ("rules: []\nmodule: {<<: {status: a}}", "the merge key <<"),
+    ],
+)
+def test_a_sign_that_the_engine_reads_in_another_way_is_refused(
+    program: Program, text: str, sign: str
+) -> None:
+    path = program.file("other", _usd("odd", "1"))
+    program.file("root", _usd("out", "asked"), imports=("other",))
+    program.map()
+    assert program.reasons() == []
+    path.write_text(f"format: rulespec/v1\n{text}\n")
+    assert [reason.rpartition(": ")[0] for reason in program.reasons()] == [
+        f"form {MANUAL}/other: {sign}"
+    ]
+
+
 def test_a_file_that_no_program_loads_may_have_any_form(program: Program) -> None:
     program.file("other", _says("cites"))
     program.file("root", _usd("out", "asked"))

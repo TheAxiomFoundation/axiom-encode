@@ -63,6 +63,40 @@ FORMULA_WORDS = frozenset(
 )
 
 
+class _RuleFile(yaml.SafeLoader):
+    """A YAML file as PyYAML reads it, and the signs that the engine reads in another way."""
+
+    def __init__(self, text: bytes) -> None:
+        super().__init__(text)
+        self.signs: list[str] = []
+
+    def compose_node(self, parent: Any, index: Any) -> Any:  # type: ignore[override]
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent):
+            self.signs.append(f"the alias {event.anchor}")
+        elif event.tag is not None:
+            self.signs.append(f"the tag {event.tag}")
+        node = super().compose_node(parent, index)
+        if isinstance(node, yaml.MappingNode) and not isinstance(
+            event, yaml.AliasEvent
+        ):
+            keys = [str(key.value) for key, _ in node.value]
+            twice = sorted({key for key in keys if keys.count(key) > 1})
+            self.signs += [f"the key {key} twice" for key in twice]
+            self.signs += ["the merge key <<"] * ("<<" in keys)
+        return node
+
+
+def load_rule_file(text: bytes) -> tuple[Any, list[str]]:
+    """What a file says, and the signs in it that no program's file may have."""
+
+    file = _RuleFile(text)
+    try:
+        return file.get_single_data(), file.signs
+    finally:
+        file.dispose()
+
+
 def other_forms(data: Mapping[Any, Any], text: bytes) -> Iterator[tuple[str, str]]:
     """(rule, form) of each form of a file that isn't on the list; the file: no rule."""
 
