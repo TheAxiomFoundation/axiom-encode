@@ -1,0 +1,1 @@
+A paragraph cut out of a stored CFR paragraph ends at the block that starts the next paragraph, or is refused. It could hold the following paragraphs after an unclosed parenthesis, a nested numbered list or an item without a final period.

@@ -28,6 +28,7 @@ import random
 import re
 import subprocess
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from importlib import resources
 from pathlib import Path
@@ -56,13 +57,31 @@ PACKET_CHARACTERS = 230_000
 CASE_CHARACTERS = 90_000
 #: A control is small, so that it fits in every packet beside the cases.
 CONTROL_CHARACTERS = 25_000
+#: The rest of a unit's page is shown whole up to here. A reader that saw three
+#: clipped neighbours missed faults that the page proves.
+PAGE_CHARACTERS = 40_000
+#: Names the form of a packet; a read under another form is another protocol.
+PACKET_FORM = "whole-page/3"
+_BLOCK = re.compile(r"block-\d+")
+_PAGE = re.compile(r"page-\d+")
+#: Documents that are cut into pages, so that a rule can run over two units.
+_PAGED = frozenset({"manual", "policy", "guidance"})
+#: Whose regulations number the parts of a section by dots. Elsewhere such a number
+#: can be a section of its own: Oklahoma put 340:50-5-7.1 in after 340:50-5-7.
+_DOTTED = frozenset({"us-ca", "us-co", "us-de", "us-ne"})
+#: Of these, whose digits go down a level too: 3.520.71 stands under 3.520.7. In
+#: Delaware 9093.10 comes after 9093.9.
+_BY_DIGIT = frozenset({"us-ca", "us-co"})
 #: Tried in order until a case fits: rows below, characters of each, units near
-#: it, characters of each, characters of an imported module, of the unit text.
+#: it, characters of each, characters of an imported module, of the unit text, of
+#: the page or section around it. The unit's own text is cut last.
 CASE_LIMITS = (
-    (None, None, 12, 2_500, 5_000, None),
-    (None, None, 5, 1_200, 3_000, None),
-    (40, 6_000, 5, 1_200, 1_500, None),
-    (12, 2_500, 5, 1_200, 1_500, 40_000),
+    (None, None, 12, 2_500, 5_000, None, PAGE_CHARACTERS),
+    (None, None, 5, 1_200, 3_000, None, PAGE_CHARACTERS),
+    (None, None, 5, 1_200, 1_500, None, 15_000),
+    (None, None, 5, 1_200, 1_500, None, 0),
+    (40, 6_000, 5, 1_200, 1_500, None, 0),
+    (12, 2_500, 5, 1_200, 1_500, 40_000, 0),
 )
 _CITATION = re.compile(
     r"us(?:-[a-z]{2})?/(?:statute|regulation|manual|policy|guidance)/[^\s\"'#:,)]+"
@@ -369,6 +388,14 @@ def load_controls(path: Path) -> list[dict[str, Any]]:
 # -- the text of a case ----------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Beside:
+    title: str
+    lines: list[str]
+    #: The units whose text stands in the lines.
+    shown: set[str]
+
+
 class CorpusView:
     """Rows of a verified release in document order, read bucket by bucket."""
 
@@ -439,6 +466,170 @@ class CorpusView:
             *before[-3:],
             *after[:3],
         ]
+
+    def text_of(self, row: ActiveCorpusBodyRow) -> str:
+        """The text of a unit; without one, the text of the rows below it."""
+        if row.body:
+            return row.body
+        below = [r for r in self.below(row.row.citation_path) if r.body]
+        if not below:
+            return "(no text of its own)"
+        rows = "\n".join(_row_text(r, None) for r in below)
+        return f"(its text stands in the rows below it)\n{rows}"
+
+    def beside(self, citation: str, room: int) -> Beside | None:
+        """The text that a unit belongs to, whole, in at most ``room`` characters.
+
+        For a block these are the other blocks of its page. For another page of a
+        document, and for each unit of a manual, a policy or a guidance, they are the
+        unit before it and the one after it, because a page break cuts sentences and
+        lists. For a part of a section of law it is the text of its section, or, when
+        the section is numbered by dots and holds no text of its parts, those parts.
+        """
+        parent, _, name = citation.rpartition("/")
+        is_block = _BLOCK.fullmatch(name)
+        is_page = _PAGE.fullmatch(name) or citation.split("/")[1] in _PAGED
+        rows = self._bucket(citation)
+        file = rows[self._place[citation][1]].row.provision_file
+        units = [
+            r
+            for r in rows
+            if r.row.provision_file == file
+            and r.row.citation_path.rpartition("/")[0] == parent
+        ]
+        if not is_page and not is_block:
+            section = self._section(citation, room)
+            if section is not None:
+                return section
+            units = _dotted_section(citation, units)
+        at = next(i for i, r in enumerate(units) if r.row.citation_path == citation)
+        if is_page and not is_block:
+            title = "THE UNITS BEFORE AND AFTER IT (not part of the unit)"
+            others = [i for i in (at - 1, at + 1) if 0 <= i < len(units)]
+        else:
+            whole = "BLOCKS OF ITS PAGE" if is_block else "PARTS OF ITS SECTION"
+            title = f"THE OTHER {whole} (not part of the unit)"
+            others = [i for i in range(len(units)) if i != at]
+        if not others:
+            return None
+        texts = {i: self.text_of(units[i]) for i in others}
+        # The nearest blocks or parts first; of two neighbours the shorter one first.
+        # Before all of them the texts that a part stands under: they can say when
+        # and for whom it applies.
+        may_cut = is_page and not is_block
+        dot = "" if citation.split("/")[0] in _BY_DIGIT else "."
+        above = {
+            i
+            for i in others
+            if not (is_page or is_block)
+            and citation.startswith(units[i].row.citation_path + dot)
+        }
+        order = sorted(
+            others,
+            key=lambda i: (
+                i not in above,
+                len(texts[i]) if may_cut else abs(i - at),
+            ),
+        )
+        shown: dict[int, str] = {}
+        for i in order:
+            text = texts[i]
+            if len(text) > room:
+                if i in above:
+                    continue
+                if not may_cut or not room:
+                    break
+                # The end of the unit before, or the beginning of the one after.
+                cut = f"[cut here: {len(text) - room} more characters]"
+                text = f"{cut}\n{text[-room:]}" if i < at else f"{text[:room]}\n{cut}"
+            shown[i] = text
+            room = max(0, room - len(texts[i]))
+        lines = [
+            f"[{units[i].row.citation_path}] {units[i].heading or ''}\n{shown[i]}"
+            for i in sorted(shown)
+        ]
+        missing = [
+            f"{units[i].row.citation_path} ({len(texts[i])} characters)"
+            for i in others
+            if i not in shown
+        ]
+        if missing:
+            lines.append(f"[not shown, too long: {', '.join(missing)}]")
+        return Beside(title, lines, {units[i].row.citation_path for i in shown})
+
+    def _section(self, citation: str, room: int) -> Beside | None:
+        """The widest text above a part of a section that fits, or a stretch of the
+        nearest one around the unit."""
+        parts = citation.split("/")
+        above = [self.row("/".join(parts[:n])) for n in range(3, len(parts))]
+        above = [r for r in above if r is not None and r.body]
+        if not above:
+            return None
+        title = "THE SECTION IT STANDS IN (it holds the text of the unit again)"
+        fits = [r for r in above if len(r.body) <= room]
+        row = fits[0] if fits else above[-1]
+        path = row.row.citation_path
+        text = row.body
+        if not fits:
+            if not room:
+                line = f"[not shown, too long: {path} ({len(text)} characters)]"
+                return Beside(title, [line], set())
+            own = [self.row(citation), *self.below(citation)]
+            words = next((r.body for r in own if r is not None and r.body), "")
+            place = _find(words, text)
+            start = min(max(0, (place or 0) - room // 2), len(text) - room)
+            left = len(text) - room - start
+            text = "\n".join(
+                [
+                    *(
+                        ["[the place of the unit in this text was not found]"]
+                        if place is None
+                        else []
+                    ),
+                    *([f"[cut here: {start} characters before]"] if start else []),
+                    text[start : start + room],
+                    *([f"[cut here: {left} more characters]"] if left else []),
+                ]
+            )
+        return Beside(title, [f"[{path}] {row.heading or ''}\n{text}"], {path})
+
+
+def _dotted_section(
+    citation: str, units: Sequence[ActiveCorpusBodyRow]
+) -> list[ActiveCorpusBodyRow]:
+    """The units of the section that a unit such as ``004.01.a`` is a part of.
+
+    The section is the shortest part of its number that is a unit itself. Without
+    such a unit the dots prove nothing: in ``65.12`` they can be a part of the
+    number of a section, and ``65.11`` is then another one. In a statute and in the
+    regulations of most States they prove nothing at all: ``25-2-1.1`` is a section
+    that was put in after ``25-2-1``.
+    """
+
+    def name(row: ActiveCorpusBodyRow) -> str:
+        return row.row.citation_path.rpartition("/")[2]
+
+    parts = citation.rpartition("/")[2].split(".")
+    numbers = {name(r) for r in units}
+    section = next(
+        number
+        for n in range(1, len(parts) + 1)
+        if (number := ".".join(parts[:n])) in numbers
+    )
+    state, kind = citation.split("/")[:2]
+    if kind != "regulation" or state not in _DOTTED:
+        return [r for r in units if r.row.citation_path == citation]
+    return [r for r in units if f"{name(r)}.".startswith(f"{section}.")]
+
+
+def _find(words: str, text: str) -> int | None:
+    """Where a text begins in another one, whatever its line breaks."""
+    for count in (30, 8):
+        first = words.split()[:count]
+        found = first and re.search(r"\s+".join(map(re.escape, first)), text)
+        if found:
+            return found.start()
+    return None
 
 
 def _clip(text: str, limit: int | None) -> str:
@@ -517,11 +708,7 @@ def render_case(
     parts = citation.split("/")
     parents = [corpus.row("/".join(parts[:n])) for n in range(3, len(parts))]
     named = [corpus.row(name) for name in sorted(set(_CITATION.findall(module)))]
-    near = {
-        r.row.citation_path: r
-        for r in (*named, *parents, *corpus.around(citation))
-        if r is not None and r.row.citation_path not in own
-    }
+    around = corpus.around(citation)
     imports = _import_texts(
         sorted(set(_IMPORT.findall(module))), case.get("policy_commit"), policy_repo
     )
@@ -530,7 +717,15 @@ def render_case(
         f"expression_date={row.row.expression_date}",
         *_date_fields(row.metadata),
     ]
-    for rows, row_limit, units, unit_limit, import_limit, text_limit in CASE_LIMITS:
+    for limits in CASE_LIMITS:
+        rows, row_limit, units, unit_limit, import_limit, text_limit, room = limits
+        beside = corpus.beside(citation, room)
+        whole = own | (beside.shown if beside else set())
+        near = {
+            r.row.citation_path: r
+            for r in (*named, *parents, *around)
+            if r is not None and r.row.citation_path not in whole
+        }
         text = [
             citation,
             f"heading: {row.heading}",
@@ -549,6 +744,8 @@ def render_case(
         for name, body in imports.items():
             text.append(f"--- IMPORTED MODULE {name}")
             text.append(_clip(body, import_limit) if body else "(not shown)")
+        if beside:
+            text += [f"--- {beside.title}", *beside.lines]
         text.append("--- UNITS NEAR IT (not part of the unit)")
         text += [_row_text(r, unit_limit) for r in list(near.values())[:units]]
         if len(near) > units:
@@ -647,6 +844,7 @@ def build_packets(
             "release_content_sha256": release.content_sha256,
         },
         "brief_sha256": sha256(brief()),
+        "packet_form": PACKET_FORM,
         "streams": [{k: v for k, v in s.items() if k != "cases"} for s in streams],
         "cases": {},
         "readers": [],

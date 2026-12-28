@@ -420,6 +420,27 @@ def test_admission_constructs_the_same_pipeline(context, monkeypatch):
     assert observed[0]["require_complete_source_unit"] is True
 
 
+def test_the_overlay_hands_the_replaced_module_to_the_pipeline(context, monkeypatch):
+    from axiom_encode.harness.start_date_evidence import ReplacedModule
+
+    seen = []
+
+    class CapturingPipeline(ValidatorPipeline):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            seen.append(self.replaced_module)
+
+    monkeypatch.setattr(cli, "ValidatorPipeline", CapturingPipeline)
+    result, options = context()
+    replaced = ReplacedModule("us/statutes/26/1.yaml", "format: rulespec/v1\n")
+    for module in (None, replaced):
+        run = copy.deepcopy(result)
+        if module is not None:
+            setattr(run, cli._REPLACED_MODULE_ATTR, module)
+        cli._validate_generated_encoding_in_policy_overlay_with_release(run, **options)
+    assert seen == [None, replaced]
+
+
 def test_admission_deterministic_json_and_zero_denominator(context):
     result, options = context()
     assert _score(result, options).to_json() == _score(result, options).to_json()

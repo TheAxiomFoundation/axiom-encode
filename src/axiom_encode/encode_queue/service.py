@@ -31,13 +31,14 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue import model, shards
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.store import (
     Document,
     QueueStore,
     RevisionConflict,
     Snapshot,
+    git_blob_sha,
 )
 
 MAX_COMMIT_ATTEMPTS = 20
@@ -48,11 +49,15 @@ _Decision = tuple[str, Any]
 _LIST_VALIDATORS: dict[str, Callable[[Any], dict[str, Any]]] = {
     model.HOLDS_LIST: model.validate_holds,
     model.ATTEMPTS_LIST: model.validate_attempts,
+    model.CLAIMS_LIST: model.validate_claims,
 }
+# The document of each published list: an index of shards (``shards.py``).
+_SHARDED = {model.list_doc(name): name for name in _LIST_VALIDATORS}
 # How a list is named in a refusal, and its publish command.
 _LIST_NAMES = {
     model.HOLDS_LIST: ("hold list", "queue holds publish"),
     model.ATTEMPTS_LIST: ("attempt list of machine 1", "queue attempts publish"),
+    model.CLAIMS_LIST: ("list of direct claims", "queue claim --citation"),
 }
 # Held units listed in one claim answer, at most.
 MAX_HELD_LISTED = 40
@@ -75,6 +80,17 @@ _STALE_ATTEMPTS = (
 _DAMAGED_ATTEMPTS = (
     "the attempt list of machine 1 fails its check; no unit is claimed until "
     "the queue owner publishes it again (queue attempts publish)"
+)
+
+
+_CLAIMS_NOT_OPEN = (
+    "direct claims are not open in this queue yet: the queue owner runs "
+    "`queue direct-claims init` as the last rollout step, after every runtime and "
+    "kit reads direct claims (docs/central-queue-for-other-encoders.md)"
+)
+_DAMAGED_CLAIMS = (
+    "the list of direct claims fails its check or is missing; no unit is "
+    "claimed until the queue owner restores it from the branch history"
 )
 
 
@@ -141,6 +157,12 @@ class _Work:
         if path not in self.docs:
             document = self.snapshot.read(path)
             if document is not None:
+                shards.check_file(_text(self.snapshot, path), path)
+                if shards.is_index(document):
+                    document = shards.join(
+                        name, document, name, lambda p: _text(self.snapshot, p)
+                    )
+                # Else one file, as written before shards: read as it is.
                 _LIST_VALIDATORS[name](document)
             self.docs[path] = document
         return self.docs[path]
@@ -164,6 +186,9 @@ class _Work:
         """
 
         _LIST_VALIDATORS[name](document)
+        model.check_list_size(document, _LIST_NAMES[name][0])
+        # The order of the shards, so that a reader sees this same document.
+        document = shards.ordered(name, document, name)
         previous = self.readable_list(name)
 
         def kept(doc: dict[str, Any]) -> dict[str, Any]:
@@ -222,11 +247,209 @@ class _Work:
             self._hold_index = (document, model.HoldIndex(document))
         return self._hold_index[1]
 
+    def claim_index(self) -> model.ClaimIndex:
+        """The direct claims. A damaged list, or a missing one that the queue
+        requires, refuses (fail closed): a lost claim must not free its unit."""
+
+        lost = self.list_lost(model.CLAIMS_LIST)
+        if lost:
+            raise model.DamagedClaimsError(lost)
+        document = self.published_list(model.CLAIMS_LIST)
+        cached = getattr(self, "_claim_index", None)
+        if cached is None or cached[0] is not document:
+            self._claim_index = (document, model.ClaimIndex(document, self.now))
+        return self._claim_index[1]
+
     def touch(self, path: str) -> None:
         self.dirty.add(path)
 
     def changes(self) -> dict[str, Document | None]:
         return {path: self.docs[path] for path in sorted(self.dirty)}
+
+
+def _text(snapshot: Snapshot, path: str) -> str | None:
+    """The stored text of ``path`` (a snapshot without ``text`` gives the
+    document as the stores write it)."""
+
+    reader = getattr(snapshot, "text", None)
+    if reader is not None:
+        return reader(path)
+    document = snapshot.read(path)
+    return None if document is None else model.document_text(document)
+
+
+def _stored(snapshot: Snapshot, path: str, document: Document) -> bool:
+    """``path`` holds exactly ``document`` in ``snapshot``: the git blob sha
+    when the snapshot has one (no download), else the bytes."""
+
+    data = model.document_text(document).encode("utf-8")
+    blob = getattr(snapshot, "blob", None)
+    if blob is not None:
+        return blob(path) == git_blob_sha(data)
+    try:
+        text = _text(snapshot, path)
+    except QueueError:
+        return False
+    return text is not None and text.encode("utf-8") == data
+
+
+def _lay_out(
+    snapshot: Snapshot, changes: dict[str, Document | None]
+) -> tuple[dict[str, Document | None], dict[str, Document]]:
+    """The files of ``changes``: each list becomes its index, and every file
+    in the shard form of that list that the new index does not name is
+    deleted (old shards and the orphans of a stopped publish; a deletion
+    carries no bytes). Also returns the shards that the store does not hold
+    yet."""
+
+    files: dict[str, Document | None] = {}
+    missing: dict[str, Document] = {}
+    present = snapshot.paths()
+    for path, document in changes.items():
+        name = _SHARDED.get(path)
+        if name is None:
+            files[path] = document
+            continue
+        on_branch = {p for p in present if shards.is_shard_path(name, p)}
+        written: dict[str, Document] = {}
+        if document is None:
+            files[path] = None
+        else:
+            index, written = shards.split(name, document, name)
+            files[path] = index
+            for shard_path, shard in written.items():
+                if shard_path not in on_branch or not _stored(
+                    snapshot, shard_path, shard
+                ):
+                    missing[shard_path] = shard
+        files.update(dict.fromkeys(sorted(on_branch - set(written))))
+    return files, missing
+
+
+def _plan(
+    files: dict[str, Document | None], missing: dict[str, Document]
+) -> list[dict[str, Document | None]]:
+    """The commits of one decision, in order: all in one when they fit in
+    :data:`shards.MAX_COMMIT_BYTES`, else the new shards in batches that fit
+    and the rest (the indexes, the deletions and the other documents) last."""
+
+    if not missing or _additions({**missing, **files}) <= shards.MAX_COMMIT_BYTES:
+        return [{**missing, **files}]
+    batches: list[dict[str, Document | None]] = [{}]
+    size = 0
+    for path in sorted(missing):
+        shard_size = _additions({path: missing[path]})
+        if batches[-1] and size + shard_size > shards.MAX_COMMIT_BYTES:
+            batches.append({})
+            size = 0
+        batches[-1][path] = missing[path]
+        size += shard_size
+    return [*batches, files]
+
+
+def _covered_holds(
+    classes: dict[tuple[str, str], list[str]], sources: dict[str, dict[str, str]]
+) -> set[tuple[str, str]]:
+    """The holds (citation, source) on a citation below a hold of the same
+    source, when that source's match closes the units below
+    (:data:`model.HOLD_MATCHES_CLOSING_BELOW`). The hold above holds all
+    that they hold (:class:`model.HoldIndex`), so a ``scope: all`` list
+    leaves them out. Derived from the rows of this publish only: when the
+    row above goes, the rows below it are in the next list again. A row
+    below a hold of another source is kept (its own source and class are
+    shown by ``queue check``)."""
+
+    held: dict[str, set[str]] = {}
+    for citation, label in classes:
+        held.setdefault(label, set()).add(citation)
+    return {
+        (citation, label)
+        for citation, label in classes
+        if sources[label]["match"] in model.HOLD_MATCHES_CLOSING_BELOW
+        and any(a in held[label] for a in model.citation_ancestors(citation))
+    }
+
+
+def _read_holds_guard(
+    work: _Work, previous: dict[str, Any] | None, *, repair: bool
+) -> dict[str, Any] | None:
+    """The guard file of the stored hold list ``previous``, or ``None`` when
+    there is none or it names another list (``list_sha256``).
+
+    A guard file that is not valid, or that names ``previous`` with a count
+    below the stored holds of a source, refuses the publish (unless
+    ``repair``): a damaged file must not weaken the shrink guard without a
+    word. With ``repair`` it counts as absent and the publish writes a new
+    one.
+    """
+
+    try:
+        document = work.snapshot.read(model.HOLDS_GUARD_DOC)
+        if document is not None:
+            model.validate_holds_guard(document)
+            if previous is None or document["list_sha256"] != model.holds_list_digest(
+                previous
+            ):
+                return None
+            model.check_holds_guard_counts(document, previous)
+    except QueueError as error:
+        if repair:
+            return None
+        raise QueueError(
+            f"{model.HOLDS_GUARD_DOC}, the shrink guard's counts of the hold "
+            f"list, is damaged: {error}. Check the hold files, then publish "
+            "with repair; the guard then counts the stored holds"
+        ) from None
+    return document
+
+
+def _holds_before(
+    previous: dict[str, Any] | None, guard: dict[str, Any] | None
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Per source of the stored hold list: the holds that its files named at
+    the last publish, and how the shrink guard knows it.
+
+    - ``exact``: the guard file of that list gives the count.
+    - ``stored``: the stored holds are the count. That is so when there is no
+      list, a list filtered to the queue (it leaves out nothing), a source
+      with no stored hold or with a match that drops nothing, and a
+      ``scope: all`` list that still has a row below a held row of the same
+      source in any source: this code leaves out every such row of every
+      source, so the whole list was written without the drop.
+    - ``refused``: a ``scope: all`` list without such a row and without a
+      guard file of it. Its rows below a held row may have been left out, so
+      the count is unknown; a publish is refused unless ``repair``, which
+      counts the stored holds.
+    """
+
+    before: dict[str, int] = {}
+    for hold in (previous or {}).get("holds", []):
+        before[hold["source"]] = before.get(hold["source"], 0) + 1
+    if previous is None:
+        return before, {}
+    sources = previous["sources"]
+    if guard is not None:
+        for label in sources:
+            before[label] = guard["named"].get(label, before.get(label, 0))
+        return before, dict.fromkeys(sources, "exact")
+    modes = dict.fromkeys(sources, "stored")
+    if previous.get("scope") != model.LIST_SCOPE_ALL:
+        return before, modes
+    keys = {(h["citation"], h["source"]) for h in previous["holds"]}
+    if _covered_holds(keys, sources):
+        return before, modes  # written by code that kept every row
+    for label, source in sources.items():
+        if before.get(label) and source["match"] in model.HOLD_MATCHES_CLOSING_BELOW:
+            modes[label] = "refused"
+    return before, modes
+
+
+def _additions(changes: dict[str, Document | None]) -> int:
+    return sum(
+        shards.text_bytes(model.document_text(d))
+        for d in changes.values()
+        if d is not None
+    )
 
 
 def _field(op: dict[str, Any], key: str, kind: type, default: Any = None) -> Any:
@@ -240,6 +463,16 @@ def _field(op: dict[str, Any], key: str, kind: type, default: Any = None) -> Any
     return value
 
 
+_SWEEP_LOGIN_BOUND = (
+    "a sweep runs only through `queue release --sweep`, which binds --person "
+    "to the gh login; queue apply never sweeps"
+)
+_LOGIN_BOUND_OPS = {
+    name: "direct claims open only through `queue direct-claims init`, which binds "
+    "--person to the gh login; queue apply never opens them"
+    for name in ("claims_init", "init_claims", "claims-init", "direct_claims_init")
+}
+
 _OP_FIELDS = {
     "claim": {
         "machine", "person", "encoder_version", "count", "package",
@@ -247,6 +480,18 @@ _OP_FIELDS = {
     },
     "heartbeat": {"machine", "person", "leases", "encoding"},
     "release": {"machine", "person", "citation", "lease_id"},
+    "direct_claim": {
+        "machine", "person", "citation", "encoder_version", "hold_hours",
+        "request_id",
+    },
+    "direct_heartbeat": {"machine", "person", "citation", "claim_id", "hold_hours"},
+    "direct_release": {
+        "machine", "person", "citation", "claim_id", "category", "sweep", "note",
+    },
+    "direct_report": {
+        "machine", "person", "citation", "claim_id", "outcome", "signing_run",
+        "candidate_pr", "note",
+    },
     "report": {
         "machine", "person", "citation", "state", "lease_id", "category",
         "unblock", "candidate_pr", "signing_run", "train_pr", "note",
@@ -268,7 +513,10 @@ def _hold_block_only(entry: dict[str, Any]) -> bool:
 
 
 def _hold_blocked(
-    entry: dict[str, Any], holds: list[dict[str, Any]], now: datetime
+    entry: dict[str, Any],
+    holds: list[dict[str, Any]],
+    now: datetime,
+    citation: str | None = None,
 ) -> dict[str, Any]:
     """The ledger entry of a unit that a hold blocked after its claim.
 
@@ -281,7 +529,7 @@ def _hold_blocked(
         "state": model.BLOCKED,
         "attempts": entry["attempts"],
         "category": model.HOLD_CATEGORY,
-        "unblock": model.hold_unblock(holds),
+        "unblock": model.hold_unblock(holds, citation),
         "updated_at": model.format_time(now),
     }
     if entry.get("lease_id"):
@@ -310,6 +558,97 @@ def _hold_freed(entry: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         if entry.get(key):
             freed[key] = entry[key]
     return freed
+
+
+def _check_scope(scope: str | None) -> bool:
+    """``True`` for ``scope="all"``; ``None`` is the filter to the queue."""
+
+    if scope is None:
+        return False
+    if scope not in model.LIST_SCOPES:
+        raise QueueError(f"scope must be one of {model.LIST_SCOPES}")
+    return True
+
+
+def _relation(other: str, citation: str) -> str | None:
+    """How ``other`` relates to ``citation``: the same unit, a unit above
+    it (an ancestor), a unit below it (a descendant), or ``None``."""
+
+    if other == citation:
+        return "unit"
+    if citation.startswith(other + "/"):
+        return "above"
+    if other.startswith(citation + "/"):
+        return "below"
+    return None
+
+
+def _tree_index(work: _Work) -> dict[str, set[str]]:
+    """Citation -> the packages whose ledger has a live lease on it, or an
+    expired ``encoding`` lease (an encode that may have reached the model;
+    the direct claim counts it as attempted too)."""
+
+    index: dict[str, set[str]] = {}
+    for package in work.ranked():
+        for citation, entry in work.ledger(package["id"])["units"].items():
+            if entry["state"] == model.ENCODING or (
+                entry["state"] in model.ACTIVE_LEASE_STATES
+                and model.lease_is_live(entry, work.now)
+            ):
+                index.setdefault(citation, set()).add(package["id"])
+    return index
+
+
+def _below_index(index: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Citation -> the packages of :func:`_tree_index` on a unit below it."""
+
+    below: dict[str, set[str]] = {}
+    for citation, packages in index.items():
+        for ancestor in model.citation_ancestors(citation):
+            below.setdefault(ancestor, set()).update(packages)
+    return below
+
+
+def _tree_leased(
+    citation: str,
+    package: str,
+    index: dict[str, set[str]],
+    below: dict[str, set[str]],
+) -> bool:
+    """A lease in another package (live, or an expired ``encoding`` one) on
+    ``citation`` itself or on a unit above or below it."""
+
+    if index.get(citation, set()) - {package}:
+        return True
+    if below.get(citation, set()) - {package}:
+        return True
+    return any(
+        index.get(ancestor, set()) - {package}
+        for ancestor in model.citation_ancestors(citation)
+    )
+
+
+def _claim_answer(entry: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "citation", "claim_id", "request_id", "owner", "claimed_at",
+        "expires_at", "encoder_version", "state", "category", "outcome",
+        "signing_run", "candidate_pr", "closed_by", "close_kind", "swept_at",
+        "swept_by", "swept_note",
+    )  # fmt: skip
+    return {k: entry[k] for k in keys if k in entry}
+
+
+def _tree_members(work: _Work, citation: str) -> list[tuple[str, dict[str, Any], str]]:
+    """(unit, package, relation) of every member of a package on, above or
+    below ``citation``."""
+
+    found = []
+    for package in work.ranked():
+        for unit in (work.units(package["id"]) or {}).get("units", []):
+            relation = _relation(unit["citation"], citation)
+            if relation is not None:
+                found.append((unit["citation"], package, relation))
+    return found
 
 
 def _queue_members(work: _Work) -> tuple[list[str], set[str], dict[str, str]]:
@@ -410,8 +749,22 @@ class EncodeQueue:
             changes = work.changes()
             if not changes:
                 return result
+            commits = _plan(*_lay_out(work.snapshot, changes))
+            # One decision, written as a chain: each commit expects the
+            # revision that the one before it made, and the index goes
+            # last. The shards before it change nothing that a reader sees.
+            # Only another writer in between (a conflict) makes a new
+            # decision on a new snapshot; its index commit deletes the
+            # shards of this one that it does not name.
+            revision = work.snapshot.revision
             try:
-                self._store.commit(work.snapshot.revision, changes, message)
+                for number, files in enumerate(commits[:-1], start=1):
+                    revision = self._store.commit(
+                        revision,
+                        files,
+                        f"{message[:150]} (list shards {number} of {len(commits) - 1})",
+                    )
+                self._store.commit(revision, commits[-1], message)
             except RevisionConflict:
                 self._sleep(random.uniform(0.1, 1.0) * min(attempt + 1, 8))  # noqa: S311
                 continue
@@ -797,6 +1150,7 @@ class EncodeQueue:
         clear: bool = False,
         allow_shrink: bool = False,
         repair: bool = False,
+        scope: str | None = None,
     ) -> dict[str, Any]:
         """Replace the hold list with ``rows``, in one commit.
 
@@ -813,12 +1167,34 @@ class EncodeQueue:
         (``checked``); a later seed or build that changes the members stops
         the claims of that package until the next publish.
 
+        ``scope="all"`` keeps every row, also the rows outside the queue,
+        so a party outside the queue can check any citation
+        (:meth:`check`). The list then records no ``checked`` digest and is
+        never stale. A ``unit`` row holds its unit and the units below it
+        (:class:`model.HoldIndex`). The filtered list also names each member
+        below a held member as a hold of its own, so that code which reads a
+        unit hold as one unit holds them too; a list with ``scope: all``
+        keeps the row as the file names it, except a row on a citation below
+        a row of the same source (:func:`_covered_holds`): the row above
+        holds all that it holds. That is derived from ``rows`` at each
+        publish, never from the list before, so the row is back when the row
+        above it goes. The list itself keeps its format, so code that does
+        not know this rule reads it as before.
+
         Guards, because a publish replaces the whole list:
 
         - a source of the published list that is not in ``sources`` is
           refused unless ``drop_sources`` names it;
         - a source whose holds shrink by more than 20 percent is refused
-          unless ``allow_shrink``;
+          unless ``allow_shrink``. The guard counts the holds that the files
+          name (``named``, before the rows below a held row are left out),
+          against the ``named`` of the last publish in its guard file
+          (:data:`model.HOLDS_GUARD_DOC`, written in the commit of the
+          index). Without a guard file of that list it counts the stored
+          holds where they are the count, and refuses (unless ``repair``) a
+          ``scope: all`` list whose dropped rows it cannot know
+          (:func:`_holds_before`; ``per_source[label]["guard"]``). A damaged
+          guard file refuses the publish unless ``repair``;
         - only ``clear`` (with no source) publishes an empty list;
         - when the stored list fails its check, or is missing although
           ``packages.json`` says the queue has one, every publish (``clear``
@@ -849,6 +1225,7 @@ class EncodeQueue:
         """
 
         model.check_person(person)
+        scope_all = _check_scope(scope)
         if clear and (sources or rows):
             raise QueueError("clear publishes an empty list; give no source with it")
         if not clear and not sources:
@@ -895,9 +1272,23 @@ class EncodeQueue:
                     "with repair"
                 )
             previous = None if lost else work.readable_list(model.HOLDS_LIST)
-            before: dict[str, int] = {}
-            for hold in (previous or {}).get("holds", []):
-                before[hold["source"]] = before.get(hold["source"], 0) + 1
+            # A clear has no shrink guard, so neither an unknown count nor a
+            # damaged guard file stops it (``repair`` keeps its own meaning:
+            # with ``clear`` it removes the ``holds: required`` marker).
+            before, guard_of = _holds_before(
+                previous, _read_holds_guard(work, previous, repair=repair or clear)
+            )
+            ambiguous = sorted(k for k, v in guard_of.items() if v == "refused")
+            if ambiguous and not repair and not clear:
+                raise QueueError(
+                    "the stored hold list is a scope all list with no guard "
+                    f"file of it ({model.HOLDS_GUARD_DOC} is missing or names "
+                    "another list), so the holds that the files of "
+                    f"{ambiguous} named before the rows below a held row were "
+                    "left out are unknown, and the shrink guard cannot "
+                    "compare. Check the hold files, then publish with repair; "
+                    "the guard then counts the stored holds"
+                )
             if previous is not None and not clear:
                 missing = sorted(set(previous["sources"]) - set(sources) - drops)
                 if missing:
@@ -919,7 +1310,9 @@ class EncodeQueue:
             outside: dict[str, int] = dict.fromkeys(sources, 0)
             held_below: dict[str, int] = dict.fromkeys(sources, 0)
             for (citation, label), row_classes in sorted(keyed.items()):
-                if sources[label]["match"] == model.HOLD_MATCH_TREE:
+                if scope_all:
+                    targets = [citation]  # every row, as the file names it
+                elif sources[label]["match"] == model.HOLD_MATCH_TREE:
                     applies = (
                         citation in members
                         or citation in below
@@ -927,7 +1320,11 @@ class EncodeQueue:
                     )
                     targets = [citation] if applies else []
                 elif citation in members:
-                    targets = [citation]
+                    # The unit and, by name, each member below it: code that
+                    # reads a unit hold as one unit (an older kit) holds them
+                    # too.
+                    targets = [citation, *below.get(citation, [])]
+                    held_below[label] += len(targets) - 1
                 else:
                     targets = below.get(citation, [])
                     held_below[label] += len(targets)
@@ -935,6 +1332,12 @@ class EncodeQueue:
                     outside[label] += 1
                 for target in targets:
                     classes.setdefault((target, label), []).extend(row_classes)
+            named: dict[str, int] = dict.fromkeys(sources, 0)
+            for _citation, label in classes:
+                named[label] += 1
+            covered = _covered_holds(classes, sources) if scope_all else set()
+            for key in covered:
+                del classes[key]
             kept: list[dict[str, Any]] = []
             for (citation, label), row_classes in sorted(classes.items()):
                 hold_class = model.join_hold_classes(row_classes)
@@ -952,20 +1355,33 @@ class EncodeQueue:
                 kept.append(entry)
             if len(kept) > model.MAX_HOLDS:
                 raise QueueError(
-                    f"{len(kept)} holds apply to units of the queue; at most "
-                    f"{model.MAX_HOLDS}"
+                    f"{len(kept)} holds "
+                    + (
+                        "to store (the rows of the files, without a row below "
+                        "a held row of the same source)"
+                        if scope_all
+                        else "apply to units of the queue"
+                    )
+                    + f"; at most {model.MAX_HOLDS}"
                 )
-            after: dict[str, int] = dict.fromkeys(sources, 0)
+            stored: dict[str, int] = dict.fromkeys(sources, 0)
             for hold in kept:
-                after[hold["source"]] += 1
+                stored[hold["source"]] += 1
+            # The guard compares what the files name (``named``), never what
+            # is stored: leaving out a covered row is no loss, and it must
+            # not hide one.
             per_source = {
-                label: {"before": before.get(label, 0), "after": after.get(label, 0)}
-                for label in sorted(set(before) | set(after))
+                label: {
+                    "before": before.get(label, 0),
+                    "after": named.get(label, 0),
+                    "guard": guard_of.get(label, "stored"),
+                }
+                for label in sorted(set(before) | set(named))
             }
             shrunk = sorted(
                 label
                 for label in sources
-                if before.get(label, 0) and after[label] < 0.8 * before[label]
+                if before.get(label, 0) and named[label] < 0.8 * before[label]
             )
             if shrunk and not allow_shrink:
                 counts = ", ".join(
@@ -982,12 +1398,29 @@ class EncodeQueue:
                 "published_at": model.format_time(now),
                 "published_by": person,
                 "sources": {k: dict(v) for k, v in sorted(sources.items())},
-                "checked": checked,
+                "checked": {} if scope_all else checked,
                 "holds": kept,
             }
+            if scope_all:
+                document["scope"] = model.LIST_SCOPE_ALL
             changed = work.replace_list(
                 model.HOLDS_LIST, document, volatile=("published_at", "published_by")
             )
+            # The guard file of the list now stored (this one, or the one
+            # before when only the time and person differ). It goes in the
+            # commit of the index (``_plan`` writes the index and the other
+            # documents last).
+            new_guard = {
+                "schema": model.HOLDS_GUARD_SCHEMA,
+                "list_sha256": model.holds_list_digest(
+                    work.docs[model.list_doc(model.HOLDS_LIST)]
+                ),
+                "named": {label: named[label] for label in sorted(sources)},
+            }
+            guard_changed = not _stored(work.snapshot, model.HOLDS_GUARD_DOC, new_guard)
+            if guard_changed:
+                work.docs[model.HOLDS_GUARD_DOC] = new_guard
+                work.touch(model.HOLDS_GUARD_DOC)
             index = work.hold_index()
             blocked, freed, refreshed, encoding = [], [], [], []
             for package in packages:
@@ -1000,7 +1433,9 @@ class EncodeQueue:
                         and entry.get("category") == model.HOLD_CATEGORY
                     )
                     if entry["state"] == model.RESERVED and on:
-                        ledger["units"][citation] = _hold_blocked(entry, on, now)
+                        ledger["units"][citation] = _hold_blocked(
+                            entry, on, now, citation
+                        )
                         blocked.append(citation)
                     elif hold_block and not on:
                         freed_entry = _hold_freed(entry, now)
@@ -1009,8 +1444,10 @@ class EncodeQueue:
                         else:
                             ledger["units"][citation] = freed_entry
                         freed.append(citation)
-                    elif hold_block and entry["unblock"] != model.hold_unblock(on):
-                        entry["unblock"] = model.hold_unblock(on)
+                    elif hold_block and entry["unblock"] != model.hold_unblock(
+                        on, citation
+                    ):
+                        entry["unblock"] = model.hold_unblock(on, citation)
                         entry["updated_at"] = model.format_time(now)
                         refreshed.append(citation)
                     elif (
@@ -1036,22 +1473,25 @@ class EncodeQueue:
             result = {
                 "changed": changed
                 or marker_changed
+                or guard_changed
                 or bool(blocked or freed or refreshed),
                 "holds_required": model.PACKAGES_HOLDS_FIELD in packages_doc,
                 "repair_freed": freed if lost else [],
                 "holds": len(kept),
+                "scope": model.LIST_SCOPE_ALL if scope_all else "queue",
                 "per_source": per_source,
                 "outside_queue": outside,
                 "held_below": held_below,
+                "covered": {
+                    label: named[label] - stored[label] for label in sorted(sources)
+                },
                 "blocked": blocked,
                 "freed": freed,
                 "refreshed": refreshed,
                 "encoding_held": encoding,
             }
-            return (
-                f"queue: publish holds, {len(kept)} on units of the queue ({person})",
-                result,
-            )
+            where = "in all (scope all)" if scope_all else "on units of the queue"
+            return (f"queue: publish holds, {len(kept)} {where} ({person})", result)
 
         return self._transact(decide)
 
@@ -1083,6 +1523,7 @@ class EncodeQueue:
         clear: bool = False,
         allow_shrink: bool = False,
         repair: bool = False,
+        scope: str | None = None,
     ) -> dict[str, Any]:
         """Replace the attempt list of machine 1 with ``rows``, in one commit.
 
@@ -1095,7 +1536,8 @@ class EncodeQueue:
         units of the queue (a member of a package, or a unit with a ledger
         entry) and records the digest of the members per package
         (``checked``): a later seed or build stops the claims of the changed
-        package until the next publish.
+        package until the next publish. ``scope="all"`` keeps every entry
+        (see :meth:`publish_holds`).
 
         The guards of :meth:`publish_holds`, with one stronger shrink guard,
         because an attempt is history and never goes away by itself:
@@ -1125,6 +1567,7 @@ class EncodeQueue:
         """
 
         model.check_person(person)
+        scope_all = _check_scope(scope)
         if clear and (sources or rows):
             raise QueueError("clear publishes an empty list; give no source with it")
         if not clear and not sources:
@@ -1206,7 +1649,8 @@ class EncodeQueue:
 
             def applies(citation: str) -> bool:
                 return (
-                    citation in members
+                    scope_all
+                    or citation in members
                     or citation in above_members
                     or any(a in members for a in model.citation_ancestors(citation))
                 )
@@ -1222,8 +1666,9 @@ class EncodeQueue:
                         outside[label] += 1
             if len(kept) > model.MAX_ATTEMPT_ENTRIES:
                 raise QueueError(
-                    f"{len(kept)} attempts are of units of the queue; at most "
-                    f"{model.MAX_ATTEMPT_ENTRIES}"
+                    f"{len(kept)} attempts "
+                    + ("in the files" if scope_all else "are of units of the queue")
+                    + f"; at most {model.MAX_ATTEMPT_ENTRIES}"
                 )
             per_source = {
                 label: {"before": before.get(label, 0), "after": after.get(label, 0)}
@@ -1295,9 +1740,11 @@ class EncodeQueue:
                 "sources": {
                     k: {**v, "named": after[k]} for k, v in sorted(sources.items())
                 },
-                "checked": checked,
+                "checked": {} if scope_all else checked,
                 "attempts": kept,
             }
+            if scope_all:
+                document["scope"] = model.LIST_SCOPE_ALL
             changed = work.replace_list(
                 model.ATTEMPTS_LIST, document, volatile=("published_at", "published_by")
             )
@@ -1339,6 +1786,7 @@ class EncodeQueue:
                 "changed": changed or marker_changed,
                 "attempts_required": field_name in packages_doc,
                 "attempts": len(kept),
+                "scope": model.LIST_SCOPE_ALL if scope_all else "queue",
                 "per_source": per_source,
                 "outside_queue": outside,
                 "held_by_tree": len(held_by_tree),
@@ -1346,9 +1794,9 @@ class EncodeQueue:
                 "reserved_attempted": reserved,
                 "encoding_attempted": encoding,
             }
+            where = "in all (scope all)" if scope_all else "on units of the queue"
             return (
-                f"queue: publish attempts of machine 1, {len(kept)} on units of "
-                f"the queue ({person})",
+                f"queue: publish attempts of machine 1, {len(kept)} {where} ({person})",
                 result,
             )
 
@@ -1370,7 +1818,7 @@ class EncodeQueue:
 
         return _Work(self._store.snapshot()).attempt_index()
 
-    def central_attempts(self) -> dict[str, Any]:
+    def central_attempts(self, *, person: str | None = None) -> dict[str, Any]:
         """Every unit that the queue claimed, attempted or decided, for machine 1.
 
         One row per unit whose state is not plain ``ready``: claimed
@@ -1378,10 +1826,34 @@ class EncodeQueue:
         request) or a later landing step, ``refused``, ``blocked``, or
         ``ready`` with an earlier attempt, a refused version or an expired
         ``encoding`` lease (``attempted``). With the encoder versions that
-        the ledger names. Read only.
+        the ledger names. Also one row per direct claim that is not
+        released, with package ``direct`` and state ``direct-live``,
+        ``direct-expired`` or ``direct-reported``. Also one row, state
+        ``assigned``, per plain ``ready`` member of a package assigned to
+        another person than ``person`` (every assigned package when it is
+        ``None``), as :meth:`check` judges a member. Read only.
         """
 
-        work = _Work(self._store.snapshot())
+        if person is not None:
+            model.check_person(person)
+        return self._central_rows(
+            _Work(self._store.snapshot()), direct=True, assigned=True, person=person
+        )
+
+    @staticmethod
+    def _central_rows(
+        work: _Work,
+        *,
+        direct: bool = False,
+        assigned: bool = False,
+        person: str | None = None,
+    ) -> dict[str, Any]:
+        """The rows of :meth:`central_attempts` from one snapshot. ``direct``:
+        with the rows of the direct claims. ``assigned``: with a row per
+        plain ``ready`` member of a package assigned to another person than
+        ``person``; :meth:`check` and a direct claim judge those members
+        themselves, so they read the rows without them."""
+
         now = work.now
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -1432,12 +1904,175 @@ class EncodeQueue:
                         "updated_at": (entry or {}).get("updated_at")
                         or (units or {}).get("built_at")
                         or model.format_time(now),
+                        "match": model.EXPORT_MATCH_TREE,
+                    }
+                )
+        if assigned:
+            # A member of a package assigned to another person blocks every
+            # other party (``check``, a direct claim). A member that has a
+            # row already keeps it; a plain ``ready`` one gets this row.
+            # ``apply_build`` keeps a unit in one package only (the first by
+            # rank); ``seen`` keeps a hand-edited store to one row too.
+            for package in work.ranked():
+                assignee = package.get("assigned_to")
+                if assignee is None or assignee == person:
+                    continue
+                units = work.units(package["id"])
+                for unit in (units or {}).get("units", []):
+                    citation = unit["citation"]
+                    if citation in seen:
+                        continue
+                    seen.add(citation)
+                    rows.append(
+                        {
+                            "citation": citation,
+                            "package": package["id"],
+                            "state": "assigned",
+                            "attempts": 0,
+                            "versions": [],
+                            "category": "",
+                            "candidate_pr": None,
+                            "assigned_to": assignee,
+                            # ``validate_units`` requires a parsed time.
+                            "updated_at": units["built_at"],
+                            "match": model.EXPORT_MATCH_TREE,
+                        }
+                    )
+        if direct:
+            # Every claim that is not released is a row of its own, also on
+            # a citation that has a row already: a live claim never hides
+            # behind a ledger row or an earlier reported claim.
+            for claim in work.claim_index().document["direct_claims"]:
+                effective = model.claim_state(claim, now)
+                if effective == model.CLAIM_RELEASED:
+                    continue
+                rows.append(
+                    {
+                        "citation": claim["citation"],
+                        "package": model.DIRECT_PREFIX,
+                        "state": f"direct-{effective}",
+                        "attempts": int(effective != model.CLAIM_LIVE),
+                        "versions": [claim["encoder_version"]],
+                        "category": model.claim_outcome(claim, now) or "",
+                        "candidate_pr": claim.get("candidate_pr"),
+                        "updated_at": claim["updated_at"],
+                        "match": model.EXPORT_MATCH_TREE,
                     }
                 )
         return {
             "revision": work.snapshot.revision,
             "at": model.format_time(now),
-            "units": sorted(rows, key=lambda r: r["citation"]),
+            "units": sorted(rows, key=lambda r: (r["citation"], r["state"])),
+        }
+
+    def check(
+        self,
+        citation: str,
+        *,
+        encoder_version: str | None = None,
+        person: str | None = None,
+    ) -> dict[str, Any]:
+        """Everything that keeps ``citation`` from an encode now. Read only.
+
+        For the citation, every unit above it and every unit below it: the
+        holds and the attempts that apply to it (by the rules of
+        :class:`model.HoldIndex` and :class:`model.AttemptIndex`), and the
+        units of the queue that are claimed, encoding, decided or attempted
+        (the rows of :meth:`central_attempts` except its ``assigned`` rows,
+        which ``members`` judges here), the direct claims (live,
+        expired or reported) and the members of a package. ``free`` is true
+        when nothing of that blocks it: no hold, no attempt or direct claim
+        that blocks ``encoder_version`` (every one when it is ``None``), no
+        such unit of the queue, and no member of a package assigned to
+        another person than ``person`` (every assigned package when it is
+        ``None``). When the citation, a unit above it or a unit below it is
+        a member of a ``one_attempt`` package, every attempt and every closed
+        claim blocks (as a claim in that package would judge it). These are
+        the checks of a direct claim (:meth:`_direct_blockers`), so ``free``
+        means that a direct claim by ``person`` succeeds while
+        ``claims_open`` is true. ``complete`` is true only when both
+        lists are published with ``scope: all``; a list filtered to the queue
+        does not name the rows outside it, so ``free`` then says nothing
+        about a citation outside the queue.
+        """
+
+        model.check_citation(citation)
+        if encoder_version is not None:
+            model.check_version(encoder_version)
+        if person is not None:
+            model.check_person(person)
+        work = _Work(self._store.snapshot())
+        work.packages()  # a closed or damaged queue refuses
+        holds = work.hold_index()
+        attempts = work.attempt_index()
+        tree_members = _tree_members(work, citation)
+        one_attempt = any(p.get("one_attempt") for _u, p, _r in tree_members)
+        claims = work.claim_index()
+        direct = [
+            {**summary, "relation": _relation(summary["citation"], citation)}
+            for summary in model.claim_summary(claims.claims_for(citation))
+        ]
+        blocking_claims = claims.blocking(
+            citation, encoder_version, one_attempt=one_attempt
+        )
+        held = [
+            {**summary, "relation": _relation(summary["citation"], citation)}
+            for summary in model.hold_summary(holds.holds_for(citation))
+        ]
+        tried = [
+            {**summary, "relation": _relation(summary["citation"], citation)}
+            for summary in model.attempt_summary(attempts.attempts_for(citation))
+        ]
+        blocking = attempts.blocking(citation, encoder_version, one_attempt=one_attempt)
+        queue_rows = []
+        for row in self._central_rows(work)["units"]:
+            relation = _relation(row["citation"], citation)
+            if relation is not None:
+                queue_rows.append({**row, "relation": relation})
+        members = [
+            {
+                "citation": unit,
+                "package": package["id"],
+                "assigned_to": package.get("assigned_to"),
+                "one_attempt": bool(package.get("one_attempt")),
+                "relation": relation,
+            }
+            for unit, package, relation in tree_members
+        ]
+        assigned = [
+            m
+            for m in members
+            if m["assigned_to"] is not None and m["assigned_to"] != person
+        ]
+
+        def scope(index: Any) -> str | None:
+            if not index.published:
+                return None
+            return index.document.get("scope", "queue")
+
+        lists = {"holds": scope(holds), "attempts": scope(attempts)}
+        return {
+            "citation": citation,
+            "encoder_version": encoder_version,
+            "revision": work.snapshot.revision,
+            "at": model.format_time(work.now),
+            "free": not held
+            and not blocking
+            and not queue_rows
+            and not assigned
+            and not blocking_claims,
+            "complete": all(v == model.LIST_SCOPE_ALL for v in lists.values()),
+            "lists": lists,
+            "holds": held,
+            "attempts": tried,
+            "blocking_attempts": len(blocking),
+            "one_attempt": one_attempt,
+            "direct_claims": direct,
+            "blocking_claims": len(blocking_claims),
+            "claims_open": work.list_required(model.CLAIMS_LIST),
+            "queue": queue_rows,
+            "members": members,
+            "assigned_elsewhere": len(assigned),
         }
 
     # ------------------------------------------------------ worker operations
@@ -1450,8 +2085,18 @@ class EncodeQueue:
         result has one mapping per operation: ``{"ok": true, ...}`` or
         ``{"ok": false, "error": "..."}``. A refused operation changes
         nothing and does not stop the others.
+
+        A ``direct_release`` with ``sweep`` and an operation that opens the
+        direct claims are refused here: they run only through the
+        login-bound commands ``queue release --sweep`` and ``queue claims
+        init`` (:meth:`release_citation`, :meth:`init_claims`).
         """
 
+        return self._apply(operations, login_bound=False)
+
+    def _apply(
+        self, operations: list[dict[str, Any]], *, login_bound: bool
+    ) -> list[dict[str, Any]]:
         if not isinstance(operations, list) or not operations:
             raise QueueError("apply needs a list of operations")
         if len(operations) > MAX_BATCH_OPERATIONS:
@@ -1461,6 +2106,10 @@ class EncodeQueue:
             "heartbeat": self._heartbeat,
             "release": self._release,
             "report": self._report,
+            "direct_claim": self._direct_claim,
+            "direct_heartbeat": self._direct_heartbeat,
+            "direct_release": self._direct_release,
+            "direct_report": self._direct_report,
         }
         # A claim with no request id gets one here, once. ``decide`` runs
         # again after a write with no answer; with a new id per attempt it
@@ -1469,7 +2118,7 @@ class EncodeQueue:
         operations = [
             {**op, "request_id": uuid.uuid4().hex}
             if isinstance(op, dict)
-            and op.get("op") == "claim"
+            and op.get("op") in ("claim", "direct_claim")
             and op.get("request_id") is None
             else op
             for op in operations
@@ -1482,8 +2131,16 @@ class EncodeQueue:
             for op in operations:
                 saved = work.checkpoint()
                 try:
+                    if isinstance(op, dict) and op.get("op") in _LOGIN_BOUND_OPS:
+                        raise QueueError(_LOGIN_BOUND_OPS[op["op"]])
                     if not isinstance(op, dict) or op.get("op") not in handlers:
                         raise QueueError("operation needs op = " + "|".join(handlers))
+                    if (
+                        not login_bound
+                        and op["op"] == "direct_release"
+                        and op.get("sweep") not in (None, False)
+                    ):
+                        raise QueueError(_SWEEP_LOGIN_BOUND)
                     unknown = sorted(set(op) - _OP_FIELDS[op["op"]] - {"op"})
                     if unknown:
                         raise QueueError(f"operation has unknown fields {unknown}")
@@ -1496,8 +2153,8 @@ class EncodeQueue:
                         refusal["hold_list"] = "stale"
                     elif isinstance(error, model.DamagedHoldsError):
                         refusal["hold_list"] = "damaged"
-                    if getattr(error, "list_name", None) == model.ATTEMPTS_LIST:
-                        refusal["list"] = model.ATTEMPTS_LIST
+                    if getattr(error, "list_name", None) is not None:
+                        refusal["list"] = error.list_name
                     results.append(refusal)
             summary = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
             owner = next(
@@ -1513,7 +2170,11 @@ class EncodeQueue:
         return self._transact(decide)
 
     def _one(self, op: dict[str, Any]) -> dict[str, Any]:
-        result = self.apply([{k: v for k, v in op.items() if v is not None}])[0]
+        # The commands that call this bind the person to the gh login (the
+        # CLI), so a sweep may pass here; ``apply`` refuses it.
+        result = self._apply(
+            [{k: v for k, v in op.items() if v is not None}], login_bound=True
+        )[0]
         if not result["ok"]:
             attempts = result.get("list") == model.ATTEMPTS_LIST
             if result.get("hold_list") == "stale":
@@ -1521,6 +2182,8 @@ class EncodeQueue:
                     result["error"]
                 )
             if result.get("hold_list") == "damaged":
+                if result.get("list") == model.CLAIMS_LIST:
+                    raise model.DamagedClaimsError(result["error"])
                 raise (
                     model.DamagedAttemptsError if attempts else model.DamagedHoldsError
                 )(result["error"])
@@ -1673,8 +2336,15 @@ class EncodeQueue:
             return {"claimed": held, "request_id": request_id, "repeated": True}
         holds = work.hold_index()
         attempts = work.attempt_index()
+        claims = work.claim_index()
+        # Live leases by the units above them, for the tree rule: a unit
+        # whose ancestor or descendant has a live lease in another package
+        # is not handed out (their text overlaps).
+        tree = _tree_index(work)
+        leased_below = _below_index(tree)
         on_hold: list[dict[str, Any]] = []
         elsewhere: list[dict[str, Any]] = []
+        directly: list[dict[str, Any]] = []
         claimed: list[dict[str, Any]] = []
         for package in packages:
             if len(claimed) == count:
@@ -1709,6 +2379,8 @@ class EncodeQueue:
                     continue
                 if citation in leases:
                     continue  # a live lease in the ledger of another package
+                if _tree_leased(citation, package, tree, leased_below):
+                    continue  # a unit above or below is leased in another package
                 on = holds.holds_for(citation)
                 if on:
                     if len(on_hold) < MAX_HELD_LISTED:
@@ -1733,6 +2405,17 @@ class EncodeQueue:
                             }
                         )
                     continue  # attempted on machine 1: one attempt in all
+                direct = claims.blocking(citation, version, one_attempt=policy[package])
+                if direct:
+                    if len(directly) < MAX_HELD_LISTED:
+                        directly.append(
+                            {
+                                "citation": citation,
+                                "package": package,
+                                "direct_claims": model.claim_summary(direct),
+                            }
+                        )
+                    continue  # claimed (or attempted) by a direct encode
                 try:
                     model.target_path(citation)
                 except QueueError:
@@ -1758,6 +2441,9 @@ class EncodeQueue:
                     entry["requeues"] = previous["requeues"]
                 ledger["units"][citation] = entry
                 leases[citation] = (package, entry)
+                tree.setdefault(citation, set()).add(package)
+                for ancestor in model.citation_ancestors(citation):
+                    leased_below.setdefault(ancestor, set()).add(package)
                 work.touch(model.ledger_doc(package))
                 claimed.append(answer(citation, package, entry))
         return {
@@ -1766,7 +2452,435 @@ class EncodeQueue:
             "repeated": False,
             "held": on_hold,
             "attempted": elsewhere,
+            "claimed_directly": directly,
         }
+
+    # --------------------------------------------------------- direct claims
+
+    def claim_citation(
+        self,
+        citation: str,
+        *,
+        machine: str,
+        person: str,
+        encoder_version: str,
+        hold_hours: int = model.DEFAULT_HOLD_HOURS,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Reserve one named citation for an encode outside the packages.
+
+        For a party that encodes with a direct signed run. Refused when the
+        citation, a unit above it or a unit below it is held, has an attempt
+        that blocks ``encoder_version``, has a direct claim (live, reported
+        or expired), is claimed, decided or attempted in the queue, or is a
+        member of a package assigned to another person. The claim lasts
+        ``hold_hours`` (1 to 168); its owner then reports the outcome or
+        releases it. A claim that expires with no report counts as an
+        attempt with outcome ``unknown``. The same ``request_id`` returns
+        the same claim while it is live.
+        """
+
+        return self._one(
+            {
+                "op": "direct_claim",
+                "citation": citation,
+                "machine": machine,
+                "person": person,
+                "encoder_version": encoder_version,
+                "hold_hours": hold_hours,
+                "request_id": request_id,
+            }
+        )
+
+    def heartbeat_citation(
+        self,
+        citation: str,
+        claim_id: str,
+        *,
+        machine: str,
+        person: str,
+        hold_hours: int | None = None,
+    ) -> dict[str, Any]:
+        """Extend a live direct claim: it ends ``hold_hours`` from now."""
+
+        return self._one(
+            {
+                "op": "direct_heartbeat",
+                "citation": citation,
+                "claim_id": claim_id,
+                "machine": machine,
+                "person": person,
+                "hold_hours": hold_hours,
+            }
+        )
+
+    def release_citation(
+        self,
+        citation: str,
+        claim_id: str,
+        *,
+        machine: str,
+        person: str,
+        category: str,
+        sweep: bool = False,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Free a direct claim whose encode never reached the model.
+
+        ``category`` says why: ``not-dispatched``, ``run-stopped-before-model``
+        or, with ``sweep``, ``owner-sweep-no-run``. A sweep is the queue
+        owner's release of another person's expired claim after the owner
+        checked that no signing run exists for it.
+        """
+
+        return self._one(
+            {
+                "op": "direct_release",
+                "citation": citation,
+                "claim_id": claim_id,
+                "machine": machine,
+                "person": person,
+                "category": category,
+                "sweep": sweep or None,
+                "note": note or None,
+            }
+        )
+
+    def report_citation(
+        self,
+        citation: str,
+        claim_id: str,
+        *,
+        machine: str,
+        person: str,
+        outcome: str,
+        signing_run: int | None = None,
+        candidate_pr: int | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Record the outcome of a direct claim's encode: an attempt.
+
+        ``candidate`` and ``unknown`` block every encoder version, ``refused``
+        and ``blocked`` the claim's own version, by the rule of the attempt
+        list. The unit, the units above it and the units below it stay
+        blocked by that rule.
+        """
+
+        return self._one(
+            {
+                "op": "direct_report",
+                "citation": citation,
+                "claim_id": claim_id,
+                "machine": machine,
+                "person": person,
+                "outcome": outcome,
+                "signing_run": signing_run,
+                "candidate_pr": candidate_pr,
+                "note": note or None,
+            }
+        )
+
+    def claim_list(self) -> dict[str, Any] | None:
+        """The stored list of direct claims (validated), or ``None``."""
+
+        work = _Work(self._store.snapshot())
+        lost = work.list_lost(model.CLAIMS_LIST)
+        if lost:
+            raise model.DamagedClaimsError(lost)
+        return work.published_list(model.CLAIMS_LIST)
+
+    def claim_index(self) -> model.ClaimIndex:
+        """The direct claims now, for a check right before an encode starts."""
+
+        return _Work(self._store.snapshot()).claim_index()
+
+    def _direct_blockers(
+        self,
+        work: _Work,
+        citation: str,
+        version: str,
+        owner: dict[str, str],
+    ) -> list[str]:
+        """Why ``citation`` cannot be claimed directly now; empty: it can.
+
+        The same checks as :meth:`check` (its ``free``). When the citation,
+        a unit above it or a unit below it is a member of a ``one_attempt``
+        package, every attempt and every closed claim blocks (fail closed).
+        """
+
+        tree_members = _tree_members(work, citation)
+        one_attempt = any(p.get("one_attempt") for _u, p, _r in tree_members)
+        reasons = []
+        held = work.hold_index().holds_for(citation)
+        if held:
+            reasons.append(model.hold_unblock(held))
+        tried = work.attempt_index().blocking(
+            citation, version, one_attempt=one_attempt
+        )
+        if tried:
+            reasons.append(model.attempt_unblock(tried))
+        direct = work.claim_index().blocking(citation, version, one_attempt=one_attempt)
+        if direct:
+            reasons.append(model.claim_unblock(direct))
+        for row in self._central_rows(work)["units"]:
+            if _relation(row["citation"], citation) is not None:
+                reasons.append(
+                    f"{row['citation']} is {row['state']} in package {row['package']}"
+                )
+        for unit, package, _relation_name in tree_members:
+            assignee = package.get("assigned_to")
+            if assignee not in (None, owner["person"]):
+                reasons.append(
+                    f"{unit} is a member of package {package['id']}, "
+                    f"assigned to {assignee}"
+                )
+        return reasons
+
+    @staticmethod
+    def _claims_document(work: _Work) -> dict[str, Any]:
+        """A copy of the claims list to change (a new one before the first)."""
+
+        document = work.published_list(model.CLAIMS_LIST)
+        return copy.deepcopy(document) if document else model.empty_claims()
+
+    @staticmethod
+    def _store_claims(work: _Work, document: dict[str, Any]) -> None:
+        if not work.list_required(model.CLAIMS_LIST):
+            raise QueueError(_CLAIMS_NOT_OPEN)
+        work.replace_list(model.CLAIMS_LIST, document, volatile=())
+
+    def init_claims(self, *, person: str) -> dict[str, Any]:
+        """Open direct claims: write the empty list and ``direct_claims: required``.
+
+        The queue owner's last rollout step, after every runtime and kit
+        reads direct claims: code older than them refuses the whole queue
+        from then on. A second run changes nothing. A lost list is never
+        made again here (that would free its claims): restore it from the
+        branch history.
+        """
+
+        person = model.check_person(person)
+
+        def decide(work: _Work) -> _Decision:
+            document = work.published_list(model.CLAIMS_LIST)  # damaged: refused
+            required = work.list_required(model.CLAIMS_LIST)
+            if document is None and required:
+                raise QueueError(
+                    "the list of direct claims is missing, but packages.json "
+                    "says the queue has one; restore it from the branch history"
+                )
+            changed = False
+            if document is None:
+                work.replace_list(model.CLAIMS_LIST, model.empty_claims(), volatile=())
+                changed = True
+            if not required:
+                work.packages()[model.PACKAGES_CLAIMS_FIELD] = model.LIST_REQUIRED
+                work.touch(model.PACKAGES_DOC)
+                changed = True
+            return f"queue: {person}: open direct claims", {
+                "changed": changed,
+                "claims_required": True,
+            }
+
+        return self._transact(decide)
+
+    def _direct_claim(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
+        owner = model.check_owner(op.get("machine"), op.get("person"))
+        citation = model.check_citation(op.get("citation"))
+        version = model.check_version(op.get("encoder_version"))
+        hours = model.check_hold_hours(
+            _field(op, "hold_hours", int, model.DEFAULT_HOLD_HOURS)
+        )
+        request_id = model.check_request_id(op.get("request_id"))
+        if not work.list_required(model.CLAIMS_LIST):
+            raise QueueError(_CLAIMS_NOT_OPEN)
+        now = work.now
+        claims = work.claim_index()
+        same = claims.live_by_request(request_id, owner)
+        if same is not None:
+            if same["citation"] != citation:
+                raise QueueError(
+                    f"request {request_id} already claimed {same['citation']}"
+                )
+            return {**_claim_answer(same), "repeated": True}
+        reasons = self._direct_blockers(work, citation, version, owner)
+        if reasons:
+            listed = "; ".join(reasons[:5])
+            if len(reasons) > 5:
+                listed += f"; and {len(reasons) - 5} more"
+            raise QueueError(f"{citation} is not free: {listed}")
+        seconds = hours * 3600
+        entry = {
+            "citation": citation,
+            "claim_id": model.new_claim_id(uuid.uuid4().hex),
+            "request_id": request_id,
+            "owner": owner,
+            "claimed_at": model.format_time(now),
+            "expires_at": model.format_time(now + timedelta(seconds=seconds)),
+            "hold_seconds": seconds,
+            "encoder_version": version,
+            "state": model.CLAIM_CLAIMED,
+            "updated_at": model.format_time(now),
+        }
+        document = self._claims_document(work)
+        document["direct_claims"].append(entry)
+        self._store_claims(work, document)
+        return {**_claim_answer(entry), "repeated": False}
+
+    @staticmethod
+    def _find_claim(
+        document: dict[str, Any], citation: Any, claim_id: Any
+    ) -> dict[str, Any]:
+        model.check_citation(citation)
+        if not model.is_direct_lease(claim_id):
+            raise QueueError(f"invalid direct claim id: {claim_id!r:.80}")
+        for entry in document["direct_claims"]:
+            if entry["claim_id"] == claim_id:
+                if entry["citation"] != citation:
+                    raise QueueError(f"claim {claim_id} is on {entry['citation']}")
+                return entry
+        raise QueueError(f"claim {claim_id} on {citation} is not in the queue")
+
+    def _direct_heartbeat(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
+        owner = model.check_owner(op.get("machine"), op.get("person"))
+        document = self._claims_document(work)
+        entry = self._find_claim(document, op.get("citation"), op.get("claim_id"))
+        if entry["owner"] != owner:
+            raise QueueError(f"claim {entry['claim_id']} has another owner")
+        state = model.claim_state(entry, work.now)
+        if state != model.CLAIM_LIVE:
+            raise QueueError(
+                f"claim {entry['claim_id']} is {state}; an expired claim counts "
+                "as outcome unknown until its owner reports or releases it"
+            )
+        hours = _field(op, "hold_hours", int)
+        seconds = (
+            model.check_hold_hours(hours) * 3600
+            if hours is not None
+            else entry["hold_seconds"]
+        )
+        now = model.format_time(work.now)
+        entry.update(
+            heartbeat_at=now,
+            hold_seconds=seconds,
+            expires_at=model.format_time(work.now + timedelta(seconds=seconds)),
+            updated_at=now,
+        )
+        self._store_claims(work, document)
+        return _claim_answer(entry)
+
+    def _close_claim(
+        self, work: _Work, op: dict[str, Any], *, kind: str
+    ) -> tuple[dict[str, Any], dict[str, Any], bool]:
+        """The claims document, the entry, and whether this repeats a close."""
+
+        owner = model.check_owner(op.get("machine"), op.get("person"))
+        document = self._claims_document(work)
+        entry = self._find_claim(document, op.get("citation"), op.get("claim_id"))
+        sweep = bool(_field(op, "sweep", bool, False))
+        state = model.claim_state(entry, work.now)
+        if sweep:
+            if kind != "release":
+                raise QueueError("only a release sweeps a claim")
+            if entry["owner"] == owner:
+                raise QueueError("release your own claim without --sweep")
+            if state not in (model.CLAIM_EXPIRED, model.CLAIM_RELEASED):
+                raise QueueError(
+                    f"claim {entry['claim_id']} is {state}; a sweep frees only "
+                    "an expired claim"
+                )
+        elif entry["owner"] != owner:
+            raise QueueError(f"claim {entry['claim_id']} has another owner")
+        return (
+            document,
+            entry,
+            state
+            == (model.CLAIM_RELEASED if kind == "release" else model.CLAIM_REPORTED),
+        )
+
+    def _direct_release(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
+        document, entry, repeated = self._close_claim(work, op, kind="release")
+        category = op.get("category")
+        sweep = bool(op.get("sweep"))
+        if category not in model.RELEASE_CATEGORIES:
+            raise QueueError(
+                "a release needs category " + "|".join(model.RELEASE_CATEGORIES)
+            )
+        if sweep != (category == "owner-sweep-no-run"):
+            raise QueueError("category owner-sweep-no-run goes with --sweep, only")
+        if repeated:
+            if entry.get("category") != category:
+                raise QueueError(f"claim {entry['claim_id']} was already released")
+            return {**_claim_answer(entry), "repeated": True}
+        if entry["state"] == model.CLAIM_REPORTED:
+            raise QueueError(
+                f"claim {entry['claim_id']} was reported as {entry['outcome']}; "
+                "a reported attempt is not released"
+            )
+        now = model.format_time(work.now)
+        entry.update(
+            state=model.CLAIM_RELEASED,
+            category=category,
+            closed_at=now,
+            closed_by=model.check_person(op.get("person")),
+            close_kind="sweep" if sweep else "release",
+            updated_at=now,
+        )
+        note = model.check_text(op.get("note"), "note")
+        if note:
+            entry["note"] = note
+        self._store_claims(work, document)
+        return {**_claim_answer(entry), "repeated": False}
+
+    def _direct_report(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
+        document, entry, repeated = self._close_claim(work, op, kind="report")
+        outcome = op.get("outcome")
+        if outcome not in model.ATTEMPT_OUTCOMES:
+            raise QueueError(
+                "a report needs outcome " + "|".join(model.ATTEMPT_OUTCOMES)
+            )
+        numbers = {}
+        for key in ("signing_run", "candidate_pr"):
+            value = _field(op, key, int)
+            if value is not None:
+                if value < 1:
+                    raise QueueError(f"{key} must be a positive number")
+                numbers[key] = value
+        if repeated:
+            if entry.get("outcome") != outcome:
+                raise QueueError(
+                    f"claim {entry['claim_id']} was already reported as "
+                    f"{entry['outcome']}"
+                )
+            return {**_claim_answer(entry), "repeated": True}
+        if entry["state"] == model.CLAIM_RELEASED:
+            if entry["close_kind"] != "sweep":
+                raise QueueError(
+                    f"claim {entry['claim_id']} was released; claim the unit again"
+                )
+            # The owner swept a claim whose run did exist after all: the
+            # real attempt is recorded and blocks again. Both events stay.
+            entry["swept_at"] = entry.pop("closed_at")
+            entry["swept_by"] = entry.pop("closed_by")
+            entry.pop("category")
+            swept_note = entry.pop("note", None)
+            if swept_note:
+                entry["swept_note"] = swept_note
+        now = model.format_time(work.now)
+        entry.update(
+            state=model.CLAIM_REPORTED,
+            outcome=outcome,
+            closed_at=now,
+            closed_by=entry["owner"]["person"],
+            close_kind="report",
+            updated_at=now,
+            **numbers,
+        )
+        note = model.check_text(op.get("note"), "note")
+        if note:
+            entry["note"] = note
+        self._store_claims(work, document)
+        return {**_claim_answer(entry), "repeated": False}
 
     # ---------------------------------------------------------------- leases
 
@@ -1866,13 +2980,13 @@ class EncodeQueue:
                 # ``encoding`` unit already started; its result is reported.
                 on = work.hold_index().holds_for(citation)
                 if on:
-                    ledger["units"][citation] = _hold_blocked(entry, on, now)
+                    ledger["units"][citation] = _hold_blocked(entry, on, now, citation)
                     work.touch(model.ledger_doc(ledger["package"]))
                     results[citation] = {
                         "ok": False,
                         "held": True,
                         "error": f"{citation} is on the hold list: "
-                        f"{model.hold_unblock(on)}. Stop this unit.",
+                        f"{model.hold_unblock(on, citation)}. Stop this unit.",
                     }
                     continue
                 # A unit that machine 1 attempted since its claim never
@@ -1891,6 +3005,24 @@ class EncodeQueue:
                         "ok": False,
                         "attempted": True,
                         "error": f"{citation}: {model.attempt_unblock(tried)}. "
+                        "Stop this unit.",
+                    }
+                    continue
+                # The same for a direct claim on the unit, above or below
+                # it (made after this lease expired once).
+                direct = work.claim_index().blocking(
+                    citation,
+                    entry.get("encoder_version"),
+                    one_attempt=bool(package.get("one_attempt")),
+                )
+                if direct:
+                    ledger["units"][citation] = self._closed(entry, lease_id, now)
+                    work.touch(model.ledger_doc(ledger["package"]))
+                    results[citation] = {
+                        "ok": False,
+                        "attempted": True,
+                        "direct": True,
+                        "error": f"{citation}: {model.claim_unblock(direct)}. "
                         "Stop this unit.",
                     }
                     continue
@@ -2181,7 +3313,7 @@ class EncodeQueue:
                 )
             model.check_transition(current, state)
             work.touch(model.ledger_doc(package))
-            ledger["units"][citation] = _hold_blocked(entry, holds, now)
+            ledger["units"][citation] = _hold_blocked(entry, holds, now, citation)
             return {"citation": citation, **ledger["units"][citation]}
         model.check_transition(current, state)
         work.touch(model.ledger_doc(package))
@@ -2258,6 +3390,12 @@ class EncodeQueue:
         except QueueError as error:
             attempts_damaged = str(error)
             attempts = model.AttemptIndex(None)
+        claims_damaged = None
+        try:
+            claims = work.claim_index()
+        except QueueError as error:
+            claims_damaged = str(error)
+            claims = model.ClaimIndex(None, now)
         for package in work.ranked():
             units = work.units(package["id"])
             ledger = work.ledger(package["id"])["units"]
@@ -2267,15 +3405,17 @@ class EncodeQueue:
             attempts_stale = attempts_damaged is not None or attempts.stale(
                 package["id"], units
             )
-            stale = holds_stale or attempts_stale
+            stale = holds_stale or attempts_stale or claims_damaged is not None
             if damaged is not None:
                 stale_text = _DAMAGED_HOLDS
             elif holds_stale:
                 stale_text = _STALE_HOLDS.format(package=package["id"])
             elif attempts_damaged is not None:
                 stale_text = _DAMAGED_ATTEMPTS
-            else:
+            elif attempts_stale:
                 stale_text = _STALE_ATTEMPTS.format(package=package["id"])
+            else:
+                stale_text = _DAMAGED_CLAIMS
             package_open = (
                 package["status"] == model.PACKAGE_ACTIVE
                 and not (units or {}).get("blocked")
@@ -2324,7 +3464,7 @@ class EncodeQueue:
                     # Never claimed while held: shown as blocked by the hold.
                     state = model.BLOCKED
                     entry = None
-                    held_text = model.hold_unblock(on)
+                    held_text = model.hold_unblock(on, unit["citation"])
                 tried = attempts.blocking(
                     unit["citation"], encoder_version, one_attempt=one_attempt
                 )
@@ -2334,6 +3474,14 @@ class EncodeQueue:
                     entry = None
                     held_text = model.attempt_unblock(tried)
                     by_tree += model.attempt_by_tree(tried)
+                direct = claims.blocking(
+                    unit["citation"], encoder_version, one_attempt=one_attempt
+                )
+                if state == model.READY and direct:
+                    # Claimed or attempted by a direct encode: never claimed.
+                    state = model.BLOCKED
+                    entry = None
+                    held_text = model.claim_unblock(direct)
                 if state == model.READY and not package_open:
                     state = model.BLOCKED
                     entry = None
@@ -2343,6 +3491,8 @@ class EncodeQueue:
                     row["holds"] = model.hold_summary(on)
                 if tried:
                     row["machine_attempts"] = model.attempt_summary(tried)
+                if direct:
+                    row["direct_claims"] = model.claim_summary(direct)
                 if state in model.ACTIVE_LEASE_STATES and entry:
                     row.update(
                         owner=entry["owner"],
@@ -2443,6 +3593,23 @@ class EncodeQueue:
                     "held_by_tree": sum(r["held_by_tree"] for r in rows),
                 }
                 if attempts.published
+                else None
+            ),
+            "direct_claims": (
+                {"damaged": claims_damaged}
+                if claims_damaged is not None
+                else {
+                    "count": len(claims.document["direct_claims"]),
+                    "open": model.claim_summary(
+                        [
+                            {**c, "effective": model.claim_state(c, now)}
+                            for c in claims.document["direct_claims"]
+                            if model.claim_state(c, now)
+                            in (model.CLAIM_LIVE, model.CLAIM_EXPIRED)
+                        ]
+                    ),
+                }
+                if claims.published
                 else None
             ),
         }

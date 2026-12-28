@@ -219,6 +219,7 @@ KINDS = (
     "companion test",
     "source",
     "surrounding text",
+    "heading",
     "oracle",
     "message",
     "replaced module",
@@ -293,7 +294,8 @@ def _review_with_copies(monkeypatch, tmp_path, kinds, large):
         surrounding_context=SurroundingContext(
             ancestors=(
                 AncestorText("us/regulation/7/900", (words("surrounding text"),)),
-            )
+            ),
+            unit_heading=words("heading"),
         ),
     )
     return prompts
@@ -327,6 +329,7 @@ def test_a_text_that_copies_a_block_stays_inside_its_own(
         "COMPANION TEST",
         "SOURCE EXCERPT",
         "SURROUNDING CONTEXT",
+        "PUBLISHER HEADING",
         "REPLACED MODULE" if "replaced module" in kinds else "QUOTED MESSAGE",
     } <= seen
 
@@ -384,6 +387,15 @@ def test_the_line_of_a_known_check_stays_outside_the_blocks(monkeypatch):
         rest, names = _around_the_source(monkeypatch, text)
         assert names == ["QUOTED MESSAGE"], check.id
         assert f"- [{check.id}] {check.title}." in rest and "FOREIGN" not in rest
+
+
+def test_empty_advisory_context_has_no_quoted_context(monkeypatch):
+    list_of(monkeypatch, ENTRY)
+    source = evals.generalist_review_source(
+        CHILD, advisory_context="", reviewed_unit=(CHILD_PATH, CHILD)
+    )
+    _, names = _without_blocks(source.context_after)
+    assert "QUOTED CONTEXT" not in names
 
 
 @pytest.mark.parametrize(
