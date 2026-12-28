@@ -38916,10 +38916,12 @@ _SYMLINK_AUDIT_MEMO: ContextVar[dict[Path, _CachedSymlinkAudit] | None] = Contex
 
 @contextlib.contextmanager
 def _symlink_audit_memo_scope() -> Iterator[None]:
-    """Reuse passed checkout symlink audits for one companion-test run.
+    """Reuse passed checkout symlink audits for one run of a caller.
 
-    Only the symlink audit is kept, not the other resolution-cache entries,
-    so no admission, message or identity crosses from one check to another.
+    A companion-test run, the choice of an eval workspace's context files and
+    the import check of a copied target open it. Only the symlink audit is
+    kept, not the other resolution-cache entries, so no admission, message or
+    identity crosses from one check to another.
     A passed audit is served again only while every directory it walked has
     the same lstat stamp (device, inode, mode, size, mtime, ctime): adding,
     removing or renaming any entry changes its directory's stamp. A failed

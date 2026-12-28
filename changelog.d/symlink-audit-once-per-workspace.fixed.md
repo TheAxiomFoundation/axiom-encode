@@ -1,0 +1,1 @@
+Choosing the context files of a try walks a RuleSpec checkout for symlinks once, and so does the check of a copied target's imports, not once for each import. A passed walk is used again only while every directory of the checkout is unchanged, and a refusal is never kept. `AXIOM_ENCODE_SCAN_CACHE=0` turns that off. The prompt stays the same.

@@ -333,6 +333,7 @@ from .validator_pipeline import (
     _rulespec_rule_names_from_file,
     _source_text_looks_like_table,
     _strict_top_level_import_strings,
+    _symlink_audit_memo_scope,
     build_existing_target_oracle_contract,
     evaluate_numeric_grounding_values_scoped,
     extract_embedded_source_text,
@@ -7885,53 +7886,58 @@ def prepare_eval_workspace(
                 selected.append(path)
                 explicit_context_paths.add(path)
                 cited_paths.append(path)
-        # The cited-section selection keeps its base, so a unit gets the same
-        # cited modules as before; the own-section modules come after it.
-        cited_cfr_modules = _select_cited_cfr_section_context_files(
-            citation,
-            source_text,
-            context_corpus_root,
-            base_selected=selected,
-            target_rel=target_rel,
-            explicit_context_paths=explicit_context_paths,
-        )
-        own_section_modules = _select_own_cfr_section_context_files(
-            citation,
-            source_text,
-            context_corpus_root,
-            base_selected=[*selected, *cited_cfr_modules],
-            target_rel=target_rel,
-            explicit_context_paths=explicit_context_paths,
-        )
-        cited_cfr_tests = _cited_cfr_context_added_tests(
-            context_corpus_root,
-            base_selected=selected,
-            cited_modules=[*cited_cfr_modules, *own_section_modules],
-            target_rel=target_rel,
-            explicit_context_paths=explicit_context_paths,
-        )
-        selected.extend(cited_cfr_modules)
-        selected.extend(own_section_modules)
-        cited_paths.extend(cited_cfr_modules)
-        cited_paths.extend(own_section_modules)
-        selector_priorities = _context_selector_priorities(
-            precedent_paths=precedent_paths,
-            cited_paths=cited_paths,
-            policy_root=context_corpus_root,
-            target_rel=target_rel,
-        )
-        module_indexes: dict[Path, int] = {}
-
-        expanded_context = [
-            (path, kind)
-            for path, kind in _expand_context_files(
-                selected,
+        # Each import of a context file is resolved through its checkout, and
+        # each resolution walks that checkout for symlinks. In this block a
+        # passed walk is used again while every directory that it listed keeps
+        # its lstat stamp. The import exclusions below run outside of this block.
+        with _symlink_audit_memo_scope():
+            # The cited-section selection keeps its base, so a unit gets the same
+            # cited modules as before; the own-section modules come after it.
+            cited_cfr_modules = _select_cited_cfr_section_context_files(
+                citation,
+                source_text,
                 context_corpus_root,
-                target_rel,
+                base_selected=selected,
+                target_rel=target_rel,
                 explicit_context_paths=explicit_context_paths,
             )
-            if path.resolve() not in cited_cfr_tests
-        ]
+            own_section_modules = _select_own_cfr_section_context_files(
+                citation,
+                source_text,
+                context_corpus_root,
+                base_selected=[*selected, *cited_cfr_modules],
+                target_rel=target_rel,
+                explicit_context_paths=explicit_context_paths,
+            )
+            cited_cfr_tests = _cited_cfr_context_added_tests(
+                context_corpus_root,
+                base_selected=selected,
+                cited_modules=[*cited_cfr_modules, *own_section_modules],
+                target_rel=target_rel,
+                explicit_context_paths=explicit_context_paths,
+            )
+            selected.extend(cited_cfr_modules)
+            selected.extend(own_section_modules)
+            cited_paths.extend(cited_cfr_modules)
+            cited_paths.extend(own_section_modules)
+            selector_priorities = _context_selector_priorities(
+                precedent_paths=precedent_paths,
+                cited_paths=cited_paths,
+                policy_root=context_corpus_root,
+                target_rel=target_rel,
+            )
+            module_indexes: dict[Path, int] = {}
+
+            expanded_context = [
+                (path, kind)
+                for path, kind in _expand_context_files(
+                    selected,
+                    context_corpus_root,
+                    target_rel,
+                    explicit_context_paths=explicit_context_paths,
+                )
+                if path.resolve() not in cited_cfr_tests
+            ]
         # The ancestor exclusion always runs: it is decided by corpus
         # containment alone, and the compile gate refuses every import of an
         # ancestor module. The load probe runs only while its arm is on.
@@ -18599,12 +18605,13 @@ def _format_existing_target_validation_guidance(
 ) -> str:
     """Return current validation failures for copied target files."""
     issue_lines: list[str] = []
-    for item in context_files:
-        if item.kind != "existing_target":
-            continue
-        issues = _context_file_current_validation_issues(item.source_path)
-        for issue in issues:
-            issue_lines.append(f"- `{item.import_path}`: {issue}")
+    with _symlink_audit_memo_scope():
+        for item in context_files:
+            if item.kind != "existing_target":
+                continue
+            issues = _context_file_current_validation_issues(item.source_path)
+            for issue in issues:
+                issue_lines.append(f"- `{item.import_path}`: {issue}")
     if not issue_lines:
         return ""
     return """
