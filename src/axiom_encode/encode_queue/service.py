@@ -1657,7 +1657,7 @@ class EncodeQueue:
 
         return _Work(self._store.snapshot()).attempt_index()
 
-    def central_attempts(self) -> dict[str, Any]:
+    def central_attempts(self, *, person: str | None = None) -> dict[str, Any]:
         """Every unit that the queue claimed, attempted or decided, for machine 1.
 
         One row per unit whose state is not plain ``ready``: claimed
@@ -1667,15 +1667,31 @@ class EncodeQueue:
         ``encoding`` lease (``attempted``). With the encoder versions that
         the ledger names. Also one row per direct claim that is not
         released, with package ``direct`` and state ``direct-live``,
-        ``direct-expired`` or ``direct-reported``. Read only.
+        ``direct-expired`` or ``direct-reported``. Also one row, state
+        ``assigned``, per plain ``ready`` member of a package assigned to
+        another person than ``person`` (every assigned package when it is
+        ``None``), as :meth:`check` judges a member. Read only.
         """
 
-        return self._central_rows(_Work(self._store.snapshot()), direct=True)
+        if person is not None:
+            model.check_person(person)
+        return self._central_rows(
+            _Work(self._store.snapshot()), direct=True, assigned=True, person=person
+        )
 
     @staticmethod
-    def _central_rows(work: _Work, *, direct: bool = False) -> dict[str, Any]:
+    def _central_rows(
+        work: _Work,
+        *,
+        direct: bool = False,
+        assigned: bool = False,
+        person: str | None = None,
+    ) -> dict[str, Any]:
         """The rows of :meth:`central_attempts` from one snapshot. ``direct``:
-        with the rows of the direct claims."""
+        with the rows of the direct claims. ``assigned``: with a row per
+        plain ``ready`` member of a package assigned to another person than
+        ``person``; :meth:`check` and a direct claim judge those members
+        themselves, so they read the rows without them."""
 
         now = work.now
         rows: list[dict[str, Any]] = []
@@ -1730,6 +1746,36 @@ class EncodeQueue:
                         "match": model.EXPORT_MATCH_TREE,
                     }
                 )
+        if assigned:
+            # A member of a package assigned to another person blocks every
+            # other party (``check``, a direct claim). A member that has a
+            # row already keeps it; a plain ``ready`` one gets this row, from
+            # the first such package in rank order.
+            for package in work.ranked():
+                assignee = package.get("assigned_to")
+                if assignee is None or assignee == person:
+                    continue
+                units = work.units(package["id"])
+                for unit in (units or {}).get("units", []):
+                    citation = unit["citation"]
+                    if citation in seen:
+                        continue
+                    seen.add(citation)
+                    rows.append(
+                        {
+                            "citation": citation,
+                            "package": package["id"],
+                            "state": "assigned",
+                            "attempts": 0,
+                            "versions": [],
+                            "category": "",
+                            "candidate_pr": None,
+                            "assigned_to": assignee,
+                            "updated_at": (units or {}).get("built_at")
+                            or model.format_time(now),
+                            "match": model.EXPORT_MATCH_TREE,
+                        }
+                    )
         if direct:
             # Every claim that is not released is a row of its own, also on
             # a citation that has a row already: a live claim never hides
@@ -1770,7 +1816,8 @@ class EncodeQueue:
         holds and the attempts that apply to it (by the rules of
         :class:`model.HoldIndex` and :class:`model.AttemptIndex`), and the
         units of the queue that are claimed, encoding, decided or attempted
-        (the rows of :meth:`central_attempts`), the direct claims (live,
+        (the rows of :meth:`central_attempts` except its ``assigned`` rows,
+        which ``members`` judges here), the direct claims (live,
         expired or reported) and the members of a package. ``free`` is true
         when nothing of that blocks it: no hold, no attempt or direct claim
         that blocks ``encoder_version`` (every one when it is ``None``), no

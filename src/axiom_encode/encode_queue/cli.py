@@ -420,6 +420,12 @@ def _parser() -> argparse.ArgumentParser:
         "command made. Default: a temporary folder, removed at the end.",
     )
     export.add_argument("--output", type=Path, help="Write the TSV here, not stdout.")
+    export.add_argument(
+        "--person",
+        help="Who reads the export: a member of a package assigned to this "
+        "person is not a row for its assignment, as queue check --person "
+        "judges it (default: every member of an assigned package is a row).",
+    )
     check = commands.add_parser(
         "check",
         help="Print what keeps one citation from an encode: the holds, the "
@@ -887,7 +893,7 @@ def export_tsv(export: dict[str, Any]) -> str:
 
     lines = [
         "# The units of the central encode queue that machine 1 must not encode:",
-        "# claimed, encoding, candidate, refused, blocked or attempted there.",
+        "# claimed, encoding, candidate, refused, blocked, attempted or assigned there.",
         f"# schema: {EXPORT_SCHEMA}",
         f"# revision: {export['revision']}",
         f"# at: {export['at']}",
@@ -906,6 +912,8 @@ def export_tsv(export: dict[str, Any]) -> str:
             reason += f"; category {row['category']}"
         if row["candidate_pr"]:
             reason += f"; candidate pull request {row['candidate_pr']}"
+        if row.get("assigned_to"):
+            reason += f"; assigned to {row['assigned_to']}"
         lines.append(
             "\t".join(
                 _tsv_field(x)
@@ -969,7 +977,7 @@ def _export(args: argparse.Namespace) -> str | dict[str, Any]:
         temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-export-"))
     try:
         queue = EncodeQueue(_export_store(args, temporary))
-        export = queue.central_attempts()
+        export = queue.central_attempts(person=args.person)
     finally:
         if temporary is not None:
             shutil.rmtree(temporary, ignore_errors=True)
