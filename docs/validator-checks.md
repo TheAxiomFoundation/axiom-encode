@@ -2767,6 +2767,13 @@ before. Beside them, the feedback for the next try gets the start date and, when
 possible, the first full period of the same kind and length whose first day falls
 within a version of every asserted output, here `2026-05`. Nothing rewrites the case.
 
+The start-date text of the prompt (in the first try and in a retry) states the same rule
+when it offers a heading, metadata or `unchanged_since` date that is not the first day
+of a month: it names the first test period of a monthly rule for each such date. Other
+starts get no line: a printed date, which that text does not name, `source_as_of`, beside
+which it prefers the evidence floor, and a start in the middle of the year of a yearly
+rule.
+
 - It speaks only about a case in which an asserted output has no version yet. Such
   a case can't pass: the engine refuses a late derived output, and the runner a
   late parameter. A gap between two versions, a day after the last version, and a
