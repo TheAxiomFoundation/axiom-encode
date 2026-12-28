@@ -85,6 +85,7 @@ OUTSIDE = [
     ("us/statute/42/1381", "42 USC 1381-(a)"),
     ("us/statute/42/1381", "42 USC 1381 through (c)"),
     ("us/statute/26/911/a", "26 USC 911(a), HIPAA"),
+    ("us/statute/26/911/a", "26 USC 911(a), irc 152"),
     ("us/statute/26/911/a", "26 USC 911(a), proviso, (b)"),
     ("us/statute/26/170/p", "26 USC 170(p), as limited by subsection (b)(1) and (2)"),
     ("us/statute/42/402/a", "42 USC 402(a)(2), 416(l)"),
@@ -147,6 +148,9 @@ def test_a_label_with_two_possible_places_is_still_refused(unit, source):
         ("us/statute/26/911/a", "section 911(a), proviso"),
         # "including" names a part of paragraph (2), and paragraph (3) is none.
         ("us/statute/26/24/b/2", "26 USC 24(b)(2), including paragraph (3)"),
+        # A citation of other law holds a number, so it is no remark.
+        ("us/statute/26/911/a", "26 USC 911(a), 45 cfr 164.502"),
+        ("us/statute/26/911/a", "26 USC 911(a), hipaa section 264"),
     ],
 )
 def test_other_forms_are_left_to_the_reading_before(unit, source):
