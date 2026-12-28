@@ -18,10 +18,12 @@ PAGE = "us-zz:policies/snap/page-1"
 RETURNS = "rulespec:version/older-returns"
 OTHER_DAY = "rulespec:version/other-day"
 ADVICE = (
-    "Give the amount that came back its own version if the source says that it applies "
-    "again; otherwise the earlier version needs its last day, as the law gives it. If "
-    "the law gives none and a newer version replaces the amount, that's the day before "
-    "the newer one begins. If nothing replaces it, stop and say so."
+    "If the source says that the earlier amount applies again, give it a version from "
+    "the day that the source states. If the source states no day, stop and say so. If "
+    "the amount doesn't apply again, the earlier version needs its last day, as the "
+    "law gives it. If the law gives none and a newer version replaces the amount, "
+    "that's the day before the newer one begins. If nothing replaces it, stop and say "
+    "so."
 )
 
 
@@ -137,6 +139,9 @@ def test_the_first_return_is_named(days, named, table):
         [("0001-01-01", "2025-06-30"), ("2025-08-01", None)],
         # An inner version ends while a later one is in force.
         [("2020-01-01", None), ("2021-01-01", "2023-12-31"), ("2022-01-01", None)],
+        # Two begin on one day. The one that goes on was never replaced by the other.
+        [("2023-01-01", None), ("2023-01-01", "2023-12-31")],
+        [("2023-01-01", "2023-12-31"), ("2023-01-01", None)],
         # No day comes after this one.
         [("2024-10-01", None), ("2025-10-01", "9999-12-31")],
         [],
@@ -171,6 +176,11 @@ def test_only_the_rules_of_the_file_itself_are_judged():
         ("2023-1-1", "2023-01-01", False),
         (" 2023-01-01 ", "2023-01-01", False),
         ("0000-01-01", "0000-01-01", False),
+        ("0000-01-01 ", "0000-01-01", True),
+        (" 0000-01-01", "0000-01-01", True),
+        ("0000-1-1", "0000-01-01", True),
+        ("+0000-01-01", "0000-01-01", True),
+        ("0000-10-01", "0000-10-01", True),
     ],
 )
 @pytest.mark.parametrize("field", ["effective_from", "from"])
@@ -194,6 +204,12 @@ def test_a_last_day_and_the_days_beside_a_formula_are_read_too(nothing):
     assert _writes("+2023-12-31") in issue
     open_ended = _rule(("2023-01-01", None))
     assert _issues(open_ended, written=beside.format(nothing)) == []
+
+
+def test_the_year_0_is_no_last_day():
+    written = "rules: [{name: fee, versions: [{from: 0000-01-01, to: 0000-01-01}]}]"
+    [issue] = _issues(_rule(("0000-01-01", "0000-01-01")), written=written)
+    assert _writes("0000-01-01") in issue
 
 
 def test_the_next_try_gets_the_advice():
@@ -335,7 +351,28 @@ FILES = {
         ),
         [_writes("+10000-01-01")],
     ),
+    "days beside a list of versions": (
+        "  - {name: fee, kind: parameter, dtype: Integer, from: '+2022-01-01',"
+        f" versions: [{{{OPEN}}}, {{{FOR_A_YEAR.format(21)}}}]}}\n",
+        [_said(*BACK)],
+    ),
+    "one first day for two versions": (
+        _fee("from: 2023-01-01, formula: 17") + _fee(FOR_A_YEAR.format(17)),
+        [],
+    ),
+    "one first day for two versions, turned": (
+        _fee(FOR_A_YEAR.format(17)) + _fee("from: 2023-01-01, formula: 17"),
+        [],
+    ),
     "the year 0": (_fee("from: '0000-01-01', formula: 17"), []),
+    "the year 0 with a space": (
+        _fee("from: '0000-01-01 ', formula: 17", FOR_A_YEAR.format(21)),
+        [_writes("0000-01-01 ")],
+    ),
+    "the year 0 in short": (
+        _fee("from: '0000-1-1', formula: 17", FOR_A_YEAR.format(21)),
+        [_writes("0000-1-1")],
+    ),
     "the year 0, and it comes back": (
         _fee("from: '0000-01-01', formula: 17", FOR_A_YEAR.format(21)),
         [_said("0000-01-01", *BACK[1:])],
@@ -384,6 +421,7 @@ SETS = (
     " target: 'us-zz:policies/snap/page-1#fee',"
     " value: 'us:regulations/7-cfr/900/2#other'}}\n"
 )
+VALUE = ", value: 'us:regulations/7-cfr/900/2#other'"
 OTHER = _fee("from: 2019-01-01, formula: 3", name="other")
 USES = _fee("from: 2019-01-01, formula: other * 1", name="uses", about=COMPUTED)
 
@@ -416,6 +454,60 @@ SHARED = {
             "from: 2020-01-01, to: 2020-12-31, formula: 4",
             name="other",
         ),
+        [],
+    ),
+    "both histories begin on the same days": (
+        _fee(
+            "from: 2019-01-01, to: 2019-12-31, formula: 17",
+            "from: 2020-01-01, formula: 18",
+        )
+        + SETS,
+        _fee(
+            "from: 2019-01-01, formula: 3",
+            "from: 2020-01-01, to: 2020-12-31, formula: 4",
+            name="other",
+        ),
+        [],
+    ),
+    "both histories have the same days": (
+        _fee(
+            "from: 2019-01-01, formula: 17",
+            "from: 2020-01-01, to: 2020-12-31, formula: 18",
+        )
+        + SETS,
+        _fee(
+            "from: 2019-01-01, formula: 3",
+            "from: 2020-01-01, to: 2020-12-31, formula: 4",
+            name="other",
+        ),
+        [],
+    ),
+    "a relation without a value sets nothing": (
+        _fee(OPEN, FOR_A_YEAR.format(21)) + SETS.replace(VALUE, ""),
+        OTHER,
+        [_said(*BACK)],
+    ),
+    "a last day of the file is the first day of the imported version": (
+        _fee(
+            "from: 2018-01-01, to: 2019-01-01, formula: 17",
+            "from: 2020-01-01, to: 2020-12-31, formula: 17",
+        )
+        + USES,
+        _fee("from: 2019-01-01, formula: 17") + OTHER,
+        [],
+    ),
+    "the imported version that is back begins like one of the file": (
+        _fee(
+            "from: 2018-01-01, to: 2018-12-31, formula: 17",
+            "from: 2020-01-01, to: 2020-12-31, formula: 17",
+        )
+        + USES,
+        _fee("from: 2018-01-01, formula: 17") + OTHER,
+        [],
+    ),
+    "another rule of the file begins like the imported version": (
+        _fee("from: 2018-01-01, formula: 17") + USES,
+        _fee("from: 2019-01-01, to: 2019-12-31, formula: 17") + OTHER,
         [],
     ),
     "only the later version stands in the imported file": (
