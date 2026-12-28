@@ -92,6 +92,8 @@ PEOPLE_ONLY_CHECKS: frozenset[str] = frozenset(
     {
         "complete-source-unit:structure/paragraph-after-reference",
         "rulespec:input-description/look-again",
+        # The module's reviewer reads the entry itself with its questions.
+        "complete-source-unit:tests/answered-elsewhere",
     }
 )
 
@@ -100,6 +102,7 @@ PEOPLE_ONLY_CHECKS: frozenset[str] = frozenset(
 #: :func:`declare_check` is missing here.
 CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.source_completeness",
+    "axiom_encode.harness.answered_elsewhere",
     "axiom_encode.harness.returning_versions",
     "axiom_encode.harness.start_date_evidence",
     "axiom_encode.harness.publisher_history_notes",

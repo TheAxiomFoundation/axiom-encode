@@ -53,9 +53,18 @@ MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
 LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
 # Words about a fact that need a look (harness/input_descriptions.py).
 FACT_WORDS = "rulespec:input-description/look-again"
-ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS, FACT_WORDS)
+# A reviewed entry that took a demand away (axiom-encode#3307).
+ANSWERED = "complete-source-unit:tests/answered-elsewhere"
+ADVISORY_IDS = (
+    GATES,
+    MARKED_LABELS,
+    LEFT_OUT,
+    ANSWERED,
+    PROGRAM_READS,
+    FACT_WORDS,
+)
 # Their findings go to no model prompt.
-PEOPLE_ONLY_IDS = (LEFT_OUT, FACT_WORDS)
+PEOPLE_ONLY_IDS = (LEFT_OUT, ANSWERED, FACT_WORDS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."

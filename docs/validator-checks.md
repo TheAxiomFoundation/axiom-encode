@@ -192,14 +192,17 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
 - Only an advisory check can be in `PEOPLE_ONLY_CHECKS`. The committed registry says
-  `"people_only": true` for each of them. There are two:
-  `complete-source-unit:structure/paragraph-after-reference`, whose list proves nothing,
-  and `rulespec:input-description/look-again`. A reviewer that takes such a finding for a
-  defect fails the review.
-- Five checks are advisory:
+  `"people_only": true` for each of them. There are three. The list of
+  `complete-source-unit:structure/paragraph-after-reference` proves nothing, and a reviewer
+  that takes a wrong place for a defect fails the review. The same goes for
+  `rulespec:input-description/look-again`.
+  `complete-source-unit:tests/answered-elsewhere` names a reviewed entry that the file used,
+  and the module's reviewer gets that entry itself.
+- Six checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
   `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
+  `complete-source-unit:tests/answered-elsewhere` (issue #3307),
   `rulespec:input-description/look-again`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
