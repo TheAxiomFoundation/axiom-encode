@@ -1,3 +1,9 @@
+## 0.2.2583
+
+- Release five forms of printed labels that the module does not use (#3450)
+- Read a source label by the levels of the U.S. Code [waits for the owner's decision] (#3435)
+- Accept a counted judgment about one member in the source scope check (#3433)
+
 ## 0.2.2582
 
 - Release page headers and proven section references from numeric recall (#3089)
