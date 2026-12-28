@@ -1,3 +1,54 @@
+## 0.2.2579
+
+- Export the ready members of a package assigned to another person (#3442)
+- Name the first test month of a start inside a month in the first prompt (#3427)
+
+## 0.2.2578
+
+- Offer the landed names to an encode of one paragraph of a split (#3401)
+
+## 0.2.2577
+
+- Refuse a start on a date behind a bare title or a notice number (#3432)
+- Check that the contributor checkout contains the merge of main's version bump (#3434)
+- Offer a replacement encode the starts it may carry (#3000)
+
+## 0.2.2576
+
+- A printed last day is no start (#3425)
+- Test the floor commit against main's line also on a dispatched branch (#3420)
+
+## 0.2.2575
+
+- An expression date is a start only when the corpus says that it is one (#3006)
+- Programs: refuse one in which a tool changed the assembler's own rules (#3369)
+- Programs: a first and a last day for each program and each of its rules (#3368)
+- Store central queue lists as an index and content-named shards (#3409)
+- Programs: refuse a program about anything but people and their units (#3364)
+
+## 0.2.2574
+
+- Let an entry settle words that only describe an arithmetic step (#3348)
+- Test assembled programs with the composer pinned for them (#3366)
+
+## 0.2.2573
+
+- Give the content read one standard for start dates (#3410)
+- Count every try and every drafting call in the run cost summary (#3125)
+- Settle small review points in tests, docs and one message (#3374)
+
+## 0.2.2572
+
+- End a CFR paragraph at the next one, or refuse the cut (#3402)
+- Refuse a start that rests only on a server date or an unprinted revision date (#3407)
+- Ask the content reader if the text decides once or for each item (#3388)
+- Publish the modules on RuleSpec main as attempts of the central queue (#3380)
+- Let other encoders claim a citation in the central queue (#3384)
+- End a US Code paragraph at the next one, or refuse the cut (#3399)
+- Refuse the page date as the start of amounts whose title names a past month (#3393)
+- Do not read the date of a cited register issue as a printed start (#3397)
+- Let the central queue's hold and attempt lists cover every citation (#3379)
+
 ## 0.2.2571
 
 - Offer the proved date of unchanged text in the encoder prompt (#3016)

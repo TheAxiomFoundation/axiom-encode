@@ -395,16 +395,18 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
 
 # The program tools: the engine at the RuleSpec pin
 # ``axiom_artifact_rules_engine_ref``, which compiles the composed programs
-# that rulespec-us publishes, and the pinned axiom-compose. CI's real-engine
-# job provisions both; the same rules hold as for the engine above (skip
-# without them, fail under AXIOM_REQUIRE_REAL_ENGINE=1, a set variable that
-# does not resolve is an error).
+# that rulespec-us publishes, and the pinned axiom-compose. A program that
+# ``axiom-encode programs assemble`` wrote has a composer of its own, the
+# RuleSpec pin ``axiom_assembled_compose_ref``. CI's real-engine job provisions
+# all three; the same rules hold as for the engine above (skip without them,
+# fail under AXIOM_REQUIRE_REAL_ENGINE=1, a set variable that does not resolve
+# is an error).
 
 PROGRAM_ENGINE_ROOT_ENV = "AXIOM_PROGRAM_RULES_ENGINE_ROOT"
 PROGRAM_ENGINE_REF_ENV = "AXIOM_PROGRAM_RULES_ENGINE_REF"
-COMPOSE_EXECUTABLE_ENV = "AXIOM_COMPOSE_EXECUTABLE"
-COMPOSE_CHECKOUT_ENV = "AXIOM_COMPOSE_CHECKOUT"
-COMPOSE_REF_ENV = "AXIOM_COMPOSE_REF"
+# Each composer has three variables: _EXECUTABLE, _CHECKOUT and _REF.
+COMPOSE_ENV = "AXIOM_COMPOSE"
+ASSEMBLED_COMPOSE_ENV = "AXIOM_ASSEMBLED_COMPOSE"
 
 
 @dataclass(frozen=True)
@@ -463,24 +465,34 @@ def _program_engine() -> tuple[Path | None, str, str]:
     return binary.resolve(), commit, ""
 
 
-def _composer() -> tuple[Path | None, str]:
-    raw = os.environ.get(COMPOSE_EXECUTABLE_ENV)
+def _composer(prefix: str = COMPOSE_ENV) -> tuple[Path | None, str]:
+    executable_env, checkout_env, ref_env = (
+        f"{prefix}_{part}" for part in ("EXECUTABLE", "CHECKOUT", "REF")
+    )
+    raw = os.environ.get(executable_env)
     if not raw:
-        return None, f"set {COMPOSE_EXECUTABLE_ENV} to an axiom-compose executable"
+        return None, f"set {executable_env} to an axiom-compose executable"
     executable = Path(raw).expanduser().absolute()
     if not executable.is_file() or not os.access(executable, os.X_OK):
-        return None, f"{COMPOSE_EXECUTABLE_ENV}={raw} is not an executable file"
-    pin = os.environ.get(COMPOSE_REF_ENV, "")
+        return None, f"{executable_env}={raw} is not an executable file"
+    pin = os.environ.get(ref_env, "")
     if pin:
-        checkout = os.environ.get(COMPOSE_CHECKOUT_ENV, "")
+        checkout = os.environ.get(checkout_env, "")
         if not _FULL_SHA.fullmatch(pin) or not checkout:
-            return (
-                None,
-                f"{COMPOSE_REF_ENV} needs a full SHA and {COMPOSE_CHECKOUT_ENV}",
-            )
+            return None, f"{ref_env} needs a full SHA and {checkout_env}"
         if _git(Path(checkout), "rev-parse", "HEAD") != pin:
-            return None, f"{COMPOSE_CHECKOUT_ENV} is not at {COMPOSE_REF_ENV}={pin}"
+            return None, f"{checkout_env} is not at {ref_env}={pin}"
     return executable, ""
+
+
+def _require_composer(prefix: str) -> Path:
+    composer, why = _composer(prefix)
+    if composer is not None:
+        return composer
+    reason = f"{UNAVAILABLE}: composer: {why}"
+    if required():
+        pytest.fail(f"{reason} ({REQUIRE_ENV}=1)", pytrace=False)
+    pytest.skip(reason)
 
 
 def require_program_tools() -> RealProgramTools:
@@ -500,13 +512,13 @@ def require_program_tools() -> RealProgramTools:
 @pytest.fixture(scope="session")
 def real_composer(real_engine: RealEngine) -> Path:
     """The pinned composer alone; requests ``real_engine`` to carry the marker."""
-    composer, why = _composer()
-    if composer is not None:
-        return composer
-    reason = f"{UNAVAILABLE}: composer: {why}"
-    if required():
-        pytest.fail(f"{reason} ({REQUIRE_ENV}=1)", pytrace=False)
-    pytest.skip(reason)
+    return _require_composer(COMPOSE_ENV)
+
+
+@pytest.fixture(scope="session")
+def real_assembled_composer(real_engine: RealEngine) -> Path:
+    """The pinned composer of the programs that ``programs assemble`` writes."""
+    return _require_composer(ASSEMBLED_COMPOSE_ENV)
 
 
 @pytest.fixture(scope="session")

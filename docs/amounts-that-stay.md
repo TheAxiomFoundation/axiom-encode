@@ -1,9 +1,9 @@
 # Amounts that stay
 
-A program answers for a year. `axiom-encode programs amounts` lists every number
-that an answer reads, and says which ones began before that year. Such a number may
-still hold, like an age limit, or it may be last year's. Nothing in the rule files
-says which.
+A program answers for whole months, twelve at most. `axiom-encode programs amounts` lists
+every number that an answer reads, and says which ones began before the first day that
+is asked. Such a number may still hold, like an age limit, or it may be last year's.
+Nothing in the rule files says which.
 
 `.axiom/composer/amounts-that-stay.jsonl` of a RuleSpec checkout says it, one line
 for one version of one rule and one program. Two readers, models of two companies, have
@@ -85,10 +85,11 @@ again.
   address of the first year's file, and that file's law isn't the one that states the
   number. The declared year has to cover it.
 
-It names each rule that an answer reads and that has no version on some day of the
-year, and returns 1 for that too. Only the numbers by which the assembler stops a
-program may have none. They're known by their name, their first day, their source and
-their formula together.
+It names each rule that an answer reads and that has no version on some day up to the
+last day, and returns 1 for that too. Only the numbers by which the assembler stops a
+program may have none. They're known by their name, their first and last day (9999-12-31),
+their source and their formula together. An answer of the assembler ends with the last day
+on which its month or year can begin, and what it reads counts until that one is over.
 
 ## What a reader does
 
@@ -114,13 +115,13 @@ no others:
   year, in the same form, also if they don't touch this amount. Write `none` if there
   are none.
 - `answers`: an answer to each of the four questions, in a sentence of its own and on one
-  line. If one doesn't apply, say why. The program's year is `period` to `asked_until`,
+  line. If one doesn't apply, say why. The program's months are `period` to `asked_until`,
   and the unit is under `about`.
   1. Which words of the law print this amount, and in which unit?
   2. If the law prints it in another form (percent, words, a sum), how does it become
      this number?
   3. Is there a later yearly paper for this amount, and does it give one for the
-     program's year?
+     program's months?
   4. Until when does the law's own text let it apply?
 
 A 0 needs an entry only where it's a result or a factor, such as `else 0`. Quote the

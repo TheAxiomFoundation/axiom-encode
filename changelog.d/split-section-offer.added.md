@@ -1,0 +1,1 @@
+`encode --split-section-file --split-section-path` gives the encode of one paragraph the names of the rules that a landed section module places in that paragraph, with their interface and what they read, so a rule that the paragraph states can keep its name and its start when a split replaces the section.
