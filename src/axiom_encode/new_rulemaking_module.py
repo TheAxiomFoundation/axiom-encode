@@ -16,31 +16,37 @@ document is in force remains a question for the judge who reads the encoding.
 In doubt the switch stops, as ``encode`` does without it. That goes for every file
 that :func:`modules_citing` can't read, too. With ``--apply``, :func:`require_new`
 runs again right before the first file is created, because somebody else can write
-to the checkout while the draft is made. :func:`create_new_files` replaces and
-deletes nothing.
+to the checkout while the draft is made. :func:`create_new_files` replaces nothing
+and deletes only its own unpublished files. One ``encode`` at a time should run in a
+checkout.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from types import NoneType
 from typing import Any
 
 import yaml
 
 from .constants import RULESPEC_ATOMIC_MODULE_ROOTS, RULESPEC_TEST_FILE_SUFFIX
-from .corpus_materialize import _open_directories
+from .corpus_materialize import _identity, _identity_at_path, _open_directories
 from .corpus_resolver import (
     CorpusResolutionError,
     normalize_corpus_identifier,
     read_bounded_regular_file,
 )
 from .harness.proof_validator import _typographic_excerpt_text
-from .harness.start_date_evidence import INSTRUMENT_DATE_FIELDS, metadata_start_dates
+from .harness.start_date_evidence import (
+    INSTRUMENT_DATE_FIELDS,
+    MONTH_ONLY_SUFFIX,
+    metadata_start_dates,
+)
 from .rulespec_citation_paths import citation_rulespec_path
 
 OPTION = "--new-rulemaking-module"
@@ -58,10 +64,14 @@ RULEMAKING_STATUS_FIELDS = (
 #: The one value that names a proposed rule and an emergency rule in force at once.
 #: "Proposed emergency rule" is only proposed, so no word is an exception here.
 EMERGENCY_AND_PROPOSED_SUBTYPE = "state_register_emergency_and_proposed_rule_notice"
-#: Parts of words, so "PROPOSEDRULE" counts; "Proposition 65" holds none of them.
-#: ``PRORULE`` is the Federal Register's code for a proposed rule, and an NPRM is a
-#: notice of proposed rulemaking (ANPRM and SNPRM are others).
-_PROPOSED = ("propose", "proposal", "proposing", "prorule", "nprm")
+#: Parts of words, looked for in the letters alone, so "PROPOSEDRULE" and "pro-posed"
+#: count; "Proposition 65" holds none of them. ``PRORULE`` is the Federal Register's
+#: code for a proposed rule.
+_PROPOSED = ("propose", "proposal", "proposing", "prorule")
+#: A notice of proposed rulemaking (ANPRM and SNPRM are others).
+_NPRM = "nprm"
+#: What a line of a status field may hold, after the normal form of an excerpt.
+_PLAIN = re.compile(r"[A-Za-z0-9 _.,;:()/'\"&-]*")
 
 _MAX_MODULE_BYTES = 10 * 1024 * 1024
 
@@ -78,18 +88,35 @@ def proposed_status_fields(metadata: Mapping[str, Any] | None) -> tuple[str, ...
             continue
         # Without soft hyphens and other characters that nobody sees.
         text = _typographic_excerpt_text(value).casefold()
-        if any(word in text for word in _PROPOSED):
+        letters = re.sub(r"[^a-z]", "", text)
+        if _NPRM in text or any(word in letters for word in _PROPOSED):
             found.append(name)
     return tuple(found)
 
 
+def _is_plain(value: Any) -> bool:
+    """Whether a value is text that can be read for sure.
+
+    It holds only plain letters, digits, blanks and common signs, and no line of it
+    ends with a hyphen, which can divide a word.
+    """
+
+    return isinstance(value, str) and all(
+        _PLAIN.fullmatch(_typographic_excerpt_text(line))
+        and not _typographic_excerpt_text(line.replace("\u00ad", "-"))
+        .rstrip()
+        .endswith("-")
+        for line in value.splitlines()
+    )
+
+
 def unread_status_fields(metadata: Mapping[str, Any] | None) -> tuple[str, ...]:
-    """The status fields of one row that hold a list, a number or another non-text."""
+    """The status fields of one row whose value can't be read for sure."""
 
     return tuple(
         name
         for name in RULEMAKING_STATUS_FIELDS
-        if not isinstance((metadata or {}).get(name), (str, NoneType))
+        if (value := (metadata or {}).get(name)) is not None and not _is_plain(value)
     )
 
 
@@ -97,13 +124,14 @@ def states_one_first_day(metadata: Mapping[str, Any] | None) -> bool:
     """Whether the row states exactly one readable first day in force.
 
     The fields are those from which the start-date check reads the date of a rule
-    itself (:data:`start_date_evidence.INSTRUMENT_DATE_FIELDS`). No other field is
-    handed to it.
+    itself (:data:`start_date_evidence.INSTRUMENT_DATE_FIELDS`), each with its marker
+    for a month without a day, which has to fit. No other field is handed to it.
     """
 
     stated = {
         name: (metadata or {})[name]
-        for name in INSTRUMENT_DATE_FIELDS
+        for field in INSTRUMENT_DATE_FIELDS
+        for name in (field, field + MONTH_ONLY_SUFFIX)
         if name in (metadata or {})
     }
     read = metadata_start_dates(stated)
@@ -171,9 +199,11 @@ def _cited_documents(text: str) -> tuple[str, ...]:
         except (CorpusResolutionError, ValueError):
             path = ""
         # A path, or RuleSpec's other spelling of one (`us:statutes/...`). Free text
-        # can come out as the path of some other document.
-        clear = path == value.strip().strip("/") or ":" in value.split("/")[0]
-        if not path or not clear:
+        # can come out as the path of some other document. A file name keeps its
+        # ending here, and other readers take it off.
+        text = value.strip().strip("/")
+        clear = path == text or ":" in text.split("/")[0]
+        if not path or not clear or text.casefold().endswith(".yaml"):
             raise ValueError(f"its citation {value[:200]!r} is unclear")
         cited.append(path)
     return tuple(cited)
@@ -333,29 +363,71 @@ def require_only_its_files(new: NewRulemakingModule, planned: Iterable[Path]) ->
         )
 
 
-def _create(checkout: Path, path: Path, raw: bytes, created: list[str]) -> None:
-    """Create one file, only where nothing is, without following a link."""
+def _require_as_written(checkout: Path, files: Iterable[tuple[Path, bytes]]) -> None:
+    """Read the files again, from the root of the checkout on."""
 
-    made: list[tuple[int, str]] = []
-    try:
-        folder = _open_directories(checkout, PurePosixPath(path.parent), made)
-    finally:
-        for descriptor, _name in made:
-            os.close(descriptor)
-    try:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    for path, raw in files:
         try:
-            descriptor = os.open(path.name, flags, 0o644, dir_fd=folder)
+            there = read_bounded_regular_file(
+                checkout,
+                checkout / path,
+                label="installed file",
+                max_bytes=max(len(raw), _MAX_MODULE_BYTES),
+            )
+        except (OSError, CorpusResolutionError) as exc:
+            raise ValueError(f"{path.as_posix()} can't be read again: {exc}") from exc
+        if there != raw:
+            raise ValueError(f"somebody else has changed {path.as_posix()}")
+
+
+def _create(
+    checkout: Path,
+    path: Path,
+    raw: bytes,
+    *,
+    earlier: Sequence[tuple[Path, bytes]],
+    created: list[str],
+) -> None:
+    """Create one file, only where nothing is, without following a link.
+
+    The file is written whole under a private name in its folder. Its own name is
+    then a hard link, which fails where something stands. So no bytes of anybody
+    else are replaced, and no half file stands at ``path``.
+    """
+
+    private = f".{path.name[:40]}.{os.getpid()}.{os.urandom(6).hex()}.part"
+    made: list[tuple[int, str]] = []
+    # Runs every step, the last one first, also when one of them fails.
+    with ExitStack() as cleanup:
+        try:
+            folder = _open_directories(checkout, PurePosixPath(path.parent), made)
+        finally:
+            for descriptor, _name in made:
+                cleanup.callback(os.close, descriptor)
+        cleanup.callback(os.close, folder)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(private, flags, 0o600, dir_fd=folder), "wb") as file:
+            cleanup.callback(os.unlink, private, dir_fd=folder)
+            file.write(raw)
+            file.flush()
+            os.fchmod(file.fileno(), 0o644)
+            os.fsync(file.fileno())
+        _require_as_written(checkout, earlier)
+        if _identity_at_path(checkout, PurePosixPath(path.parent)) != _identity(
+            os.fstat(folder)
+        ):
+            raise ValueError(f"the folder of {path.as_posix()} has been moved")
+        try:
+            os.link(
+                private,
+                path.name,
+                src_dir_fd=folder,
+                dst_dir_fd=folder,
+                follow_symlinks=False,
+            )
         except FileExistsError as exc:
             raise ValueError(f"there is already a file at {path.as_posix()}") from exc
-    finally:
-        os.close(folder)
-    created.append(path.as_posix())
-    with os.fdopen(descriptor, "wb") as file:
-        file.write(raw)
-        file.flush()
-        os.fchmod(descriptor, 0o644)
-        os.fsync(descriptor)
+        created.append(path.as_posix())
 
 
 def create_new_files(
@@ -368,18 +440,20 @@ def create_new_files(
     """Create the files in their order, each only where nothing is.
 
     ``files`` are relative to the checkout. ``before`` runs right before the first
-    one, ``after`` when all are there.
+    one, ``after`` when all are there. Right before each file gets its name, the
+    earlier ones are read again.
 
-    Nothing is ever replaced or deleted. If a step fails, the files that are there
-    stay, the error names them, and the next run stops at them. The same goes for a
-    killed run.
+    No file of anybody else is replaced or deleted. If a step fails, the files that
+    are there stay, the error names them, and the next run stops at them. The next run
+    stops at the files of a killed run, too. Such a run can also leave its private
+    file (``.<name>.<number>.<random>.part``), which is no rule file.
     """
 
     before()
     created: list[str] = []
     try:
-        for path, raw in files:
-            _create(checkout, path, raw, created)
+        for number, (path, raw) in enumerate(files):
+            _create(checkout, path, raw, earlier=files[:number], created=created)
         after()
     except Exception as exc:
         left = (
@@ -435,8 +509,10 @@ def new_rulemaking_module(
         if unread:
             raise _refused(
                 page,
-                f"the corpus row {item.row.citation_path} holds something other than "
-                f"text in {', '.join(unread)}, so its status can't be read",
+                f"the corpus row {item.row.citation_path} holds a value in "
+                f"{', '.join(unread)} that can't be read for sure: only text of plain "
+                "letters, digits, blanks and common signs, with no hyphen at the end "
+                "of a line",
             )
     if not states_one_first_day(row.metadata):
         raise _refused(

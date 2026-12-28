@@ -394,23 +394,30 @@ The module goes to the path that the citation gives,
 `<jurisdiction>/policies/rulemaking/...`. In doubt the switch stops:
 
 - The page's own corpus row must state one first day in force, in `effective_date`
-  or `effective_start`. No row of the document may say in `document_subtype`,
-  `document_type`, `rule_status`, `status`, `type` or `action` that something is
-  proposed, or hold a list or another value that isn't text there. One exact
-  `document_subtype` is an exception:
+  or `effective_start`; a `_month_only` field beside it must fit. No row of the
+  document may say in `document_subtype`, `document_type`, `rule_status`, `status`,
+  `type` or `action` that something is proposed. A value there must be text of plain
+  letters, digits, blanks and common signs, with no hyphen at the end of a line. One
+  exact `document_subtype` is an exception:
   `state_register_emergency_and_proposed_rule_notice`, an emergency rule in force that
   the same notice proposes as a permanent rule. The switch reads no
   title and no text for this. Whether the document is in force remains a question for
   the judge who reads the encoding.
 - No module, companion test or manifest may stand at the path, and no rule file of
   the checkout may cite the page, a page under it or a citation above it. A rule
-  file that can't be read or is longer than 10 MiB stops the switch.
+  file that can't be read or is longer than 10 MiB stops the switch, and so does an
+  unclear citation with the word "rulemaking" in it.
 - With `--apply`, the draft may bring these three files only. Right before the first
-  one is created, the switch looks for both again. Each file is created only where
-  nothing is, the manifest last. Nothing is replaced or deleted.
+  one is created, the switch looks for both again. Each file is written whole under a
+  private name and then gets its own name only where nothing is, the manifest last.
+  Right before that, the earlier files are read again. No other file is replaced or
+  deleted.
 - If the installation fails, its files stay and the message names them; the next run
   stops at them, also after a killed run. Look at each file by hand, and delete it only
-  if nobody else has changed it.
+  if nobody else has changed it. A killed run can also leave a file whose name begins
+  with a dot and ends in `.part`. It is no rule file and can be deleted.
+
+Run one `encode` at a time in a checkout.
 
 ## Run telemetry and repair manifests
 

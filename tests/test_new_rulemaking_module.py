@@ -67,6 +67,8 @@ def test_the_new_module_stands_at_the_path_that_promotion_derives():
 @pytest.mark.parametrize("field", INSTRUMENT_DATE_FIELDS)
 def test_each_first_day_field_of_the_start_date_check_counts(field):
     assert states_one_first_day({field: "2030-01-01"})
+    # The next month's first day.
+    assert states_one_first_day({field: "2030-01-01", f"{field}_month_only": "2029-12"})
 
 
 @pytest.mark.parametrize(
@@ -84,6 +86,10 @@ def test_each_first_day_field_of_the_start_date_check_counts(field):
         {"effective_start": ["2030-01-01"]},
         {"effective_start": "2030-01-01", "effective_date": "2030-01-05"},
         {"effective_start": "2030-01-01", "effective_date": "on adoption"},
+        # Markers that don't fit.
+        {"effective_start": "2030-01-01", "effective_start_month_only": "2030-01"},
+        {"effective_date": "2030-01-01", "effective_date_month_only": None},
+        {"effective_start": "2030-01-01", "effective_date_month_only": "2029-12"},
     ),
 )
 def test_a_page_without_one_readable_first_day_is_refused(metadata):
@@ -122,6 +128,13 @@ PROPOSED = (
     {"document_type": "NOTICEOFPROPOSEDRULEMAKING"},
     {"action": "Notice of pro\u00adposed rulemaking"},
     {"action": "Counterproposal; comment period"},
+    # Divided words.
+    {"action": "Pro-\nposed rate"},
+    {"action": "Pro\u034fposed rate"},
+    {"action": "Pro-posed rate"},
+    {"status": "pro posed"},
+    {"status": "pro\u00ad\nposed"},
+    {"type": "ANP\u00adRM"},
 )
 
 
@@ -148,18 +161,27 @@ def test_a_document_that_a_row_calls_proposed_is_refused(status, place):
         {"kind": "rule"},
         3,
         False,
+        # Divided at a line end.
+        "Final ru-\nle",
+        "Final ru\u2011 \nle",
+        "ANP\u00ad\nRM",
+        "Final rule-",
+        # Hidden or foreign characters.
+        "Final\u034f rule",
+        "AN\u0420RM",
+        "Final rule \u2713",
     ),
 )
 @pytest.mark.parametrize("place", ("own", "above", "below"))
-def test_a_status_value_that_is_not_text_is_refused(value, place):
+def test_an_unclear_status_is_refused(value, place):
     status = {"document_type": value}
     assert unread_status_fields(status) == ("document_type",)
     path = {"own": PAGE, "above": NOTICE, "below": f"{PAGE}/block-1"}[place]
     own = {**IN_FORCE, **(status if place == "own" else {})}
     others = [] if place == "own" else [_row(path, **IN_FORCE, **status)]
-    with pytest.raises(ValueError, match="so its status can't be read") as refused:
+    with pytest.raises(ValueError, match="read for sure") as refused:
         _path(own=own, others=others)
-    message = f"the corpus row {path} holds something other than text in document_type"
+    message = f"{path} holds a value"
     assert message in str(refused.value)
 
 
@@ -170,6 +192,8 @@ def test_a_status_value_that_is_not_text_is_refused(value, place):
         {"document_subtype": EMERGENCY_AND_PROPOSED_SUBTYPE},
         {"document_subtype": "final_rule"},
         {"document_type": None, "status": ""},
+        {"action": "Final;\nrates \u2014 9(d)."},
+        {"action": "\u201cFinal\u201d: M&E/\u2018other\u2019."},
         {"rule_status": "temporary"},
         {"type": "Rule", "action": "Interim final rule with comment period."},
         # Whole words count, not their beginnings.
@@ -241,7 +265,7 @@ def test_the_status_fields_are_the_ones_the_corpus_writes():
     )
 
 
-def test_only_the_two_date_fields_are_read(monkeypatch):
+def test_only_dates_and_markers_are_read(monkeypatch):
     seen = []
     read = new_rulemaking_module.metadata_start_dates
     monkeypatch.setattr(
@@ -249,9 +273,10 @@ def test_only_the_two_date_fields_are_read(monkeypatch):
         "metadata_start_dates",
         lambda metadata: seen.append(dict(metadata)) or read(metadata),
     )
-    row = {**IN_FORCE, "remarks": "The payment is due June 5, 2030.", "title": "A"}
+    read_here = {**IN_FORCE, "effective_start_month_only": "2029-12"}
+    row = {**read_here, "remarks": "Due June 5, 2030.", "title": "A"}
     assert states_one_first_day(row)
-    assert seen == [IN_FORCE]
+    assert seen == [read_here]
 
 
 # The search for rule files that cite the page
@@ -323,6 +348,7 @@ def test_the_search_looks_wherever_a_rule_file_may_lie(tmp_path, relative):
         _module(NOTICE),
         _module(f"[us/statute/7/2014, {NOTICE}]", "corpus_citation_paths"),
         _module(f"us-zz:{MODULE.removeprefix('us-zz/')}"),
+        _module(f"/us-zz:{MODULE.removeprefix('us-zz/')}/"),
         _module('"us-zz/\\x72ulemaking/dos/register/2030-01-02/abc-1"'),
         # Where the validator reads a citation, too: a proof and an interpretation.
         *_VALIDATED,
@@ -346,6 +372,10 @@ def test_each_form_of_a_citation_is_found(tmp_path, text):
         # RuleSpec's other spelling of a path, here of a statute.
         ("us-zz/policies/a.yaml", _module("us:statutes/rulemaking/10")),
         ("us-zz/policies/a.yaml", _module("/us/statute/rulemaking/10")),
+        ("us-zz/policies/a.yaml", _module("/us:statutes/rulemaking/10/")),
+        ("us-zz/policies/a.yaml", _module("/us:policies/rulemaking/unrelated")),
+        # From a killed run.
+        (f"{MODULE}.yaml"[:-5] + ".yaml.7.ab.part", _module(PAGE)),
         ("us-zz/policies/a.yaml", "module:\n  summary: On rulemaking.\nrules: []\n"),
         ("us-zz/policies/a.yaml", "# rulemaking\nmodule:\nrules: []\n"),
         # An anchor that holds itself.
@@ -383,6 +413,9 @@ def test_other_files_do_not_count(tmp_path, relative, text):
         _module("{a: rulemaking}"),
         _module("rulemaking of 2030"),
         _module('"note: on rulemaking"'),
+        # A file name.
+        _module(f"us-zz:{MODULE.removeprefix('us-zz/')}.yaml"),
+        _module(f"{PAGE}.YAML/"),
         _module(PAGE).encode("utf-16"),
         pytest.param(
             _module("us/statute/7/2014").encode() + b"#" * (10 * 1024 * 1024),
@@ -493,24 +526,58 @@ def _create(root, files, before=_no_check, after=_no_check):
     new_rulemaking_module.create_new_files(root, files, before=before, after=after)
 
 
-def _watch_creations(monkeypatch, meanwhile=None):
-    """The names of the files that are created, in order.
+def _watch_creations(monkeypatch, meanwhile=None, afterwards=None):
+    """The new names, in order.
 
-    ``meanwhile`` gets each name right before its creation.
+    ``meanwhile``: before each. ``afterwards``: after it.
     """
     created = []
-    create = os.open
+    create, link = os.open, os.link
 
-    def watch(path, flags, *args, **kwargs):
-        if flags & os.O_EXCL and meanwhile is not None:
-            meanwhile(path)
-        descriptor = create(path, flags, *args, **kwargs)
-        if flags & os.O_EXCL:
-            created.append(path)
-        return descriptor
+    def appears(name, make):
+        if meanwhile is not None:
+            meanwhile(name)
+        made = make()
+        created.append(name)
+        if afterwards is not None:
+            afterwards(name)
+        return made
 
-    monkeypatch.setattr(new_rulemaking_module.os, "open", watch)
+    def watch_open(path, flags, *args, **kwargs):
+        def make():
+            return create(path, flags, *args, **kwargs)
+
+        if flags & os.O_EXCL and not str(path).endswith(".part"):
+            return appears(path, make)
+        return make()
+
+    def watch_link(source, name, **kwargs):
+        return appears(name, lambda: link(source, name, **kwargs))
+
+    monkeypatch.setattr(new_rulemaking_module.os, "open", watch_open)
+    monkeypatch.setattr(new_rulemaking_module.os, "link", watch_link)
     return created
+
+
+def _at_flush(monkeypatch, number, act):
+    """``act`` after flush ``number``."""
+    flush, seen = os.fsync, []
+
+    def watch(descriptor):
+        flush(descriptor)
+        seen.append(descriptor)
+        if len(seen) == number + 1:
+            act()
+
+    monkeypatch.setattr(new_rulemaking_module.os, "fsync", watch)
+
+
+def _files(root):
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if not path.is_dir()
+    )
 
 
 def test_the_three_files_are_created_the_record_last(tmp_path, monkeypatch):
@@ -533,8 +600,9 @@ def test_everybody_may_read_the_files(tmp_path):
         _create(tmp_path, _three())
     finally:
         os.umask(old)
-    modes = {(tmp_path / path).stat().st_mode & 0o777 for path, _raw in _three()}
-    assert modes == {0o644}
+    found = [(tmp_path / path).stat() for path, _raw in _three()]
+    assert {(file.st_mode & 0o777, file.st_nlink) for file in found} == {(0o644, 1)}
+    assert _files(tmp_path) == sorted(path.as_posix() for path, _raw in _three())
 
 
 @pytest.mark.parametrize("which", (0, 1, 2))
@@ -582,14 +650,126 @@ def test_a_refusal_after_the_last_file_leaves_all_three(tmp_path, error):
             assert path.as_posix() in str(refused.value)
 
 
-def test_a_file_that_is_written_halfway_is_named(tmp_path, monkeypatch):
+def _private_name(monkeypatch):
+    """The module's private name."""
+    monkeypatch.setattr(new_rulemaking_module.os, "getpid", lambda: 7)
+    monkeypatch.setattr(new_rulemaking_module.os, "urandom", lambda size: b"a" * size)
+    return f"{Path(MODULE).parent}/.document-1.yaml.7.616161616161.part"
+
+
+def test_no_half_file(tmp_path, monkeypatch):
     def full(_descriptor):
+        seen.extend(_files(tmp_path))
+        assert (tmp_path / private).read_bytes() == _three()[0][1]
         raise OSError(28, "No space left on device")
 
+    private, seen = _private_name(monkeypatch), []
     monkeypatch.setattr(new_rulemaking_module.os, "fsync", full)
-    with pytest.raises(RuntimeError, match="No space left") as refused:
+    with pytest.raises(RuntimeError, match="No space.* no file"):
+        _create(tmp_path, _three())
+    assert seen == [private] and _files(tmp_path) == []
+
+
+@pytest.mark.parametrize("link", (True, False))
+def test_a_taken_private_name_stays(tmp_path, monkeypatch, link):
+    path, theirs = tmp_path / _private_name(monkeypatch), tmp_path / "theirs"
+    theirs.write_bytes(b"theirs")
+    path.parent.mkdir(parents=True)
+    path.symlink_to(theirs) if link else path.write_bytes(b"theirs")
+    with pytest.raises(RuntimeError, match="File exists.* no file"):
+        _create(tmp_path, _three())
+    assert path.is_symlink() is link
+    assert path.read_bytes() == theirs.read_bytes() == b"theirs"
+
+
+@pytest.mark.parametrize("which", (0, 1, 2))
+def test_an_early_edit_stays(tmp_path, monkeypatch, which):
+    """Right after the link."""
+    files = _three()
+    target = tmp_path / files[which][0]
+
+    def edit(name):
+        if name == target.name:
+            with target.open("r+b") as file:
+                file.write(b"xyz")
+
+    def after():
+        for path, raw in files:
+            assert (tmp_path / path).read_bytes() == raw, "changed"
+
+    _watch_creations(monkeypatch, afterwards=edit)
+    with pytest.raises((RuntimeError, AssertionError), match="changed"):
+        _create(tmp_path, files, after=after)
+    assert target.read_bytes() == b"xyz" + files[which][1][3:]
+
+
+@pytest.mark.parametrize("gone", (True, False))
+@pytest.mark.parametrize("which", (0, 1))
+def test_the_record_needs_both(tmp_path, monkeypatch, which, gone):
+    """Removed or changed before it."""
+    files = _three()
+    target = tmp_path / files[which][0]
+    act = target.unlink if gone else lambda: target.write_bytes(b"theirs")
+    _at_flush(monkeypatch, 2, act)
+    expected = "can't be read again" if gone else "somebody else has changed"
+    with pytest.raises(RuntimeError, match=expected) as refused:
+        _create(tmp_path, files)
+    assert f"{files[which][0].as_posix()}" in str(refused.value).split(". This run")[0]
+    there = [path.as_posix() for path, _raw in files[:2]]
+    assert _files(tmp_path) == sorted(there[1 - which :][:1] if gone else there)
+
+
+@pytest.mark.parametrize("which", (0, 2))
+def test_a_moved_folder_stays_empty(tmp_path, monkeypatch, which):
+    root, elsewhere = tmp_path / "checkout", tmp_path / "elsewhere"
+    root.mkdir()
+    folder = (root / _three()[which][0]).parent
+    _at_flush(monkeypatch, which, lambda: folder.rename(elsewhere))
+    with pytest.raises(RuntimeError, match="has been moved"):
+        _create(root, _three())
+    assert _files(elsewhere) == []
+
+
+def test_a_failed_close(tmp_path, monkeypatch):
+    close, failed = os.close, []
+    module = tmp_path / _three()[0][0]
+    before = len(os.listdir("/dev/fd"))
+
+    def fail_once(descriptor):
+        close(descriptor)
+        if module.exists() and not failed:
+            failed.append(descriptor)
+            raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(new_rulemaking_module.os, "close", fail_once)
+    with pytest.raises(RuntimeError, match="Input/output error") as refused:
         _create(tmp_path, _three())
     assert f"has created {_three()[0][0].as_posix()} and" in str(refused.value)
+    assert module.read_bytes() == _three()[0][1]
+    assert len(os.listdir("/dev/fd")) == before
+
+
+def test_a_stuck_private_file(tmp_path, monkeypatch):
+    def fail(path, **_kwargs):
+        raise PermissionError(1, "Operation not permitted", path)
+
+    monkeypatch.setattr(new_rulemaking_module.os, "unlink", fail)
+    with pytest.raises(RuntimeError) as refused:
+        _create(tmp_path, _three())
+    module = _three()[0][0]
+    left = {Path(path).name for path in _files(tmp_path)} - {module.name}
+    assert f"permitted: {left.pop()!r}. This run" in str(refused.value)
+    assert module.as_posix() in str(refused.value) and not left
+
+
+def test_without_hard_links(tmp_path, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise OSError(45, "Operation not supported")
+
+    monkeypatch.setattr(new_rulemaking_module.os, "link", fail)
+    with pytest.raises(RuntimeError, match="supported.* no file"):
+        _create(tmp_path, _three())
+    assert _files(tmp_path) == []
 
 
 @pytest.mark.parametrize("level", (0, 1, -1))

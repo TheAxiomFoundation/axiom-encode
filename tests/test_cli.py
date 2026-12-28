@@ -16145,6 +16145,7 @@ rules:
         for path in self._new_rulemaking_files():
             assert (repo / path).stat().st_nlink == 1
         assert not list(repo.rglob("*.apply-*"))
+        assert not list(repo.rglob("*.part"))
 
     @pytest.mark.parametrize("which", (0, 1, 2))
     def test_encode_new_rulemaking_module_keeps_a_file_written_in_the_meantime(
@@ -16221,15 +16222,13 @@ rules:
 
     def test_encode_new_rulemaking_module_creates_the_manifest_last(self, tmp_path):
         created = []
-        create = os.open
+        link = os.link
 
-        def watch(path, flags, *args, **kwargs):
-            descriptor = create(path, flags, *args, **kwargs)
-            if flags & os.O_EXCL and str(path).startswith("2026-03829."):
-                created.append(path)
-            return descriptor
+        def watch(source, name, **kwargs):
+            link(source, name, **kwargs)
+            created.append(name)
 
-        with patch("os.open", watch):
+        with patch("os.link", watch):
             _repo, outcome = self._install_new_rulemaking_module(tmp_path)
         assert outcome["status"] == "apply_applied", outcome
         assert created == ["2026-03829.yaml", "2026-03829.test.yaml", "2026-03829.json"]
