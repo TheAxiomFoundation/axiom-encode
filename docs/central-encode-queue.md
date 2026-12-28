@@ -889,7 +889,7 @@ run; 2 on a usage error (a missing or bad argument). A script that reads the JSO
 | `attempts` | Each attempt that applies, with `relation` and the `match` of the tree rule |
 | `blocking_attempts` | How many of them block `--encoder-version` (all of them without it, and all of them when `one_attempt` is true) |
 | `one_attempt` | `C`, a unit above it or a unit below it is a member of a `one_attempt` package, so every attempt blocks, as the claim of that package judges it |
-| `queue` | Units of the queue on, above or below `C` that are claimed, encoding, decided or attempted (the rows of the export) |
+| `queue` | Units of the queue on, above or below `C` that are claimed, encoding, decided or attempted (the rows of the export, except `central-assigned`: `members` and `assigned_elsewhere` judge those) |
 | `members` | Members of a package on, above or below `C`, with the person the package is assigned to and its `one_attempt` |
 | `assigned_elsewhere` | How many members are in a package assigned to another person than `--person` (every assigned package without it) |
 | `free` | No hold, no blocking attempt, no such unit of the queue and no member assigned elsewhere |

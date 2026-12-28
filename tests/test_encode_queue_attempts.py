@@ -1225,7 +1225,8 @@ def test_the_export_blocks_exactly_what_check_calls_not_free(store):
     assert lease["citation"] in wic
     units = set(snap + tanf + wic)
     for unit in list(units):
-        units.update(model.citation_ancestors(unit))
+        # Every parent that is a citation (``us-az/manual`` is not one).
+        units.update(x for x in model.citation_ancestors(unit) if x.count("/") >= 2)
         units.add(f"{unit}/child")
     units.add("us-nh/manual/dhhs/fam/600/601")
     for person in (None, "alice", "bob", "carol", "dave"):
