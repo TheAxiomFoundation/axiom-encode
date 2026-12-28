@@ -290,3 +290,24 @@ def test_overlapping_roots_share_text(root, same):
     federal = _INDEX((str(root),), texts_only=True)
     combined = _INDEX((str(state), str(root)), texts_only=True)
     assert combined[0].text is federal[0].text
+
+
+def test_shared_name_resolves_upstream_target_once(root, same, monkeypatch):
+    source = root / "statutes/a.yaml"
+    source.write_text(_module())
+    canonical = validator._canonical_rulespec_target
+    upstream = []
+
+    def count(**kwargs):
+        if kwargs["rules_file"] == source:
+            upstream.append(source)
+        return canonical(**kwargs)
+
+    monkeypatch.setattr(validator, "_canonical_rulespec_target", count)
+
+    def sequence():
+        upstream.clear()
+        return [_check(root, _rules(_ALPHA), f"statutes/{i}.yaml") for i in range(10)]
+
+    assert all(same(sequence))
+    assert upstream == [source]

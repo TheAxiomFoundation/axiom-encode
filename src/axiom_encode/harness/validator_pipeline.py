@@ -24129,12 +24129,40 @@ def _executable_words(content: str) -> _ExecutableText:
     return _ExecutableText(content, words, "\\" in content)
 
 
-class _ListedModule(NamedTuple):
+@dataclass(frozen=True)
+class _ListedModule:
     root: Path
     prefix: str
     path: Path
     symlink: bool
     text: _ExecutableText
+
+    @functools.cached_property
+    def records(self) -> tuple[_IndexedExecutableRule, ...]:
+        """Resolve targets once per listing, even for frequently shared names."""
+        content = self.text.content
+        try:
+            facts = text_facts(content, _EXECUTABLE_RULE_FACTS)
+        except TextFactsUnavailable:
+            try:
+                payload = yaml.safe_load(content)
+            except (OSError, yaml.YAMLError, ValueError):
+                return ()
+            facts = _executable_rule_facts(content, ParseOutcome(payload, None))
+        return tuple(
+            _IndexedExecutableRule(
+                target=_canonical_rulespec_target(
+                    prefix=self.prefix,
+                    repo_root=self.root,
+                    rules_file=self.path,
+                    symbol=symbol,
+                ),
+                symbol=symbol,
+                signature=signature,
+                source_file=str(self.path.resolve()),
+            )
+            for symbol, signature in facts
+        )
 
 
 def _matching_executable_rules(
@@ -24170,40 +24198,14 @@ def _matching_executable_rules(
     )
     records = []
     for module in _rulespec_executable_index_for_roots(root_paths, texts_only=True):
-        content, words, escaped = module.text
         if (
             not parse_all
             and not module.symlink
-            and not escaped
-            and names.isdisjoint(words)
+            and not module.text.escaped
+            and names.isdisjoint(module.text.words)
         ):
             continue
-        try:
-            facts = text_facts(content, _EXECUTABLE_RULE_FACTS)
-        except TextFactsUnavailable:
-            try:
-                payload = yaml.safe_load(content)
-            except (OSError, yaml.YAMLError, ValueError):
-                continue
-            facts = _executable_rule_facts(content, ParseOutcome(payload, None))
-        for symbol, signature in facts:
-            if symbol not in names and not module.symlink:
-                continue
-            target = _canonical_rulespec_target(
-                prefix=module.prefix,
-                repo_root=module.root,
-                rules_file=module.path,
-                symbol=symbol,
-            )
-            if symbol in names:
-                records.append(
-                    _IndexedExecutableRule(
-                        target=target,
-                        symbol=symbol,
-                        signature=signature,
-                        source_file=str(module.path.resolve()),
-                    )
-                )
+        records.extend(rule for rule in module.records if rule.symbol in names)
     return tuple(records)
 
 
