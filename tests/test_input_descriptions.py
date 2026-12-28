@@ -20,6 +20,7 @@ from axiom_encode.harness.input_descriptions import (
     checked_for_descriptions,
     find_input_description_issues,
 )
+from axiom_encode.harness.source_statement_checks import floor_constructs
 from axiom_encode.harness.validator_pipeline import ValidationResult
 from axiom_encode.prompts import encoder
 from tests import test_check_enforcement as enforcement
@@ -110,6 +111,16 @@ def test_a_fact_of_an_imported_file_is_not_asked_for():
     assert "No rule of this file reads these listed facts: `income`." in issue
 
 
+def test_a_fact_that_an_import_lists_is_listed_here_too():
+    names = ["us-zz:policies/heating/income#input.rent", f"{MODULE}#input.rent"]
+    catalog = [*_read("child_counts"), {"slot": "rent", "request_names": names}]
+    [issue] = _find(_file(_fact(description=WORDS)), catalog)
+    assert "`inputs` doesn't list them: `rent`." in issue
+    assert (
+        "If an imported file lists one already, list it here too, with its description."
+    ) in issue
+
+
 def test_a_fact_that_both_files_read_belongs_to_this_one_too():
     names = ["us-zz:policies/heating/income#input.child_counts"]
     names.append(f"{MODULE}#input.child_counts")
@@ -168,6 +179,17 @@ def test_the_label_of_a_table_alone_is_no_fact(formulas, label):
 def test_a_label_that_a_formula_reads_is_a_fact(formulas):
     [issue] = _find(_table(*formulas), _read("people", "size"))
     assert issue.check == CHECK_MISSING.id and "list them: `size`." in issue
+
+
+DEEP = ["(" * 151 + "size" + ")" * 151, "-" * 21 + "size", "not " * 21 + "size"]
+
+
+@pytest.mark.parametrize("deep", DEEP, ids=["brackets", "minus", "not"])
+def test_a_formula_that_is_too_deep_shows_no_read(deep):
+    catalog = _read("people", "size")
+    assert _find(_table(deep), catalog) == []
+    [issue] = _find(_table(deep, "amounts[size]"), catalog)
+    assert "list them: `size`." in issue
 
 
 def test_an_import_of_something_else_does_not_excuse_a_label_that_is_read():
@@ -268,11 +290,13 @@ def test_the_check_is_on_during_a_try_only():
 # The place in `encode`
 
 
-def _judge(tmp_path, monkeypatch, content, *, target=Path("policies/new.yaml")):
+def _judge(
+    tmp_path, monkeypatch, content, *, target=Path("policies/new.yaml"), found=()
+):
     """What the encoder's own judgement of a draft says, without engine or model."""
     monkeypatch.setattr(enforcement, "CONTENT", content)
     options = {} if target is None else {"target_relative_output": target}
-    ci = ValidationResult("ci", passed=True)
+    ci = ValidationResult("ci", passed=not found, issues=list(found))
     return enforcement._evaluate(tmp_path, monkeypatch, ci, **options)
 
 
@@ -288,6 +312,16 @@ def test_encode_refuses_the_draft_of_a_new_file(tmp_path, monkeypatch, caplog):
     assert [r.name for r in caplog.records if CHECK_LOOK_AGAIN.id in r.message] == [
         "axiom_encode.harness.input_descriptions"
     ]
+
+
+@pytest.mark.parametrize("deep", DEEP, ids=["brackets", "minus", "not"])
+def test_a_formula_that_is_too_deep_keeps_the_other_findings(
+    tmp_path, monkeypatch, deep
+):
+    [construct] = floor_constructs(deep, {})
+    found = [f"{construct.kind}: {construct.text[:20]}"]
+    metrics = _judge(tmp_path, monkeypatch, _table(deep), found=found)
+    assert (metrics.ci_pass, metrics.ci_issues) == (False, found)
 
 
 def test_an_existing_file_gets_a_report(tmp_path, monkeypatch):

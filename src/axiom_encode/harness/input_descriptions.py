@@ -249,7 +249,8 @@ def find_input_description_issues(
             parts.append(
                 f"The rules read these facts, but `inputs` doesn't list them: "
                 f"{_shown(unlisted)}. Give each one an entry with `name`, `entity`, "
-                "`dtype`, `period` and `description`."
+                "`dtype`, `period` and `description`. If an imported file lists one "
+                "already, list it here too, with its description."
             )
         parts.append(
             "A `description` says what counts, whose fact it is, and for which day "
