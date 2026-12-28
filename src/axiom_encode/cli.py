@@ -578,9 +578,11 @@ from .live_run_telemetry import (
 )
 from .new_rulemaking_module import (
     NewRulemakingModule,
+    create_new_files,
     modules_citing,
     new_rulemaking_module,
     require_new,
+    require_only_its_files,
 )
 from .numeric_equality import rulespec_numeric_values_equal
 from .oracles.policyengine.pending import (
@@ -45473,7 +45475,7 @@ _REPLACED_MODULE_SUMMARY_ATTR = "_axiom_replaced_module_summary"
 _SUMMARY_WHITESPACE_RESTORED_ATTR = "_axiom_summary_whitespace_restored"
 _IMMUTABLE_RULESPEC_SHA256_ATTR = "_axiom_immutable_rulespec_sha256"
 # The `NewRulemakingModule` of `--new-rulemaking-module`. The installation
-# requires that its files are absent and that no rule file cites its page.
+# creates its three files where nothing is, and no other file.
 _NEW_RULEMAKING_MODULE_ATTR = "_axiom_new_rulemaking_module"
 _MANIFEST_ONLY_REFRESH_ATTR = "_axiom_manifest_only_refresh"
 _GENERALIST_REVIEW_STATE_ATTR = "_axiom_generalist_review_state"
@@ -73064,32 +73066,6 @@ def _atomic_replace_bytes(target: Path, raw: bytes, *, mode: int = 0o644) -> Non
         temporary_path.unlink(missing_ok=True)
 
 
-def _atomic_create_bytes(target: Path, raw: bytes, *, mode: int = 0o644) -> None:
-    """Create one file with already validated bytes.
-
-    An existing file, also one that has just appeared, stays and raises
-    ``FileExistsError``.
-    """
-
-    _ensure_durable_directory(target.parent)
-    descriptor, temporary = tempfile.mkstemp(
-        dir=target.parent,
-        prefix=f".{target.name}.apply-",
-    )
-    temporary_path = Path(temporary)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(raw)
-            handle.flush()
-            os.fchmod(handle.fileno(), mode)
-            os.fsync(handle.fileno())
-        os.link(temporary_path, target)
-        temporary_path.unlink()
-        _fsync_directory(target.parent)
-    finally:
-        temporary_path.unlink(missing_ok=True)
-
-
 _APPLY_TRANSACTION_SCHEMA = "axiom-encode/apply-transaction/v2"
 _APPLY_TRANSACTION_DIRECTORY = Path(".axiom/.apply-transaction")
 _MAX_APPLY_TRANSACTION_ENTRIES = 1_024
@@ -73845,15 +73821,11 @@ def _install_apply_transaction(
     *,
     checkout_root: Path | None = None,
     expected_originals: Mapping[Path, str | None] | None = None,
-    create_only: frozenset[Path] = frozenset(),
     pre_install_check: Callable[[], None] | None = None,
     post_install_check: Callable[[], None] | None = None,
     historical_manifest_deletions: frozenset[Path] = frozenset(),
 ) -> None:
-    """Durably install a byte-exact set with killed-process recovery.
-
-    A target in ``create_only`` is created and can't replace a file.
-    """
+    """Durably install a byte-exact set with killed-process recovery."""
 
     normalized_files = [
         (Path(os.path.abspath(Path(target).expanduser())), raw) for target, raw in files
@@ -73892,9 +73864,6 @@ def _install_apply_transaction(
                 raise RuntimeError(
                     "Historical manifest deletion requires its exact expected old hash"
                 )
-    normalized_create_only = {
-        Path(os.path.abspath(Path(target).expanduser())) for target in create_only
-    }
     relative_targets = {
         target: _apply_transaction_target_relative_path(
             checkout_root,
@@ -74001,8 +73970,6 @@ def _install_apply_transaction(
                 if raw is None:
                     target.unlink()
                     _fsync_directory(target.parent)
-                elif target in normalized_create_only:
-                    _atomic_create_bytes(target, raw, mode=int(entry["mode"]))
                 else:
                     _atomic_replace_bytes(target, raw, mode=int(entry["mode"]))
             if post_install_check is not None:
@@ -74453,6 +74420,11 @@ def _apply_generated_encoding_result(
             synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(result),
         )
     )
+    new_rulemaking = vars(result).get(_NEW_RULEMAKING_MODULE_ATTR)
+    if new_rulemaking is not None:
+        require_only_its_files(
+            new_rulemaking, [Path(content_root.name) / path for path in planned]
+        )
     immutable_issue = _immutable_planned_rulespec_digest_issue(
         result,
         planned,
@@ -74636,13 +74608,6 @@ def _apply_generated_encoding_result(
             )
         assert receipt_relative is not None
         expected_originals[checkout_root / receipt_relative] = None
-    new_rulemaking = vars(result).get(_NEW_RULEMAKING_MODULE_ATTR)
-    create_only: frozenset[Path] = frozenset()
-    if new_rulemaking is not None:
-        # The run started without these files. One that stands there now is
-        # somebody else's, whatever the validation snapshot says.
-        create_only = frozenset(checkout_root / path for path in new_rulemaking.files)
-        expected_originals.update(dict.fromkeys(create_only))
     new_manifest_applied_files = {
         (Path(content_root.name) / relative_path).as_posix()
         for relative_path in manifest_files
@@ -74651,8 +74616,6 @@ def _apply_generated_encoding_result(
     def pre_install_check() -> None:
         # The transaction lock is now held. Recheck the live destination so a
         # concurrent manifest expansion after staging cannot be overwritten.
-        if new_rulemaking is not None:
-            require_new(new_rulemaking, **_new_rulemaking_module_probes(checkout_root))
         if legacy_replacement is not None:
             _require_locked_legacy_replacement_base(
                 checkout_root,
@@ -74710,19 +74673,34 @@ def _apply_generated_encoding_result(
             signing_broker=signing_broker,
         )
 
-    _install_apply_transaction(
-        transaction_files,
-        checkout_root=checkout_root,
-        expected_originals=expected_originals,
-        create_only=create_only,
-        pre_install_check=pre_install_check,
-        post_install_check=post_install_check,
-        historical_manifest_deletions=(
-            frozenset({checkout_root / legacy_replacement.legacy_manifest.path})
-            if legacy_replacement is not None
-            else frozenset()
-        ),
-    )
+    if new_rulemaking is not None:
+        contents = dict(transaction_files)
+        with _exclusive_apply_transaction_lock(checkout_root):
+            _recover_apply_transaction_locked(checkout_root)
+            pre_install_check()
+            create_new_files(
+                [
+                    (checkout_root / path, contents[checkout_root / path])
+                    for path in new_rulemaking.files
+                ],
+                before=lambda: require_new(
+                    new_rulemaking, **_new_rulemaking_module_probes(checkout_root)
+                ),
+                after=post_install_check,
+            )
+    else:
+        _install_apply_transaction(
+            transaction_files,
+            checkout_root=checkout_root,
+            expected_originals=expected_originals,
+            pre_install_check=pre_install_check,
+            post_install_check=post_install_check,
+            historical_manifest_deletions=(
+                frozenset({checkout_root / legacy_replacement.legacy_manifest.path})
+                if legacy_replacement is not None
+                else frozenset()
+            ),
+        )
     applied.append(manifest_path)
     if receipt_relative is not None:
         applied.append(checkout_root / receipt_relative)

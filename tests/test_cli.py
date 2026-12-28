@@ -15696,7 +15696,6 @@ rules:
         assert "has no default RuleSpec path" in message
         assert "--replace-rulespec-path" in message
         assert "us/policies/<agency>/<subject>.yaml" in message
-        assert "encode --new-rulemaking-module writes a new module" in message
         # Only the module whose own source is this document is listed.
         assert (
             "Modules whose source_verification corpus_citation_path is this "
@@ -15924,7 +15923,7 @@ rules:
                     }
                 },
                 None,
-                "only proposed",
+                "that something is proposed",
             ),
             (
                 {
@@ -15934,11 +15933,15 @@ rules:
                     }
                 },
                 None,
-                "only proposed",
+                "that something is proposed",
             ),
-            ({}, f"{_NEW_MODULE}.yaml", "exists already"),
-            ({}, f"{_NEW_MODULE}.test.yaml", "exists already"),
-            ({}, f".axiom/encoding-manifests/{_NEW_MODULE}.json", "exists already"),
+            ({}, f"{_NEW_MODULE}.yaml", "there is already a file at"),
+            ({}, f"{_NEW_MODULE}.test.yaml", "there is already a file at"),
+            (
+                {},
+                f".axiom/encoding-manifests/{_NEW_MODULE}.json",
+                "there is already a file at",
+            ),
         ),
     )
     def test_encode_new_rulemaking_module_refusals(
@@ -16034,8 +16037,29 @@ rules:
             args, "cannot inspect new rulemaking module"
         )
 
-    def _install_new_rulemaking_module(self, tmp_path, meanwhile=None):
-        """Run the command to its end. ``meanwhile`` writes during the model call."""
+    def test_encode_new_rulemaking_module_reads_rows_without_a_body(self, tmp_path):
+        from axiom_encode import cli as cli_module
+
+        rows = cli_module.iter_active_local_corpus_rows
+
+        def with_the_document(*args, **kwargs):
+            yield from rows(*args, **kwargs)
+            if kwargs["include_bodyless"]:
+                row = SimpleNamespace(citation_path=self._FR_CITATION, body=None)
+                yield SimpleNamespace(row=row, metadata={"status": "proposed"})
+
+        args = self._new_rulemaking_module_args(
+            tmp_path, citation=f"{self._FR_CITATION}/page-4"
+        )
+        with patch("axiom_encode.cli.iter_active_local_corpus_rows", with_the_document):
+            message = self._refused_new_rulemaking_module(args, "something is proposed")
+        assert f"the corpus row {self._FR_CITATION} says in status" in message
+
+    def _install_new_rulemaking_module(self, tmp_path, meanwhile=None, besides=None):
+        """Run the command to its end. ``meanwhile`` writes during the model call.
+
+        ``besides`` are further files of the draft, relative to the jurisdiction.
+        """
         args = self._new_rulemaking_module_args(
             tmp_path, apply=True, corpus_body="test source\n"
         )
@@ -16072,8 +16096,9 @@ rules:
                 output_root=output_root,
                 policy_repo_path=policy_repo_path,
                 corpus_path=args.corpus_path,
+                supplemental_files=besides,
             )
-            return True, [], {}
+            return True, [], dict(besides or {})
 
         with (
             patch("axiom_encode.cli.run_model_eval", side_effect=generate),
@@ -16141,7 +16166,7 @@ rules:
 
         repo, outcome = self._install_new_rulemaking_module(tmp_path, write)
         assert outcome["status"] == "apply_blocked_manifest", outcome
-        assert f"{relative} exists already" in outcome["apply_error"]
+        assert f"there is already a file at {relative}" in outcome["apply_error"]
         assert (repo / relative).read_text() == theirs
         for path in self._new_rulemaking_files():
             assert path == relative or not (repo / path).exists()
@@ -16162,23 +16187,51 @@ rules:
         assert f"is cited already by {relative}" in outcome["apply_error"]
         assert not any((repo / path).exists() for path in self._new_rulemaking_files())
 
+    @pytest.mark.parametrize(
+        ("which", "theirs"),
+        ((0, "theirs\n"), (1, "theirs\n"), (1, "[]\n"), (2, "{}\n")),
+    )
     def test_encode_new_rulemaking_module_never_replaces_at_the_last_moment(
-        self, tmp_path
+        self, tmp_path, which, theirs
     ):
-        """A file that appears after every check of the transaction stays."""
+        """A file that appears after the second look stays, also one like ours."""
         from axiom_encode import cli as cli_module
 
-        create = cli_module._atomic_create_bytes
+        repo = tmp_path / "rulespec-us"
+        target = repo / self._new_rulemaking_files()[which]
+        look = cli_module.require_new
 
-        def late(target, raw, *, mode):
-            if target.name == "2026-03829.yaml":
-                target.write_text("theirs\n")
-            create(target, raw, mode=mode)
+        def then_somebody_writes(*args, **kwargs):
+            look(*args, **kwargs)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(theirs)
 
-        with patch("axiom_encode.cli._atomic_create_bytes", side_effect=late):
-            repo, outcome = self._install_new_rulemaking_module(tmp_path)
+        with patch("axiom_encode.cli.require_new", then_somebody_writes):
+            _repo, outcome = self._install_new_rulemaking_module(tmp_path)
         assert outcome["status"] == "apply_blocked_manifest", outcome
-        assert (repo / f"{self._NEW_MODULE}.yaml").read_text() == "theirs\n"
+        assert f"there is already a file at {target}" in outcome["apply_error"]
+        assert target.read_text() == theirs
+        for path in self._new_rulemaking_files():
+            assert repo / path == target or not (repo / path).exists()
+
+    def test_encode_new_rulemaking_module_writes_no_other_file(self, tmp_path):
+        """Not signed and not installed: a draft with a test of another module."""
+        other = "policies/usitc/overlays/termination.test.yaml"
+
+        def write(repo):
+            path = repo / "us" / other
+            path.parent.mkdir(parents=True)
+            path.write_text("- name: theirs\n")
+
+        with patch("axiom_encode.cli._stage_signed_apply_manifest") as sign:
+            repo, outcome = self._install_new_rulemaking_module(
+                tmp_path, write, {Path(other): "[]\n"}
+            )
+        sign.assert_not_called()
+        assert outcome["status"] == "apply_blocked_manifest", outcome
+        assert f"besides: us/{other}" in outcome["apply_error"]
+        assert (repo / "us" / other).read_text() == "- name: theirs\n"
+        assert not any((repo / path).exists() for path in self._new_rulemaking_files())
 
     @pytest.mark.parametrize("form", ("page", "part", "notice", "list"))
     def test_encode_new_rulemaking_module_names_the_module_that_cites_it(

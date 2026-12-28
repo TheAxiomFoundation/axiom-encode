@@ -112,6 +112,11 @@ PROPOSED = (
     {"type": "PRORULE"},
     {"action": "ANPRM"},
     {"action": "Reproposed rule"},
+    # As it stands, or with its words apart.
+    {"status": "ProPosed"},
+    {"document_type": "pROPOSED"},
+    {"type": "NPRMNotice"},
+    {"type": "USProposedRule"},
 )
 
 
@@ -123,7 +128,7 @@ def test_a_document_that_a_row_calls_proposed_is_refused(status, place):
     path = {"own": PAGE, "above": NOTICE, "below": f"{PAGE}/block-1"}[place]
     own = {**IN_FORCE, **(status if place == "own" else {})}
     others = [] if place == "own" else [_row(path, **IN_FORCE, **status)]
-    with pytest.raises(ValueError, match="only proposed") as refused:
+    with pytest.raises(ValueError, match="that something is proposed") as refused:
         _path(own=own, others=others)
     assert f"the corpus row {path} says in {field}" in str(refused.value)
 
@@ -167,10 +172,10 @@ def test_a_sibling_page_and_another_notice_do_not_decide():
     ),
 )
 def test_nothing_may_stand_at_the_path_yet(present):
-    with pytest.raises(ValueError, match="exists already") as refused:
+    with pytest.raises(ValueError, match="there is already a file at") as refused:
         _path(present={present})
     assert present in str(refused.value)
-    assert "--replace-rulespec-path" in str(refused.value)
+    assert "Look at it by hand" in str(refused.value)
 
 
 def test_a_citing_module_is_named_with_the_replacement_option():
@@ -268,10 +273,8 @@ def test_the_search_looks_wherever_a_rule_file_may_lie(tmp_path, relative):
         _module(f"[us/statute/7/2014, {NOTICE}]", "corpus_citation_paths"),
         _module(f"us-zz:{MODULE.removeprefix('us-zz/')}"),
         _module('"us-zz/\\x72ulemaking/dos/register/2030-01-02/abc-1"'),
-        # A key that stands twice, and one that a merge brings in.
+        # A key that stands twice.
         _module(f"{PAGE}\n    corpus_citation_path: us/statute/7/2014"),
-        f"x: &x\n  corpus_citation_path: {PAGE}\n"
-        "module:\n  source_verification:\n    <<: *x\n",
     ],
 )
 def test_each_form_of_a_citation_is_found(tmp_path, text):
@@ -306,6 +309,16 @@ def test_other_files_do_not_count(tmp_path, relative, text):
     [
         _module(PAGE) + "a: [\n",
         _module(PAGE) + "---\nb: 1\n",
+        # A merge, however it is written.
+        f"x: &x {{corpus_citation_path: {PAGE}}}\n"
+        "module:\n  source_verification:\n    <<: *x\n",
+        f"x: &x {{corpus_citation_path: {PAGE}}}\n"
+        "module: {source_verification: {!!merge inherit: *x}}\n",
+        f"x: &x {{source_verification: {{corpus_citation_path: {PAGE}}}}}\n"
+        "module: {!!merge a: *x}\n",
+        f"x: &x {{corpus_citation_path: {PAGE}}}\n"
+        "module:\n  source_verification:\n    '<<': *x\n",
+        f"!!merge a: {{module: {{source_verification: {{x: {PAGE}}}}}}}\n",
         "- rulemaking\n",
         "module: rulemaking\n",
         "module:\n  source_verification: [rulemaking]\n",
@@ -330,7 +343,7 @@ def test_a_linked_root_stops_the_search_also_when_it_is_empty(tmp_path, linked):
     path = tmp_path / "checkout" / linked
     path.parent.mkdir(parents=True)
     path.symlink_to(tmp_path / "other", target_is_directory=True)
-    with pytest.raises(ValueError, match="us-zz/regulations can't be searched"):
+    with pytest.raises(ValueError, match="us-zz.* can't be searched"):
         _search(tmp_path / "checkout")
 
 
@@ -366,9 +379,29 @@ def test_a_file_without_permission_stops_the_search(tmp_path, what):
         locked.chmod(0o755)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+def test_another_jurisdiction_without_permission_stops_the_search(tmp_path):
+    path = _write(tmp_path, "us-ca/policies/one.yaml", _module(PAGE))
+    folder = path.parents[1]
+    folder.chmod(0)
+    try:
+        with pytest.raises(ValueError, match="can't be searched"):
+            _search(tmp_path)
+    finally:
+        folder.chmod(0o755)
+
+
+def test_a_folder_that_holds_no_rule_files_does_not_stop_the_search(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/policies").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+    _write(tmp_path, "README.md", PAGE)
+    assert _search(tmp_path) == ()
+
+
 def test_at_most_ten_citing_modules_are_named():
     citing = tuple(f"us-zz/policies/{number}.yaml" for number in range(12))
-    with pytest.raises(ValueError, match="/9.yaml and 2 more; re-encode"):
+    with pytest.raises(ValueError, match="/9.yaml and 2 more. If one"):
         _path(citing=citing)
 
 
@@ -381,3 +414,146 @@ def test_a_failed_search_stops_the_switch():
         new_rulemaking_module.require_new(
             new, path_exists=lambda _path: False, citing_modules=fail
         )
+
+
+# The installation
+
+
+def _no_check():
+    return None
+
+
+def _three(root):
+    new = _path()[0]
+    raws = (b"rules: []\n", b"[]\n", b"{}\n")
+    return [(root / path, raw) for path, raw in zip(new.files, raws, strict=True)]
+
+
+def _create(files, before=_no_check, after=_no_check):
+    new_rulemaking_module.create_new_files(files, before=before, after=after)
+
+
+def _somebody_else(monkeypatch, target, raw):
+    """Another writer creates ``target`` in the moment before this run does."""
+    create = os.open
+
+    def late(path, flags, *args, **kwargs):
+        if Path(path) == target and flags & os.O_CREAT and not target.exists():
+            target.write_bytes(raw)
+            target.chmod(0o644)
+        return create(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(new_rulemaking_module.os, "open", late)
+
+
+def test_the_three_files_are_created_the_record_last(tmp_path):
+    files = _three(tmp_path)
+    seen = []
+    _create(
+        files,
+        before=lambda: seen.append([path.exists() for path, _raw in files]),
+        after=lambda: seen.append([path.read_bytes() for path, _raw in files]),
+    )
+    assert seen == [[False] * 3, [raw for _path, raw in files]]
+    assert "encoding-manifests" in files[-1][0].parts
+    for path, _raw in files:
+        assert path.stat().st_mode & 0o777 == 0o644 and path.stat().st_nlink == 1
+
+
+def test_everybody_may_read_the_files(tmp_path):
+    files = _three(tmp_path)
+    old = os.umask(0o077)
+    try:
+        _create(files)
+    finally:
+        os.umask(old)
+    assert {path.stat().st_mode & 0o777 for path, _raw in files} == {0o644}
+
+
+@pytest.mark.parametrize("which", (0, 1, 2))
+@pytest.mark.parametrize("same", (True, False))
+def test_the_file_of_somebody_else_stays(tmp_path, monkeypatch, which, same):
+    files = _three(tmp_path)
+    target, raw = files[which]
+    theirs = raw if same else b"theirs\n"
+    _somebody_else(monkeypatch, target, theirs)
+    with pytest.raises(RuntimeError, match="there is already a file at") as refused:
+        _create(files)
+    assert str(target) in str(refused.value)
+    assert target.read_bytes() == theirs
+    assert [path for path, _raw in files if path.exists()] == [target]
+
+
+@pytest.mark.parametrize("same", (True, False))
+def test_a_file_put_in_the_place_of_ours_stays(tmp_path, same):
+    files = _three(tmp_path)
+    target, raw = files[0]
+    theirs = raw if same else b"theirs\n"
+
+    def replace():
+        other = tmp_path / "other"
+        other.write_bytes(theirs)
+        other.rename(target)
+
+    with pytest.raises(RuntimeError, match="changed while it was installed") as refused:
+        _create(files, after=replace)
+    assert f"doesn't remove {target}; look at it by hand" in str(refused.value)
+    assert target.read_bytes() == theirs
+    assert not files[1][0].exists() and not files[2][0].exists()
+
+
+def test_a_file_that_is_gone_or_changed_stops_the_installation(tmp_path):
+    files = _three(tmp_path)
+    with pytest.raises(RuntimeError, match="changed while it was installed"):
+        _create(files, after=files[1][0].unlink)
+    with pytest.raises(RuntimeError, match="changed while it was installed"):
+        _create(files, after=lambda: files[1][0].write_bytes(b"more\n"))
+    assert not any(path.exists() for path, _raw in files)
+
+
+@pytest.mark.parametrize("error", (ValueError("not closed"), KeyboardInterrupt()))
+def test_a_refusal_after_the_last_file_takes_all_three_back(tmp_path, error):
+    files = _three(tmp_path)
+
+    def after():
+        raise error
+
+    expected = RuntimeError if isinstance(error, Exception) else KeyboardInterrupt
+    with pytest.raises(expected):
+        _create(files, after=after)
+    assert not any(path.exists() for path, _raw in files)
+
+
+def test_a_refusal_before_the_first_file_creates_nothing(tmp_path):
+    def before():
+        raise ValueError("cited")
+
+    with pytest.raises(ValueError, match="cited"):
+        _create(_three(tmp_path), before=before)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("left", (0, 1, 2))
+def test_what_a_killed_run_left_stops_the_next_one(tmp_path, left):
+    files = _three(tmp_path)
+    path, raw = files[left]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    with pytest.raises(ValueError, match="there is already a file at .* by hand"):
+        new_rulemaking_module.require_new(
+            _path()[0],
+            path_exists=lambda relative: (tmp_path / relative).exists(),
+            citing_modules=lambda _page: (),
+        )
+    assert path.read_bytes() == raw
+
+
+def test_a_run_writes_its_own_files_only():
+    new = _path()[0]
+    own = [new.module, new.companion]
+    new_rulemaking_module.require_only_its_files(new, own)
+    other = Path("us-zz/policies/importer.test.yaml")
+    with pytest.raises(ValueError, match="besides: us-zz/policies/importer.test.yaml"):
+        new_rulemaking_module.require_only_its_files(new, [*own, other])
+    with pytest.raises(ValueError, match="missing: us-zz/.*[.]test[.]yaml"):
+        new_rulemaking_module.require_only_its_files(new, [new.module])

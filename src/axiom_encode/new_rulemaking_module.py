@@ -15,14 +15,15 @@ document is in force remains a question for the judge who reads the encoding.
 
 In doubt the switch stops, as ``encode`` does without it. That goes for every file
 that :func:`modules_citing` can't read, too. With ``--apply``, :func:`require_new`
-runs again under the lock of the installation, because somebody else can write to
-the checkout while the draft is made.
+runs again right before the first file is created, because somebody else can write
+to the checkout while the draft is made. :func:`create_new_files` replaces nothing.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -73,9 +74,9 @@ def proposed_status_fields(metadata: Mapping[str, Any] | None) -> tuple[str, ...
             continue
         if name == "document_subtype" and value == EMERGENCY_AND_PROPOSED_SUBTYPE:
             continue
-        # "ProposedRule" is two words.
-        words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(value)).casefold()
-        if _PROPOSED.search(words):
+        # As it stands, and with "ProposedRule" and "NPRMNotice" as two words.
+        split = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", str(value))
+        if any(_PROPOSED.search(text.casefold()) for text in (str(value), split)):
             found.append(name)
     return tuple(found)
 
@@ -101,27 +102,17 @@ def _is_above(path: str, other: str) -> bool:
     return other.startswith(f"{path}/")
 
 
-def _pairs(node: yaml.Node, *, depth: int = 0) -> Iterator[tuple[str, yaml.Node]]:
-    """Every key and value of a mapping, repeated and merged keys included."""
-
-    if depth > 20:
-        raise ValueError("its merge keys are nested too deeply")
-    if isinstance(node, yaml.SequenceNode) and depth:
-        for item in node.value:
-            yield from _pairs(item, depth=depth + 1)
-    if not isinstance(node, yaml.MappingNode):
-        return
-    for key, value in node.value:
-        if not isinstance(key, yaml.ScalarNode):
-            continue
-        if key.value == "<<":
-            yield from _pairs(value, depth=depth + 1)
-        else:
-            yield key.value, value
-
-
 def _under(nodes: Iterable[yaml.Node], key: str) -> list[yaml.Node]:
-    return [value for node in nodes for name, value in _pairs(node) if name == key]
+    """Every value under a key, a repeated key included. A merge is an error."""
+
+    found = []
+    for node in nodes:
+        for name, value in node.value if isinstance(node, yaml.MappingNode) else ():
+            if name.tag == "tag:yaml.org,2002:merge" or name.value == "<<":
+                raise ValueError("it merges YAML mappings")
+            if name.value == key:
+                found.append(value)
+    return found
 
 
 def _mappings(nodes: Iterable[yaml.Node], key: str) -> list[yaml.Node]:
@@ -174,6 +165,18 @@ def _cited_documents(text: str) -> tuple[str, ...]:
     return tuple(cited)
 
 
+def _is_folder(path: Path) -> bool:
+    """Whether a plain folder is there. Only "not found" is absence."""
+
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISDIR(mode):
+        raise ValueError(f"{path} can't be searched: it is no plain folder")
+    return True
+
+
 def _rule_files(
     checkout: Path, *, is_rule_file: Callable[[Path], bool]
 ) -> Iterator[Path]:
@@ -183,33 +186,31 @@ def _rule_files(
     that is a link or another special file itself.
     """
 
-    def refuse(path: Path, reason: str) -> ValueError:
-        return ValueError(
-            f"{path.relative_to(checkout).as_posix()} can't be searched: {reason}"
-        )
-
     def fail(error: OSError) -> None:
         raise error
 
-    parents = [checkout, *checkout.iterdir()]
-    for base in sorted(
-        parent / root for parent in parents for root in RULESPEC_ATOMIC_MODULE_ROOTS
-    ):
-        if not base.parent.is_dir() or not os.path.lexists(base):
+    for parent in (checkout, *sorted(checkout.iterdir())):
+        # Only folders in which a rule file may lie; `docs/policies` is none.
+        bases = [
+            base
+            for root in sorted(RULESPEC_ATOMIC_MODULE_ROOTS)
+            if is_rule_file((base := parent / root).relative_to(checkout) / "a.yaml")
+        ]
+        if not bases or not _is_folder(parent):
             continue
-        if base.parent.is_symlink() or base.is_symlink() or not base.is_dir():
-            raise refuse(base, "it is no plain folder")
-        for folder, folders, names in os.walk(base, onerror=fail):
-            folders.sort()
-            for name in folders:
-                if (path := Path(folder, name)).is_symlink():
-                    raise refuse(path, "it is a link")
-            for name in sorted(names):
-                relative = Path(folder, name).relative_to(checkout)
-                if not name.endswith(RULESPEC_TEST_FILE_SUFFIX) and is_rule_file(
-                    relative
-                ):
-                    yield relative
+        for base in bases:
+            if not _is_folder(base):
+                continue
+            for folder, folders, names in os.walk(base, onerror=fail):
+                folders.sort()
+                for name in folders:
+                    _is_folder(Path(folder, name))
+                for name in sorted(names):
+                    relative = Path(folder, name).relative_to(checkout)
+                    if not name.endswith(RULESPEC_TEST_FILE_SUFFIX) and is_rule_file(
+                        relative
+                    ):
+                        yield relative
 
 
 def modules_citing(
@@ -282,8 +283,8 @@ def require_new(
     if present:
         raise _refused(
             new.page,
-            f"{', '.join(present)} exists already; re-encode an existing module "
-            "with --replace-rulespec-path",
+            f"there is already a file at {', '.join(present)}. Look at it by hand: "
+            "somebody else wrote it, or an earlier run was stopped halfway",
         )
     try:
         citing = tuple(citing_modules(new.page))
@@ -294,9 +295,100 @@ def require_new(
         more = f" and {len(citing) - 10} more" if len(citing) > 10 else ""
         raise _refused(
             new.page,
-            f"it is cited already by {named}{more}; re-encode an existing module "
-            "with --replace-rulespec-path",
+            f"it is cited already by {named}{more}. If one of them is the module of "
+            "this page, name it with --replace-rulespec-path",
         )
+
+
+def require_only_its_files(new: NewRulemakingModule, planned: Iterable[Path]) -> None:
+    """Refuse a draft that brings another file, or not both of its own."""
+
+    paths = {path.as_posix() for path in planned}
+    own = {new.module.as_posix(), new.companion.as_posix()}
+    if paths != own:
+        raise _refused(
+            new.page,
+            "a run writes the module and its companion test and nothing else; "
+            f"besides: {', '.join(sorted(paths - own)) or 'none'}, "
+            f"missing: {', '.join(sorted(own - paths)) or 'none'}",
+        )
+
+
+def _is_ours(target: Path, descriptor: int) -> bool:
+    """Whether a name still leads to the file that this run has created.
+
+    The open descriptor keeps its inode from being given to another file.
+    """
+
+    try:
+        return os.path.samestat(target.lstat(), os.fstat(descriptor))
+    except FileNotFoundError:
+        return False
+
+
+def _create(target: Path, raw: bytes, created: list[tuple[Path, int]]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    created.append((target, descriptor))
+    rest = memoryview(raw)
+    while rest:
+        rest = rest[os.write(descriptor, rest) :]
+    os.fchmod(descriptor, 0o644)
+    os.fsync(descriptor)
+
+
+def create_new_files(
+    files: Sequence[tuple[Path, bytes]],
+    *,
+    before: Callable[[], None],
+    after: Callable[[], None],
+) -> None:
+    """Create the files in their order, each only where nothing is, or none of them.
+
+    ``before`` runs right before the first one, ``after`` when all are there. If a
+    file can't be created or a check refuses, the files that this call has created
+    are removed again: those whose name still leads to the inode that it holds open.
+    Their content plays no part. New folders stay.
+
+    Nothing is written down for a later run. After a killed run its files stay, and
+    the next run stops at them.
+    """
+
+    before()
+    created: list[tuple[Path, int]] = []
+    try:
+        for target, raw in files:
+            _create(target, raw, created)
+        after()
+        for (target, raw), (_target, descriptor) in zip(files, created, strict=True):
+            if not _is_ours(target, descriptor) or target.read_bytes() != raw:
+                raise RuntimeError(f"{target} changed while it was installed")
+    except BaseException as exc:
+        stay = []
+        for target, descriptor in reversed(created):
+            try:
+                if _is_ours(target, descriptor):
+                    target.unlink()
+                    continue
+            except OSError:
+                pass
+            stay.append(target)
+        if not isinstance(exc, Exception):
+            raise
+        reason = (
+            f"there is already a file at {exc.filename}"
+            if isinstance(exc, FileExistsError)
+            else str(exc)
+        )
+        look = (
+            f". This run doesn't remove {', '.join(map(str, stay))}; look at it by hand"
+            if stay
+            else ""
+        )
+        raise RuntimeError(f"No new module was installed: {reason}{look}") from exc
+    finally:
+        for _target, descriptor in created:
+            os.close(descriptor)
 
 
 def new_rulemaking_module(
@@ -336,7 +428,7 @@ def new_rulemaking_module(
             raise _refused(
                 page,
                 f"the corpus row {item.row.citation_path} says in "
-                f"{', '.join(fields)} that the document is only proposed",
+                f"{', '.join(fields)} that something is proposed",
             )
     if not states_one_first_day(row.metadata):
         raise _refused(
