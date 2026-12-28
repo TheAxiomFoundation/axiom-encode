@@ -319,7 +319,8 @@ def _parser() -> argparse.ArgumentParser:
         "--repair",
         action="store_true",
         help="Publish over a stored list that fails its check, or is missing "
-        "although packages.json says the queue has one. Every such publish "
+        "although packages.json says the queue has one, or whose guard file "
+        "(lists/holds-guard.json) is damaged. Every such publish "
         "needs it, --clear too. The answer lists the blocked units it freed "
         "(repair_freed). With --clear it also removes the packages.json marker.",
     )
@@ -593,7 +594,19 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
     for label, count in result["per_source"].items():
         print(
             f"queue: holds of {label}: {count['before']} before, "
-            f"{count['after']} after",
+            f"{count['after']} after (named by the files"
+            + (
+                ""
+                if count.get("guard", "stored") != "refused"
+                else "; the guard could not compare, repair"
+            )
+            + ")"
+            + (
+                f" ({result['covered'][label]} left out below a held row of "
+                "the same source)"
+                if result.get("covered", {}).get(label)
+                else ""
+            ),
             file=sys.stderr,
         )
     return {**result, "rows_read": read}
@@ -606,7 +619,8 @@ def _holds_text(document: dict[str, Any] | None) -> str:
         f"Hold list published at {document['published_at']} by "
         f"{document['published_by']}: {len(document['holds'])} holds "
         + (
-            "of every row (scope all)"
+            "for every citation (scope all; a row below a held row of its "
+            "own source is left out)"
             if document.get("scope") == model.LIST_SCOPE_ALL
             else "on units of the queue"
         )
