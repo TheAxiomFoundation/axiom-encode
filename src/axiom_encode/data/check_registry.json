@@ -2394,6 +2394,18 @@
       "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
     },
     {
+      "category": "rulespec:input-choices",
+      "cause": "encoder_output",
+      "fix": "Give the fact's entry in `inputs` the `choices` that the message asks for. `value` is the word itself, `label` says what belongs under it. Send the entry whole.",
+      "gate": "ci",
+      "id": "rulespec:input-choices/missing",
+      "requires": "A fact that a formula compares with a word has `choices`: a list with `value` and `label` for each word that a formula of the file or its tests use.",
+      "severity": "important",
+      "site": "axiom_encode/harness/input_descriptions.py:find_input_description_issues",
+      "title": "A word that a fact can have isn't explained",
+      "why": "Whoever enters the fact has to choose one of the words and doesn't see the page that says what belongs under each."
+    },
+    {
       "category": "rulespec:input-description",
       "cause": "encoder_output",
       "enforcement": "advisory",
@@ -2401,7 +2413,7 @@
       "gate": "ci",
       "id": "rulespec:input-description/look-again",
       "people_only": true,
-      "requires": "A description says more than the name, and each listed fact is read by a rule of the file.",
+      "requires": "A description says more than the name, a label more than its word, and each listed fact and each choice is used.",
       "severity": "important",
       "site": "axiom_encode/harness/input_descriptions.py:find_input_description_issues",
       "title": "The list of facts needs a look",

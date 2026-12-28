@@ -2968,23 +2968,53 @@ inputs:
       on the first day of the month and living with the household.
 ```
 
-Both prompts of the encoder ask for it. `rulespec:input-description/missing`
+A fact that a formula compares with a word also has `choices`, so that nobody has to
+guess the words or what belongs under them:
+
+```yaml
+  - name: heating_cost_kind
+    entity: Household
+    dtype: String
+    period: Month
+    description: What the household pays for heating in the month.
+    choices:
+      - value: metered
+        label: A bill for the amount used, such as gas or power from the network.
+      - value: delivered
+        label: Fuel that is bought in advance, such as oil, wood or coal.
+```
+
+The rules engine reads neither key: they are for people and tools that read the file.
+
+Both prompts of the encoder ask for them. `rulespec:input-description/missing`
 ([`input_descriptions.py`](../src/axiom_encode/harness/input_descriptions.py)) refuses a
 draft with a fact that has no description or a blank one. That goes for the entries of
 the list and for each input that a rule of the file reads and the list leaves out. A
 fact that only an imported file reads is that file's fact and isn't asked for.
+
+`rulespec:input-choices/missing` refuses a draft in which a formula compares a fact of
+the file with a word and
+
+- its entry has no `choices`, or `choices` in another form: a list, each item exactly
+  `value` and `label`, both texts, no value twice;
+- a word that a formula of the file or its companion tests use isn't among them.
+
+The comparisons that it reads are `name == "word"`, `!=`, the same the other way round,
+and the arms of a formula's only `match name:`.
 
 **When it counts:** where `encode` judges its own draft for a path at which the RuleSpec
 checkout has no file, from the first version of the encoder that holds the check. A new
 encode of an existing file, `validate`, a promotion and an evaluation suite don't run it.
 
 **A run that starts from an earlier candidate** (`--repair-candidate-root`) gets a report
-instead of a refusal if a fact had no description in that candidate. If the findings
-stored with the candidate already asked for descriptions, the refusal stays.
+instead of a refusal if a fact had no description in that candidate, and in the same way
+for `choices`. If the findings stored with the candidate already asked for them, the
+refusal stays.
 
 The report is the advisory check `rulespec:input-description/look-again`. It also names
 
-- a description that only repeats the words of the name;
+- a description that only repeats the words of the name, or a label its word;
+- a choice that no formula and no test uses;
 - a listed fact that no rule of the file reads. `encode --apply` refuses such a fact as
   `rulespec:unread-input`.
 

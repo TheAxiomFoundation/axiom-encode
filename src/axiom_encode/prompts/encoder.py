@@ -909,6 +909,9 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
 - The `description` of an input says what counts, whose fact it is, and for which
   day or month where that matters. Whoever enters the fact doesn't see the
   page.
+- An input that a formula compares with a word also has `choices` in its entry: a
+  list of `value` and `label` with every word that a formula or a test uses, and no
+  other. The `label` says what belongs under the word.
 - If an upstream output is already executable, do not replace it with a local
   placeholder fact or compatibility alias.
 - If the current source computes an amount by reference to an ancestor section

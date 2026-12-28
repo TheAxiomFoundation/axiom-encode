@@ -11528,12 +11528,14 @@ def _apply_input_description_issues(
     ):
         return
     module = validation_file.relative_to(root).with_suffix("").as_posix()
+    tests = _rulespec_test_path(validation_file)
     add_to_ci_result(
         ci_result,
         find_input_description_issues(
             validation_file.read_text(),
             module=f"{jurisdiction_prefix(root)}:{module}",
             catalog=compile_result.details.get("input_catalog"),
+            tests=tests.read_text() if tests.is_file() else None,
             module_path=pipeline._compile_issue_module(validation_file),
         ),
         unit=pipeline.source_citation_path,
@@ -17004,6 +17006,7 @@ Primary legal authority:
   placeholder fact or compatibility alias.
 - Do not encode simple unary factual inputs as `kind: data_relation` rules. If a formula needs a local true/false fact, reference a descriptive bare fact name in the formula, declare that fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`) with its `entity`, `dtype`, `period`, and `description`, and put that fact in tests as `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}`.
 - The `description` of an input says what counts, whose fact it is, and for which day or month where that matters. Whoever enters the fact doesn't see the page.
+- An input that a formula compares with a word also has `choices` in its entry: a list of `value` and `label` with every word that a formula or a test uses, and no other. The `label` says what belongs under the word.
 - Use `kind: data_relation` only for structural runtime predicates with explicit `data_relation.predicate`, `data_relation.arity`, and `data_relation.arguments`. The arguments list must declare one entity kind per tuple slot in tuple order; for person-to-household membership, use `arguments: [Person, Household]`. The engine rejects an executed relation that declares only `arity`.
 - If the requested source text includes a limitation, cap, exception, or
   cross-referenced subparagraph that changes the final exported amount, the

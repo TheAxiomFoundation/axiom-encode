@@ -12,6 +12,7 @@ import yaml
 from axiom_encode.checks import issue_is_advisory
 from axiom_encode.harness import evals, input_descriptions
 from axiom_encode.harness.input_descriptions import (
+    CHECK_CHOICES,
     CHECK_LOOK_AGAIN,
     CHECK_MISSING,
     checked_for_descriptions,
@@ -46,9 +47,13 @@ def _read(*names, module=MODULE):
     return [{"slot": n, "request_names": [f"{module}#input.{n}"]} for n in names]
 
 
-def _find(content, catalog=None, **run):
+def _find(content, catalog=None, tests=None, **run):
     return checked_for_descriptions(find_input_description_issues, **run)(
-        content, module=MODULE, catalog=catalog, module_path="us-zz/grant.yaml"
+        content,
+        module=MODULE,
+        catalog=catalog,
+        tests=tests,
+        module_path="us-zz/grant.yaml",
     )
 
 
@@ -200,6 +205,139 @@ def test_a_fact_that_the_earlier_candidate_never_listed_gets_a_report():
         assert _checks(issues) == [check.id]
 
 
+# Words that a fact can have
+
+METERED = {"value": "metered", "label": "A bill for the amount used."}
+STORED = {"value": "delivered", "label": "Fuel bought in advance, such as oil."}
+FORMULA = 'if heating == "metered": 40 else: 25'
+
+
+def _heating(formula=FORMULA, **fields):
+    fact = _fact("heating", dtype="String", description="What the heating bill is for.")
+    rule = {"name": "grant", "kind": "derived", "versions": [{"formula": formula}]}
+    return _file({**fact, **fields}, rules=[rule])
+
+
+def _case(*words, name="heating", module=MODULE):
+    key = f"{module}#input.{name}"
+    return yaml.safe_dump([{"name": w, "input": {key: w}} for w in words])
+
+
+def test_a_fact_compared_with_a_word_needs_choices():
+    [issue] = _find(_heating(), _read("heating"), _case("metered", "delivered"))
+    assert issue.check == CHECK_CHOICES.id and not issue_is_advisory(issue)
+    assert "A formula compares `heating` with a word." in issue
+    assert "The words in use: 'metered', 'delivered'." in issue
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        FORMULA,
+        "if heating != 'metered': 40 else: 25",
+        'if "metered" == heating: 40 else: 25',
+        'match heating:\n  "metered" => 40\n  _ => 25',
+        'if (cold and heating == "metered"): 40 else: 25',
+    ],
+)
+def test_each_form_of_the_comparison_is_read(formula):
+    assert _checks(_find(_heating(formula))) == [CHECK_CHOICES.id]
+    choices = [METERED, STORED]
+    assert _find(_heating(formula, choices=choices), tests=_case("delivered")) == []
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "if heating == other: 40 else: 25",
+        "if heating: 40 else: 25",
+        '# heating == "metered"\n40',
+        'if grant_kind == "metered": 40 else: 25',
+        "",
+    ],
+)
+def test_without_a_comparison_with_a_word_nothing_is_asked(formula):
+    assert _find(_heating(formula)) == []
+
+
+def test_a_rule_compared_with_a_word_is_no_fact():
+    rules = [
+        {"name": "kind", "kind": "derived"},
+        {"name": "grant", "versions": [{"formula": 'if kind == "a": 1 else: 2'}]},
+    ]
+    content = _file(_fact(description=WORDS), rules=rules)
+    assert _find(content, _read("child_counts")) == []
+
+
+@pytest.mark.parametrize(
+    "choices",
+    [
+        [],
+        "metered",
+        ["metered"],
+        [{"value": "metered"}],
+        [{**METERED, "label": " "}],
+        [{**METERED, "note": "x"}],
+        [{"value": True, "label": "Yes."}],
+        [METERED, {**METERED, "label": "Again."}],
+        {"metered": "A bill for the amount used."},
+    ],
+)
+def test_choices_in_another_form_are_refused(choices):
+    [issue] = _find(_heating(choices=choices), tests=_case("metered"))
+    assert issue.check == CHECK_CHOICES.id and "exactly `value` and `label`" in issue
+
+
+def test_an_unlisted_fact_needs_choices_too():
+    rule = {"name": "grant", "kind": "derived", "versions": [{"formula": FORMULA}]}
+    unlisted, choices = _find(_file(rules=[rule]), _read("heating"))
+    assert _checks([unlisted, choices]) == [CHECK_MISSING.id, CHECK_CHOICES.id]
+    assert "The words in use: 'metered'." in choices
+
+
+def test_a_word_of_a_formula_or_a_test_has_to_be_among_them():
+    [issue] = _find(_heating(choices=[STORED]), tests=_case("delivered", "wood"))
+    assert issue.check == CHECK_CHOICES.id
+    assert "`choices` of `heating` leave out 'metered', 'wood'" in issue
+
+
+def test_words_of_other_facts_in_the_tests_do_not_count():
+    other = _case("coal", module="us-zz:policies/heating/income")
+    more = _case("oil", name="heating_before")
+    [issue] = _find(_heating(), tests=other + more)
+    assert "The words in use: 'metered'." in issue
+
+
+def test_a_word_in_a_row_of_a_list_counts():
+    row = {f"{MODULE}#input.heating": "wood"}
+    tests = yaml.safe_dump([{"input": {f"{MODULE}#relation.homes": [row]}}])
+    [issue] = _find(_heating(choices=[METERED]), tests=tests)
+    assert "leave out 'wood'" in issue
+
+
+def test_an_unused_choice_and_a_bare_label_are_reported():
+    bare = {"value": "metered", "label": "Metered."}
+    issues = _find(_heating(choices=[bare, STORED]), tests=_case("metered"))
+    assert _checks(issues) == [CHECK_LOOK_AGAIN.id] * 2
+    assert "uses these choices of `heating`: 'delivered'" in issues[0]
+    assert "only repeat the word: 'metered'" in issues[1]
+
+
+@pytest.mark.parametrize(
+    "candidate, findings, check",
+    [
+        (_heating(), (), CHECK_LOOK_AGAIN),
+        (_heating(), ("[rulespec:input-choices] A formula …",), CHECK_CHOICES),
+        (_heating(), (ASKED,), CHECK_LOOK_AGAIN),
+        (_heating(choices=[METERED]), (), CHECK_CHOICES),
+        (_file(_fact()), (), CHECK_CHOICES),
+    ],
+)
+def test_an_earlier_candidate_without_choices_gets_a_report(candidate, findings, check):
+    issues = _find(_heating(), candidate=candidate, candidate_findings=findings)
+    assert _checks(issues) == [check.id]
+
+
 # The place in `encode`
 
 
@@ -262,7 +400,7 @@ def test_encode_starts_each_try_with_its_candidate(tmp_path):
     with patch("axiom_encode.cli.run_model_eval", side_effect=look):
         with contextlib.suppress(RuntimeError, SystemExit):
             repair._encode(repair._args(tmp_path), [])
-    assert seen and seen[0].candidate == repair.MODULE and seen[0].asked is False
+    assert seen and seen[0].candidate == repair.MODULE and seen[0].findings == ()
 
 
 # What the encoder is told
@@ -270,6 +408,12 @@ def test_encode_starts_each_try_with_its_candidate(tmp_path):
 SENTENCE = (
     "The `description` of an input says what counts, whose fact it is, and for which "
     "day or month where that matters. Whoever enters the fact doesn't see the page."
+)
+
+CHOICES_SENTENCE = (
+    "An input that a formula compares with a word also has `choices` in its entry: a "
+    "list of `value` and `label` with every word that a formula or a test uses, and no "
+    "other. The `label` says what belongs under the word."
 )
 
 
@@ -280,6 +424,7 @@ def test_both_prompts_say_it_once(tmp_path):
         flat = " ".join(prompt.split())
         assert flat.count(SENTENCE) == 1
         assert "`entity`, `dtype`, `period`, and `description`" in flat
+        assert flat.count(CHOICES_SENTENCE) == 1
     assert encoder.__version__ >= 15
 
 
@@ -288,7 +433,8 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
     root = tmp_path / "rulespec-us" / "us-zz"
     draft = root / "policies" / "heating" / "grant.yaml"
     draft.parent.mkdir(parents=True)
-    draft.write_text(_file(_fact(description=WORDS)))
+    draft.write_text(_heating(choices=[METERED]))
+    draft.with_name("grant.test.yaml").write_text(_case("wood"))
     pipeline = SimpleNamespace(
         policy_repo_path=root,
         source_citation_path=None,
@@ -296,7 +442,7 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
     )
     ci = ValidationResult("ci", passed=True)
     compiled = ValidationResult(
-        "compile", True, details={"input_catalog": _read("child_counts", "rent")}
+        "compile", True, details={"input_catalog": _read("heating", "rent")}
     )
     checked_for_descriptions(evals._apply_input_description_issues)(
         ci,
@@ -306,5 +452,6 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
         validation_file=draft,
         pipeline=pipeline,
     )
-    [issue] = ci.issues
-    assert "`rent`" in issue and "`child_counts`" not in issue
+    first, second = ci.issues
+    assert "`rent`" in first and "`heating`" not in first
+    assert second.check == CHECK_CHOICES.id and "leave out 'wood'" in second
