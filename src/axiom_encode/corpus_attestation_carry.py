@@ -32,7 +32,8 @@ release objects' signatures, and from them:
    the same sha256. With both corpora (rule 4), a closed-pair file that
    changed, left or was replaced is admitted instead when no row of it, in A
    or in B, is a reference, an ancestor of one or a descendant of one, and
-   every reference resolves identically.
+   every reference resolves identically, or when rule 5 proves it and its
+   successor row by row.
 4. Resolution in materialized corpora of both A and B: the unit, every cited
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
@@ -53,6 +54,12 @@ release objects' signatures, and from them:
    its own file masked, and every row of either file in a reference's lineage
    has an identical twin in the other. Each failed condition is refused with
    a ``SuccessorRefusal`` code. Components must still be byte-identical.
+   The same proof holds for a citation of the module files that the manifest
+   binds (``_cited_successor``): when the file it reads left B, every row the
+   reading takes from that file must be proven against one successor file, the
+   reading must be the same at the same relative place, and the lineage rows of
+   the two files must be twins. Amendment documents, import candidates and
+   probe paths get no such proof of their own.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -289,6 +296,9 @@ class CarryVerdict:
     # The new release's provisions file when the unit carried from a
     # successor file (rule 5); None for a same-file carry or a refusal.
     successor_file: str | None = None
+    # (attested file, successor file) of every citation that carried from a
+    # successor of its own file (rule 5); empty for a refusal.
+    cited_successor_files: tuple[tuple[str, str], ...] = ()
 
 
 class SuccessorRefusal(str, Enum):
@@ -872,6 +882,7 @@ def classify_attestation_carry(
         amendment_citations = unit_a.amendment_citations
 
     unverifiable: list[str] = []
+    cited_successors: list[_SuccessorPair] = []
     references = [
         (path, False) for path in sorted(set(cited_paths) | set(amendment_citations))
     ]
@@ -894,13 +905,30 @@ def classify_attestation_carry(
         ):
             reasons.append(f"{reference} does not resolve in both releases")
             continue
+        proven = successor
         if not _same_reading(result_a, result_b, successor):
-            reasons.append(f"{reference} resolves differently in the two releases")
-            continue
+            found: _SuccessorPair | str | None = None
+            if not may_be_absent and reference not in amendment_citations:
+                found = _cited_successor(
+                    result_a,
+                    result_b,
+                    attested=attested,
+                    target=target,
+                    old_files=old_files,
+                    new_files=new_files,
+                    view_b=view_b,
+                )
+            if not isinstance(found, _SuccessorPair):
+                reasons.append(f"{reference} resolves differently in the two releases")
+                reasons.extend([found] if found else [])
+                continue
+            proven = found
+            if found not in cited_successors:
+                cited_successors.append(found)
         if not result_b.files:
             reasons.append(f"{reference} resolved to no provisions file")
         for path, digest in result_b.files:
-            if successor is not None and (path, digest) == successor.b_file:
+            if proven is not None and (path, digest) == proven.b_file:
                 # Proven row by row against the attested file (rule 5).
                 continue
             if old_files.get(path) != digest or new_files.get(path) != digest:
@@ -924,22 +952,22 @@ def classify_attestation_carry(
         *dependency_paths,
         *amendment_citations,
     )
-    if successor is not None:
+    for pair in (successor, *cited_successors):
+        if pair is None:
+            continue
         # The attested file and its successor are compared row by row on
         # every row in a reference's lineage; every other replaced file keeps
         # the rule that none of its rows may be in that lineage.
         reasons.extend(
             _successor_lineage_reasons(
-                successor,
+                pair,
                 view_a=view_a,
                 view_b=view_b,
                 references=lineage_references,
             )
         )
         replaced = [
-            path
-            for path in replaced
-            if path not in {successor.a_file[0], successor.b_file[0]}
+            path for path in replaced if path not in {pair.a_file[0], pair.b_file[0]}
         ]
     if replaced:
         reasons.extend(
@@ -976,14 +1004,15 @@ def classify_attestation_carry(
         return checked(CarryStatus.CONTEXT_CHANGED, *reasons)
     if unverifiable:
         return checked(CarryStatus.NOT_VERIFIABLE, *unverifiable)
-    if successor is not None:
-        return CarryVerdict(
-            CarryStatus.CARRIED,
-            resolution_checked=True,
-            pair_gained_scopes=gained,
-            successor_file=successor.b_file[0],
-        )
-    return checked(CarryStatus.CARRIED)
+    return CarryVerdict(
+        CarryStatus.CARRIED,
+        resolution_checked=True,
+        pair_gained_scopes=gained,
+        successor_file=successor.b_file[0] if successor is not None else None,
+        cited_successor_files=tuple(
+            (pair.a_file[0], pair.b_file[0]) for pair in cited_successors
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -1133,6 +1162,83 @@ def _successor_pair(
             f"{len(exact)} row(s) in {b_file}; exactly one of each is required",
         )
     return _SuccessorPair((a_file, a_sha), (b_file, b_sha))
+
+
+def _cited_successor(
+    result_a: ResolvedCitationEvidence,
+    result_b: ResolvedCitationEvidence,
+    *,
+    attested: Any,
+    target: Any,
+    old_files: Mapping[str, str],
+    new_files: Mapping[str, str],
+    view_b: CorpusView,
+) -> _SuccessorPair | str:
+    """Rule 5 for one citation: the file its reading left and the successor.
+
+    Both readings differ in exactly one provisions file, A's is not in B, and
+    the readings are equal at the same relative place. Then every row that the
+    reading takes from A's file is proven against its counterpart as
+    ``_successor_pair`` proves the attested unit's row. Returns the pair, or
+    the reason for a refusal. The lineage rows are compared by the caller.
+    """
+
+    left = [item for item in result_a.files if item not in result_b.files]
+    came = [item for item in result_b.files if item not in result_a.files]
+    if len(left) != 1 or len(came) != 1:
+        return _successor_reason(
+            SuccessorRefusal.NOT_IN_LINEAGE,
+            f"the reading leaves {len(left)} file(s) for {len(came)}; "
+            "exactly one of each is required",
+        )
+    pair = _SuccessorPair(left[0], came[0])
+    if pair.a_file[0] in new_files:
+        return _successor_reason(
+            SuccessorRefusal.NOT_IN_LINEAGE,
+            f"{pair.a_file[0]} is still in the new release",
+        )
+    if not _same_reading(result_a, result_b, pair):
+        return _successor_reason(
+            SuccessorRefusal.TEXT_DIFFERS,
+            f"the reading from {pair.b_file[0]} is another one",
+        )
+    for row_a, row_b in zip(_read_rows(result_a), _read_rows(result_b), strict=True):
+        if (row_a["provision_file"], row_a["provision_file_sha256"]) != pair.a_file:
+            continue
+        found = _successor_pair(
+            _row_evidence(row_a),
+            _row_evidence(row_b),
+            attested=attested,
+            target=target,
+            old_files=old_files,
+            new_files=new_files,
+            view_b=view_b,
+            unit_file=pair.a_file,
+        )
+        if isinstance(found, tuple):
+            return str(found[1])
+    return pair
+
+
+def _read_rows(result: ResolvedCitationEvidence) -> list[Mapping[str, Any]]:
+    """The row a reading resolved to, then its component rows, in order."""
+
+    row, components = json.loads(result.route[1])
+    return [row, *components]
+
+
+def _row_evidence(row: Mapping[str, Any]) -> ResolvedUnitEvidence:
+    """One row of a reading in the form ``_successor_pair`` proves units in."""
+
+    return ResolvedUnitEvidence(
+        attestation={
+            "row": row,
+            "provision_file": row["provision_file"],
+            "provision_file_sha256": row["provision_file_sha256"],
+        },
+        generation_input_sha256="",
+        has_amendment_context=False,
+    )
 
 
 def _relocated_attestation(
@@ -2180,6 +2286,9 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 "resolution_checked": verdict.resolution_checked,
                 "pair_gained_scopes": list(verdict.pair_gained_scopes),
                 "successor_file": verdict.successor_file,
+                "cited_successor_files": [
+                    list(pair) for pair in verdict.cited_successor_files
+                ],
                 "cited_paths": len(entry.cited_paths),
                 "dependency_paths": len(entry.dependency_paths),
                 "reasons": list(verdict.reasons),
@@ -2210,6 +2319,10 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                     f"\tsuccessor_file: {row['successor_file']}"
                     if row["successor_file"]
                     else ""
+                )
+                + "".join(
+                    f"\tcited_successor_file: {new_file}"
+                    for _old_file, new_file in row["cited_successor_files"]
                 )
                 + reason
             )
