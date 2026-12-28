@@ -2381,8 +2381,10 @@ _NOTICE_NUMBER = re.compile(
     r"[\dX]{4}"
     # A year of two digits only behind "#" or "No.": "the limits change 10-24".
     r"|\b(?i:change)\s+(?i:notice\s+)?(?:#|(?i:no)\b\.?)\s*\d{1,3}\s?[-\u2010-\u2013]\s?\d\d"
-    r"|\bIM\s?[-\u2010-\u2013]\s?\d+|(?:BPB|RFB)\s+\d{4}\s?-\s?\w+"
-    r"|\b[A-Z]{2,8}\s*M(?:anual|ANUAL))[,;:]?[^\S\n]+\(?\Z"
+    r"|\bIM\s?[-\u2010-\u2013]\s?\d+|(?:BPB|RFB)\s+\d{4}\s?-\s?\w+)"
+    # The day can stand alone on the next line; see `_is_notice_day`.
+    r"[,;:]?(?:[^\S\n]+\(?|(?P<next_line>\s{1,20}))\Z"
+    r"|\b[A-Z]{2,8}\s*M(?:anual|ANUAL)[,;:]?[^\S\n]+\(?\Z"
 )
 _DATE_WORDS_BEHIND = re.compile(
     r"(?:\b(?:dates?|with|by|on|in|as|of|the)\b\W*)*\Z", re.IGNORECASE
@@ -2423,6 +2425,13 @@ def _is_notice_day(text: str, place: int) -> bool:
     notice = _NOTICE_NUMBER.search(front)
     if notice is None:
         return False
+    if notice["next_line"]:
+        # "Change #02-2024\nOctober 01, 2024": only a day that is alone on its line. A
+        # sentence of the text can also open with a date.
+        date_there = _DATE_ON_LINE.match(text, place)
+        rest = text[date_there.end() :].split("\n", 1)[0] if date_there else "?"
+        if rest.strip(" \t)"):
+            return False
     # Directly in front, not in a title ("Front End Referrals Change #1-2017").
     before = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).rstrip()
     word = before.split()[-1] if before else ""

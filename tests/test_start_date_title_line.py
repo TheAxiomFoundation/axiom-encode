@@ -80,6 +80,11 @@ BARE += [
     # The word is the end of the sentence in front.
     ("It is effective.\n\nChange #02-2024 October 01, 2024 A. The unit", "2024-10-01"),
     ("The case is dated. SNAP Manual 07/01/03 A beneficiary", "2003-07-01"),
+    # The stamp is broken in two: the day stands alone on the next line.
+    ("Change #02-2024\nOctober 1, 2024\nThe limit is $5.", "2024-10-01"),
+    ("16 Section 260 Change #02-2025 \n\n December 1, 2025\n\nHuman", "2025-12-01"),
+    ("The unit may wait. IM-65\nJuly 12, 2023", "2023-07-12"),
+    ("BEM 400 7 of 77 ASSETS BPB 2026-002\n1-1-2026 \nThe limit", "2026-01-01"),
 ]
 WORDS = (
     "Effective,Eff.,In Effect,Takes Effect,Operative,In Force,Entry Into Force:,"
@@ -136,9 +141,14 @@ SAID = [
     # Each title of the line must be one.
     ("it was paid July 1, 2023 Definition 2 07/01/97", "1997-07-01"),
     ("SNAP Income Limits October 1, 2025 - September 30, 2026", "2025-10-01"),
-    # The date stands alone below the number, and a "change" that is no notice.
+    # The date stands alone below a title, or opens a sentence or a list below the
+    # number of a notice, and a "change" that is no notice.
     ("SNAP POLICY MANUAL\n\nOctober 1, 2025\n\nThe amount is $298.", "2025-10-01"),
-    ("Change #02-2024\nOctober 1, 2024\nThe limit is $5.", "2024-10-01"),
+    ("Change #02-2024\nOctober 1, 2024 is the first day of it.", "2024-10-01"),
+    ("Change #02-2024\nOctober 1, 2024, to September 30, 2025", "2024-10-01"),
+    ("Change #02-2024\n(October 1, 2024) The limit is $5.", "2024-10-01"),
+    ("Effective with Change #02-2024\nOctober 1, 2024\nThe limit", "2024-10-01"),
+    ("Effective date: IM-65\nJuly 12, 2023\nThe limit", "2023-07-12"),
     ("The limits change 10-24, October 1, 2024", "2024-10-01"),
     ("Amounts change 5 10 October 1, 2025 and", "2025-10-01"),
     ("Rev. SNAP Manual 10/01/08 The items", "2008-10-01"),
@@ -169,6 +179,14 @@ def test_a_change_number_without_a_day_prints_no_start():
     text = "2 Section 860 Change #6-2021\n" + SILENT
     for day in (date(2021, 6, 1), date(2021, 1, 1), date(2021, 6, 20)):
         assert not sde._prints_start(text, day, prefixes=(), manual=True)
+
+
+def test_a_day_that_is_broken_in_two_is_no_printed_start():
+    # North Carolina, FNS 860 page 3: the end of the stamp stands at the page's end.
+    text = f"3 Section 860 Change # 3-2006 Jul\n\n{SILENT}\n\ny 1, 2006"
+    day = date(2006, 7, 1)
+    assert not sde.text_prints_date(text, day)
+    assert not sde._prints_start(text, day, prefixes=(), manual=True)
 
 
 def test_a_last_day_beside_a_bare_title_gives_no_start():

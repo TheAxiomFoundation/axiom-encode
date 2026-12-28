@@ -1178,7 +1178,8 @@ Known limits of the rule:
   it**, wherever it is in the text (`_NOTICE_NUMBER`): the memos of the Missouri manual
   ("IM-65 July 12, 2023"), the bulletins in the page heads of the Michigan manuals ("BPB
   2026-002 1-1-2026"), the change notices of North Carolina ("Change #02-2024 October
-  01, 2024") and the page heads of the Arkansas manuals ("SNAP MANUAL 07/01/02"). - **It
+  01, 2024") and the page heads of the Arkansas manuals ("SNAP MANUAL 07/01/02"). The
+  day of a notice can also stand alone on the next line. - **It
   stands behind a bare title** (`_is_title_line`): the line holds only titles or numbers
   of documents, each with a date behind it ("2271 Definition of a Resource 07/01/97",
   "Executive Order 14389 of February 20, 2026"). The day can be the day of a memo:
@@ -1196,8 +1197,8 @@ Known limits of the rule:
   title with a date behind it ("Payment Standards October 1, 2025", "Section 5 January
   1, 2024") is read as a bare title, so its start needs another basis. Not seen: a bare
   title in front of running text, one of more than 24 words or on a line of more than
-  160 characters, a line with a full stop at its end, a notice number and its day on two
-  lines, and a two-digit year in a number without "#" or "No." ("Change 02-24 October 1,
+  160 characters, a line with a full stop at its end, a stamp whose day is itself
+  broken in two (it prints no date), and a two-digit year in a number without "#" or "No." ("Change 02-24 October 1,
   2024").
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
