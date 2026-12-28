@@ -87,7 +87,7 @@ def test_exact_registry():
 
 
 @pytest.mark.parametrize(
-    "source,count", zip(SOURCES[:6], [7, 5, 1, 1, 1, 1], strict=True)
+    "source,count", zip(SOURCES[:-1], [7, 5, 1, 1, 1, 1], strict=True)
 )
 def test_real_places(monkeypatch, source, count):
     text, cite = source["text"], source["citation_path"]
@@ -108,7 +108,7 @@ def test_real_places(monkeypatch, source, count):
 def test_the_cable_and_internet_fees_of_colorado(monkeypatch):
     """The division among the members in the same section stays a computation."""
 
-    source = SOURCES[6]
+    source = SOURCES[-1]
     text, cite = source["text"], source["citation_path"]
     [[a, b, _pairs]] = source["clauses"]
     [share] = formulas(text, cite)

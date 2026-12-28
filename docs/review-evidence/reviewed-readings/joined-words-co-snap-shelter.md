@@ -10,7 +10,7 @@ Offsets count characters from zero and exclude the end. The stored row has 5,573
 other charges such as Internet connectivity fees and monthly cable/internet fees are not deductible.
 ~~~
 
-Reader: Codex (GPT-6), December 28, 2026 (UTC). Finding: Colorado excludes monthly fees for cable and internet from allowable shelter costs, whether billed separately or together. The slash joins the two services and prescribes no calculation. “I am GPT-6, and I approve the 4.407.3 cable/internet entry as written.”
+Reader: Codex (GPT-6), December 28, 2026 (UTC). Finding: Colorado excludes monthly fees for cable and internet from allowable shelter costs, whether billed separately or together. The slash joins the two services and prescribes no calculation.
 
 **The two words and their place.** "cable" and "internet", once, at 5534 to 5548. The slash stands at 5539.
 
@@ -25,6 +25,8 @@ Reader: Codex (GPT-6), December 28, 2026 (UTC). Finding: Colorado excludes month
 **The other slash of the section** is the "and/or" in paragraph B, at 1029. It isn't part of this clause.
 
 **The division in the section** stands in paragraph A: the costs that some disqualified persons pay "shall be divided evenly among all household members and the disqualified individual". That clause is another one (from 436), and the check goes on asking for its calculation.
+
+**What a reviewer of a module looks at with these fees.** The entry's third question: “Not deductible” says which fees are no shelter costs. If the file asks for a cost that is stated without these fees, that cost leaves out the fees for cable and the fees for internet, and the file takes neither off again. If it asks for a cost that is stated with them, the file takes off each of these fees that the household has exactly once, and a test case with such a fee shows the result.
 
 ## What this entry doesn't prove
 
