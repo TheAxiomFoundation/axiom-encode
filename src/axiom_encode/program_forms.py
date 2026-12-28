@@ -164,8 +164,6 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
         yield f"a value of {kind}.arguments that isn't a list of texts"
     if "versions" not in RULES[kind]:
         return
-    if not versions:
-        yield "no version"
     stated = [key for one in versions if isinstance(one, Mapping) for key in one]
     if all(body in stated for body in _BODY):
         yield "a formula and a table in one rule"
