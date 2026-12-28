@@ -116,9 +116,7 @@ def test_the_shrink_guard_counts_what_the_files_name(store):
     assert result["per_source"]["s"] == {"before": 9, "after": 3}
 
 
-def test_a_match_that_does_not_close_the_units_below_drops_nothing(
-    store, monkeypatch
-):
+def test_a_match_that_does_not_close_the_units_below_drops_nothing(store, monkeypatch):
     """Known-bad: main has no list of the matches that close the units
     below. A match outside it leaves out no row."""
 
