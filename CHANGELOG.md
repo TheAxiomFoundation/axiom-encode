@@ -1,3 +1,18 @@
+## 0.2.2579
+
+- Export the ready members of a package assigned to another person (#3442)
+- Name the first test month of a start inside a month in the first prompt (#3427)
+
+## 0.2.2578
+
+- Offer the landed names to an encode of one paragraph of a split (#3401)
+
+## 0.2.2577
+
+- Refuse a start on a date behind a bare title or a notice number (#3432)
+- Check that the contributor checkout contains the merge of main's version bump (#3434)
+- Offer a replacement encode the starts it may carry (#3000)
+
 ## 0.2.2576
 
 - A printed last day is no start (#3425)

@@ -1013,7 +1013,8 @@ One start of a replacement may have the basis `carried` (owner decision
 no start (`replacement_carry_refusal`). All of these hold:
 
 - The lane is the reviewed-replacement promotion, and the start has none of
-  the other bases. A new module has no replaced module and carries nothing.
+  the other bases. A new module has no replaced module and carries nothing
+  (except in the encode of one paragraph of a split, below, which signs nothing).
 - Both modules write the date once, for the one rule with the same name, at
   the same version and the same start key. A changed name, a moved date, a
   rule without a name and a file with a repeated name carry nothing.
@@ -1115,10 +1116,15 @@ is refused), and asks for the carried start only where no printed or heading
 date states one. With amendment documents the trial, like the promotion,
 refuses the default dates, `2008-10-01` without a reviewed statement, and the
 old starts of a listed module. An `--apply` encode, a move to another path and
-every new module get neither the text nor the module. The offer reads the whole
+every new module get neither the text nor the module, except the encode of one
+paragraph of a split, below. The offer reads the whole
 evidence of the validation, also the title months that the rest of the prompt
 leaves out. A unit with an `unchanged_since` basis is offered nothing: that proof
 is a metadata date.
+
+An encode of one paragraph of a split (`encode --split-section-file`) gives the
+landed section as the replaced module in the same way. Only the names that the
+section places in that paragraph may then carry a start.
 
 Known limits of the rule:
 
@@ -2788,6 +2794,13 @@ issue #2940) recognizes this. The case runs and fails with the engine's words, a
 before. Beside them, the feedback for the next try gets the start date and, when
 possible, the first full period of the same kind and length whose first day falls
 within a version of every asserted output, here `2026-05`. Nothing rewrites the case.
+
+The start-date text of the prompt (in the first try and in a retry) states the same rule
+when it offers a heading, metadata or `unchanged_since` date that is not the first day
+of a month: it names the first test period of a monthly rule for each such date. Other
+starts get no line: a printed date, which that text does not name, `source_as_of`, beside
+which it prefers the evidence floor, and a start in the middle of the year of a yearly
+rule.
 
 - It speaks only about a case in which an asserted output has no version yet. Such
   a case can't pass: the engine refuses a late derived output, and the runner a

@@ -458,6 +458,57 @@ of a new module, resolve the owners of the removed module, compare behaviour,
 run whole-tree validation (which today requires equal unit sets on both
 trees), or write a receipt. Those slices come after it.
 
+## Encoding a paragraph of a split
+
+Each landed rule of the section needs a successor with the same name and
+interface below it; the split content check refuses a lost rule. A plain encode
+of a paragraph does not know the section and chooses its own names. To give it
+the names:
+
+1. Prepare a RuleSpec checkout without the section module and its companion.
+2. Keep the landed module in a file outside that checkout.
+3. Run `encode <paragraph citation> --split-section-file <file>
+   --split-section-path <its path on the base branch> --no-sync`.
+
+The path is an argument because the citation of a module does not give it:
+`us/regulations/7-cfr/273/2/j.yaml` cites `us/regulation/7/273/2`.
+
+The encode is refused with `--apply`, with a replacement path and with a repair
+candidate; when the paragraph is not below the section; and when the checkout
+holds the section, the module of the paragraph, a module between them, a module
+below the paragraph, or a companion of one of them. When at least one rule is
+offered, the workspace has `split-section.txt`: the names of the rules of the paragraph, each with its
+interface and the names that its formulas read. It has no formula and no value.
+
+The `source` of a landed rule gives its place. A rule is offered when every
+place that its source names in the section is the unit or lies below it. A rule
+that joins several paragraphs, and a rule of a paragraph above the unit, are not
+offered: they belong to the program that uses the section. No paragraph module
+states such a rule, so a section that has one cannot pass the split content
+check today. A rule whose
+place is not clear (no labels, a range, labels without a section number) is not
+offered either. The outcome of the run names the offered rules and both other groups
+under `split_offer`; read the group `unclear` before the encode counts. The run
+sync skips a run with that record, as it skips a replacement trial. A run that
+stops before its record is written has none.
+
+A listed rule can read a rule of another paragraph. The encode imports that rule
+when the module of that paragraph is in the context, and reads the name as an
+input when it is not. The split content check refuses a name that one new module
+states and another one declares as an input, so encode the paragraph that is read
+first, keep its module in the checkout, and name that module with
+`--required-import-rulespec-path` in the next encode. Without the option an
+encode copies only the first modules of its own directory into the context.
+
+The prompt says that the source text decides: a listed name is used only where
+the text of the unit states the rule.
+
+A rule that keeps its name may also keep its start (basis `carried`,
+`docs/validator-checks.md`). Only the offered names can, in the prompt and in
+the validation of the same encode. The offer decides nothing: a carried start
+needs the section as the replaced module at signing too, and split signing is
+switched off.
+
 ## Split content (inactive)
 
 `reviewed_replacement_split_content` reads the content of a split that
