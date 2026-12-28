@@ -254,7 +254,8 @@ def test_the_text_names_each_offered_start_and_the_preference():
 
 def test_the_carried_starts_stand_beside_the_unchanged_since_date():
     """The two parts of the text do not disturb each other. No encode has both
-    today: a unit with that proof carries nothing (the next test)."""
+    today: a unit with that proof is offered nothing (the test below on a unit
+    with a proof since a date)."""
     since = date(2024, 5, 1)
     text = _guidance(
         carried_starts=(("allowance", "versions[0].effective_from", OLD, None),),
@@ -270,6 +271,7 @@ def test_the_carried_starts_stand_beside_the_unchanged_since_date():
         "listed under `carried`. The bases for this unit are:"
     ) in text
     assert "snapshot floor when" not in text
+    assert "The one exception is a start listed under `carried`." in text
 
 
 @pytest.mark.parametrize("replacement", [True, False])
