@@ -380,7 +380,7 @@ axiom-encode queue ... holds show [--json]
 - **One list, replaced as a whole.** Each publish writes the whole list in one
   commit. Publish all the hold files every time. A publish that changes
   nothing writes nothing (`"changed": false`). Because a publish replaces
-  everything, three guards refuse a publish that looks like a mistake (the
+  everything, these guards refuse a publish that looks like a mistake (the
   queue is then unchanged):
 
   | Guard | To publish anyway |
@@ -389,6 +389,7 @@ axiom-encode queue ... holds show [--json]
   | The holds of a source shrink by more than 20 percent | `--allow-shrink` |
   | The publish has no file | `--clear`, the only way to empty the list |
   | The stored list fails its check, or is missing although `packages.json` has `holds: required` (any publish, `--clear` too) | `--repair`; the answer lists the ledger units it freed (`repair_freed`) |
+  | The guard file `lists/holds-guard.json` is damaged, or it is missing or names another list where the guard cannot know the count of a `scope: all` list (see the guard table in "Lists for every citation"; not for `--clear`) | `--repair`; the guard then counts the stored holds |
 
   The answer gives the holds per source before and after (`per_source`), and
   stderr prints one line per source. A source whose rows all fall outside
@@ -873,14 +874,16 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
   | --- | --- | --- |
   | A guard file of this list (`list_sha256` matches) | its `named` | `exact` |
   | No list, or a list filtered to the queue (it drops nothing) | the stored holds | `stored` |
-  | A `scope: all` list with at least one row below a held row of the same source, in any source, and no guard file of it | the stored holds | `stored` |
+  | A `scope: all` list with at least one row below a held row of the same source, in any source, and no guard file of it (not for a list edited by hand) | the stored holds | `stored` |
   | The same list without such a row, for a source with no stored hold or a match that drops nothing | the stored holds | `stored` |
   | The same list without such a row, for any other source | unknown: the publish is refused | `refused` |
   | A damaged guard file of this list: not JSON, not the schema, no count of a source of the list, or a count below the holds that the list stores of a source | the publish is refused | (refused) |
 
   The third row is exact: this code leaves out every such row of every
   source, so a list that still has one was written whole by code without
-  the drop, and it stored every row. That is the case of the first publish
+  the drop, and it stored every row. It holds only for a list that a publish
+  wrote: one row below a held row, added by hand in one source, makes every
+  source `stored`, also a source whose rows were left out. That is the case of the first publish
   after this change over a list of older code (in the 2026-12-28
   measurement, 24,947 such rows). The fifth row is the case where rows may
   have been left out and the counts are lost, for example after a hand

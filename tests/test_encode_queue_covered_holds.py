@@ -396,6 +396,34 @@ def test_a_trimmed_list_without_its_guard_file_refuses_the_publish(store, guard_
     assert guard(store)["named"] == {"s": 15}
 
 
+@pytest.mark.parametrize("guard_file", ["missing", "damaged"])
+@pytest.mark.parametrize("repair", [False, True])
+def test_a_clear_needs_no_guard_count(store, guard_file, repair):
+    """A clear has no shrink guard: case c and a damaged guard file do not
+    stop it. ``holds: required`` stays as for a clear today, and only
+    ``clear`` with ``repair`` removes it."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    src = sources(("s", "unit"))
+    queue.publish_holds(
+        src, rows([P, *CHILDREN, *LEAVES], "s"), person="alice", scope="all"
+    )
+    if guard_file == "missing":
+        write_guard(store, None)
+    else:
+        write_guard(store, {**guard(store), "named": {"s": -1}})
+    with pytest.raises(QueueError, match="repair"):
+        queue.publish_holds(src, rows(LEAVES, "s"), person="alice", scope="all")
+    marker = model.LIST_MARKERS[model.HOLDS_LIST]
+    assert store.snapshot().read(model.PACKAGES_DOC)[marker] == model.LIST_REQUIRED
+    cleared = queue.publish_holds({}, [], person="alice", clear=True, repair=repair)
+    assert cleared["holds"] == 0 and queue.hold_list()["holds"] == []
+    assert cleared["per_source"]["s"]["after"] == 0
+    assert (marker in store.snapshot().read(model.PACKAGES_DOC)) is not repair
+    assert queue.check(P)["free"] is True
+
+
 def test_a_source_that_cannot_have_dropped_a_row_keeps_its_stored_count(store):
     """Case c is only for a source that can have dropped a row: one with a
     stored hold and a match that closes the units below. A filtered list

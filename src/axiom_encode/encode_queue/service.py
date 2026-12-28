@@ -1272,11 +1272,14 @@ class EncodeQueue:
                     "with repair"
                 )
             previous = None if lost else work.readable_list(model.HOLDS_LIST)
+            # A clear has no shrink guard, so neither an unknown count nor a
+            # damaged guard file stops it (``repair`` keeps its own meaning:
+            # with ``clear`` it removes the ``holds: required`` marker).
             before, guard_of = _holds_before(
-                previous, _read_holds_guard(work, previous, repair=repair)
+                previous, _read_holds_guard(work, previous, repair=repair or clear)
             )
             ambiguous = sorted(k for k, v in guard_of.items() if v == "refused")
-            if ambiguous and not repair:
+            if ambiguous and not repair and not clear:
                 raise QueueError(
                     "the stored hold list is a scope all list with no guard "
                     f"file of it ({model.HOLDS_GUARD_DOC} is missing or names "
