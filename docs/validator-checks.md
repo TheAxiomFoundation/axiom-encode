@@ -2759,23 +2759,25 @@ compares an amount with zero and makes nothing zero. The check reads such a comp
 if it said "more than five". If nothing else in the clause asks for a zero, the finding
 then says `[change]` or `[enable]`.
 
-It knows a closed list of forms, with small or capital letters:
+It knows two forms, "greater than zero" and "more than zero", with small or capital
+letters. They count only if one of these follows, with or without "(0)" in between:
 
-| Form | What has to follow |
-|---|---|
-| "greater than zero", "more than zero", "exceeds zero" | the end of the clause; one of `, . ; : ? )`; or a blank and then a letter from a to z, a digit, `$`, `(` or `“`. A word that begins with "rat" doesn't count, such as "rated" or "rather" |
-| "is not zero", also with "are", "was" or "were" | the end of the clause; one of `. ; : ? )`; or ", only if", ", the" or ", then" |
+- the end of the clause;
+- one of `, . ; : ? )`;
+- a blank and then the word "and" or "but".
 
-"(0)" can stand between the form and what follows. A form directly behind "or" doesn't
-count: "equal to or greater than zero" can be a floor. "Is not zero" doesn't count directly
-behind "who", "which" or "that" either.
+A form directly behind "or" doesn't count: "equal to or greater than zero" can be a floor.
 
 If the word "zero", or a number that the check reads as 0, also stands in the clause in
 another way, the clause is read as before. Examples:
 
-- "above zero", which can point to a place: "charge the buyer named above zero per cent";
-- "must not zero out the balance" and "they are not zero income cases";
-- "less than zero", "greater than 0" and "greater than zero" before a dash;
+- "above zero" and "exceeds zero". The zero can belong to what follows: "charge the buyer
+  named above zero per cent", "charge on each limit that the price exceeds zero per cent";
+- "not zero", also in "if the rent is not zero, the award is $20". It can belong to other
+  words: "must not zero out the balance", "they are not zero income cases", "$20 for a
+  parent who is blind, and for one who is not zero";
+- "less than zero" and "greater than 0";
+- "greater than zero" before a dash, "per cent", "in June" or "rather";
 - "zero-rated", with a hyphen or a blank.
 
 The check looks for the forms only in a clause that it takes for an effect of zero as it is
@@ -2796,8 +2798,9 @@ has to show a zero if one of these holds:
   isn't meant to be complete.
 - The clause would take something away with "five" in place of "zero".
 
-A relation between two amounts is read as before. For "If the credit exceeds the tax, the
-refund is greater than zero" the pair on that relation still has to show a refund of zero.
+A relation between two amounts is read as before. For "If the credit exceeds the tax
+liability, the refund is greater than zero" the pair on that relation still has to show a
+refund of zero.
 
 ## A companion period that begins before the start
 

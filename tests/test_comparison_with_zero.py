@@ -23,11 +23,6 @@ COMPARED = {
         "investor rate for the investor in the relevant calculation period is more than "
         "zero;"
     ),
-    "Income Tax Act 2007 (NZ), EX 52(6)(a)": (
-        "The quick sale adjustment is required, and is not zero, only if the person, in "
-        "the income year,—\na\nacquires or increases an FDR interest to which this "
-        "section applies;"
-    ),
     "Income Tax Act 2007 (NZ), CD 8(2)(b)": (
         "and\nb\nresolving, when it makes the bonus issue, the amount to be treated as a "
         "dividend, which must be more than zero;"
@@ -63,6 +58,12 @@ STATED = {
     "Ind. Code 6-3-2-2.5": (
         "If the amount determined under this subdivision is equal to or greater than "
         "zero (0), the Indiana net operating loss under this subdivision is zero (0)."
+    ),
+    # "Not zero" is no form of the comparison.
+    "Income Tax Act 2007 (NZ), EX 52(6)(a)": (
+        "The quick sale adjustment is required, and is not zero, only if the person, in "
+        "the income year,—\na\nacquires or increases an FDR interest to which this "
+        "section applies;"
     ),
     # A comparison, and a payment of nothing in other words.
     "106 CMR 706.400(D)": (
@@ -112,7 +113,7 @@ def _reads_like_five(clause):
         "The award is $20 if the worker is blind and the wages are {} zero.",
     ],
 )
-@pytest.mark.parametrize("words", ["greater than", "more than", "not"])
+@pytest.mark.parametrize("words", ["greater than", "more than"])
 def test_it_reads_like_a_comparison_with_five(clause, words):
     _reads_like_five(clause.format(words))
 
@@ -124,19 +125,12 @@ def test_it_reads_like_a_comparison_with_five(clause, words):
         # Other forms of the verb in front of the zero.
         "If the wages become greater than zero, pay $10.",
         "If the wages equal more than zero, pay $10.",
-        "The award is $20 if the rent was not zero.",
-        "The award is $20 if the wages were not zero.",
+        # "For" ends like "or".
+        "The award is $20 if the claim is for more than zero.",
     ],
 )
 def test_other_words_around_it_read_like_a_comparison_with_five(clause):
     _reads_like_five(clause)
-
-
-def test_exceeds_is_a_comparison_too():
-    clause = "The award is $20 if the rent exceeds {} in June."
-    assert _asked(clause.format("zero")) == "change"
-    for amount in ("0", "$0"):
-        assert _asked(clause.format(amount)) == "zero"
 
 
 @pytest.mark.parametrize(
@@ -157,7 +151,6 @@ def test_exceeds_is_a_comparison_too():
         "If the worker is blind, the agency cannot zero the award.",
         "If the rent is more than zero, the account is not zeroed.",
         "The award is $20 if the rent is equal to or greater than zero.",
-        "The award is $20 if the rent is late or is not zero.",
         "The award is $20 if the rent is at least zero.",
         "The award is $20 if the rent is less than zero.",
         "The award is $20 if the rent is greater than 0 in June.",
@@ -188,6 +181,12 @@ PRICE = "greater than zero"
         "If the price is {}, charge the buyer named above zero per cent VAT.",
         "If the balance is {}, pay each claimant listed above zero dollars.",
         "If the price is {}, charge the buyer whose name is above zero.",
+        # The zero behind these words can belong to what follows.
+        "If the price is {}, charge on each limit that the price exceeds zero per cent.",
+        "If the price is {}, charge on each limit that it is greater than zero per cent.",
+        "If the price is {}, charge on each limit that it is more than zero dollars.",
+        "If the price is {}, the car exceeds zero emission standards.",
+        "If the price is {}, the buyer owes more than zero butter tax.",
         # "Zero" as a verb.
         "If the price is {}, the supplier must not zero out the balance.",
         # "Zero" as a part of a name. The first words are those of a manual.
@@ -195,14 +194,15 @@ PRICE = "greater than zero"
         "If the price is {}, the supply is not zero emission.",
         "If the price is {}, the supply is not zero, but standard rated.",
         "If the price is {}, the supply is not zero, reduced or standard rated.",
-        "If the price is {}, the supply is not zero, thereby standard rated.",
         "If the price is {}, the supply is not zero, only reduced or standard rated.",
+        "If the price is {}, charge goods that are taxable, and if they are not zero, $5.",
         # A word left out, "blind", and an award of zero.
         "If the price is {}, a parent who is blind gets $20, and one who is not zero.",
-        "If the price is {}, a claim that is late gets $20, and one that is not zero.",
-        "If the price is {}, a claim which is late gets $20, and one which is not zero.",
-        # "Is" is a whole word.
-        "If the price is {}, the claimant gets the basis not zero.",
+        "If the price is {}, pay a worker whose spouse is blind $20 and a worker whose "
+        "spouse is not zero.",
+        "If the price is {}, pay a worker whose spouse is blind $20 and a worker whose "
+        "spouse is not zero, only if the rent is late.",
+        "If it is {}, a parent who is ill gets $20, one who is not zero, only if late.",
     ],
 )
 def test_words_that_look_like_a_comparison_keep_the_zero(clause):
@@ -216,13 +216,17 @@ def test_words_that_look_like_a_comparison_keep_the_zero(clause):
     "clause",
     [
         "If the rent is above zero, the award is $20.",
+        "The award is $20 if the rent exceeds zero.",
         "Charge the buyer named above zero per cent VAT if the price is more than zero.",
         "Pay each claimant listed above zero dollars if the balance is more than zero.",
         "The supplier must not zero out the balance if the price is more than zero.",
-        "If the rent is not zero and the worker is blind, the award is $20.",
-        "If the rent is greater than zero rather than negative, the award is $20.",
         "If the rent is anymore than zero, the award is $20.",
         "If the rent is greater than zero—as line 3 shows—the award is $20.",
+        "If the rent is greater than zero rather than negative, the award is $20.",
+        "If the rent is greater than zero per cent of the wages, the award is $20.",
+        "If the rent is more than zero in June, the award is $20.",
+        "If the rent is more than zero (as line 3 shows), the award is $20.",
+        "If the rent is more than zero $20 is the award.",
     ],
 )
 def test_a_clause_with_a_zero_in_another_form_is_read_as_before(clause):
@@ -242,13 +246,14 @@ def test_a_clause_with_a_zero_in_another_form_is_read_as_before(clause):
         " (0), the award is $20.",
         ", the award is $20.",
         ", then the award is $20.",
+        " and the worker is blind.",
         ", only if the worker is blind.",
     ],
 )
-def test_not_zero_ends_with_a_stop_or_goes_on_in_one_of_three_ways(end):
+def test_not_zero_is_no_form_of_the_comparison(end):
     clause = f"The award changes if the rent is not zero{end}"
     assert sc._source_exception_effect_requirement(clause) == "zero"
-    assert _asked(clause) == "change"
+    assert _asked(clause) == "zero"
 
 
 # A hyphen of any kind, a line end or an invisible sign beside it, or a blank alone.
@@ -270,11 +275,12 @@ JOINED = [
 
 
 @pytest.mark.parametrize("sign", JOINED, ids=ascii)
-def test_not_zero_rated_is_no_comparison(sign):
+def test_zero_rated_is_no_comparison(sign):
     for clause in (
         "The award is $20 if the supply is not zero{}rated.",
         # Read as a comparison, it would hide its "not" beside the real one.
         "If the price is more than zero, the supply is not zero{}rated.",
+        "The award is $20 if the supplies are more than zero{}rated.",
     ):
         clause = clause.format(sign)
         assert sc._source_exception_effect_requirement(clause) == "zero"
@@ -291,14 +297,11 @@ def test_not_zero_rated_is_no_comparison(sign):
         "? The award is $20.",
         ") the award is $20.",
         " (0), the award is $20.",
-        " the award is $20.",
-        " “the award” is $20.",
-        " (as line 3 shows), the award is $20.",
-        " $20 is the award.",
-        " 20 dollars are paid.",
+        " and the worker is blind.",
+        " but the worker is blind.",
     ],
 )
-def test_a_comparison_ends_with_a_word_or_a_stop(end):
+def test_a_comparison_ends_with_a_stop_or_goes_on_with_and_or_but(end):
     clause = f"The award changes if the rent is more than zero{end}"
     assert sc._source_exception_effect_requirement(clause) == "zero"
     assert _asked(clause) == "change"
@@ -350,7 +353,7 @@ def test_a_negation_or_an_ending_beside_the_comparison_keeps_the_zero(words):
         "The award is payable if the worker is blind.",
         "The award increases if the rent goes to more than zero.",
         # The greater of two amounts can change either way.
-        "The award shall be allowed at $50 (or, if greater, the balance exceeds zero (0)).",
+        "The award shall be allowed at $50 (or, if greater, the balance greater than zero (0)).",
     ],
 )
 def test_a_clause_without_a_zero_is_read_as_before(clause):

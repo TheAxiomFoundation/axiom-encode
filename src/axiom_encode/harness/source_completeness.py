@@ -55924,18 +55924,11 @@ def _source_exception_effect_requirement(text: str) -> str:
 
 
 # "Equal to or greater than zero" can be a floor, so a comparison after "or" isn't here.
-# Behind it stands a full stop, a comma or the like, or a blank and a word. A hyphen of any
-# kind, or a word that begins with "rat", can make it "zero-rated"; "rather" is out too.
-# "Not zero" needs more: "must not zero out" and "are not zero income cases" are no
-# comparisons, "for one who is not zero" can leave out a word, and "is not zero, but
-# standard rated" goes on. "Above" can point to a place, so it isn't here.
+# Behind it stands a full stop, a comma or the like, "and" or "but". Before another word or
+# sign the zero can belong to what follows: "zero-rated", or "charge on each limit that the
+# price is greater than zero per cent".
 _COMPARISON_WITH_ZERO = re.compile(
-    r"(?<!\bor )(?:"
-    r"\b((?:greater|more) than|exceeds) zero(?: \(0\))?"
-    r"(?=$|[,.;:?)]| (?!rat)[a-z0-9$(“])"
-    r"|(?<!\bwho )(?<!\bwhich )(?<!\bthat )"
-    r"\b((?:is|are|was|were) not) zero(?: \(0\))?"
-    r"(?=$|[.;:?)]|, (?:only if|the|then)\b))",
+    r"(?<!\bor )\b((?:greater|more) than) zero(?: \(0\))?(?=$|[,.;:?)]| (?:and|but)\b)",
     flags=re.IGNORECASE,
 )
 # An extra on the safe side, not a complete list: beside one of these words the pair still
@@ -55970,7 +55963,7 @@ def _pair_effect_requirement(
     ):
         return requirement
     other = _source_exception_effect_requirement(
-        _COMPARISON_WITH_ZERO.sub(lambda found: f"{found[1] or found[2]} five", clause)
+        _COMPARISON_WITH_ZERO.sub(r"\1 five", clause)
     )
     return requirement if other == "exclude" else other
 
