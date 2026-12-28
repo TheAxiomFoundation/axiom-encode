@@ -107,9 +107,11 @@ ENCODE_INPUT_PATHS = (
     "src/axiom_encode/harness/coverage_index.py",
     "src/axiom_encode/harness/context_budget.py",
     "src/axiom_encode/harness/importer_interface.py",
+    "src/axiom_encode/harness/split_offer.py",
     "src/axiom_encode/harness/dependency_stubs.py",
     "src/axiom_encode/harness/start_date_evidence.py",
     "src/axiom_encode/harness/text_number_forms.py",
+    "src/axiom_encode/harness/text_unchanged_since.py",
     "src/axiom_encode/harness/publisher_history_notes.py",
 )
 _PULL_REQUEST = re.compile(r"^Merge pull request #(\d+) from \S+?/(\S+)$")

@@ -182,7 +182,7 @@ uv run axiom-encode contributor run           # the one command
 runtime floor or newer than the signing version (the version on
 `origin/main`); its attestation is missing, names another version, or names a
 build commit that is not on main's first-parent line, that declares another
-version, or that does not contain the floor commit; your checkout is not the signing version; `rulespec-us` is not clean at
+version, or that does not contain the floor commit; your checkout is not the signing version, or does not contain the merge of that version's bump on `origin/main` (a checkout at a bump's own commit, a shallow clone, or a folder that git cannot read); `rulespec-us` is not clean at
 `origin/main`; an API key or provider variable is set (names are listed;
 `--allow-env-names` starts anyway and still removes them for the runner); the
 `gh` login is not `person`; the Codex login file is missing; another encode or
@@ -287,8 +287,8 @@ A branch is refused unless all of these hold:
    base that is an ancestor of `origin/main`.
 2. Its change set is exactly one added module and its added companion (the
    admission scope rule of the promotion lane). Any change to
-   `.axiom/index/provisions_to_rules.json` is refused: this is stricter than
-   the lane on purpose, because `publish` never changes the index.
+   `.axiom/index/provisions_to_rules.json` is refused, as in the lane;
+   `publish` never changes the index.
 3. Both files are regular files (mode `100644`): no symlink, gitlink or
    executable. Neither is on `origin/main`.
 4. The module has `source_verification.corpus_citation_path` and

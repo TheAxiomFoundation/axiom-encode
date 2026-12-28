@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from axiom_encode import dated_rule_join, program_amounts, program_compiled
+from axiom_encode.program_amounts import versions_missing
 from axiom_encode.program_assemble import run_programs
 from axiom_encode.program_compiled import (
     CompileError,
@@ -21,6 +22,7 @@ from axiom_encode.program_compiled import (
     Tools,
     compile_program,
 )
+from axiom_encode.program_stops import AN_ANSWER
 from axiom_encode.program_year_join import (
     CHECKOUT_RULE_PATH,
     require_each_name_once,
@@ -640,6 +642,145 @@ def test_days_that_do_not_exist_are_refused(folder: Path) -> None:
             run_programs(_argv(folder, days=days))
         assert stopped.value.code == 2
     assert run_programs(_argv(folder, days=YEAR[::-1])) == 2
+
+
+def test_an_answer_ends_before_the_program_does() -> None:
+    """Its last day is the last one on which its month can begin."""
+
+    page = _derived("out", (_asked("pay"), "2020-01-01", "2027-06-30"))
+    answer = _an_answer("Month", (YEAR[0], "2027-12-01"))
+    asked = [["answer_out"], "2027-01-01", "2027-12-31"]
+    # Until then, what it reads has to be there.
+    gap = ("answer_out", "2027-07-01", f"{PAGES}/page#out")
+    assert versions_missing(_program(page, answer), *asked) == [gap]
+    page = _derived("out", (_asked("pay"), "2020-01-01"))
+    assert versions_missing(_program(page, answer), *asked) == []
+    undated = _program(page, answer | {"versions": []})
+    with pytest.raises(CompileError, match="no assembled program has answers for"):
+        versions_missing(undated, *asked)
+    # Nothing else may end before the program does.
+    for change in (
+        {"source": "a page"},
+        {"id": f"{PAGES}/page#answer_out"},
+        {"name": "out_answer"},
+    ):
+        other = answer | change
+        lacks = versions_missing(_program(page, other), [other["name"]], *asked[1:])
+        assert [day for _, day, _ in lacks] == ["2027-12-02"]
+
+
+def _an_answer(period: str, *days: tuple[str, str]) -> dict:
+    """``answer_out`` as the assembler writes it, with a version for each time."""
+
+    answer = _derived("answer_out", *((_rule("out"), *one) for one in days), id=None)
+    return answer | {"source": f"{AN_ANSWER}{PAGES}/page#out", "period": period}
+
+
+@pytest.mark.parametrize(
+    ("period", "days"),
+    [
+        # A hole, and a second version on top of the first one.
+        ("Month", [(YEAR[0], "2027-06-01"), ("2027-08-01", "2027-12-01")]),
+        ("Month", [(YEAR[0], "2027-12-01"), ("2027-06-01", "2027-06-01")]),
+        # No month or year begins on the last day, or there's no last day.
+        ("Month", [(YEAR[0], "2027-06-30")]),
+        ("Year", [(YEAR[0], YEAR[1])]),
+        ("Year", [(YEAR[0], "2027-04-01")]),
+        ("Month", [(YEAR[0],)]),
+        # More than twelve months, and a period that no answer has.
+        ("Month", [(YEAR[0], "2028-01-01")]),
+        ("Week", [(YEAR[0], "2027-12-01")]),
+    ],
+)
+def test_an_answer_with_other_days_is_refused(period, days) -> None:
+    page = _derived("out", (_asked("pay"), "2020-01-01"))
+    program = _program(page, _an_answer(period, *days))
+    for ask in (versions_missing, program_amounts.numbers_reached):
+        with pytest.raises(
+            CompileError, match=f"has answers for these days: .*{period}"
+        ):
+            ask(program, ["answer_out"], *YEAR)
+
+
+@pytest.mark.parametrize(
+    ("period", "ends", "asked", "listed"),
+    [
+        ("Month", "2027-01-01", ("2027-01-01", "2027-01-31"), ["41"]),
+        ("Month", "2027-01-01", ("2027-02-01", "2027-02-28"), None),
+        ("Month", "2027-01-01", ("2026-12-01", "2027-01-31"), None),
+        ("Month", "2027-12-01", ("2027-03-01", "2027-09-30"), ["63"]),
+        ("Year", "2027-01-01", YEAR, ["41", "63"]),
+        # No year begins and ends in these nine months.
+        ("Year", "2027-01-01", ("2027-01-01", "2027-09-30"), None),
+    ],
+)
+def test_an_answer_is_asked_for_its_own_time_only(period, ends, asked, listed) -> None:
+    page = _derived("out", (_row("part"), "2020-01-01"))
+    part = _parameter("part", (41, "2020-01-01"), (63, "2027-02-01"))
+    program = _program(page, part, _an_answer(period, (YEAR[0], ends)))
+    if listed:
+        found = program_amounts.numbers_reached(program, ["answer_out"], *asked)
+        parts = [one.version.numbers[0].says for one in found if one.item[1] == "part"]
+        assert parts == listed
+        assert versions_missing(program, ["answer_out"], *asked) == []
+        return
+    for ask in (versions_missing, program_amounts.numbers_reached):
+        with pytest.raises(
+            CompileError, match="no answer from .*, only from 2027-01-01 to"
+        ):
+            ask(program, ["answer_out"], *asked)
+
+
+def test_all_answers_are_of_one_program() -> None:
+    page = _derived("out", (_asked("pay"), "2020-01-01"))
+
+    def ask(*answers: tuple[str, str], last=YEAR[1]) -> list:
+        made = [
+            _an_answer(period, (YEAR[0], ends)) | {"name": f"answer_{place}"}
+            for place, (period, ends) in enumerate(answers)
+        ]
+        names = [answer["name"] for answer in made]
+        return versions_missing(_program(page, *made), names, YEAR[0], last)
+
+    months, year = ("Month", "2027-12-01"), ("Year", YEAR[0])
+    assert ask(months, year) == ask(months, months) == []
+    # The answer of a shorter program, also if only its own days are asked.
+    for other in (months, year):
+        with pytest.raises(CompileError, match="no assembled program has answers for"):
+            ask(("Month", "2027-11-01"), other, last="2027-11-30")
+
+
+def test_an_answer_that_another_output_reads_has_to_be_there() -> None:
+    page = _derived("out", (_asked("pay"), "2020-01-01"))
+    more = _derived("more", (_rule("answer_out"), "2020-01-01"))
+    program = _program(page, _an_answer("Month", (YEAR[0], "2027-12-01")), more)
+    rule = "answer_out"
+    assert versions_missing(program, ["more"], *YEAR) == [("more", "2027-12-02", rule)]
+
+
+@pytest.mark.parametrize(("period", "last"), [("Month", "12-01"), ("Year", "01-01")])
+def test_an_amount_is_read_until_the_answered_period_ends(period, last) -> None:
+    answer = _an_answer(period, (YEAR[0], f"2027-{last}"))
+    page = _derived("out", (_row("part"), "2020-01-01"))
+    asked = ["answer_out"], *YEAR
+
+    def program(*versions: tuple) -> Program:
+        return _program(page, answer, _parameter("part", *versions))
+
+    def amounts(program: Program) -> list[tuple]:
+        found = program_amounts.numbers_reached(program, *asked)
+        found = [one for one in found if one.item[1] == "part"]
+        return [(one.version.numbers[0].says, one.older, one.until) for one in found]
+
+    assert amounts(program((7, "2020-01-01"))) == [("7", True, YEAR[1])]
+    # The amount ends before the last month or in the middle of it.
+    for ends, day in (("2027-11-30", "2027-12-01"), ("2027-12-15", "2027-12-16")):
+        gap = ("answer_out", day, f"{PAGES}/page#part")
+        ended = program((7, "2020-01-01", ends))
+        assert versions_missing(ended, *asked) == [gap]
+    both = program((7, "2020-01-01", "2027-12-15"), (9, "2027-12-16"))
+    assert amounts(both) == [("7", True, "2027-12-15"), ("9", False, YEAR[1])]
+    assert versions_missing(both, *asked) == []
 
 
 # --- the build ---------------------------------------------------------------------
