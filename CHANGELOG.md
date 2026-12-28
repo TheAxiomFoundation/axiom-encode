@@ -1,3 +1,7 @@
+## 0.2.2582
+
+- Release page headers and proven section references from numeric recall (#3089)
+
 ## 0.2.2581
 
 - Release numbers that only point to a section, form or code (#3069)
