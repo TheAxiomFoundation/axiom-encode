@@ -199,6 +199,7 @@ from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .us_code_source_labels import read_unit_source_label
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
 if TYPE_CHECKING:
@@ -14009,6 +14010,12 @@ def _paths_from_source_reference(
                         same_unit_reference=same_unit_reference,
                     )
                 )
+    if us_source:
+        # `26 USC 170(p), including paragraphs (1) and (2)` cites the unit itself
+        # and then names parts of it.
+        label = read_unit_source_label(value, corpus_citation_path)
+        if label is not None and not label.remarks:
+            paths.update(path for path in label.paths if path or not paths)
     if not paths:
         paths.add(())
     return paths

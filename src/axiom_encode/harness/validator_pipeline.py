@@ -308,6 +308,7 @@ from .start_date_evidence import (
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
+from .us_code_source_labels import read_unit_source_label
 
 logger = logging.getLogger(__name__)
 
@@ -28090,6 +28091,8 @@ def find_out_of_scope_rule_source_issues(
             _normalized_target_within(source_target, requested_target)
             for source_target in source_targets
         ):
+            continue
+        if read_unit_source_label(source, requested_source) is not None:
             continue
         name = str(rule.get("name") or f"rules[{index}]")
         issues.append(

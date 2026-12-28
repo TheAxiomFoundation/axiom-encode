@@ -1703,6 +1703,31 @@ When a rule reads imported values in a condition or as a plain result, the findi
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.
 
+## Source labels inside a U.S. Code unit
+
+The Code numbers the parts of a section in one order: (a), (1), (A), (i), (I),
+(aa), (AA). So the form of a label says at which level it stands. For a unit
+`us/statute/...`, a rule's `source:` is read as a whole
+(`harness/us_code_source_labels.py`) when it begins with a full citation of the
+unit or of a part of it, and then holds only:
+
+- **labels with one possible place:** in `42 USC 18795a(c)(4), (A)(i)-(ii)` the
+  part is (c)(4)(A), because (A) is a subparagraph. A label can stand at most one
+  level below the last citation. `(p)(1)` after `170(p)` restates its parent.
+- **the name of the level, `including` and `chapeau`:** `including paragraphs (1)
+  and (2)`, `chapeau and (B)`. After `including`, a label stands below the
+  provision before that word.
+- **at the end, a remark in lower case without a number or a label:** `proviso`,
+  `second sentence, security`.
+
+If every part lies in the unit, the scope check doesn't refuse the label. The
+complete-source check counts the parts for a derived output, but not when a remark
+follows, because the remark may narrow them. Everything else keeps the reading that
+it had: another section or subsection, an exclusion (`except paragraph (2)`), a
+label with two possible places (`152(b)(3)(B), (i)`), a word with a capital letter.
+
+A label in the unit says nothing about the content of the rule.
+
 ## Printed columns by household size
 
 On a page that holds only complete income tables by household size, the
