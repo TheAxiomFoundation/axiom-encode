@@ -1,8 +1,11 @@
 """Narrow, editable prompt surfaces for eval-suite tuning experiments."""
 
+import contextlib
 import json
 from collections.abc import Sequence
 from datetime import date
+
+from axiom_encode.harness.companion_period_start import first_month_from
 
 
 def render_uk_legislation_guidance() -> str:
@@ -308,11 +311,28 @@ def render_start_basis_guidance(
             "with an explicit unresolved-context blocker that names the missing "
             "start-date evidence."
         )
+    # A month's case runs on the version of the month's first day, so the month of
+    # a start inside it has none (#2940). The snapshot day is not named here: the
+    # evidence floor beside it is a first day.
+    offered = {day for day, _names in metadata_dates}
+    offered |= {day for day in (heading_start, unchanged_since) if day is not None}
+    months = []
+    for day in sorted(offered):
+        with contextlib.suppress(ValueError):  # the calendar's last month
+            if day.day > 1:
+                months.append(f"`{first_month_from(day)}` for `{day.isoformat()}`")
+    test_months = (
+        "\n  A case runs on the version in force on the first day of its period, "
+        "so the month in which a rule starts after the first day is too early. "
+        f"The first test period of a `period: Month` rule is {', '.join(months)}."
+        if months
+        else ""
+    )
     return f"""
 - Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the {last_basis} when nothing else states a date. The bases for this unit are:
 {numbered}{snapshot_note}
   {preference}
 - Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.
 - The evidence floor is a calendar convention, not a claimed legal commencement date. Its calculation only rounds `source_as_of` to the start of a calendar month. Do not call it an effective date or a commencement date in names, summaries or tests.
-- Put every companion test period on or after the start date you choose.
+- Put every companion test period on or after the start date you choose.{test_months}
 """

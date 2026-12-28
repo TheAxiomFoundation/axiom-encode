@@ -176,6 +176,17 @@ TARGETS: tuple[Target, ...] = (
         expects=("`2024-01-01` (`effective_date`)",),
     ),
     Target(
+        "us-manual-dated-mid-month",
+        "us-me/manual/example/program-manual/section-2/block-6",
+        "policies/example/program-manual/section-2/block-6.yaml",
+        "A household that reports a change keeps its benefit for the month.\n",
+        attestation=(
+            ("row", {"source_as_of": "2024-03-15", "expression_date": "2024-03-15"}),
+        ),
+        row_metadata=(("effective_date", "2024-01-05"),),
+        expects=("`2024-01-05` (`effective_date`)",),
+    ),
+    Target(
         "us-manual-printed-date",
         "us-me/manual/example/program-manual/section-2/block-4",
         "policies/example/program-manual/section-2/block-4.yaml",
