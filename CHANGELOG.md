@@ -1,3 +1,21 @@
+## 0.2.2573
+
+- Give the content read one standard for start dates (#3410)
+- Count every try and every drafting call in the run cost summary (#3125)
+- Settle small review points in tests, docs and one message (#3374)
+
+## 0.2.2572
+
+- End a CFR paragraph at the next one, or refuse the cut (#3402)
+- Refuse a start that rests only on a server date or an unprinted revision date (#3407)
+- Ask the content reader if the text decides once or for each item (#3388)
+- Publish the modules on RuleSpec main as attempts of the central queue (#3380)
+- Let other encoders claim a citation in the central queue (#3384)
+- End a US Code paragraph at the next one, or refuse the cut (#3399)
+- Refuse the page date as the start of amounts whose title names a past month (#3393)
+- Do not read the date of a cited register issue as a printed start (#3397)
+- Let the central queue's hold and attempt lists cover every citation (#3379)
+
 ## 0.2.2571
 
 - Offer the proved date of unchanged text in the encoder prompt (#3016)

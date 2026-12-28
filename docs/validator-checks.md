@@ -2307,8 +2307,10 @@ field beside it, the amount has no value, as before. So give the sum or the cell
 its own and assert that rule in each case. The engine works out the amount of every case,
 so a wrong asserted amount fails there. A reviewer looks at which rows a sum adds up,
 which amount a share is taken of, whether each sum counts each person once, and what
-decides which branch applies. A printed limit on such an amount ("more than $35") is
-refused as before, and so is a rounding on a sum.
+decides which branch applies. The reviewer also looks at which table and which key a cell
+reads, which amount and which relation a sum takes, and which words of the source name
+each of them. A printed limit on such an amount ("more than $35") is refused as before,
+and so is a rounding on a sum.
 
 The condition of such a sum or count may be a `Judgment` with `entity: Person` in the
 same file. It has one value for each person and none for the household. The check
@@ -2405,7 +2407,8 @@ join sections across at most one line break.
 
 The whole list must end at a sentence stop, a semicolon or the end of the text,
 optionally after a closing parenthesis. If another quantity follows the
-semicolon, all numbers stay asked for. A parenthetical such as
+semicolon directly or after “and”, “or” or “plus”, all numbers stay asked for.
+A parenthetical such as
 `(TAFDC, EAEDC and SSI only)` may stand between the last section and that end
 when it contains at least two uppercase names of two to six letters, including
 one of at least four. Any other words behind it keep the numbers asked for.

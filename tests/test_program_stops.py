@@ -119,7 +119,7 @@ MONTH = {"start": "2026-01-01", "end": "2026-01-31"}
 
 
 @pytest.fixture
-def ask(program: Program, tmp_path: Path, real_engine, real_composer):
+def ask(program: Program, tmp_path: Path, real_engine, real_assembled_composer):
     """Build the program, then ask it: (output, inputs, members of relations)."""
 
     def run(*command, text: str | None = None) -> subprocess.CompletedProcess:
@@ -138,9 +138,8 @@ def ask(program: Program, tmp_path: Path, real_engine, real_composer):
     def answer(output: str, inputs=(), members=()) -> str:
         if not artifact.exists():
             assert program.check() == []
-            made = run(
-                real_composer, program.root / PROGRAM_FILE, "-o", composed, *root
-            )
+            options = (program.root / PROGRAM_FILE, "-o", composed, *root)
+            made = run(real_assembled_composer, *options)
             assert made.returncode == 0, made.stderr
             options = ("--program", composed, *root, "--output", artifact)
             made = run(real_engine.binary, "compile-composed", *options)

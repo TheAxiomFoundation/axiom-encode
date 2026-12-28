@@ -221,7 +221,9 @@ the `reference_run_id`. The block of each stream holds:
 | `unsettled` | not in the rate, always shown |
 | `close` | right or fault, and a reader whose vote decided calls it a close reading; it changes no verdict and no rate |
 | `start_wrong` | two votes for a wrong start date |
-| `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
+| `start_no_basis` | two votes that the only date of the section is of a kind that starts nothing. It is no fault of the module and no right start |
+| `start_basis_not_known` | two votes that the only date of the section is one whose kind the packet does not show. It is no fault of the module and no right start |
+| `start_not_shown` | two votes that the packet does not show the start: any answer but right |
 | `start_contradicts` | votes for a right start on a basis that shows none |
 | `fault_classes` | the class of each fault that its readers name, such as a missing condition, one answer for several items (`per_item`) or an output name that is too wide; two names for one error stand joined |
 | `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
@@ -274,8 +276,39 @@ lower bound.
    votes and 0.84 for formulas. The brief defines `0001-01-01` as a
    placeholder, which is never right. For each start the reader copies the words
    that make it a start and names its basis: words of the text, a row field that
-   states an effective date, the capture of the text, an edition line, a date of
-   a person or a deadline, or nothing. An edition line alone shows no start.
+   states an effective date, a revision date of the section, a proof that the
+   text stood unchanged, the capture of the text, an edition line, a date of an
+   unknown kind, a date of a person or a deadline, or nothing. An edition
+   line or a date of an unknown kind alone shows no start.
+
+   Brief version 5 has one standard for the dates of a source. The day of the
+   copy is `source_as_of`. The kind of `expression_date` differs from source
+   to source. The effective or revision date of the section itself is a
+   basis, and a start at the capture beside it is `wrong`. The day of a file
+   on a server, a date in a file name, a date of the whole manual, a
+   "Reviewed" line and a list of transmittals are no basis: when the section
+   has only such a date, the answer is `no_basis`. When the packet does not
+   show the kind of the only date, the answer is `basis_not_known`, with its
+   own count. The fields `manual_effective_date` and `manual_revision_date`
+   date the whole manual. A start at the capture stays right when neither
+   the row, the page nor the text prints any date for the section; the day
+   of the copy is no such date. The proof that the text stood unchanged
+   since a day takes the place of the start at the capture. A read under an
+   older brief is another series.
+
+   The start rule of the validator is not yet the same as this standard. The
+   readers are not told this; the brief says only that other checks follow other
+   rules. Known differences:
+
+   | Case | Standard of the read | Start rule of the validator |
+   |---|---|---|
+   | A line "Revised" or "Effective Date" of the section stands in another block of its page | a start at the capture is wrong | the rule does not see it until the corpus field exists |
+   | `text_unchanged_since` beside an `expression_date` that nothing explains | accepted | refused by the rule; change planned in encoder #3006 |
+   | October 1 from a fiscal year that the United States Code or the CFR names in one of the forms A to E of the closed list in the brief | accepted; an example or a title that names a fiscal year is no basis | refused by the rule until the fiscal-year PR |
+   | January 1 from "For the 2023 income tax year and each income tax year thereafter" in a codified State title | accepted for the rule that quotes the words | refused by the rule until the fiscal-year PR |
+   | A start on an `expression_date` that nothing explains, without another date | `basis_not_known` | accepted by the rule; change planned in encoder #3006 |
+   | A start on `manual_effective_date` or `manual_revision_date`, without a date of the section | `no_basis` | accepted by the rule |
+   | A start at the capture beside only the day on which the file was changed on the server | `no_basis` | can be accepted by the rule |
 7. **Program.** Each reader names the program of the unit from the text. This
    checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
