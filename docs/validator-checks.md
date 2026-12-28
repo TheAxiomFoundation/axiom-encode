@@ -2723,35 +2723,49 @@ answers the clause, so a second output that ignores the exception isn't refused 
 `complete-source-unit:tests/exception-pair-missing` reads from each clause what its pair
 of cases has to show. For "If the worker is blind, the award is zero" that is an award of
 zero, and the finding says `[zero]`. "If the claim is more than zero, the credit is $10"
-compares an amount with zero and makes nothing zero. A comparison with zero counts like one
-with any other number: the check reads the clause as if it said "more than five", and the
-finding says `[change]` or `[enable]`.
+compares an amount with zero and makes nothing zero. The check reads such a comparison as
+if it said "more than five". If nothing else in the clause asks for a zero, the finding
+then says `[change]` or `[enable]`.
 
-It does so for "greater than zero", "more than zero", "above zero", "exceeds zero" and "not
-zero", also with "(0)" behind them, if a word or a stop such as a comma follows. This is
-only about clauses that the check takes for an effect of zero as they are printed, because
-"is", "equals", "becomes" or "set to" has a zero behind it. It reads every other clause as
-before.
+It knows a closed list of forms, with small or capital letters:
+
+| Form | What has to follow |
+|---|---|
+| "greater than zero", "more than zero", "exceeds zero" | the end of the clause; one of `, . ; : ? )`; or a blank and then a letter from a to z, a digit, `$`, `(` or `“`. A word that begins with "rat" doesn't count, such as "rated" or "rather" |
+| "is not zero", also with "are", "was" or "were" | the end of the clause; one of `. ; : ? )`; or ", only if", ", the" or ", then" |
+
+"(0)" can stand between the form and what follows. A form directly behind "or" doesn't
+count: "equal to or greater than zero" can be a floor. "Is not zero" doesn't count directly
+behind "who", "which" or "that" either.
+
+If the word "zero", or a number that the check reads as 0, also stands in the clause in
+another way, the clause is read as before. Examples:
+
+- "above zero", which can point to a place: "charge the buyer named above zero per cent";
+- "must not zero out the balance" and "they are not zero income cases";
+- "less than zero", "greater than 0" and "greater than zero" before a dash;
+- "zero-rated", with a hyphen or a blank.
+
+The check looks for the forms only in a clause that it takes for an effect of zero as it is
+printed. It does that, for example, if "is", "equal", "become" or "set to" has a zero
+behind it.
 
 In such a clause the check takes the comparisons out and reads what is left. The pair still
-has to show a zero if that holds:
+has to show a zero if one of these holds:
 
-- Another zero, as a word or a number: "If the rent is more than zero, the award shall be
-  zero", "... is reduced to $0."
-- A negative effect: "not", "no", "unless", "denied", "forfeited" and the like. "... more
-  than zero but less than $10, ... will not receive a payment" gives nothing in other words.
+- There is another zero, as the word or as a number: "If the rent is more than zero, the
+  award shall be zero", "... is reduced to $0."
+- The check's reader for negative effects finds one, such as "not", "no", "unless",
+  "denied" or "forfeited". "... more than zero but less than $10, ... will not receive a
+  payment" gives nothing in other words.
+- One of these words stands there: "nil", "none", "nothing", "cease", "cessation", "end",
+  "termination", "loss", "disallowance" or "forfeiture", also as "ceases", "ended" or
+  "losses". They are an extra on the safe side and count whatever they mean there. The list
+  isn't meant to be complete.
+- The clause would take something away with "five" in place of "zero".
 
-A short list of fixed words is an extra on the safe side. With one of them the pair has to
-show a zero too, whatever the word means there: "nil", "none", "nothing", "cease",
-"cessation", "end", "termination", "loss", "disallowance" and "forfeiture". The list isn't
-meant to be complete.
-
-The pair also has to show a zero if the clause would take something away with "five" in
-place of "zero", or if "or" stands before the comparison: "equal to or greater than zero"
-can be a floor. "Less than zero", "greater than 0" and "zero-rated", with a hyphen of any
-kind or a blank, are read as before. So is a relation between two amounts: for "If the
-credit exceeds the tax, the refund is greater than zero" the pair on that relation still
-has to show a refund of zero.
+A relation between two amounts is read as before. For "If the credit exceeds the tax, the
+refund is greater than zero" the pair on that relation still has to show a refund of zero.
 
 ## A companion period that begins before the start
 

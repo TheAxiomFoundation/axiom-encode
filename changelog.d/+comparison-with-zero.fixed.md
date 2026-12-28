@@ -1,1 +1,1 @@
-The paired-case check no longer takes "is greater than zero" in a condition for an amount that becomes zero.
+The paired-case check reads a closed list of comparisons with zero, such as "is greater than zero" before a comma, like a comparison with five. Such a comparison alone no longer makes it ask for a case with a result of zero.
