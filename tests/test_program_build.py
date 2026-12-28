@@ -546,7 +546,7 @@ def test_a_second_name_of_a_page_is_no_place_to_write(
     assert page.read_bytes() == before
 
 
-@pytest.mark.parametrize("flag", ["--emit", "--json", "--check"])
+@pytest.mark.parametrize("flag", ["--emit", "--json", "--check", "both"])
 @pytest.mark.parametrize("place", ["none/out", "loop"])
 def test_a_place_where_nobody_can_write_hides_no_result(
     program: Program, tmp_path: Path, capsys, flag: str, place: str
@@ -555,6 +555,9 @@ def test_a_place_where_nobody_can_write_hides_no_result(
     options = ["--root", str(program.root), "--slot-map", str(program.slots)]
     if flag == "--check":
         options += ["--check", *KEY, "--json", str(tmp_path / place)]
+    elif flag == "both":
+        options += ["--dry-run", "--emit", str(tmp_path / "program.yaml")]
+        options += ["--json", str(tmp_path / place)]
     else:
         options += ["--dry-run", flag, str(tmp_path / place)]
     if flag != "--emit":
@@ -566,6 +569,23 @@ def test_a_place_where_nobody_can_write_hides_no_result(
         assert "it answers from " in said.out
     else:
         assert "it is not on the list of facts" in said.out + said.err
+
+
+def test_the_report_is_out_before_a_file_is_written(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    screen, said = io.TextIOWrapper(io.BytesIO(), encoding="utf-8"), []
+    monkeypatch.setattr(pa.sys, "stdout", screen)
+
+    class Place(type(tmp_path)):
+        def write_bytes(self, data: bytes) -> int:
+            said.append(screen.buffer.getvalue().decode())
+            return super().write_bytes(data)
+
+    print("the report")
+    assert pa.write_all("a command", (Place(tmp_path / "out"), b"the file"))
+    assert said == ["the report\n"]
+    assert (tmp_path / "out").read_bytes() == b"the file"
 
 
 def test_a_terminal_that_only_knows_ascii_gets_every_refusal(

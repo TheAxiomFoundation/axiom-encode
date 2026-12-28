@@ -130,7 +130,8 @@ pins another commit as ``composer_ref`` than the one that runs.
 
 Exit code: 0 no refusal (``--check``: pass), 1 at least one refusal, an open
 name included (``--check``: any failure, inputs that do not load included), 2 bad
-command line (``--dry-run``: also bad input).
+command line (``--dry-run``: also bad input) or a file of ``--emit`` or ``--json`` that
+can't be written, whatever else there is to say.
 """
 
 from __future__ import annotations
@@ -3583,7 +3584,8 @@ def check_all(
 
 
 def _run_check(options: argparse.Namespace) -> int:
-    """``--check`` / ``--check-all``: 0 pass, 1 any failure, 2 bad command line."""
+    """``--check`` / ``--check-all``: 0 pass, 1 any failure, 2 bad command line or no
+    place for the file."""
 
     from axiom_encode.program_build import load_means
 
@@ -3690,7 +3692,7 @@ def is_inside(path: Path, folder: Path) -> bool:
 
 
 def no_place(flag: str, path: Path | None, root: Path) -> str | None:
-    """Why a command doesn't write to ``path``; ``None``: it does."""
+    """Why a command doesn't write to ``path``; ``None``: it may try."""
 
     if path is None:
         return None
@@ -3702,8 +3704,10 @@ def no_place(flag: str, path: Path | None, root: Path) -> str | None:
 
 
 def write_all(command: str, *files: tuple[Path, bytes]) -> bool:
-    """Write the files, or say which one can't be written. The report is out by then."""
+    """Write the files in turn, or say which one can't be written. The report is out by
+    then, and so are the files before that one."""
 
+    print(end="", flush=True)  # Into a file or a pipe, it would wait otherwise.
     for path, data in files:
         try:
             path.write_bytes(data)
@@ -3724,6 +3728,8 @@ def _are_one_file(one: Path, other: Path) -> bool:
     one, other = one.resolve(), other.resolve()
     if one.exists() or other.exists():
         return one.exists() and other.exists() and one.samefile(other)
+    if not (one.parent.is_dir() and other.parent.is_dir()):
+        return one == other  # Nobody can write there, and ``write_all`` says so.
     if not one.parent.samefile(other.parent):
         return False
     with tempfile.TemporaryDirectory(dir=one.parent) as folder:
