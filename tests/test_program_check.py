@@ -428,6 +428,14 @@ def test_a_stale_record_on_main_is_a_note_for_other_changes(
     assert f"::notice title=Program files::On main already: {RECORD}: " in said
 
 
+def test_touching_a_program_refuses_its_stale_record(stale, monkeypatch):
+    sentence = f"{RECORD}: the amounts have changed"
+    monkeypatch.setattr(
+        scripts, "years_check", lambda change, before, after: [sentence]
+    )
+    assert stale.refused({SNAP: stale.read(SNAP) + "\n"}) == [sentence]
+
+
 def test_a_stale_record_is_refused_if_the_change_touches_what_it_is_about(
     stale,
 ) -> None:

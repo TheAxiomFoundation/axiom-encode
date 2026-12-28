@@ -1,0 +1,1 @@
+When a reviewed reading names a missing evidence file, the error names the file. When the list of reviewed readings can't be used for any reason, the encoder logs one warning per process that says why.

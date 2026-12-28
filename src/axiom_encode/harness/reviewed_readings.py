@@ -1,7 +1,9 @@
 """Exact source readings and their replacement case obligations."""
 
 import json
+import logging
 import re
+import threading
 import unicodedata
 from datetime import date
 from decimal import Decimal
@@ -12,10 +14,14 @@ from pathlib import Path
 import yaml
 
 from ..generalist_review_chunks import _marked_block
-from . import proven_readings
+from . import decided_elsewhere, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
+
+logger = logging.getLogger(__name__)
+_warning_lock = threading.Lock()
+_warned = False
 
 ROOT = Path(__file__).resolve().parents[3]
 EFFECTS = ("raises", "lowers")
@@ -28,10 +34,13 @@ EXTRA = {
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
+    "decided_elsewhere": "decided_by",
     "joined_words": "pairs",
     "amount_row": "signs",
     "no_amount": "numbers",
 }
+# These settle one whole condition and hold a question for the reviewer.
+ASKS = {"decided_by": decided_elsewhere}
 
 
 def require(ok):
@@ -54,6 +63,45 @@ def words(groups):
         require(isinstance(group, list) and len(group) >= 2)
         for word in group:
             require(isinstance(word, str) and word.isascii() and word.isalnum())
+
+
+def _name(row, field):
+    """A name without its spaces, ``@`` and capitals: ``X`` and ``@x`` are one name."""
+    return " ".join(row[field].split()).removeprefix("@").casefold()
+
+
+def reviews_itself(row):
+    """Whether the reviewer is the author."""
+    return _name(row, "author") == _name(row, "reviewer")
+
+
+def pending(row):
+    """Whether no one has reviewed the entry yet."""
+    return _name(row, "reviewer") == registry.PENDING_REVIEWER
+
+
+def check_review(row):
+    """The review fields that every reviewed reading has: who, when, evidence."""
+    registry._literal(row["review_evidence"], "review_evidence")
+    require(row["review_evidence"].strip())
+    for field in ("author", "reviewer"):
+        registry._one_line(row[field], field)
+    require(not reviews_itself(row))
+    path = Path(row["review_evidence"])
+    require(not path.is_absolute() and ".." not in path.parts)
+    if in_checkout():
+        require((ROOT / path).resolve().is_relative_to(ROOT))
+        if not (ROOT / path).is_file():
+            raise ValueError(
+                f"invalid reviewed reading: no evidence file at {row['review_evidence']}"
+            )
+    if pending(row):
+        require(row["reviewed_at"] is None and not registry.owner_review_is_required())
+    else:
+        require(
+            registry._review_date(registry._one_line(row["reviewed_at"], "date"))
+            <= registry.utc_today()
+        )
 
 
 # The one form of clause that an entry for a fixed fact can stand for, whole:
@@ -393,13 +441,18 @@ def parse(raw):
             else:
                 validate_numbers(row)
         else:
-            require(set(row) == fields)
+            asks = extra in ASKS
+            require(set(row) == fields - ({"operand_words"} if asks else set()))
             registry._literal(row["text"], "text")
             require(row["text"].strip())
-            words(row["operand_words"])
-        for key in ("citation_path", "review_evidence"):
-            registry._literal(row[key], key)
-            require(row[key].strip())
+            if asks:
+                require(ASKS[extra].valid(row))
+                questions = ASKS[extra].questions(row)
+                require(set(questions) <= set(row["reviewer_must_verify"]))
+            else:
+                words(row["operand_words"])
+        registry._literal(row["citation_path"], "citation_path")
+        require(row["citation_path"].strip())
         registry._digest(row["source_text_sha256"], "digest")
         start = row["physical_start"]
         require(type(start) is int and start >= 0)
@@ -412,35 +465,12 @@ def parse(raw):
             key = (*key, "no_amount")
         require(key not in entries)
         entries[key] = row
-        for field in ("author", "reviewer", "reason"):
-            registry._one_line(row[field], field)
+        registry._one_line(row["reason"], "reason")
+        check_review(row)
         for field in ("not_examined", "reviewer_must_verify"):
             require(isinstance(row[field], list) and row[field])
             for item in row[field]:
                 registry._one_line(item, field)
-        author, reviewer = (
-            " ".join(row[field].split()).casefold() for field in ("author", "reviewer")
-        )
-        require(author != reviewer)
-        path = Path(row["review_evidence"])
-        require(
-            not path.is_absolute()
-            and ".." not in path.parts
-            and (
-                not in_checkout()
-                or (ROOT / path).resolve().is_relative_to(ROOT)
-                and (ROOT / path).is_file()
-            )
-        )
-        if reviewer == registry.PENDING_REVIEWER:
-            require(
-                row["reviewed_at"] is None and not registry.owner_review_is_required()
-            )
-        else:
-            require(
-                registry._review_date(registry._one_line(row["reviewed_at"], "date"))
-                <= registry.utc_today()
-            )
         if extra == "pair":
             pair = row[extra]
             require(
@@ -485,7 +515,12 @@ def on_path(cite):
     """The entries for a path, whatever its text; none when the list isn't valid."""
     try:
         return tuple(r for r in load() if cite and cite == r["citation_path"])
-    except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
+    except (OSError, ValueError, TypeError, RecursionError, RuntimeError) as exc:
+        global _warned
+        with _warning_lock:
+            if not _warned:
+                _warned = True
+                logger.warning("Refused reviewed readings: %s", exc)
         return ()
 
 
@@ -555,7 +590,8 @@ def for_the_reviewer(cite, text):
 def lookup(cite, text):
     """The reviewed entries for this text, then the readings its words prove."""
     reviewed = matching(cite, text)
-    taken = [span(r) for r in reviewed]
+    # A condition that other modules decide says nothing about its numbers.
+    taken = [span(r) for r in reviewed if r["reading"] != "decided_elsewhere"]
     return reviewed + tuple(
         r
         for r in proven_readings.rows(cite, text)
@@ -1053,6 +1089,11 @@ def evaluate(
             if isinstance(i, dict) and i.get("name")
         }
         try:
+            if "decided_by" in row:
+                listed = [c for c in cases or [] if isinstance(c, dict)]
+                require(decided_elsewhere.shown(row, text, payload, listed))
+                accepted.append(row)
+                continue
             covering = {n: rules[n] for n in owners}
             if "fixed_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
@@ -1104,8 +1145,10 @@ def explain(issues, failures):
     from . import source_completeness as sc
 
     for _cite, row in failures:
-        words = " or ".join(" ".join(g) for g in row["operand_words"])
-        if "fixed_by" in row:
+        words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
+        if "decided_by" in row:
+            hint = decided_elsewhere.steps(row)
+        elif "fixed_by" in row:
             law = row["fixed_by"]
             hint = (
                 f" For `{row['text']}`, a law fixes the fact, so no pair inside its"
@@ -1157,7 +1200,7 @@ def explain(issues, failures):
             for i, issue in enumerate(issues)
             if getattr(issue, "check", None) in checks
         ]
-        if "fixed_by" in row:
+        if "fixed_by" in row or "decided_by" in row:
             # Only for this clause.
             listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
             found = [i for i in found if f"]: `{listed}`" in issues[i]]
@@ -1185,12 +1228,13 @@ def needs_pair(branch, text, rows):
     if not rows:
         return True
     if any(
-        row["reading"] == "fixed_by_law"
+        row["reading"] in ("fixed_by_law", "decided_elsewhere")
         and (row["physical_start"], row["text"]) == (branch.start, branch.text)
         for row in rows
     ):
-        # The phrase is the whole clause, in the one form that holds no other condition
-        # and no other result that a pair could show.
+        # The phrase is the whole clause: in the one form that holds no other condition
+        # and no other result that a pair could show, or with a pair for each output
+        # that a reviewer named for it.
         return False
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(

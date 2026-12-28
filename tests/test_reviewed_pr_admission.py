@@ -387,18 +387,11 @@ def test_mutable_files_cannot_hide_changed_workflow(api, hide_in_comparison):
     new = {**old, "sha": "e" * 40}
     api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"].append(old)
     api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"].append(new)
-    api[PR]["changed_files"] = 3
-    api[PR + "/files?per_page=100&page=1"].append(
-        {"filename": ".axiom/index/provisions_to_rules.json", "status": "modified"}
-    )
-    api[ROOT + f"/compare/{BASE}...{HEAD}"]["files"].append(
-        {
-            "filename": ".axiom/index/provisions_to_rules.json"
-            if hide_in_comparison
-            else workflow,
-            "status": "modified",
-        }
-    )
+    # The pull request's file list names the two unit files only.
+    if not hide_in_comparison:
+        api[ROOT + f"/compare/{BASE}...{HEAD}"]["files"].append(
+            {"filename": workflow, "status": "modified"}
+        )
     with pytest.raises(AdmissionError, match="immutable tree delta"):
         receipt = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
         # The reported two-call exploit must fail before a receipt exists.
@@ -407,27 +400,36 @@ def test_mutable_files_cannot_hide_changed_workflow(api, hide_in_comparison):
         revalidate_admission(receipt, fetch=api.__getitem__)
 
 
-def test_allowed_index_delta_and_unchanged_leaves(api):
-    index = ".axiom/index/provisions_to_rules.json"
-    old = {"path": index, "type": "blob", "mode": "100644", "sha": "d" * 40}
+def test_unchanged_leaves_are_not_part_of_the_delta(api):
     unchanged = {
         "path": "unrelated.yaml",
         "type": "blob",
         "mode": "100644",
         "sha": "f" * 40,
     }
-    api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"] += [old, unchanged]
-    api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"] += [
-        {**old, "sha": "e" * 40},
-        unchanged,
-    ]
+    for commit in (BASE, HEAD):
+        api[ROOT + f"/git/trees/{commit}?recursive=1"]["tree"].append(unchanged)
+    verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+
+
+@pytest.mark.parametrize("status", ["added", "modified"])
+def test_the_derived_index_is_refused(api, status):
+    """RuleSpec does not track it; every read agrees on the change here."""
+    index = ".axiom/index/provisions_to_rules.json"
+    old = {"path": index, "type": "blob", "mode": "100644", "sha": "d" * 40}
+    if status == "modified":
+        api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"].append(old)
+    api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"].append(
+        {**old, "sha": "e" * 40}
+    )
     api[PR]["changed_files"] = 3
     for files in (
         api[PR + "/files?per_page=100&page=1"],
         api[ROOT + f"/compare/{BASE}...{HEAD}"]["files"],
     ):
-        files.append({"filename": index, "status": "modified"})
-    verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+        files.append({"filename": index, "status": status})
+    with pytest.raises(AdmissionError, match="outside its new module scope"):
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
 
 
 @pytest.mark.parametrize(

@@ -147,6 +147,68 @@ A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
 
+## Reviewed date readings
+
+`src/axiom_encode/harness/data/reviewed_date_readings.jsonl` is a separate file
+with two uses. First, a reviewed replacement may keep the start of the replaced module
+only while the source states no date
+([start basis](validator-checks.md)). A text can print a date that starts
+nothing, such as the year in the name of an Act, or words such as `effective for
+the month` that start no rule. A record says so for one rule
+and one exact text, and then the printed dates are no barrier. It gives no start
+and no basis, and it has no effect on a new module. Second, a record can state
+that the rule was in force on a date (`in_force`). The start `2008-10-01` needs
+this statement, also when the text prints no date. The code checks only that the
+statement is there: the reviewer must read the source for it.
+
+Run `uv run python scripts/reviewed_date_reading_digest.py SOURCE.txt`. It prints
+the digest and each printed date with its offset, as the check finds them. Add
+one JSON object on one line:
+
+| Field | Meaning |
+|---|---|
+| `citation_path` | The requested corpus citation path of the unit. For a paragraph that is cut from a stored section, this is the path of the paragraph, not of the section. |
+| `source_text_sha256` | The digest of the unit text without outer whitespace. |
+| `rule` | The name of the one rule that the reading is about. |
+| `dates` | Every printed date in source order: `physical_start`, `text` (verbatim) and `reason`, one line that says why this date is no start of the rule. |
+| `in_force` | Optional: `start` (an ISO date) and `statement`, one line that says why the rule was in force on that date and where you read it. A replacement keeps `2008-10-01` only with it. `dates` may then be empty, when the text prints no date. |
+| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above, but `reviewer` is the GitHub login (`@name`) of a code owner of the file: a person answers for the reading. The author is another person or a model; `name` and `@Name` are one person. |
+
+The dates of a record must be exactly the places that the script prints. A date
+that the record misses, a second occurrence of the same date included, leaves
+the barrier in place. So does a date in the heading, the corpus metadata, an
+amendment document or a start-date proof text: no record covers those. A
+manual unit, a module on the list of known unsupported starts, and the default
+dates `1974-01-01`, `1990-01-01` and `2024-01-01` carry nothing, with or without a record.
+Neither does a capture date of the release, nor a rule of which the new module
+drops another start or changes an end date.
+
+A record lifts nothing when one of its dates agrees with a start of the same
+rule, in the old or the new module. Only the parts that the text prints count:
+for a start on `2008-10-01`, `October 1 of each year`, `October 2008`, `in 2008`,
+`2008-10` and `fiscal year 2009` all agree. A bare year in the name of an Act
+(`Act of 2008`, `the 2008 Act`) does not count. A day of each year
+(`each October 1`, `October 1 of every year`) is permitted in one case: the
+record also states with `in_force` that the rule was in force on that start. A
+day without these words (`takes effect on October 1`) stays refused. The code does not read a date in
+words, such as `the first day of the month after enactment`, as a calendar date.
+
+**Read the whole text yourself.** The script does not see every date. It finds
+nothing in a year in words (`nineteen hundred ninety-six`), in a month alone
+(`each October`), in `(10/08)` inside a sentence, in `'08` alone, or in `the
+effective date` when nothing says that it is the date of this law. Forms such as
+`P.L.260-2013` and `year-2008` are also missing. Words that date a start and hold
+a year (`takes effect under the Act of 2008 on the first day of the next month`)
+appear as the year only. For a range the code compares the printed ends, not the
+years between them (`fiscal years 2007 through 2010`, a start in 2008). A dated
+proof text of another kind than `effective_period` is not read. If such a form can
+be a start of the rule, do not approve the record.
+
+A pending review lifts nothing, also in a local run. A malformed line switches
+off the whole file. Run `uv run pytest tests/test_reviewed_date_readings.py`
+before you accept a review. The check does not examine the reasons: the reviewer
+must read the source and confirm each of them.
+
 ## What the module's reviewer reads
 
 The generalist reviewer of a module reads the entries for the module's unit: in
@@ -227,6 +289,80 @@ Record a listed place absent from both counts in `not_counted` only if it stands
 beside another listed number. Include the reason under its evidence table and
 replace each open finding during review.
 
+## Conditions that other modules decide
+
+A case can't set another module's output, so the check can't see that a pair of cases
+switches one. A `decided_elsewhere` entry names the yes or no outputs that decide a
+condition, and no amount, count or date. In place of `operand_words`, `decided_by` lists
+the exact addresses of two to twelve outputs:
+
+```json
+["us:statutes/7/9998#has_number", "us:statutes/7/9998#is_married"]
+```
+
+`text` is the span of the stored text that the check cut out for this condition, unshortened
+and with its line breaks and blanks, and `physical_start` is its place. It can leave out the
+label, or end with "or" and the blank after it. The finding prints it on one line, without
+a blank at its end, and shortens a long one, so take it from the stored text. An entry for
+a part of a condition, or for more than one, changes nothing. An address has one spelling,
+`us:statutes/…#name` or `us-ne:regulations/…#name` (or `policies`), without a file ending
+and without an empty part or one that begins or ends with a dot, and names another module.
+
+`reviewer_must_verify` holds these questions word for word, the first for each address:
+
+* "Is us:statutes/7/9998#has_number the right output for this condition?"
+* "How are the addresses joined by the page's words (and, or, not): does each one alone
+  decide where the text says so? Name one case for each address alone."
+* "Does anything else in these words decide the condition: an amount, a count, a day or
+  another fact?" If so, write no such entry.
+* "Does the unit's own result depend on the result in which the pairs are shown?"
+
+The pair of cases that the check asks for at this place then comes from these rules:
+
+* **Exactly one rule for each address hands it on.** Its whole formula is the import, or the
+  import after one `not`.
+* **One rule holds the condition.** Its formula has only the names of those rules, `and`,
+  `or`, `not` and brackets, and each of them can turn its answer. It quotes the whole
+  condition, in a passage that stands only once in the text. No other rule quotes it, in
+  `excerpt` or in `quote`, also not inside a longer quote of the text above the unit. The
+  rules of the first kind and parameters don't count.
+* **What else the page asks** stands in another rule. It reads this one and quotes other
+  words, or only a part of these.
+
+All rules of the first two kinds are derived Judgments with the same entity, the same
+period and one version. They have no field for a relation, an index, a default, a unit or
+rounding. Their formulas stand on one line, in lower case and with single blanks, without a
+comment, a quotation mark, `true` or `false`. If the module has a `source_relation` of the
+type `sets`, whatever it sets, the entry changes nothing. A relation of another type
+doesn't hold the name of one of these rules, also not as the name of another module's rule.
+
+For each address, two cases assert the condition's rule and every rule that it reads, each
+as `holds` or `not_holds`. Among these values they differ only in the rule for this address
+and in the condition's rule, and they agree with the formula. Facts, lists of rows and the
+period may differ, because the formula reads none of them. A case counts if
+
+* it has a period, inputs and outputs, and beside them at most a name;
+* the test runner takes its period, and the period doesn't end before it starts. The version
+  is the one in force on the first day;
+* it asserts only rules of this module by their complete addresses, all of one entity;
+* no input, also in the rows of a list, is named like a rule of this module or like an
+  imported output. Only the rows of a list that the module declares stand under its name,
+  as `#relation.<name>`.
+
+If one of these is missing, the check asks for its pair as before, and the finding says what
+would meet the entry. That also holds if the text is a list of definitions without marks in
+brackets, or if the word "means" or "mean" stands in the condition or before it, in its
+sentence or in its item. The item is the innermost one with a mark in brackets, or the whole
+text if there is none. A sentence ends at a period, a question mark or an exclamation mark
+that comes after a small letter, a digit, a closing bracket or a quotation mark, and before
+a blank and a capital letter, an opening bracket or a quotation mark. Closing brackets and
+quotation marks can stand between the mark and the blank.
+
+Everything else is asked as before, the readings of numbers and the formula clauses too. No
+name counts for anything. Whether an address is the right one, how the addresses are
+joined, and whether an asserted value is what the other module gives is for the reviewer to
+say. State what stays open under `not_examined`.
+
 ## Slashes that join words
 
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
@@ -234,6 +370,7 @@ case pair. Copy the entire formula clause, including punctuation and literal
 square brackets. List each occurrence in order and in its printed case, omitting
 a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
 `emergency/proposed` qualify. Leave out `and/or`.
+An item below a heading that ends in “computed as follows:” gets no entry.
 
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount

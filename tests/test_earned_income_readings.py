@@ -4,6 +4,7 @@ The texts are the stored ones, and of (c)(1) only subparagraph (A), with the ent
 to this part. The rules, facts and cases are made up for these tests.
 """
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -218,6 +219,42 @@ def test_an_entry_counts_with_its_pair(monkeypatch, place):
     before = owed(monkeypatch, place, listed=False)
     assert OWN[place] <= before
     assert owed(monkeypatch, place) == before - OWN[place]
+
+
+def _whole_paragraph() -> str:
+    """The stored (c)(1)(A), then filler words with the other labels of (c)(1)."""
+    fixture = "fixtures/source_completeness/usc_26_24_32_outline_places.jsonl"
+    rows = map(
+        json.loads, (Path(__file__).parent / fixture).read_text("utf8").splitlines()
+    )
+    [row] = [row for row in rows if row["citation_path"] == SECTION + "c/1"]
+    text = f"{TEXTS[SECTION + 'c/1']}\n"
+    others = [place for place in row["places"] if place[0] >= len(text)]
+    text += ("words " * row["length"])[: row["length"] - len(text) - 1] + "."
+    for start, path in others:
+        line = f"{path[path.rindex('(') :]} The rule"
+        text = f"{text[: start - 1]}\n{line}{text[start + len(line) :]}"
+    assert len(text) == row["length"]
+    return text
+
+
+def test_the_pair_of_the_ages_in_the_listed_paragraph(monkeypatch):
+    """There the opening stands at (A)(ii). The ages at (II) keep their own demand."""
+    cite, place, text = SECTION + "c/1", "no qualifying child", _whole_paragraph()
+    record = cite, hashlib.sha256(text.encode()).hexdigest(), len(text), None
+    monkeypatch.setattr(sc, "_US_CODE_EXACT_RECORDS", (record,))
+    monkeypatch.setitem(TEXTS, cite, text)
+    path, start, earlier, *rest = PLACES[place]
+    opening, ages = "(ii) any other individual who ", "(II) such individual (or, if t"
+    monkeypatch.setitem(PLACES, place, (path, start, "(c)(1)(A)(ii)", *rest))
+    before = owed(monkeypatch, place, listed=False)
+    assert before == {opening, ages, "0.5", "25", "65"}
+    assert owed(monkeypatch, place) == before - {opening}
+    for change in ({"pair": False}, {"names": OTHER_FACTS}, {"turned": True}):
+        assert owed(monkeypatch, place, **change) == before
+    # The place that the rule for the text without the outline cites.
+    monkeypatch.setitem(PLACES, place, (path, start, earlier, *rest))
+    assert owed(monkeypatch, place) == before
 
 
 @pytest.mark.parametrize("place", PLACES)

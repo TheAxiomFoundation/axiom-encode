@@ -17,9 +17,11 @@ from axiom_encode.constants import (
     DEFAULT_OPENAI_ESCALATION_MODEL,
     DEFAULT_OPENAI_MODEL,
 )
+from axiom_encode.harness import evals
 from axiom_encode.harness.encoding_db import TokenUsage
 from axiom_encode.harness.pricing import (
     estimate_usage_cost_breakdown,
+    estimate_usage_cost_usd,
     get_model_pricing,
 )
 from scripts.summarize_run_cost import (
@@ -28,6 +30,7 @@ from scripts.summarize_run_cost import (
     attempt_cost_usd,
     collect_attempts,
     load_rates,
+    main,
     parse_trace,
     rates_for_model,
     render_markdown,
@@ -171,6 +174,51 @@ class TestPricingParity:
             )
             / 1e6
         )
+
+
+@pytest.mark.parametrize("source_eval", [False, True])
+def test_prices_every_try_by_one_runner(tmp_path, monkeypatch, source_eval):
+    from axiom_encode.harness import evals
+    from tests.test_evals import (
+        _canonical_rulespec_content_root,
+        _write_test_source_unit,
+    )
+
+    release, unit = _write_test_source_unit(tmp_path, "Synthetic source.")
+    options = dict(
+        runner_specs=[f"openai:{DEFAULT_OPENAI_MODEL}"],
+        output_root=tmp_path / "out",
+        policy_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        runtime_axiom_rules_path=tmp_path / "engine",
+        mode="cold",
+    )
+    counts = iter([100, 200])
+
+    def generate(**kwargs):
+        trace = {"model": DEFAULT_OPENAI_MODEL, "usage": {"input_tokens": next(counts)}}
+        response = evals.EvalPromptResponse(text="", duration_ms=1, trace=trace)
+        return response, False, 0, frozenset()
+
+    monkeypatch.setattr(evals, "_run_prompt_eval_with_empty_artifact_retry", generate)
+    paths = []
+    for _ in range(2):
+        if source_eval:
+            [result] = evals.run_source_eval(
+                source_unit=unit, local_corpus_release=release, **options
+            )
+        else:
+            [result] = evals.run_model_eval(
+                citations=[unit.requested], corpus_release=release, **options
+            )
+        paths.append(Path(result.trace_file))
+
+    attempts = collect_attempts([tmp_path])
+    assert [parse_trace(path).input_tokens for path in paths] == [100, 200]
+    assert len(attempts) == 2
+    models, meta = load_rates(DEFAULT_PRICING_PATH)
+    _, total = render_markdown(attempts, models, meta)
+    rate = rates_for_model(models, DEFAULT_OPENAI_MODEL)
+    assert total == pytest.approx(300 * rate.input_per_million / 1e6)
 
 
 class TestTraceParsing:
@@ -327,3 +375,186 @@ class TestRendering:
         markdown, total = render_markdown([], models, meta)
         assert "No model traces found" in markdown
         assert total == 0.0
+
+
+_MODEL = "gpt-5.6-sol"
+_MISSING = "Rows without readable usage: {}. Their cost, if any, isn't in the total."
+
+
+def _response(count):
+    tokens = TokenUsage(input_tokens=count)
+    return evals.EvalPromptResponse(
+        text="",
+        duration_ms=1,
+        tokens=tokens,
+        estimated_cost_usd=estimate_usage_cost_usd(_MODEL, tokens),
+        trace={
+            "provider": "openai",
+            "backend": "responses",
+            "model": _MODEL,
+            "json_result": {"usage": {"input_tokens": count}},
+        },
+    )
+
+
+def _joined():
+    return evals._combine_retry_response(_response(100), _response(200), "retry")
+
+
+def _summary(root):
+    return render_markdown(collect_attempts([root]), *load_rates(DEFAULT_PRICING_PATH))
+
+
+@pytest.mark.parametrize("case_timeout", [False, True])
+def test_prices_both_calls(tmp_path, monkeypatch, case_timeout):
+    joined = _joined()
+    if case_timeout:
+        monkeypatch.setattr(evals, "_remaining_eval_case_budget_seconds", lambda: 0)
+        with evals._active_eval_case_budget(1):
+            assert evals._discard_artifacts_after_case_budget(
+                joined,
+                output_file=tmp_path / "answer.yaml",
+                artifact_root=None,
+                workspace_root=tmp_path / "workspace",
+                materialized_paths=set(),
+            )
+        assert joined.trace["timeout_stage"] == "case_budget"
+    path = evals._write_eval_trace(tmp_path, "runner", "joined", joined.trace)
+    rows = collect_attempts([tmp_path])
+    assert [r.trace_path for r in rows] == [str(path)] * 2
+    assert [r.call_number for r in rows] == [1, 2]
+    assert [r.input_tokens for r in rows] == [100, 200]
+    text, total = _summary(tmp_path)
+    assert "| joined.json (call 1) | gpt-5.6-sol | 100 | 0 | 0 | 0 | 0.0004 |" in text
+    assert "| joined.json (call 2) | gpt-5.6-sol | 200 | 0 | 0 | 0 | 0.0008 |" in text
+    assert total == pytest.approx(_response(300).estimated_cost_usd)
+    assert total == pytest.approx(joined.estimated_cost_usd)
+
+
+def test_nested_calls(tmp_path):
+    joined = evals._combine_retry_response(_joined(), _response(400), "again")
+    evals._write_eval_trace(tmp_path, "runner", "nested", joined.trace)
+    rows = collect_attempts([tmp_path])
+    assert [(r.call_number, r.input_tokens) for r in rows] == [
+        (1, 100),
+        (2, 200),
+        (3, 400),
+    ]
+    assert _summary(tmp_path)[1] == pytest.approx(_response(700).estimated_cost_usd)
+
+
+_TIMEOUT = {"model": _MODEL, "timed_out": True}
+
+
+def test_timeout_then_usage(tmp_path):
+    first = evals.EvalPromptResponse(
+        text="", duration_ms=1, timed_out=True, trace=_TIMEOUT
+    )
+    joined = evals._combine_retry_response(first, _response(200), "retry")
+    evals._write_eval_trace(tmp_path, "runner", "retry", joined.trace)
+    text, total = _summary(tmp_path)
+    assert (
+        "| retry.json (call 1) | gpt-5.6-sol | 0 | 0 | 0 | 0 | no usage read |" in text
+    )
+    assert total == pytest.approx(_response(200).estimated_cost_usd)
+    assert _MISSING.format(1) in text
+
+
+@pytest.mark.parametrize(
+    ("trace", "suffix"),
+    [
+        (_TIMEOUT, ""),
+        (
+            {"model": _MODEL, "json_result": {"error": {"message": "failed"}}},
+            " (error)",
+        ),
+        ({"model": _MODEL, "events": [{"usage": {"input_tokens": 10}}]}, ""),
+        ({"model": "unknown"}, ""),
+    ],
+)
+def test_missing_usage(tmp_path, trace, suffix):
+    evals._write_eval_trace(tmp_path, "runner", "missing", trace)
+    text, total = _summary(tmp_path)
+    row = next(line for line in text.splitlines() if line.startswith("| missing.json"))
+    assert row.startswith(f"| missing.json{suffix} |")
+    assert row.endswith("| no usage read |")
+    assert "0.0000" not in row
+    assert total == 0
+    assert "**Priced total: $0.0000**\n" + _MISSING.format(1) in text
+    assert "Unpriced model" not in text
+
+
+def test_mixed_usage(tmp_path):
+    retained = {"schema": "axiom-encode/retained-candidate-preflight/v1"}
+    unknown = {"model": "unknown", "usage": {"input_tokens": 100}}
+    for name, trace in [
+        ("priced", _response(100).trace),
+        ("unknown", unknown),
+        ("timeout", _TIMEOUT),
+        ("retained", retained),
+    ]:
+        evals._write_eval_trace(tmp_path, "runner", name, trace)
+    text, total = _summary(tmp_path)
+    assert total == pytest.approx(_response(100).estimated_cost_usd)
+    assert "| retained.json | ? | 0 | 0 | 0 | 0 | unpriced |" in text
+    assert "| unknown.json | unknown | 100 | 0 | 0 | 0 | unpriced |" in text
+    assert "Unpriced model(s): unknown —" in text
+    assert _MISSING.format(1) in text
+
+
+def test_usage_without_model(tmp_path):
+    evals._write_eval_trace(
+        tmp_path, "runner", "unknown", {"usage": {"input_tokens": 2}}
+    )
+    text, total = _summary(tmp_path)
+    assert total == 0
+    assert "Unpriced model(s): ? —" in text
+    assert "Rows without" not in text
+
+
+@pytest.mark.parametrize("entries", [[], 3])
+def test_single_call_rounds_to_zero(tmp_path, entries):
+    trace = {
+        "model": _MODEL,
+        "attempts": entries,
+        "json_result": {"status": "incomplete", "usage": {"input_tokens": 1}},
+    }
+    evals._write_eval_trace(tmp_path, "runner", "one", trace)
+    text, total = _summary(tmp_path)
+    assert "| one.json | gpt-5.6-sol | 1 | 0 | 0 | 0 | 0.0000 |" in text
+    assert total == pytest.approx(_response(1).estimated_cost_usd)
+    assert "Rows without" not in text
+
+
+def test_malformed_entries(tmp_path):
+    entries = ["word", None, {}, {"trace": []}, {"trace": _response(100).trace}]
+    trace = {**_response(400).trace, "attempts": entries}
+    evals._write_eval_trace(tmp_path, "runner", "mixed", trace)
+    text, total = _summary(tmp_path)
+    assert text.count("| mixed.json") == 5
+    assert text.count("| ? | 0 | 0 | 0 | 0 | no usage read |") == 4
+    assert "| mixed.json (call 5) | gpt-5.6-sol | 100 |" in text
+    assert total == pytest.approx(_response(100).estimated_cost_usd)
+    assert _MISSING.format(4) in text
+
+
+def test_empty_inner_list(tmp_path):
+    trace = {**_response(100).trace, "attempts": []}
+    evals._write_eval_trace(tmp_path, "runner", "one", {"attempts": [{"trace": trace}]})
+    text, total = _summary(tmp_path)
+    assert text.count("| one.json") == 1
+    assert "| one.json (call 1) | gpt-5.6-sol | 100 |" in text
+    assert total == pytest.approx(_response(100).estimated_cost_usd)
+
+
+def test_summary_outputs(tmp_path, monkeypatch):
+    evals._write_eval_trace(tmp_path, "runner", "joined", _joined().trace)
+    evals._write_eval_trace(tmp_path, "runner", "timeout", _TIMEOUT)
+    output = tmp_path / "output"
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert main(["--traces-root", str(tmp_path)]) == 0
+    text = summary.read_text()
+    assert output.read_text() == "run_cost_usd=0.0012\n"
+    assert "**Priced total: $0.0012**\n" + _MISSING.format(1) in text
