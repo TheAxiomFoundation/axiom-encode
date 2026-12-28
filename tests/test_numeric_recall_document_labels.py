@@ -6,6 +6,7 @@ All source text is synthetic, but for the two real sentences of ``REAL_VALUES``.
 from __future__ import annotations
 
 import functools
+import re
 import time
 
 import pytest
@@ -189,6 +190,190 @@ def test_a_schedule_key_that_goes_up_with_the_page_keeps_its_demand(head):
 )
 def test_a_first_number_without_that_proof_keeps_its_demand(source, pages):
     assert _demanded(source, pages=pages) == [24]
+
+
+def test_a_label_behind_a_sentence_leaves():
+    first = f"The rules are in this part. 1. {CLAUSE}"
+    assert _demanded(first, None) == [1]
+    assert _demanded(first) == []
+    assert _demanded(first, _module("x >= 1")) == [1]
+    # A label above 1 needs the label before it: in the unit ...
+    pair = f"{first} The form is long. 2. {NEXT}"
+    assert _demanded(pair) == []
+    assert _demanded(pair, _module("x >= 2")) == [2]
+    assert _demanded(f"{HEADING} 2. {NEXT}") == []
+    # ... or as the last label of the page before.
+    second = f"The form is long; and 2. {CLAUSE}"
+    before = {39: f"3. {CLAUSE} 1. {CLAUSE}", 38: f"1. {CLAUSE}"}
+    assert _demanded(second, pages=before) == []
+    for pages in (None, {}, {41: before[39]}, {38: before[39]}, {39: f"2. {CLAUSE}"}):
+        assert _demanded(second, pages=pages) == [2]
+
+
+LADDER = (
+    "1. The member is warned in writing. 2. A member loses benefits until compliance is "
+    "shown. 3. This member is barred until the hearing ends. 4. No benefits go to the "
+    "member again."
+)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "Number of violations:",
+        "Household size:",
+        "Sanction by number of violations:",
+        "Each violation has its own penalty.",
+        "The benefit follows the household size.",
+    ],
+)
+def test_no_label_of_a_keyed_ladder_leaves(lead):
+    first, last = (f"{part}." for part in LADDER.rstrip(".").split(". 3. "))
+    assert _demanded(f"{lead} {first}") == [1, 2]
+    assert _demanded(f"The office acts as follows. {first}") == []
+    # The ladder goes on on the next page.
+    after = f"It ends. 3. {last}"
+    assert _demanded(after, pages={39: f"{lead} {first}"}) == [3, 4]
+    assert _demanded(after, pages={39: f"The office acts as follows. {first}"}) == []
+
+
+FIRST, SECOND, THIRD, FOURTH = (
+    f"{part.rstrip('.')}." for part in re.split(r"(?<=[.]) (?=[1-4][.])", LADDER)
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # The older rules drop the first label behind a bare heading.
+        (f"Household Size {LADDER}", [1, 2, 3, 4]),
+        (f"Number of Violations {LADDER}", [1, 2, 3, 4]),
+        (f"Household Size Gross Income Net Income Allotment {LADDER}", [1, 2, 3, 4]),
+        # A schedule key early in the lead of a later label.
+        (f"The office acts. {FIRST} Size of the home for rent: {SECOND}", [1, 2]),
+        (f"Number of violations on record for this member: {LADDER}", [1, 2, 3, 4]),
+        # A nested list, a number in an item, an item that a number opens.
+        (
+            "Number of violations: 1. The member is warned as follows: 1. The worker "
+            f"sends the letter. 2. A copy goes to the file. {SECOND} {THIRD} {FOURTH}",
+            [2, 3, 4],
+        ),
+        (
+            f"Number of violations: {FIRST} The rule is no. 7.5. 6. The office then "
+            f"waits. {SECOND} {THIRD}",
+            [2, 3],
+        ),
+        (
+            "Household size: 1. The unit gets the small grant. 2. 40 dollars more go to "
+            f"the unit. {THIRD} {FOURTH}",
+            [3, 4],
+        ),
+        # A second lead inside the list.
+        (
+            "The office acts as follows. 1. The worker sends the letter. Number of "
+            f"violations: {SECOND} {THIRD} {FOURTH}",
+            [2, 3, 4],
+        ),
+        # No `1.` in front of the run.
+        (f"It ends. {THIRD} {FOURTH}", [3, 4]),
+    ],
+)
+def test_a_ladder_whose_run_is_cut_keeps_its_demand(source, kept):
+    assert set(kept) <= set(_demanded(source))
+    assert _demanded(source) == _demanded(source, None)
+
+
+def test_a_label_behind_a_colon_has_no_proof_of_its_own():
+    assert _demanded(f"It ends. {FIRST} The rule goes on: {SECOND}") == [2]
+
+
+def test_a_list_is_read_back_to_the_page_that_opens_it():
+    source = f"It ends. {FOURTH}"
+    plain, keyed = "The office acts as follows.", "Number of violations:"
+
+    def pages(lead, middle=f"It goes on. {THIRD}"):
+        return {39: middle, 38: f"{lead} {FIRST} {SECOND}"}
+
+    assert _demanded(source, pages=pages(plain)) == []
+    assert _demanded(source, pages=pages(keyed)) == [4]
+    assert _demanded(source, pages={39: f"It goes on. {THIRD}"}) == [4]
+    assert _demanded(source, pages=pages(plain, "No list is on this page.")) == [4]
+    # Page 39 ends in label 1, or a second list of this page has no `1.`.
+    assert _demanded(source, pages={39: f"{plain} {FIRST}"}) == [4]
+    assert _demanded(f"{source} It ends. 4. {NEXT}", pages=pages(plain)) == [4]
+    # The lead ends page 37, the ladder opens page 38.
+    far = {39: f"It goes on. {THIRD}", 38: f"{FIRST} {SECOND}", 37: "Household size:"}
+    assert _demanded(source, pages=far) == [4]
+    assert _demanded(source, pages={**far, 37: "It ends."}) == []
+    # A list is read back over twelve pages.
+    long = {40 - back: f"It goes on. {16 - back}. {NEXT}" for back in range(1, 13)}
+    opened = f"{plain} 1. {CLAUSE} It is long. 2. {NEXT} It goes on. 3. {CLAUSE}"
+    source = f"It ends. 16. {NEXT}"
+    near = {**long, 28: f"{opened} It goes on. 4. {NEXT}"}
+    assert _demanded(source, pages=near) == []
+    assert _demanded(source, pages={**long, 27: opened}) == [16]
+    # The lead alone ends the page before.
+    source = f"{FIRST} {SECOND}"
+    assert 2 in _demanded(source, pages={39: "It ends. Household size:"})
+    assert 2 not in _demanded(source, pages={39: "It ends. The office acts."})
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        # One word opens every item, one template, a number that counts the first word.
+        "1. Disqualify for one year only. 2. Disqualify for a longer time.",
+        "1. The unit gets the lower grant. 2. The unit gets the lower grant.",
+        "1. Violation means the lower grant. 2. Violations mean no grant at all.",
+        "1. Forms go to the office first. 2. Form letters go to the household.",
+    ],
+)
+def test_no_label_of_a_schedule_of_like_items_leaves(items):
+    source = f"The office acts as follows. {items}"
+    assert _demanded(source) == _demanded(source, None) != []
+
+
+@pytest.mark.parametrize(
+    ("source", "value"),
+    [
+        # A real value directly behind a complete sentence.
+        (f"The office keeps the form. 3. {CLAUSE}", 3),
+        (f"1. {CLAUSE} The office keeps the form. 3. {NEXT}", 3),
+        ("The size is as follows. 1. Individual.", 1),
+        (f"This is the household size. 1. {CLAUSE}", 1),
+        (f"Each tier has its amount. 1. {CLAUSE}", 1),
+        ("The sanction is in this part. 1. First violation of the rule.", 1),
+        ("The sanction is in this part. 1. Up to thirty days of benefits.", 1),
+        # No end of a sentence in front of the number.
+        (f"The household has a member who is 1. {CLAUSE}", 1),
+        (f"How many months does the household wait? 1. {CLAUSE}", 1),
+        (f"See the rule in No. 1. {CLAUSE}", 1),
+        (f"See the chart in Fig. 1. {CLAUSE}", 1),
+        (f"The office asks for 1. {CLAUSE}", 1),
+        (f"The office does this: 1. {CLAUSE}", 1),
+        # The sentence in front ends in a quantity, and an item of three words.
+        (f"It ends. 1. The office pays the maximum. 2. {NEXT}", 2),
+        ("The office acts. 1. Adults sign forms.", 1),
+        # The item starts with a small letter.
+        ("The office asks for proof. 1. the household must sign the form.", 1),
+    ],
+)
+def test_a_value_behind_a_sentence_keeps_its_demand(source, value):
+    assert value in _demanded(source, None)
+    assert value in _demanded(source)
+
+
+def test_a_label_too_far_behind_the_label_before_it_keeps_its_demand():
+    start, end = "It ends. 1. The office asks each applicant. ", f"2. {CLAUSE}"
+    filler = "The office keeps the record. "
+    assert _demanded(start + filler * 10 + end) == []
+    assert _demanded(start + filler * 420 + end) == [2]
+
+
+def test_a_label_in_front_of_a_unit_word_keeps_its_demand():
+    ask = "It ends. 1. The office asks the applicant for proof."
+    assert _demanded(f"{ask} 2. The office later closes the case.") == []
+    assert _demanded(f"{ask} 2. Days later the office closes the case.") == [2]
 
 
 def test_a_unit_outside_the_us_is_read_as_before():

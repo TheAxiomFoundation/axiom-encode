@@ -193,6 +193,7 @@ def test_every_rule_is_registered():
         labels.RULE_LABELLED_FORM_REPEAT,
         labels.RULE_HEADED_PAIR,
         labels.RULE_FIRST_BEHIND_HEADING,
+        labels.RULE_BEHIND_A_SENTENCE,
         labels.RULE_LETTERED_TABLE,
         labels.RULE_NAMED_DIVISION,
         labels.RULE_REPEATED_HEAD_COUNTER,

@@ -18,6 +18,16 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     title-case heading of up to ``HEADING_WORDS`` words follows; then ``1.`` and an item
     that is a clause. A heading with a word that names a quantity or a schedule key
     (``C. Household Size 1. ...``) proves nothing.
+``list-ordinal/behind-a-sentence``
+    ``... as separate households. 2. Categories of ineligible persons include``. Proof:
+    the label stands directly behind the end of a sentence or an item separator, and a
+    clause follows. A label above 1 needs the label before it: the last label in front of
+    it, in the unit (at most ``LONG_RUN_WINDOW`` characters away) or on the page before,
+    has the number less one. A list from a page before is read back to its ``1.``, over
+    at most twelve pages. A sentence in front that ends in a quantity or names a schedule
+    key proves nothing, and no label of a run is released when the lead of its first
+    label names a quantity or a key (``Number of violations: 1. ... 2. ...``) or when its
+    items look like steps of one schedule.
 ``reference/lettered-table``
     ``Table 25.2.a, Treatment of Assets``: ``Table``, the number, and a letter directly
     behind the second full stop.
@@ -37,24 +47,37 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from typing import NamedTuple
 
 import yaml
 
 from .numeric_recall_closed_forms import _ONE_GAP, _is_free
 from .numeric_recall_page_references import _NEAREST_PAGES
 from .numeric_recall_structural_labels import (
+    _ITEM_LETTER,
     _LIMIT_OPENS_ITEM,
     _LIST_FORMS,
+    _NAMES_A_SCHEDULE_KEY,
     _NUMBER_OPENS_ITEM,
+    _REFERENCE_ABBREVIATION,
     _TAKES_A_NUMBER,
     HEADING_WORDS,
+    LONG_RUN_WINDOW,
+    RULE_BEHIND_A_SENTENCE,
     RULE_FIRST_BEHIND_HEADING,
     RULE_LETTERED_TABLE,
     RULE_NAMED_DIVISION,
     RULE_REPEATED_HEAD_COUNTER,
     StructuralLabelDischarge,
+    _inline_label,
+    _inline_position,
+    _inline_run_counts_its_items,
+    _InlineLabel,
     _is_us,
+    _items_share_their_first_word,
+    _lead_names_quantity,
     _names_a_quantity_or_key,
+    _words_agree_in_number,
 )
 from .running_header_witness import (
     MIN_SUPPORTING_PAGES,
@@ -70,6 +93,9 @@ ITEM_WORDS = 4
 #: How far before a label its heading is read.
 _HEADING_WINDOW = 200
 
+#: How many first words of a run are compared (each with each).
+_RUN_READ = 40
+
 _TITLE_WORD = r"[A-Z][\w’'/&-]*"
 _SMALL_WORD = r"(?:a|an|and|by|for|from|in|of|on|or|the|to|with)"
 _TITLE = (
@@ -79,6 +105,7 @@ _LETTERED_HEADING = re.compile(
     rf"(?:\A|\n[ \t]*|[.;:][)\]\"”’]?[ \t]+|(?<![\w.])[0-9]+(?:\.[0-9]+)+[ \t]+{_TITLE}[ \t]+)"
     rf"(?P<heading>(?<![\w.])[A-Z]\.[ \t]+(?P<title>{_TITLE}))[ \t]*\Z"
 )
+_SENTENCE_END = re.compile(r"[.!?;][)\]\"”’]?\s+")
 _ITEM = re.compile(r"[ \t]+[\"“‘'(]?[A-Z][^\n]*")
 _WORD = re.compile(r"[^\W\d_]+(?:[’'/-][^\W\d_]+)*")
 _LETTERED_TABLE = re.compile(
@@ -165,6 +192,26 @@ def _opens_a_clause(text: str, label: _Span) -> bool:
     return len(_WORD.findall(sentence)) >= ITEM_WORDS
 
 
+def _sets_a_schedule(sentence: str) -> bool:
+    """Whether a complete sentence ends in a quantity or names a schedule key.
+
+    An amount earlier in a complete sentence belongs to that sentence.
+    """
+
+    return bool(
+        _lead_names_quantity(sentence.rstrip(".;"))
+        or _NAMES_A_SCHEDULE_KEY.search(sentence)
+    )
+
+
+def _sentence_before(text: str, label: _Span | None = None) -> str:
+    """The sentence or lead that ends at the label, or at the end of the text."""
+
+    end = label[0] if label else len(text)
+    before = text[max(0, end - _HEADING_WINDOW) : end]
+    return _SENTENCE_END.split(before.rstrip())[-1]
+
+
 def _first_labels_behind_a_heading(text: str) -> Iterator[_Found]:
     for label in _LIST_FORMS["dot"].finditer(text):
         if int(label["n"]) != 1 or not _opens_a_clause(text, label.span()):
@@ -179,6 +226,133 @@ def _first_labels_behind_a_heading(text: str) -> Iterator[_Found]:
         ):
             matched = (start + heading.start("heading"), label.end())
             yield RULE_FIRST_BEHIND_HEADING, label.span("n"), matched
+
+
+class _Run(NamedTuple):
+    """Labels whose numbers go up by one, in the order of the text."""
+
+    labels: list[_InlineLabel]
+    #: The numbers can count or key the items.
+    keyed: bool
+    #: The run starts above 1, and no `1.` stands in front of it in the text.
+    open: bool
+
+
+def _runs_in_order(text: str, page_before: str = "") -> list[_Run]:
+    """The runs of list labels of the text.
+
+    `Number of violations: 1. ... 2. ... 3. ...`: the lead of the first label names a
+    key, so the whole ladder is one. A run above 1 whose own `1.` is no list label
+    (`Household Size 1. ...`) or stands in another run (a nested list) is a ladder when
+    any `1.` in front of it has such a lead. A lead that ends inside a run (`2. ...
+    Number of violations: 3. ...`) keys the run.
+    """
+
+    from .source_completeness import _US_MANUAL_ABBREVIATION_BEFORE
+
+    headed = {
+        digits for _rule, digits, _matched in _first_labels_behind_a_heading(text)
+    }
+    one_seen = one_keyed = False
+    runs: list[_Run] = []
+    for match in _LIST_FORMS["dot"].finditer(text):
+        line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+        last = line[-12:].rstrip(" \t")
+        position = "heading" if match.span("n") in headed else _inline_position(line)
+        lead = _sentence_before(text, match.span()) or (
+            "" if text[: match.start()].strip() else _sentence_before(page_before)
+        )
+        keyed = (
+            _sets_a_schedule(lead)
+            if position in ("stop", "semicolon")
+            else position != "heading" and _names_a_quantity_or_key(lead)
+        )
+        value = int(match["n"])
+        if value == 1:
+            one_seen, one_keyed = True, one_keyed or keyed
+        if (
+            position is None
+            or _ITEM_LETTER.match(text, match.end()) is None
+            or _US_MANUAL_ABBREVIATION_BEFORE.search(last)
+            or _REFERENCE_ABBREVIATION.search(last)
+        ):
+            continue
+        label = _inline_label(text, match, position)
+        if runs and value == runs[-1].labels[-1].value + 1:
+            labels, before, is_open = runs[-1]
+            # A sentence that ends in a quantity refuses the label behind it only.
+            keyed = before or keyed and position not in ("stop", "semicolon")
+            runs[-1] = _Run(labels + [label], keyed, is_open)
+        else:
+            above = value > 1
+            runs.append(
+                _Run([label], keyed or above and one_keyed, above and not one_seen)
+            )
+    return [
+        run._replace(keyed=run.keyed or _items_key_a_schedule(run.labels))
+        for run in runs
+    ]
+
+
+def _items_key_a_schedule(run: list[_InlineLabel]) -> bool:
+    words = [label.word for label in run[:_RUN_READ]]
+    return len(run) > 1 and (
+        _inline_run_counts_its_items(run)
+        or _words_agree_in_number(words)
+        or _items_share_their_first_word(words)
+    )
+
+
+def _goes_on_from_a_list(first: int, corpus_citation_path: str) -> bool:
+    """Whether the pages before show the list that the label ``first`` goes on.
+
+    Read back page by page, to the page that holds the `1.` of the list. Each page ends
+    in the label before, and no part of the list is a ladder.
+    """
+
+    place = page_document(corpus_citation_path)
+    pages = (bound_document_pages(corpus_citation_path) or {}) if place else {}
+    for back in range(1, _NEAREST_PAGES + 1) if place else ():
+        text = pages.get(place[1] - back) or ""
+        runs = _runs_in_order(text, pages.get(place[1] - back - 1) or "")
+        if not runs or runs[-1].keyed or runs[-1].labels[-1].value != first - 1:
+            return False
+        if not runs[-1].open:
+            return True
+        first = runs[-1].labels[0].value
+    return False
+
+
+def _labels_behind_a_sentence(text: str, corpus_citation_path: str) -> Iterator[_Found]:
+    place = page_document(corpus_citation_path)
+    pages = (bound_document_pages(corpus_citation_path) or {}) if place else {}
+    runs = _runs_in_order(text, pages.get(place[1] - 1) or "" if place else "")
+    for number, run in enumerate(runs):
+        if run.keyed or not any(
+            label.position in ("stop", "semicolon") for label in run.labels
+        ):
+            continue
+        goes_on = False
+        if run.open:
+            goes_on = number == 0 and _goes_on_from_a_list(
+                run.labels[0].value, corpus_citation_path
+            )
+            if not goes_on:
+                continue
+        for index, label in enumerate(run.labels):
+            if label.position not in ("stop", "semicolon"):
+                continue
+            if index:
+                gap = label.label[0] - run.labels[index - 1].label[1]
+                proven = gap <= LONG_RUN_WINDOW
+            else:
+                proven = label.value == 1 or goes_on
+            if (
+                proven
+                and _opens_a_clause(text, label.label)
+                and not _sets_a_schedule(_sentence_before(text, label.label))
+            ):
+                yield RULE_BEHIND_A_SENTENCE, label.digits, label.label
 
 
 def _reference_forms(text: str) -> Iterator[_Found]:
@@ -238,6 +412,7 @@ def document_label_discharges(
         return ()
     found = [
         *_first_labels_behind_a_heading(source_text),
+        *_labels_behind_a_sentence(source_text, corpus_citation_path),
         *_reference_forms(source_text),
         *_repeated_head_counter(source_text, corpus_citation_path),
     ]

@@ -282,6 +282,7 @@ RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
 #: `numeric_recall_requirement_references`.
 RULE_REQUIREMENT_REFERENCE = "requirement-reference/module-named-compound"
 RULE_FIRST_BEHIND_HEADING = "list-ordinal/first-behind-lettered-heading"
+RULE_BEHIND_A_SENTENCE = "list-ordinal/behind-a-sentence"
 RULE_LETTERED_TABLE = "reference/lettered-table"
 RULE_NAMED_DIVISION = "citation/federal-code-named-division"
 RULE_REPEATED_HEAD_COUNTER = "running-header/repeated-head-page-counter"
@@ -327,6 +328,10 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     ),
     RULE_FIRST_BEHIND_HEADING: (
         "the label 1 directly behind a lettered heading; the module does not use the 1"
+    ),
+    RULE_BEHIND_A_SENTENCE: (
+        "a label behind the end of a sentence, above 1 only with the label before it; the "
+        "module does not use the number"
     ),
     RULE_LETTERED_TABLE: (
         "the number of a table named by a letter; the module does not use the number"
