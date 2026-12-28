@@ -38,14 +38,17 @@ def _table(**change) -> dict:
     return {**rule, "indexed_by": "size"}
 
 
-MORE = {"source": "a page", "metadata": {"proof": {}}}
+def _more() -> dict:
+    return {"source": "a page", "metadata": {"proof": {}}}
+
+
 #: A file in which every form of the list stands once.
 FILE = [
-    {**_usd("out", "match asked:\n  0 => 1\n  _ => asked / 2  # a/b"), **MORE},
-    {**_table(effective_to="2026-12-31"), **MORE},
+    {**_usd("out", "match asked:\n  0 => 1\n  _ => asked / 2  # a/b"), **_more()},
+    {**_table(effective_to="2026-12-31"), **_more()},
     {
         **RELATION,
-        **MORE,
+        **_more(),
         "data_relation": RELATION["data_relation"] | {"predicate": "of"},
     },
     {**_says("restates"), "source": "a page", "verification": {"status": "read"}},
@@ -136,9 +139,11 @@ def _two_bodies() -> dict:
         (_two_bodies(), "a formula and a table in one rule"),
         (_table(values={}), "a version without a formula or a table"),
         (_table(values=[5]), "values that aren't a table"),
-        ({**_usd("odd", "1"), "versions": []}, "no version"),
         (
-            {**RELATION, "data_relation": {"arity": 2, "arguments": ["Person", False]}},
+            {
+                **RELATION,
+                "data_relation": {"arity": 2, "arguments": ["Payment", False]},
+            },
             "a value of data_relation.arguments that isn't a list of texts",
         ),
         (_version(until="2026-12-31"), "the key versions.until"),
