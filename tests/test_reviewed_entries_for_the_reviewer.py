@@ -389,6 +389,15 @@ def test_the_line_of_a_known_check_stays_outside_the_blocks(monkeypatch):
         assert f"- [{check.id}] {check.title}." in rest and "FOREIGN" not in rest
 
 
+def test_empty_advisory_context_has_no_quoted_context(monkeypatch):
+    list_of(monkeypatch, ENTRY)
+    source = evals.generalist_review_source(
+        CHILD, advisory_context="", reviewed_unit=(CHILD_PATH, CHILD)
+    )
+    _, names = _without_blocks(source.context_after)
+    assert "QUOTED CONTEXT" not in names
+
+
 @pytest.mark.parametrize(
     "bare",
     [
