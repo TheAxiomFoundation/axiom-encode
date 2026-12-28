@@ -563,4 +563,4 @@ def test_an_import_outside_the_pool_is_refused(tmp_path: Path) -> None:
     assert result.report["imports_outside_pool"] == ["us:statutes/26/1/a"]
     [outside] = [item for item in result.refusals if item.op == "form"]
     assert outside.slot == "us:statutes/26/1/a"
-    assert "an import outside the request's pool" in outside.reason
+    assert "it isn't in the request's pool" in outside.reason

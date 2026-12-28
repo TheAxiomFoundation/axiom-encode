@@ -291,11 +291,12 @@ def _module_file(root: Path, target: str) -> Path:
 def _load_mapping(source: Path) -> Mapping[str, Any] | None:
     """The parsed file, or None when it holds no readable mapping.
 
-    PyYAML raises a plain ValueError for a date such as 2026-13-45.
+    PyYAML raises a plain ValueError for a date such as 2026-13-45, and other
+    plain errors for a value whose tag does not fit it.
     """
     try:
         payload = yaml.safe_load(source.read_text())
-    except (OSError, ValueError, yaml.YAMLError):
+    except (AttributeError, LookupError, OSError, ValueError, yaml.YAMLError):
         return None
     return payload if isinstance(payload, Mapping) else None
 

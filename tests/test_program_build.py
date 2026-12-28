@@ -544,6 +544,9 @@ def test_the_disk_says_whether_two_new_names_are_one_file(
     assert len(list((tmp_path / "here").iterdir())) == (0 if one_file else 2)
 
 
+CHECK = {"kind": "derived", "name": "member_of_home_is_stated"}
+
+
 def _anywhere(rule: dict, **change) -> None:
     rule.update(change)
     for version in rule["versions"]:
@@ -570,6 +573,8 @@ def _anywhere(rule: dict, **change) -> None:
         ("member_of_home_is_stated", lambda rule: _anywhere(rule, expr=_is(1))),
         ("answer_help", lambda rule: _anywhere(rule, expr=_is(1000))),
         ("answer_help", lambda rule: rule["versions"][0].pop("effective_to")),
+        # It asks the check, and says nothing of the page's rule.
+        ("answer_help", lambda rule: _anywhere(rule, expr=CHECK)),
     ],
 )
 def test_no_tool_may_change_the_scripts_own_rules(
