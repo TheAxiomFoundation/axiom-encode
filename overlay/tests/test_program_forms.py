@@ -19,6 +19,7 @@ from tests.test_program_assemble_joins import (
     MANUAL,
     RELATION,
     Program,
+    _since,
     _usd,
 )
 
@@ -34,8 +35,8 @@ def program(tmp_path: Path, monkeypatch) -> Program:
     return made
 
 
-def _says(type_: str) -> dict:
-    said = {"type": type_, "target": f"{MANUAL}/root#out", "authority": "state"}
+def _says(type_: str, target: str = f"{MANUAL}/root#out", **more) -> dict:
+    said = {"type": type_, "target": target, "authority": "state", **more}
     return {"name": "says", "kind": "source_relation", "source_relation": said}
 
 
@@ -141,12 +142,13 @@ def _two_bodies() -> dict:
             {**RELATION, "data_relation": {"arity": 2, "source": "rows"}},
             "the key data_relation.source",
         ),
-        (_says("sets"), "a source_relation of the type sets"),
         ({**_usd("odd", "1"), "versions": []}, "no version"),
         ({"name": "odd", "kind": "parameter"}, "no version"),
         ({"name": "odd", "kind": "data_relation"}, "no data_relation"),
         ({"name": "odd", "kind": "source_relation"}, "no source_relation"),
         ({**_table(), "versions": _usd("odd", "1")["versions"]}, INDEX),
+        (_says("cites"), "a source_relation of the type cites"),
+        (_says("restates", value="x"), "the key source_relation.value"),
         (
             {**_usd("odd", "1"), "entity": ["Household"]},
             "a value of entity that isn't text",
@@ -393,7 +395,6 @@ def test_an_import_that_isnt_there_is_refused_before_a_tool_starts(
     [
         lambda text: f"{text}extends: other\n",
         lambda text: text.replace("  kind: derived\n", ""),
-        lambda text: text.replace("  kind: derived\n", "  kind: parameter\n"),
         lambda text: text[: text.index("  versions:")] + "  versions: []\n",
         lambda text: text.replace("entity: Household", "entity: 'Household # one'"),
     ],
@@ -458,3 +459,118 @@ def test_a_refused_program_is_not_written(program: Program, tmp_path: Path) -> N
         program.file("root", _usd("out", formula))
         assert pa.run_programs(argv) == code
         assert out.exists() is (code == 0)
+
+
+LAW = f"{MANUAL}/law#allowance"
+
+
+def _sets(value: str, target: str = LAW, name: str = "says") -> dict:
+    basis = {"delegation": f"{MANUAL}/law#gives"}
+    return {**_says("sets", target, value=value, basis=basis), "name": name}
+
+
+def _state(program: Program, *rules: dict) -> None:
+    """A law that says 0, and the State's page that sets its amount."""
+
+    program.file("law", _usd("allowance", "0"), _usd("out", "allowance + 1"))
+    program.file("page", *rules, imports=("law",))
+    program.map(roots=("law", "page"))
+
+
+def test_what_a_page_sets_is_read_in_the_place_of_the_law(program: Program) -> None:
+    _state(program, _sets(f"{MANUAL}/page#amount"), _usd("amount", "asked * 2"))
+    assert program.check() == []
+    assert program.slot("asked")["read_by"] == ["amount"]
+    [note] = program.assemble().report["notes"]
+    assert note.startswith(f"{LAW} is set by the page's amount, whose own days")
+    # Before it, the law's own 0 asked for nothing.
+    _state(program, _usd("amount", "asked * 2"))
+    assert program.assemble().report["unfilled_slots"] == []
+
+
+def test_the_pages_rule_counts_the_list_of_its_own_file(program: Program) -> None:
+    pay = _usd("amount", "sum(member_of_home.counted_pay)")
+    _state(program, RELATION, _sets(f"{MANUAL}/page#amount"), pay)
+    law = _usd("allowance", "0"), _usd("out", "allowance + len(member_of_home)")
+    program.file("law", RELATION, *law)
+    assert program.reasons() == []
+
+
+def test_a_rule_about_a_thing_behind_a_set_is_refused(program: Program) -> None:
+    late = _usd("late", "3", entity="Payment")
+    _state(program, _sets(f"{MANUAL}/page#other"), _usd("other", "late"), late)
+    assert any("Payment" in why and "late" in why for why in program.reasons())
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "day"),
+    [("2026-03-01", None, "2026-01-01"), ("2026-01-01", "2026-06-30", "2026-07-01")],
+)
+def test_a_gap_in_the_pages_days_is_refused_with_the_day(
+    program: Program,
+    first: str,
+    last: str | None,
+    day: str,
+) -> None:
+    amount = _since(_usd("amount", "5"), first, last)
+    _state(program, _sets(f"{MANUAL}/page#amount"), amount)
+    refused = f"set {LAW}: the page's amount has no amount on {day}"
+    assert refused in program.reasons()
+
+
+def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
+    amount = _usd("amount", "5")
+    first, second, third = (dict(*amount["versions"]) for _ in range(3))
+    first |= {"effective_from": "2020-01-01", "formula": "3"}
+    second |= {"effective_from": "2024-01-01", "formula": "4"}
+    third |= {"effective_from": "2026-01-01"}
+    amount["versions"] = [first, second, third]
+    _state(program, _sets(f"{MANUAL}/page#amount"), amount)
+    assert program.reasons() == []
+    # From July on, the engine would take the amount of 2024 again.
+    third["effective_to"] = "2026-06-30"
+    _state(program, _sets(f"{MANUAL}/page#amount"), amount)
+    refused = f"set {LAW}: the page's amount has no amount on 2026-07-01"
+    assert refused in program.reasons()
+
+
+@pytest.mark.parametrize(
+    ("rules", "why"),
+    [
+        (
+            [_sets(f"{MANUAL}/page#a"), _sets(f"{MANUAL}/page#a", name="again")],
+            f"{MANUAL}/page#again and {MANUAL}/page#says set it",
+        ),
+        ([_sets(f"{MANUAL}/page#gone")], "the second one has to stand in the file"),
+        ([_sets("a")], "the second one has to stand in the file"),
+        ([_sets(f"{MANUAL}/law#out")], "the second one has to stand in the file"),
+        ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/no#rule")], "has to load the first one"),
+        ([_sets(f"{MANUAL}/page#a", "allowance")], "has to load the first one"),
+        (
+            [
+                _sets(f"{MANUAL}/page#a"),
+                _sets(f"{MANUAL}/page#b", f"{MANUAL}/page#a", "b_"),
+            ],
+            "which is set itself",
+        ),
+        ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/page#a")], "which is set itself"),
+        ([_sets(f"{MANUAL}/page#person")], "another kind of value"),
+        ([_sets(f"{MANUAL}/page#year")], "another kind of value"),
+        ([_sets(f"{MANUAL}/page#count")], "another kind of value"),
+    ],
+)
+def test_no_other_set_is_carried_out(
+    program: Program,
+    rules: list[dict],
+    why: str,
+) -> None:
+    amounts = [
+        _usd("a", "5"),
+        _usd("b", "6"),
+        _usd("person", "5", entity="Person"),
+        _usd("year", "5", period="Year"),
+        _rule("count", "Household", "Integer", "5"),
+    ]
+    _state(program, *rules, *amounts)
+    refused = [reason for reason in program.reasons() if reason.startswith("set ")]
+    assert len(refused) == 1 and why in refused[0]

@@ -1,7 +1,7 @@
 name: Trial, assembled programs with their composer
 
 # A trial on a branch of its own, never merged. It runs the program tests of one commit of a
-# draft with the real composers and engines, because a draft skips that job. Round 2.
+# draft with the real composers and engines, because a draft skips that job. Round 3.
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: f7a6f812205a4b7b2ff8cebb4d087a32ef42d47e
+          ref: ede84a58d85518f160ff73faf39f2eaee1d55206
           persist-credentials: false
 
       - name: Install uv, first try

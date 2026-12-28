@@ -864,7 +864,9 @@ def test_what_a_table_is_indexed_by_can_be_answered(
     program.map()
     write_facts(program.root, {**FACTS, "age": ("Person", "number")})
     why = f"only the filter {MANUAL}/root#grown reads it"
-    assert [why in one for one in program.reasons()] == [True] * (index != "age")
+    # The 18 has no first day in a filter, and that has a refusal of its own.
+    said = [one for one in program.reasons() if not one.startswith("amount ")]
+    assert [why in one for one in said] == [True] * (index != "age")
 
 
 @pytest.mark.usefixtures("with_filters")
@@ -981,8 +983,10 @@ def test_a_rule_on_the_way_is_in_force_when_the_program_begins(
     ]
     program.file("root", _reader(), part)
     program.map()
+    # Whether an older amount may go on is another question.
+    reasons = [why for why in program.reasons() if not why.startswith("amount ")]
     if why is None:
-        assert program.reasons() == []
+        assert reasons == []
         return
     # The list of forms refuses a rule without a version too.
     [reason] = [one for one in program.reasons() if one.startswith("rule ")]

@@ -52,8 +52,13 @@ BODIES = {
     "data_relation": frozenset("arity predicate arguments".split()),
     "source_relation": frozenset("type target authority".split()),
 }
-#: What a file may say about its sources. The engine changes no result for these.
-SOURCES = frozenset({"delegates", "restates"})
+#: What a file may say about its sources. For ``sets`` the engine puts a rule of this file
+#: in the place of another one, and so does the assembler. The others change no result.
+SOURCES = {
+    "delegates": frozenset(),
+    "restates": frozenset(),
+    "sets": frozenset({"value", "basis"}),
+}
 VERSION = frozenset("effective_from effective_to formula values".split())
 _BODY = ("formula", "values")
 #: What the assembler reads as text.
@@ -169,9 +174,11 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
         yield f"a {kind} or versions of another shape"
         return
     keys, said = BODIES.get(kind, frozenset()), str(body.get("type"))
-    yield from (f"the key {kind}.{key}" for key in body if key not in keys)
     if kind == "source_relation" and said not in SOURCES:
         yield f"a source_relation of the type {said}"
+    elif kind == "source_relation":
+        keys |= SOURCES[said]
+    yield from (f"the key {kind}.{key}" for key in body if key not in keys)
     pair = body.get("arguments", [])
     if not isinstance(pair, list) or not all(isinstance(one, str) for one in pair):
         yield f"a value of {kind}.arguments that isn't a list of texts"
