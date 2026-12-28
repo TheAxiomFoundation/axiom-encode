@@ -71,8 +71,10 @@ def test_a_marked_list_of_alternatives(introduction):
     "qualifier",
     [
         "at least",
+        "At least",
         "at\nmost",
         "only",
+        "Only",
         "exactly",
         "any",
         "more than",
@@ -124,6 +126,31 @@ def test_the_next_thing_must_be_a_new_zealand_label(options):
 def test_the_other_one_in_the_same_sentence_stays():
     check_numbers("1 of the following amounts for 1 employer:", [1])
     check_numbers("1 of the following amounts for 2 kites:", [2])
+
+
+def test_an_item_takes_the_other_numbers_of_the_introduction():
+    introduction = "The levy is calculated by adding $17 to 1 of the following:"
+    item = "the launch fee times 23"
+    body = f"{introduction}\na\n{item}\nb\nthe landing fee."
+    label = len(introduction) + 1
+    marks = parse_publisher_spans(
+        [[label, label + 1, "label"]], body=body, citation_path=NZ
+    )
+    start = label + 2
+    branch = sc.SourceStructureBranch(
+        (),
+        "formula-clause",
+        "levy",
+        item,
+        start,
+        start + len(item),
+        publisher_spans=marks,
+        computation_chapeaux=((0, len(introduction), introduction),),
+    )
+    operands = sc._formula_branch_computation_occurrences(
+        branch, interval=None, extract_numeric_occurrences=EXTRACT
+    )
+    assert sorted(item.value for item in operands) == [17, 23]
 
 
 def test_the_label_can_follow_the_calculation_clause():
