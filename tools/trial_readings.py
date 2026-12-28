@@ -1,0 +1,100 @@
+"""Compare each rule of rulespec-us's program files with the engine's reading, and print counts only.
+
+trial_readings.py <checkout of rulespec-us> <composer> <engine>
+"""
+
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+from axiom_encode import program_assemble as pa
+from axiom_encode.program_compiled import CompileError, Tools, compile_program
+from axiom_encode.program_readings import other_readings
+from axiom_encode.program_years import Years
+
+root, composer, engine = (Path(one).resolve() for one in sys.argv[1:4])
+SIDES = re.compile(r"reads (.*) for the assembler, and (.*) for the engine$")
+
+
+def payload(target: str) -> dict:
+    place, _, page = target.partition(":")
+    file = root / place / f"{page}.yaml"
+    return yaml.safe_load(file.read_bytes()) or {} if file.is_file() else {}
+
+
+def loaded(spec: dict) -> dict[str, dict]:
+    state = spec["program"].split("/")[0]
+    left = [
+        page if ":" in page else f"{ {'federal': 'us', 'state': state}.get(place, place) }:{page.strip('/')}"
+        for place, pages in (spec.get("scope") or {}).items()
+        for page in pages or ()
+    ]
+    found: dict[str, dict] = {}
+    while left:
+        target = left.pop().partition("#")[0].strip()
+        if target not in found and (data := payload(target)):
+            found[target] = data
+            left += data.get("imports") or (data.get("module") or {}).get("imports") or []
+    return found
+
+
+def stated_by_the_program(reason: str, own: set[str]) -> bool:
+    """The file asks for a name, and the program file has a rule of this name."""
+
+    if (match := SIDES.search(reason)) is None:
+        return False
+    ours, theirs = (
+        {one for one in side.split(", ") if one != "nothing"} for side in match.groups()
+    )
+    names = {one.partition(" (")[0] for one in ours}
+    return (
+        bool(ours)
+        and names == {one.partition(" (")[0] for one in theirs} <= own
+        and all("(asked" in one for one in ours)
+        and all("(a rule" in one for one in theirs)
+    )
+
+
+total = dict.fromkeys(("programs", "rules", "stated", "added", "set", "other", "refused"), 0)
+for file in sorted((root / "programs").rglob("*.yaml")):
+    spec = yaml.safe_load(file.read_bytes())
+    if not isinstance(spec, dict) or "program" not in spec or "tariff" in str(file):
+        continue
+    if "scope" not in spec:
+        continue
+    count = dict.fromkeys(total, 0) | {"programs": 1}
+    files = loaded(spec)
+    sets = {
+        rule["source_relation"].get("target")
+        for data in files.values()
+        for rule in data.get("rules") or ()
+        if (rule.get("source_relation") or {}).get("type") == "sets"
+    }
+    own = {str(entry.get("name")) for entry in spec.get("transformations") or ()}
+    try:
+        program = compile_program(root, file, Tools(composer, engine))
+    except CompileError:
+        count["refused"] = 1
+    else:
+        modules = pa.index_modules(root, sorted(files))
+        every = pa._load(sorted(one for one in files if one in modules), modules, Years())
+        count["rules"] = sum(
+            rule.kind in ("parameter", "derived")
+            for one in every.scoped
+            if one in every.modules
+            for rule in every.modules[one].rules
+        )
+        for one in other_readings(program, every, own):
+            if stated_by_the_program(one.reason, own):
+                count["stated"] += 1
+            elif one.reason.endswith("no file states it") and "#" not in one.slot:
+                count["added"] += 1
+            elif one.slot in sets:
+                count["set"] += 1
+            else:
+                count["other"] += 1
+    total = {key: total[key] + count[key] for key in total}
+    print(spec["program"], spec["period"], *(f"{key} {n}" for key, n in count.items()), flush=True)
+print("ALL", *(f"{key} {n}" for key, n in total.items()))
