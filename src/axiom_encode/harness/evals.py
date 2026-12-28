@@ -16335,14 +16335,17 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
-        # The title-month, server-date and printed-revision checks are not in this
-        # text, in the first prompt and in a retry: a change needs a measurement.
+        # The title-month, server-date, printed-revision and expression-kind checks
+        # are not in this text, in the first prompt and in a retry: a change needs a
+        # measurement.
         # The finding of a refused start in the retry feedback names them.
         start_date_evidence = replace(
             start_date_evidence,
             title_months=(),
             server_dates=frozenset(),
             unprinted_revision_dates=frozenset(),
+            expression_states_a_start=True,
+            unexplained_component_dates=frozenset(),
         )
         snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
         unchanged_since = start_date_evidence.unchanged_since_start(source_text)
