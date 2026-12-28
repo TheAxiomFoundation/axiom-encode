@@ -1,0 +1,1 @@
+- The test of the contributor runtime's floor commit also passes in a CI run that is started on a branch that merged main: it then reads main's first-parent line from `origin/main`. A floor commit that is not on that line still fails.
