@@ -226,6 +226,8 @@ def test_a_label_behind_a_sentence_leaves():
         "The rules depend on how many work; or",
         "The number of children in the U.S. home sets the rule.",
         "The number of children in St. Louis sets the rule for all.",
+        "The number of children under sec. 5 sets the rule for all.",
+        "The number of children, e.g. TANF children, sets the rule for all.",
         "The rules apply by the number of children in the home. See below.",
         # The same, far in front of the label, and a sentence too long to be read.
         "The number of children sets the rule, "
@@ -240,7 +242,9 @@ def test_a_sentence_with_a_quantity_opens_no_list(lead):
     assert _demanded(f"The rules are in this part. {pair}") == []
 
 
-@pytest.mark.parametrize("header", ["", "Agency Handbook\n"])
+@pytest.mark.parametrize(
+    "header", ["", "Agency Handbook\n", "Page 40.\n", "5.2. Benefits\n"]
+)
 def test_a_list_at_the_top_of_a_page_is_read_with_the_page_before(header):
     page = f"{header}1. {CLAUSE} 2. {NEXT}"
     keyed = "It ends. The rules apply by the number of children in the home.{}"
@@ -251,6 +255,14 @@ def test_a_list_at_the_top_of_a_page_is_read_with_the_page_before(header):
     pages = {39: page, 38: keyed.format("")}
     assert _demanded(after, pages=pages) == [3]
     assert _demanded(after, pages={**pages, 38: "The rules are in this part."}) == []
+
+
+@pytest.mark.parametrize("header", ["", "Agency Handbook\n"])
+def test_a_sentence_that_crosses_the_page_is_read_whole(header):
+    page = f"{header}home of the worker. 1. {CLAUSE} 2. {NEXT}"
+    before = "It ends. The rules below apply by the {} in the"
+    assert _demanded(page, pages={39: before.format("number of children")}) == [1, 2]
+    assert _demanded(page, pages={39: before.format("worker")}) == []
 
 
 def test_an_amount_inside_an_item_does_not_refuse_the_next_label():

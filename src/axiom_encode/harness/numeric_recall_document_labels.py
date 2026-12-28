@@ -115,10 +115,16 @@ _SENTENCE_END = re.compile(r"[.!?;][)\]\"”’]?\s+")
 # `; and 2.`: the item in front ends before the conjunction.
 _ITEM_CONJUNCTION = re.compile(r"[;,]\s+(?:and|or)\Z")
 # The end of the sentence in front of a `1.`. A semicolon ends none, nor does a full stop
-# before a small letter (`the U.S. home`) or behind a short capital word (`St. Louis`).
+# before a small letter (`the U.S. home`) or behind a short capital word (`St. Louis`) or
+# an abbreviation (`under sec. 5`).
 _LEAD_END = re.compile(
     r"(?<![^A-Za-z][A-Z]\.)(?<![^A-Za-z][A-Z][A-Za-z]\.)"
-    r"(?<![^A-Za-z][A-Z][A-Za-z]{2}\.)(?<=[.!?])[)\]\"”’]?\s+(?![a-z])"
+    r"(?<![^A-Za-z][A-Z][A-Za-z]{2}\.)"
+    + "".join(
+        rf"(?<![^A-Za-z]{re.escape(word)}\.)"
+        for word in "art ch cf e.g i.e no nos par pars pt sec secs subsec vs".split()
+    )
+    + r"(?<=[.!?])[)\]\"”’]?\s+(?![a-z])"
 )
 _ITEM = re.compile(r"[ \t]+[\"“‘'(]?[A-Z][^\n]*")
 _WORD = re.compile(r"[^\W\d_]+(?:[’'/-][^\W\d_]+)*")
@@ -220,30 +226,36 @@ def _sets_a_schedule(sentence: str) -> bool:
     )
 
 
+def _last_sentence(before: str) -> tuple[str, bool, bool]:
+    """The last sentence of ``before``, whether it opens the text, and whether it is cut.
+
+    A piece of fewer than ``ITEM_WORDS`` words (`See below.`) is read with the sentence
+    before it.
+    """
+
+    cut = len(before) > _SENTENCE_WINDOW
+    parts = _LEAD_END.split(" ".join(before[-_SENTENCE_WINDOW:].split()))
+    last = parts.pop()
+    while parts and len(_WORD.findall(last)) < ITEM_WORDS:
+        last = f"{parts.pop()} {last}"
+    return last, not parts and not cut, not parts and cut
+
+
 def _opens_a_schedule(text: str, label: _Span, page_before: str) -> bool:
     """Whether the words in front of a `1.` can say what the numbers of its list count.
 
     No word of the sentence may name a quantity or a key, wherever it stands: `The rules
-    below apply by the number of children in the home. 1. ...`. A piece of fewer than
-    ``ITEM_WORDS`` words (`See below.`) is read with the sentence before it, and a page
-    that has no sentence end in front of the label (a header) with the end of the page
-    before. A lead that is too long to be read whole opens a schedule.
+    below apply by the number of children in the home. 1. ...`. The sentence that opens
+    a page is read with the end of the page before: it can be a header, or the rest of a
+    sentence of that page. A sentence that is too long to be read whole opens a schedule.
     """
 
     before = text[max(0, label[0] - _SENTENCE_WINDOW - 1) : label[0]]
-    header = label[0] < _SENTENCE_WINDOW and not _LEAD_END.search(f"{before.rstrip()} ")
-    if header:
-        before = f"{page_before}\n{before}"
-    cut = len(before) > _SENTENCE_WINDOW
-    parts = _LEAD_END.split(" ".join(before[-_SENTENCE_WINDOW:].split()))
-    lead = parts.pop()
-    while parts and (header or len(_WORD.findall(lead)) < ITEM_WORDS):
-        lead, header = f"{parts.pop()} {lead}", False
-    return bool(
-        (cut and not parts)
-        or _names_a_quantity_or_key(lead)
-        or _KEYS_TWO_ITEMS.search(lead)
-    )
+    lead, opens_the_page, cut = _last_sentence(before)
+    if opens_the_page and page_before:
+        foot, _, cut = _last_sentence(page_before)
+        lead = f"{foot} {lead}"
+    return bool(cut or _names_a_quantity_or_key(lead) or _KEYS_TWO_ITEMS.search(lead))
 
 
 def _sentence_before(text: str, label: _Span | None = None) -> str:
