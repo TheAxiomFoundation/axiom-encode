@@ -1157,8 +1157,10 @@ Known limits of the rule:
   begins something: "tax years that end December 31, 1995 and thereafter" and "each
   July 1 through July 1, 2027". Limits, where the date still counts: a deadline ("shall,
   not later than September 30, 2006, establish"), words between the verb and the date
-  ("expires at midnight on"), and "until", "to", a dash, "expired", "ended" and "through
-  the close of" in front of the day.
+  ("expires at midnight on"), "until", "to", a dash, "expired", "ended" and "through
+  the close of" in front of the day, "from ... and ending", a day that a sentence in
+  the 240 characters in front of it names as a day of each year, and a proof quote that
+  prints the same day a second time where the quote is cut.
 - In every document class a date is no printed start when each place that prints it is
   a last day (above), or one where nothing says what the date is
   (`_says_nothing_of_the_date`):

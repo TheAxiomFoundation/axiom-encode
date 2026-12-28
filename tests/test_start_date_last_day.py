@@ -82,6 +82,7 @@ START = [
     ("The grant shall never expire on December 31, 2028.", "2028-12-31"),
     ("Paid from, not through December 31, 2028.", "2028-12-31"),
     ("A year ending December 31, 2028.", "2028-12-31"),
+    ("For years ended and ending December 31, 2028, $5.", "2028-12-31"),
     # A blank line parts the words from the date.
     ("The rates run through\n\nJuly 1, 2024", "2024-07-01"),
     # One other place keeps the date.
