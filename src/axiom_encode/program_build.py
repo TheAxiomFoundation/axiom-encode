@@ -111,12 +111,21 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
         versions = program.versions(item)
         reads = {read for version in versions for read in version.reads}
         if item[0] == RELATION:
-            formula = entry["predicate"]
-            as_written = (RELATION, entry["source_relation"]) in reads
+            formula, filters = entry["predicate"], program.rule(item).get("derivation")
+            # Without a word about the slots, a list is read from the household's side.
+            sides = {"current_slot": 1, "related_slot": 0, **entry}
+            as_written = filters is not None and all(
+                filters.get(key) == sides[key]
+                for key in (
+                    *("source_relation", "slot_entities"),
+                    *("current_slot", "related_slot"),
+                )
+            )
         else:
             formula = entry["formula"]
             days = [(one.begins, one.ends) for one in versions]
             as_written = days == [(entry["effective_from"], entry["effective_to"])]
+            as_written &= program.rule(item)["entity"] == entry["entity"]
             if as_written and entry["effective_from"] == _NEVER:
                 as_written = _is_a_stop(program, item)
         # An answer names its page's rule and its checks, each check its stops and its

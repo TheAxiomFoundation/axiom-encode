@@ -15,6 +15,8 @@ from axiom_encode import program_assemble as pa
 from axiom_encode import program_entries as entries
 from axiom_encode.program_amounts import numbers_reached
 from axiom_encode.program_build import Means, assemble_and_build
+from axiom_encode.program_compiled import Program as Compiled
+from tests import program_stand_in
 from tests.program_stand_in import (
     MEANS,
     TOOLS,
@@ -301,6 +303,51 @@ def test_a_number_that_another_rule_sets_has_no_paper(program: Program) -> None:
     program.file("root", *rules, imports=("table-two",))
     program.map(outputs=("help",), **year)
     assert _older(program, laws) == []
+
+
+def _forgets(compiled: dict) -> Compiled:
+    """A program of an engine that keeps no day of a rule with one open version."""
+
+    for rule in compiled["program"]["derived"]:
+        if [one.get("effective_to") for one in rule["versions"]] == [None]:
+            rule["versions"] = []
+    return Compiled(compiled)
+
+
+def test_an_engine_that_forgets_the_first_day_is_refused(
+    program: Program, monkeypatch
+) -> None:
+    program.file(
+        "root",
+        _since(_yes("lives", "lives_here"), "2018-01-01"),
+        _since(_usd("help", "asked * 3"), "2027-01-01"),
+        _since(_usd("more", "part + asked"), "2018-01-01"),
+        _levy("part", ("2200", "2018-01-01")),
+    )
+    program.map(outputs=("lives", "help", "more"), **YEAR)
+    assert [output for output, _ in _older(program)] == ["more"]
+    monkeypatch.setattr(program_stand_in, "Program", _forgets)
+    refusals = _assembled(program, None).refusals
+    assert [(one.op, one.slot) for one in refusals] == [
+        ("amount", "more"),
+        ("engine", "engine"),
+    ]
+    why = f"it forgets the first day of {MANUAL}/root#help, as each axiom-rules-engine "
+    assert refusals[1].reason.startswith(why)
+
+
+def test_an_output_of_another_period_hides_no_older_amount(program: Program) -> None:
+    program.file(
+        "root",
+        _since(_usd("yearly", "asked"), "2018-01-01") | {"period": "Year"},
+        _since(_usd("help", "part + asked"), "2018-01-01"),
+        _levy("part", ("2200", "2018-01-01")),
+    )
+    program.map(outputs=("yearly", "help"), period="2027-01", until="2027-09-30")
+    refusals = _assembled(program, None).refusals
+    assert ("amount", "help") in [(one.op, one.slot) for one in refusals]
+    assert "yearly" in [one.slot for one in refusals]
+    assert "build" not in [one.op for one in refusals]
 
 
 # --- entries -----------------------------------------------------------------------

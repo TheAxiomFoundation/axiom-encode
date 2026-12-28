@@ -24,9 +24,12 @@ its day is 0 at any time. A list has no days in the engine. It takes in whoever
   somebody is stated and the fact is yes. The engine itself stops when the fact is
   missing;
 * ``people_is_of_one_run``: 1, or a stop when somebody on the list is also on the one of
-  another household. A person's own rule that looks at the household would then see both.
+  another household for the whole period that is asked. A fact about a person, such as
+  whether the person takes part, can be about one household only.
   ``stated_in_people_by_person`` has the households of a person, and
-  ``stated_in_people_once`` says that it's only one;
+  ``stated_in_people_once`` says that it's only one. No rule can count all households of
+  a run, because a formula sees only what hangs on its own record. So whoever calls the
+  program gives it one in each run, and its head says so;
 * ``people_is_one_list``: only if the list fills several relations of the program:
   1, or a stop when they don't hold the same people;
 * ``stated_in_people_1_and_2``: who is in the first relation and in the second one of
@@ -52,8 +55,10 @@ HEADER = (
     "# A page's own rule can still be asked by its full address, but then nothing stops\n"
     "# an answer about a household of which nobody is stated. Leave the program's own\n"
     "# lists, stated_in_..., alone: people who are given there aren't checked.\n"
-    "# The program answers one household in each run. Ask another one by itself, and answer\n"
-    "# the questions about its people again: some of them are about that household.\n"
+    "# Give the program one household (or tax unit) in each run, and nobody of another one.\n"
+    "# Answer the questions about its people for that one: some of them are about it. The\n"
+    "# program stops only if somebody on a list is on the same list of another one too, at\n"
+    "# the same time. It can't see any other mix.\n"
     "# Ask this program for these outputs, each for just such a period:\n"
 )
 SOURCE = "axiom-encode programs assemble"
