@@ -58,8 +58,10 @@ release objects' signatures, and from them:
    binds (``_cited_successor``): when the file it reads left B, every row the
    reading takes from that file must be proven against one successor file, the
    reading must be the same at the same relative place, and the lineage rows of
-   the two files must be twins. Amendment documents, import candidates and
-   probe paths get no such proof of their own.
+   the two files must be twins. Every row of the reading counts as a reference
+   there, also one beside a text that is cut out of a row above it. A cited
+   text composed of several rows may move, unlike the unit's own. Amendment
+   documents, import candidates and probe paths get no such proof of their own.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -883,6 +885,7 @@ def classify_attestation_carry(
 
     unverifiable: list[str] = []
     cited_successors: list[_SuccessorPair] = []
+    read_rows: list[str] = []
     references = [
         (path, False) for path in sorted(set(cited_paths) | set(amendment_citations))
     ]
@@ -923,6 +926,9 @@ def classify_attestation_carry(
                 reasons.extend([found] if found else [])
                 continue
             proven = found
+            # A reading can be cut out of a row above it or put together from
+            # others. Those rows are references too, as for the unit's own text.
+            read_rows.extend(row["citation_path"] for row in _read_rows(result_a))
             if found not in cited_successors:
                 cited_successors.append(found)
         if not result_b.files:
@@ -951,6 +957,7 @@ def classify_attestation_carry(
         *cited_paths,
         *dependency_paths,
         *amendment_citations,
+        *read_rows,
     )
     for pair in (successor, *cited_successors):
         if pair is None:
@@ -992,7 +999,8 @@ def classify_attestation_carry(
             reasons.append(f"{probe} reads differently in the two releases")
     gained_set = set(gained)
     for path, _digest in closed_files:
-        if path in replaced:
+        if path in replaced or path not in new_files:
+            # The new release reads only the files that it lists.
             continue
         dormant = sorted(view_b.row_scopes(path) & gained_set)
         if dormant:

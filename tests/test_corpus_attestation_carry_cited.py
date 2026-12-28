@@ -9,6 +9,7 @@ without some sections of another title. Synthetic text only.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ from tests.test_corpus_attestation_carry import (
     _amendment_rows,
     _bind,
     _manifest_repo,
+    _provisions_path,
     _real_attestation,
     _release_file,
     _signed,
@@ -58,6 +60,7 @@ CITED = SECTION + "/b"
 OTHER = "us/statute/8/1612"
 DROPPED = "us/statute/26/32"
 AMENDED_UNIT = "us/statute/7/2016"
+NINTH = "us/statute/9/1"
 
 
 def _file(scope) -> str:
@@ -166,6 +169,63 @@ def test_a_cited_section_composed_of_several_rows_carries(tmp_path):
     assert verdict.status is CarryStatus.CARRIED, verdict.reasons
 
 
+def _cut_out(beside) -> dict:
+    """CITED without a row of its own.
+
+    Its text is cut out of the section, which is put together from the rows
+    below it: ``beside``, and the row that holds the text.
+    """
+
+    return {
+        SECTION: {"body": None, "heading": "Definitions"},
+        SECTION + "/first": beside,
+        SECTION + "/second": "(b) A qualified person. (c) Other.",
+    }
+
+
+def test_a_cited_text_cut_out_of_a_section_that_only_moved_carries(tmp_path):
+    texts = _cut_out({"body": "(a) In general.", "heading": "One"})
+    verdict = _classify(tmp_path, _world(tmp_path, texts, texts))
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+def _two_moved_files(root: Path, first=None, second=None):
+    """Two cited texts, each in a file of its own; both files move."""
+
+    _world(root, next_texts=_statutes(texts=first or {}))
+    rows = {NINTH: "Title 9.", NINTH + "/a": "(a) One."}
+    _write_rows(root, SECOND, _rows(SECOND, rows))
+    _write_rows(root, SECOND_NEXT, _rows(SECOND_NEXT, {**rows, **(second or {})}))
+    old = (MANUAL, STATUTES, SECOND)
+    return _classify(
+        root,
+        _real_attestation(root, list(old), UNIT),
+        old=old,
+        new=(MANUAL, STATUTES_NEXT, SECOND_NEXT),
+        cited_paths=[UNIT, CITED, NINTH],
+    )
+
+
+def test_two_cited_texts_of_two_moved_files_carry_and_name_both(tmp_path):
+    verdict = _two_moved_files(tmp_path)
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+    assert verdict.cited_successor_files == (
+        (_file(STATUTES), _file(STATUTES_NEXT)),
+        (_file(SECOND), _file(SECOND_NEXT)),
+    )
+
+
+def test_the_new_release_may_lie_in_a_folder_without_the_old_file(tmp_path):
+    root, other = tmp_path / "a", tmp_path / "b"
+    attestation = _world(root)
+    for scope in (MANUAL, STATUTES_NEXT):
+        target = _provisions_path(other, scope)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(_provisions_path(root, scope), target)
+    verdict = _classify(root, attestation, root_b=other, view_root=other)
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
 def test_a_moved_unit_and_a_moved_cited_text_carry_together(tmp_path):
     attestation = _world(tmp_path)
     _write_rows(
@@ -211,6 +271,77 @@ def test_another_word_in_the_cited_text_refuses(tmp_path):
 def test_a_row_above_or_below_the_cited_text_without_a_twin_refuses(tmp_path, changed):
     verdict = _classify(tmp_path, _world(tmp_path, next_texts=changed))
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"metadata": {"effective_date": "2027-01-01"}},
+        {"metadata": {"amendment_targets": [OTHER]}},
+        {"metadata": {"document_type": "amendment"}},
+        {"expression_date": "2027-01-01"},
+        {"source_as_of": "2027-01-01"},
+        {"heading": "Other"},
+        {"status": "repealed"},
+    ],
+    ids=["effective", "targets", "type", "expression", "as of", "heading", "status"],
+)
+def test_another_day_or_note_on_the_cited_row_refuses(tmp_path, changed):
+    row = {"body": _statutes()[CITED]}
+    attestation = _world(
+        tmp_path,
+        _statutes(texts={CITED: row}),
+        _statutes(texts={CITED: {**row, **changed}}),
+    )
+    _assert_refused(_classify(tmp_path, attestation))
+
+
+def test_a_row_below_the_cited_text_that_stands_twice_refuses(tmp_path):
+    attestation = _world(tmp_path)
+    rows = _rows(STATUTES_NEXT, _statutes())
+    (below,) = (row for row in rows if row["citation_path"] == CITED + "/1")
+    _write_rows(tmp_path, STATUTES_NEXT, [*rows, dict(below)])
+    _assert_refused(
+        _classify(tmp_path, attestation), SuccessorRefusal.LINEAGE_ROWS_DIFFER
+    )
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"first": {CITED + "/1": "(1) a citizen,"}},
+        {"second": {NINTH + "/a": "(a) Two."}},
+    ],
+    ids=["first", "second"],
+)
+def test_a_changed_row_below_either_of_two_moved_texts_refuses(tmp_path, changed):
+    _assert_refused(
+        _two_moved_files(tmp_path, **changed), SuccessorRefusal.LINEAGE_ROWS_DIFFER
+    )
+
+
+def test_another_word_beside_a_text_cut_out_of_a_section_refuses(tmp_path):
+    """The cited text is the same, but the reading takes the other row too."""
+
+    attestation = _world(
+        tmp_path, _cut_out("(a) In general."), _cut_out("(a) In particular.")
+    )
+    _assert_refused(_classify(tmp_path, attestation), SuccessorRefusal.TEXT_DIFFERS)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"heading": "Two"}, {"metadata": {"effective_date": "2027-01-01"}}],
+    ids=["heading", "note"],
+)
+def test_another_heading_or_note_beside_a_text_cut_out_refuses(tmp_path, changed):
+    """As for the unit's own text: every row that is read is a reference."""
+
+    row = {"body": "(a) In general.", "heading": "One"}
+    attestation = _world(tmp_path, _cut_out(row), _cut_out({**row, **changed}))
+    _assert_refused(
+        _classify(tmp_path, attestation), SuccessorRefusal.LINEAGE_ROWS_DIFFER
+    )
 
 
 def test_another_source_document_refuses(tmp_path):
@@ -355,10 +486,56 @@ def test_another_replaced_file_near_the_cited_text_still_refuses(tmp_path):
     )
 
 
+def test_a_file_that_stays_with_a_row_of_the_new_set_still_refuses(tmp_path):
+    """The successor's scope makes a row active in a file that didn't change."""
+
+    _world(tmp_path)
+    waiting = {"body": "Section 1.", "version": STATUTES_NEXT[2]}
+    _write_rows(tmp_path, SECOND, _rows(SECOND, {NINTH: waiting}))
+    old = [MANUAL, STATUTES, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, STATUTES_NEXT, SECOND],
+    )
+    _assert_refused(verdict)
+    (reason,) = verdict.reasons
+    assert reason.startswith(f"{_file(SECOND)} holds rows of a scope")
+
+
 def test_without_both_corpora_a_moved_cited_text_is_not_followed(tmp_path):
     verdict = _classify(tmp_path, _world(tmp_path), views=False)
     _assert_refused(verdict)
     assert verdict.resolution_checked is False
+
+
+def test_no_source_document_in_either_release_refuses(tmp_path):
+    def texts(scope):
+        source = "sources/{}/{}/{}/none.xml".format(*scope)
+        return _statutes(
+            texts={CITED: {"body": _statutes()[CITED], "source_path": source}}
+        )
+
+    attestation = _world(tmp_path, texts(STATUTES), texts(STATUTES_NEXT))
+    _assert_refused(
+        _classify(tmp_path, attestation), SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS
+    )
+
+
+def test_another_source_document_of_the_section_itself_refuses(tmp_path):
+    """The row a composed reading resolved to is proven, not only those below."""
+
+    def texts(scope):
+        source = "sources/{}/{}/{}/second.txt".format(*scope)
+        row = {"body": None, "heading": "Definitions", "source_path": source}
+        return _statutes(texts={SECTION: row})
+
+    _source(tmp_path, STATUTES, "second.txt", "one document\n")
+    _source(tmp_path, STATUTES_NEXT, "second.txt", "another document\n")
+    attestation = _world(tmp_path, texts(STATUTES), texts(STATUTES_NEXT))
+    verdict = _classify(tmp_path, attestation, cited_paths=[UNIT, SECTION])
+    _assert_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
 
 
 # --- the readings that get no such proof ---------------------------------------
@@ -372,6 +549,25 @@ def test_a_moved_import_candidate_still_refuses(tmp_path):
         )
         assert verdict.status is CarryStatus.CONTEXT_CHANGED, verdict
         assert f"{CITED} resolves differently in the two releases" in verdict.reasons
+
+
+def test_a_changed_row_above_an_import_candidate_that_stays_refuses(tmp_path):
+    """The candidate's file stays; the moved file holds the section above it."""
+
+    stays = SECTION + "/z"
+    revised = {SECTION: {"body": None, "heading": "Definitions, revised"}}
+    _world(tmp_path, next_texts=_statutes(texts=revised))
+    _write_rows(tmp_path, SECOND, _rows(SECOND, {stays: "(z) stays."}))
+    old = [MANUAL, STATUTES, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, STATUTES_NEXT, SECOND],
+        cited_paths=[UNIT, OTHER],
+        dependency_paths=[stays],
+    )
+    _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
 def test_a_probe_path_in_the_moved_file_still_refuses(tmp_path):
@@ -435,6 +631,22 @@ def test_an_amendment_document_that_moved_still_refuses(tmp_path):
     _assert_refused(moved)
     assert f"{document} resolves differently in the two releases" in moved.reasons
     assert not _codes(moved) & {code.value for code in SuccessorRefusal}
+
+
+def test_a_changed_row_above_an_amendment_document_that_stays_refuses(tmp_path):
+    _amended_world(tmp_path)
+    for scope, heading in ((STATUTES, "A law"), (STATUTES_NEXT, "Another law")):
+        law = {"us/statute/pl-119-99": {"body": None, "heading": heading}}
+        _write_rows(tmp_path, scope, _rows(scope, _statutes(texts=law)))
+    old = [SECOND, STATUTES, AMENDING]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, AMENDED_UNIT),
+        old=old,
+        new=[SECOND, STATUTES_NEXT, AMENDING],
+        cited_paths=[AMENDED_UNIT, CITED],
+    )
+    _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
 # --- one reading, condition by condition ---------------------------------------
@@ -548,6 +760,27 @@ def test_the_dry_run_names_the_file_that_a_cited_text_moved_to(tmp_path, capsys)
     assert row["cited_successor_files"] == [[_file(STATUTES), _file(STATUTES_NEXT)]]
     assert carry.run_corpus_attestation_carry(arguments) == 0
     assert f"cited_successor_file: {_file(STATUTES_NEXT)}" in capsys.readouterr().out
+
+
+def test_the_dry_run_reads_the_two_releases_from_two_folders(tmp_path, capsys):
+    root, other = tmp_path / "a", tmp_path / "b"
+    repo, manifest = _repo(tmp_path, _world(root))
+    _manifest_repo(tmp_path, {"block-14.json": manifest})
+    for scope in (MANUAL, STATUTES_NEXT):
+        target = _provisions_path(other, scope)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(_provisions_path(root, scope), target)
+    old = _signed(root, "rel-a", [MANUAL, STATUTES])
+    new = _signed(other, "rel-b", [MANUAL, STATUTES_NEXT])
+    arguments = ["--rulespec-repo", str(repo), "--corpus-path", str(other)]
+    arguments += ["--from-corpus-path", str(root)]
+    arguments += ["--from-release", str(_release_file(root, old))]
+    arguments += ["--to-release", str(_release_file(other, new))]
+    arguments += ["--public-key", TEST_RELEASE_PUBLIC_KEY, "--json"]
+    assert carry.run_corpus_attestation_carry(arguments) == 0
+    (row,) = json.loads(capsys.readouterr().out)["manifests"]
+    assert row["status"] == "carried", row["reasons"]
+    assert row["cited_successor_files"] == [[_file(STATUTES), _file(STATUTES_NEXT)]]
 
 
 @pytest.mark.parametrize("changed", [False, True])
