@@ -2295,7 +2295,7 @@ Review the file holistically for:
 3. **Whole-rule fidelity**: All operative branches, exceptions, and conditions from the cited text are present for the slice being encoded.
 3. **No semantic compression**: Distinct statutory branches or repeated scalar occurrences are not collapsed into a single over-generic helper.
 4. **Defined terms and imports**: Explicitly or implicitly legally defined terms are imported from their canonical source when one exists.
-5. **Fact modeling**: Factual predicates are modeled as inputs or canonical imports, not hard-coded booleans or deferred placeholders.
+5. **Fact modeling**: Factual predicates are modeled as inputs or canonical imports, not hard-coded booleans or deferred placeholders. A formula that is only `true` or `false` is right when the source states that result for every case inside the limits that the rule's name, entity and start date give, for example an unconditional prohibition written as a constant false Judgment. It is a blocking defect when the source has a condition, an exception, a class of persons or a choice that neither the name nor the formula carries.
 6. **Structured parameters**: Source-stated numeric schedules are parameter tables with `indexed_by` and versioned `values`, not derived `match` formulas with embedded policy cells.
 7. **Entity / period / dtype plausibility**: Core variables use a coherent ontology for the rule being encoded.
 8. **Tests reflect applicability**: Tests cover both applicable and inapplicable branches when the source text makes them meaningful.
