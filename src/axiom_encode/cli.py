@@ -576,7 +576,12 @@ from .live_run_telemetry import (
     report_phase,
     telemetry_blocked_for_tests,
 )
-from .new_rulemaking_module import new_rulemaking_module_path
+from .new_rulemaking_module import (
+    NewRulemakingModule,
+    modules_citing,
+    new_rulemaking_module,
+    require_new,
+)
 from .numeric_equality import rulespec_numeric_values_equal
 from .oracles.policyengine.pending import (
     PendingDeclarationError,
@@ -4591,9 +4596,10 @@ def main():
             "<jurisdiction>/policies/rulemaking/.... The page's corpus row must "
             "state a first day in force, and no row of the document may call it "
             "only proposed. Refused when a module, companion test or manifest is "
-            "there already, when a module cites the document, and with "
-            "--replace-rulespec-path. Whether the document is in force remains a "
-            "question for the judge who reads the encoding."
+            "there already, when a module of the checkout cites the document or "
+            "can't be searched, and with --replace-rulespec-path. Whether the "
+            "document is in force remains a question for the judge who reads the "
+            "encoding."
         ),
     )
     encode_parser.add_argument(
@@ -45466,6 +45472,9 @@ _REPLACEMENT_OVERLAY_SCOPE_ATTR = "_axiom_replacement_overlay_scope"
 _REPLACED_MODULE_SUMMARY_ATTR = "_axiom_replaced_module_summary"
 _SUMMARY_WHITESPACE_RESTORED_ATTR = "_axiom_summary_whitespace_restored"
 _IMMUTABLE_RULESPEC_SHA256_ATTR = "_axiom_immutable_rulespec_sha256"
+# The `NewRulemakingModule` of `--new-rulemaking-module`. The installation
+# requires that its files are absent and that no rule file cites its page.
+_NEW_RULEMAKING_MODULE_ATTR = "_axiom_new_rulemaking_module"
 _MANIFEST_ONLY_REFRESH_ATTR = "_axiom_manifest_only_refresh"
 _GENERALIST_REVIEW_STATE_ATTR = "_axiom_generalist_review_state"
 # The record the manifest writer built against the files it signs.
@@ -49451,15 +49460,35 @@ def _restore_module_summary_whitespace(
     return apply_stamp_dump(payload)
 
 
-def _resolve_new_rulemaking_module_output(
+def _new_rulemaking_module_probes(policy_checkout_path: Path) -> dict[str, Any]:
+    """How ``require_new`` looks into the checkout: for a file, and for citations."""
+
+    from .prepare_signed_backfill import _checkout_path_exists_without_indirection
+
+    roots = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
+    return {
+        "path_exists": lambda path: _checkout_path_exists_without_indirection(
+            policy_checkout_path, path, label="new rulemaking module"
+        ),
+        "citing_modules": lambda page: modules_citing(
+            policy_checkout_path,
+            page,
+            is_rule_file=lambda path: _is_protected_rulespec_yaml_path(
+                path, roots=roots
+            ),
+        ),
+    }
+
+
+def _resolve_new_rulemaking_module(
     args,
     *,
     policy_checkout_path: Path,
     policy_repo_path: Path,
     source_unit,
     corpus_release: LocalCorpusRelease,
-) -> Path | None:
-    """The new module's path for ``--new-rulemaking-module``, else ``None``."""
+) -> NewRulemakingModule | None:
+    """The new module for ``--new-rulemaking-module``, else ``None``."""
 
     if getattr(args, "new_rulemaking_module", False) is not True:
         return None
@@ -49473,12 +49502,10 @@ def _resolve_new_rulemaking_module_output(
     if not is_rulemaking_source_identifier(page):
         raise ValueError(
             "encode --new-rulemaking-module is for <jurisdiction>/rulemaking/... "
-            f"pages only; {page} has a default RuleSpec path"
+            f"pages only, not for {page}"
         )
-    from .prepare_signed_backfill import _checkout_path_exists_without_indirection
-
     jurisdiction, document_class = page.split("/")[:2]
-    return new_rulemaking_module_path(
+    return new_rulemaking_module(
         source_unit,
         rows=iter_active_local_corpus_rows(
             corpus_release,
@@ -49487,18 +49514,7 @@ def _resolve_new_rulemaking_module_output(
             include_bodyless=True,
         ),
         policy_repo_name=policy_repo_path.name,
-        path_exists=lambda path: _checkout_path_exists_without_indirection(
-            policy_checkout_path, path, label="new rulemaking module"
-        ),
-        citing_modules=lambda above: sum(
-            _rulespec_modules_citing_source(
-                policy_repo_path,
-                page,
-                checkout_path=policy_checkout_path,
-                pages_above=above,
-            ),
-            (),
-        ),
+        **_new_rulemaking_module_probes(policy_checkout_path),
         companion_path=_rulespec_test_path,
         manifest_path=_applied_encoding_manifest_path,
     )
@@ -49580,7 +49596,7 @@ def _run_encode_attempt(
         source_unit.citation_path,
         policy_checkout_path,
     )
-    new_module_output = _resolve_new_rulemaking_module_output(
+    new_rulemaking = _resolve_new_rulemaking_module(
         args,
         policy_checkout_path=policy_checkout_path,
         policy_repo_path=policy_repo_path,
@@ -49596,7 +49612,7 @@ def _run_encode_attempt(
     )
     if (
         replacement_target is None
-        and new_module_output is None
+        and new_rulemaking is None
         and is_rulemaking_source_identifier(source_unit.requested)
     ):
         singular_modules, other_citing_modules = _rulespec_modules_citing_source(
@@ -49809,7 +49825,9 @@ def _run_encode_attempt(
         target_relative_output=(
             replacement_target.relative_output
             if replacement_target is not None
-            else new_module_output
+            else Path(*new_rulemaking.module.parts[1:])
+            if new_rulemaking is not None
+            else None
         ),
         validation_retry_feedback=validation_retry_feedback,
         validation_retry_candidate=validation_retry_candidate,
@@ -49859,6 +49877,8 @@ def _run_encode_attempt(
     )
 
     result = results[0]
+    if new_rulemaking is not None:
+        setattr(result, _NEW_RULEMAKING_MODULE_ATTR, new_rulemaking)
     if getattr(args, "preserve_repair_companion", False) is True:
         _validate_preserved_repair_companion(args, initial_retry_candidate)
         # Keep the original hash-checked seed, not validation_retry_candidate,
@@ -70306,15 +70326,13 @@ def _rulespec_modules_citing_source(
     citation: str,
     *,
     checkout_path: Path,
-    pages_above: Sequence[str] = (),
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Checkout-relative primary modules under ``policies/`` that cite ``citation``.
 
     Returns ``(singular, other)``. ``singular`` modules have this document as
     their ``source_verification.corpus_citation_path``. ``other`` modules cite
     the document in ``corpus_citation_paths``, or cite one of its pages (a
-    citation path under ``<document>/``), in either field, or cite one of
-    ``pages_above`` (exact citation paths that contain it). The lists make no
+    citation path under ``<document>/``), in either field. The lists make no
     claim about which modules ``--replace-rulespec-path`` accepts; that flag
     decides. Read-only and best effort: companions, unreadable and malformed
     files are skipped, so the lists only help the operator pick the module to
@@ -70337,9 +70355,7 @@ def _rulespec_modules_citing_source(
             return None
 
     def names_document(cited: str | None) -> bool:
-        return cited is not None and (
-            cited == wanted or cited.startswith(f"{wanted}/") or cited in pages_above
-        )
+        return cited is not None and (cited == wanted or cited.startswith(f"{wanted}/"))
 
     singular_modules: list[str] = []
     other: list[str] = []
@@ -73048,6 +73064,32 @@ def _atomic_replace_bytes(target: Path, raw: bytes, *, mode: int = 0o644) -> Non
         temporary_path.unlink(missing_ok=True)
 
 
+def _atomic_create_bytes(target: Path, raw: bytes, *, mode: int = 0o644) -> None:
+    """Create one file with already validated bytes.
+
+    An existing file, also one that has just appeared, stays and raises
+    ``FileExistsError``.
+    """
+
+    _ensure_durable_directory(target.parent)
+    descriptor, temporary = tempfile.mkstemp(
+        dir=target.parent,
+        prefix=f".{target.name}.apply-",
+    )
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
+        os.link(temporary_path, target)
+        temporary_path.unlink()
+        _fsync_directory(target.parent)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 _APPLY_TRANSACTION_SCHEMA = "axiom-encode/apply-transaction/v2"
 _APPLY_TRANSACTION_DIRECTORY = Path(".axiom/.apply-transaction")
 _MAX_APPLY_TRANSACTION_ENTRIES = 1_024
@@ -73803,11 +73845,15 @@ def _install_apply_transaction(
     *,
     checkout_root: Path | None = None,
     expected_originals: Mapping[Path, str | None] | None = None,
+    create_only: frozenset[Path] = frozenset(),
     pre_install_check: Callable[[], None] | None = None,
     post_install_check: Callable[[], None] | None = None,
     historical_manifest_deletions: frozenset[Path] = frozenset(),
 ) -> None:
-    """Durably install a byte-exact set with killed-process recovery."""
+    """Durably install a byte-exact set with killed-process recovery.
+
+    A target in ``create_only`` is created and can't replace a file.
+    """
 
     normalized_files = [
         (Path(os.path.abspath(Path(target).expanduser())), raw) for target, raw in files
@@ -73846,6 +73892,9 @@ def _install_apply_transaction(
                 raise RuntimeError(
                     "Historical manifest deletion requires its exact expected old hash"
                 )
+    normalized_create_only = {
+        Path(os.path.abspath(Path(target).expanduser())) for target in create_only
+    }
     relative_targets = {
         target: _apply_transaction_target_relative_path(
             checkout_root,
@@ -73952,6 +74001,8 @@ def _install_apply_transaction(
                 if raw is None:
                     target.unlink()
                     _fsync_directory(target.parent)
+                elif target in normalized_create_only:
+                    _atomic_create_bytes(target, raw, mode=int(entry["mode"]))
                 else:
                     _atomic_replace_bytes(target, raw, mode=int(entry["mode"]))
             if post_install_check is not None:
@@ -74585,6 +74636,13 @@ def _apply_generated_encoding_result(
             )
         assert receipt_relative is not None
         expected_originals[checkout_root / receipt_relative] = None
+    new_rulemaking = vars(result).get(_NEW_RULEMAKING_MODULE_ATTR)
+    create_only: frozenset[Path] = frozenset()
+    if new_rulemaking is not None:
+        # The run started without these files. One that stands there now is
+        # somebody else's, whatever the validation snapshot says.
+        create_only = frozenset(checkout_root / path for path in new_rulemaking.files)
+        expected_originals.update(dict.fromkeys(create_only))
     new_manifest_applied_files = {
         (Path(content_root.name) / relative_path).as_posix()
         for relative_path in manifest_files
@@ -74593,6 +74651,8 @@ def _apply_generated_encoding_result(
     def pre_install_check() -> None:
         # The transaction lock is now held. Recheck the live destination so a
         # concurrent manifest expansion after staging cannot be overwritten.
+        if new_rulemaking is not None:
+            require_new(new_rulemaking, **_new_rulemaking_module_probes(checkout_root))
         if legacy_replacement is not None:
             _require_locked_legacy_replacement_base(
                 checkout_root,
@@ -74654,6 +74714,7 @@ def _apply_generated_encoding_result(
         transaction_files,
         checkout_root=checkout_root,
         expected_originals=expected_originals,
+        create_only=create_only,
         pre_install_check=pre_install_check,
         post_install_check=post_install_check,
         historical_manifest_deletions=(

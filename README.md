@@ -391,12 +391,18 @@ axiom-encode encode <jurisdiction>/rulemaking/... <usual runtime options> \
 ```
 
 The module goes to the path that the citation gives,
-`<jurisdiction>/policies/rulemaking/...`. Everything after that is as for any
-other new file. The switch reads corpus metadata only: the page's own row must
-state one first day in force, in `effective_date` or `effective_start`, and no row
-of the document may say in `document_subtype`, `rule_status`, `type` or `action`
-that it is only proposed. Whether the document is in force remains a question for
-the judge who reads the encoding.
+`<jurisdiction>/policies/rulemaking/...`. In doubt the switch stops:
+
+- The page's own corpus row must state one first day in force, in `effective_date`
+  or `effective_start`. No row of the document may say in `document_subtype`,
+  `document_type`, `rule_status`, `status`, `type` or `action` that it is only
+  proposed. The switch reads no title and no text for this. Whether the document is
+  in force remains a question for the judge who reads the encoding.
+- No module, companion test or manifest may stand at the path, and no rule file of
+  the checkout may cite the page, a page under it or a citation above it. A rule
+  file that can't be read or is longer than 10 MiB stops the switch.
+- With `--apply`, the installation looks for both again under its lock and creates
+  the three files. It replaces none.
 
 ## Run telemetry and repair manifests
 
