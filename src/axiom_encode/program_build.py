@@ -12,8 +12,8 @@ So each program that the assembler writes is built once. The composed file has t
 the assembler's own rules and lists as a whole, as it wrote them, and no other ones. It
 has to load the files that the assembler has read, and it may have only four keys at its
 top, each once. In the compiled program, only the days of these rules are compared, that a
-stop is still the stop, and that the formula of an answer still names its checks and that
-of a check its stops. Nobody asks whether the engine gets as far as that name. For this
+stop is still the stop, and that the formula of an answer still names its page's rule and
+its checks, and that of a check its stops. Nobody asks whether the engine gets as far as that name. For this
 and for the rest of a compiled formula, the engine's pinned commit has to be right.
 """
 
@@ -47,6 +47,7 @@ from axiom_encode.program_assemble import (
 )
 from axiom_encode.program_compiled import (
     DERIVED,
+    RELATION,
     CompileError,
     Program,
     Tools,
@@ -59,10 +60,11 @@ from axiom_encode.program_entries import (
     load_entries,
     stored_law,
 )
+from axiom_encode.program_forms import FORM
 from axiom_encode.program_formula_use import formula_names
-from axiom_encode.program_older_amounts import older_amounts
+from axiom_encode.program_older_amounts import Papers, older_amounts
 from axiom_encode.program_readings import other_readings
-from axiom_encode.program_stops import _NEVER
+from axiom_encode.program_stops import _NEVER, ANSWER
 from axiom_encode.program_year_join import imported_files
 from axiom_encode.program_years import Years
 from axiom_encode.yaml_serialization import is_yaml12_core_non_string, safe_dump_yaml
@@ -111,10 +113,12 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
         if as_written and entry["effective_from"] == _NEVER:
             as_written = _is_a_stop(program, item)
         elif as_written:
-            # An answer names its checks, and each check its stops.
+            # An answer names its page's rule and its checks, and each check its stops.
             reads = formula_names(entry["formula"])
             own = {(DERIVED, read) for read in reads or ()}
             own &= {(DERIVED, other) for other in entries}
+            if name in assembly.spec["outputs"]:
+                own.add((DERIVED, name.removeprefix(ANSWER)))
             as_written = reads is not None and own <= set(
                 program.versions(item)[0].reads
             )
@@ -294,22 +298,38 @@ def assemble_and_build(
     root: Path, slot_map: SlotMap, inputs: Sequence[Any], means: Means
 ) -> Assembly:
     """The program for the slot map, once it could be built, and what it reads that may be
-    last year's.
+    last year's."""
+
+    return assembled(root, slot_map, inputs, means)[0]
+
+
+def assembled(
+    root: Path, slot_map: SlotMap, inputs: Sequence[Any], means: Means
+) -> tuple[Assembly, Program | None]:
+    """As ``assemble_and_build``, and the compiled program if one came out.
 
     ``inputs`` are the modules, facts, lists, facts that are worked out elsewhere, and
     years that ``assemble`` takes.
     """
 
     assembly = assemble(slot_map, *inputs)
+    if any(item.op == FORM for item in assembly.refusals):
+        return assembly, None
     try:
         program = build(root, assembly, inputs[0], means)
         years = next((one for one in inputs[1:] if isinstance(one, Years)), Years())
         loaded = _load(assembly.report["scope"], inputs[0], years)
-        own = [entry["name"] for entry in assembly.spec["transformations"]]
+        own = {
+            (
+                RELATION if entry["pattern"] == "derived_relation" else DERIVED,
+                entry["name"],
+            )
+            for entry in assembly.spec["transformations"]
+        }
         more = other_readings(program, loaded, own)
-        files = imported_files(assembly.report["scope"], root)
-        sources = Sources(root, means.law)
-        more += older_amounts(program, assembly, files, means.entries, sources)
+        papers = Papers(imported_files(assembly.report["scope"], root), years)
+        sources = Sources(root, means.law, papers.replaced)
+        more += older_amounts(program, assembly, papers, means.entries, sources)
     except ValueError as error:
-        return _unbuilt(assembly, slot_map, error)
-    return _refuse(assembly, slot_map, more) if more else assembly
+        return _unbuilt(assembly, slot_map, error), None
+    return _refuse(assembly, slot_map, more) if more else assembly, program

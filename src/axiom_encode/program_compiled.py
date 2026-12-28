@@ -46,7 +46,8 @@ _SECONDS = 900
 _ROOTS = "AXIOM_RULESPEC_REPO_ROOTS"
 _FORMAT = 2
 PARAMETER, DERIVED, RELATION = "parameters", "derived", "relations"
-#: What somebody has to answer. The compiled program has no table of these.
+#: What somebody has to answer. No table of the program has these; the engine may list
+#: them in the file's metadata, which nothing here reads.
 INPUT = "inputs"
 
 #: What a field may hold. One that may be ``None`` may also be missing.
@@ -160,6 +161,9 @@ class Version:
     #: Every name that the formula reads, also what somebody has to answer, each with
     #: the relation on whose members it's read; ``None``: on the rule's own record.
     places: tuple[tuple[Item, str | None], ...] = ()
+    #: Each relation that the formula goes through, with the slot in which the engine
+    #: looks for the rule's own record, and the slot of the members that it finds.
+    slots: tuple[tuple[str, int, int], ...] = ()
 
     def holds(self, day: str) -> bool:
         return (self.begins or "") <= day and (self.ends is None or day <= self.ends)
@@ -271,6 +275,18 @@ def _places(node: Any, of: str | None = None) -> Iterator[tuple[Item, str | None
                 yield from _places(child, inner)
 
 
+def _slots(node: Any) -> Iterator[tuple[str, int, int]]:
+    fields = _NODES[node["kind"]]
+    if "relation" in fields:
+        yield node["relation"], node["current_slot"], node["related_slot"]
+    for field, holds in fields.items():
+        value = node.get(field)
+        children = value if holds == "nodes" else [value]
+        if holds in ("node", "maybe", "nodes") and value is not None:
+            for child in children:
+                yield from _slots(child)
+
+
 def _cells(values: Mapping[str, Any], table: bool) -> Iterator[Number]:
     """The keys and cells of a table, or the one value of any other parameter."""
 
@@ -293,8 +309,10 @@ def _version(
     parts = list(parts)
     numbers = tuple(part for part in parts if isinstance(part, Number))
     reads = tuple(dict.fromkeys(p for p in parts if not isinstance(p, Number)))
-    places = () if formula is None else tuple(dict.fromkeys(_places(formula)))
-    return Version(begins, ends, numbers, reads, places)
+    if formula is None:
+        return Version(begins, ends, numbers, reads)
+    places, slots = (tuple(dict.fromkeys(of(formula))) for of in (_places, _slots))
+    return Version(begins, ends, numbers, reads, places, slots)
 
 
 def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
@@ -305,7 +323,8 @@ def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
             _check(filters, _FILTER, "a filter")
             source = RELATION, filters["source_relation"]
             # The engine drops the days of a filter.
-            yield _version({}, [source, *_parts(filters["predicate"], ("filter",))])
+            predicate = filters["predicate"]
+            yield _version({}, [source, *_parts(predicate, ("filter",))], predicate)
         return
     versions = rule.get("versions", [])
     for version in versions:

@@ -76,8 +76,8 @@ The command writes no program and no report into the checkout. ``--dry-run`` or
 landed modules that no output reads, refusals) and the difference against the hand-written program
 file, with each removed hand-written transformation mapped to the unit the
 slot map names for it or to "unfilled". ``--emit PATH`` writes the generated
-program file outside the checkout, for a compile check. The output is the
-same bytes for the same inputs.
+program file outside the checkout, for a compile check, if nothing in it is refused. The
+output is the same bytes for the same inputs.
 
 ``--check`` is the regeneration check, the binding control of a generated
 program file that lands by reviewed PR (owner decision 2026-12-19). It
@@ -107,9 +107,11 @@ Each program is built once with the composer and the engine, so the command need
 (``program_build``). The composed file has to have each rule and each list that the
 assembler wrote as it wrote them. In the compiled program only the days of these rules
 are compared, that a stop is still the stop, and that the formula of an answer still
-names its checks and that of a check its stops. The rest of a compiled formula rests on
-the engine's commit, which rulespec-us pins and this command doesn't check. If a program
-can't be built, nothing is written.
+names its page's rule and its checks and that of a check its stops. The rest of a
+compiled formula rests on the engine's commit, which rulespec-us pins and this command
+doesn't check. Each rule of the pages is compared with what the engine has read there: its
+days, its names and what it's about (``program_readings``). A page with a form that the
+assembler doesn't follow is refused before that (``program_forms``).
 
 A program with an output that reads a number from before its first day is refused, unless
 a declared year states the number for that time or two readers have found that it stays
@@ -169,7 +171,7 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
-from axiom_encode.program_forms import load_rule_file, other_forms
+from axiom_encode.program_forms import FORM, NOT_FOLLOWED, is_a_day, load_law_file
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -212,8 +214,6 @@ FEDERAL_JURISDICTION = "us"
 GENERATOR_VERSION = 4
 GENERATOR_LINE = f"# Generator: programs-assemble/v{GENERATOR_VERSION}"
 
-#: Why a form that isn't on the list of ``program_forms`` is refused.
-_FORMS = "the assembler doesn't follow it, so no program loads the file"
 #: Why two homes of one name are refused, and what to do about two years.
 _ONE_HOME = f". A program holds one of them. {HOW_TO_DECLARE}"
 
@@ -303,6 +303,8 @@ class Rule:
     source: str | None = None
     #: The relations whose members the formulas count or add up.
     counts: tuple[str, ...] = ()
+    #: What a table is indexed by.
+    index: str | None = None
     #: Where the rule begins in its file; 0 for a rule that stands in none.
     line: int = field(default=0, compare=False)
     #: The rule that a ``sets`` replaces, and the one that comes in its place.
@@ -346,6 +348,8 @@ class Module:
     sha256: str = ""
     #: (rule, form) of each form that the assembler doesn't follow.
     other_forms: tuple[tuple[str, str], ...] = ()
+    #: Every name that one of its rules may have, in whatever form.
+    names: frozenset[str] = frozenset()
 
     @property
     def provision_backed(self) -> bool:
@@ -521,6 +525,8 @@ def _version_days(rule: Mapping[str, Any]) -> tuple[tuple[str, str | None], ...]
     for version in _versions(rule):
         start = version.get("effective_from", version.get("from"))
         end = version.get("effective_to", version.get("to"))
+        # No program loads a file with another one, and nothing is worked out from it.
+        start, end = (day if is_a_day(day) else None for day in (start, end))
         found.append(
             ("" if start is None else str(start), None if end is None else str(end))
         )
@@ -651,8 +657,9 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data, shown = load_rule_file(data_bytes)
-    except yaml.YAMLError as exc:
+        data, other_forms, names = load_law_file(data_bytes)
+    except (AttributeError, LookupError, ValueError, yaml.YAMLError) as exc:
+        # PyYAML has no error of its own for a value like ``!!bool maybe``.
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
     data = data or {}
     if not isinstance(data, Mapping):
@@ -681,7 +688,8 @@ def _read_module(
         signed=digest in hashes.get(rel_path, set()),
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
-        other_forms=tuple(dict.fromkeys([*shown, *other_forms(data)])),
+        other_forms=other_forms,
+        names=names,
     )
 
 
@@ -711,6 +719,11 @@ def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
 
 
+def _table_index(rule: Mapping[str, Any]) -> str | None:
+    a_table = any(version.get("values") for version in _versions(rule))
+    return _as_text(rule.get("indexed_by")) if a_table else None
+
+
 def _module_rules(
     data: Mapping[str, Any],
     target: str,
@@ -726,7 +739,7 @@ def _module_rules(
             continue
         rules.append(
             Rule(
-                name=raw["name"],
+                name=str(raw["name"]),  # Not ``_AsWritten``, which YAML can't write.
                 kind=str(raw.get("kind") or "derived"),
                 **{key: _as_text(raw.get(key)) for key in _DECLARED + ("unit",)},
                 reads=_rule_reads(raw),
@@ -741,6 +754,7 @@ def _module_rules(
                 members=_relation_members(raw),
                 source=_source_relation(raw),
                 counts=_counted_relations(raw),
+                index=_table_index(raw),
                 line=(lines or {}).get(raw["name"], 0),
                 sets=_sets(raw),
             )
@@ -943,21 +957,27 @@ def _need(
     )
 
 
+def _of_nobody(rule: Rule) -> bool:
+    """A parameter, unless it names an entity: the engine then takes it for a rule about
+    that one."""
+
+    return rule.kind == _PARAMETER_KIND and rule.entity in _SCALAR_ENTITIES
+
+
 def _misfits(rule: Rule, need: Need) -> list[str]:
     """Why ``rule`` is not what its readers need; empty when nothing speaks against it."""
 
     found: list[str] = []
-    if rule.kind != _PARAMETER_KIND:
-        if need.entities - {rule.entity}:
-            found.append(
-                f"it is on {rule.entity} and is read on {sorted(need.entities)}: "
-                "a read across entities needs an encoded aggregation"
-            )
-        if need.periods - {rule.period}:
-            found.append(
-                f"it has period {rule.period} and is read with period "
-                f"{sorted(need.periods)}"
-            )
+    if need.entities - {rule.entity} and not _of_nobody(rule):
+        found.append(
+            f"it is on {rule.entity} and is read on {sorted(need.entities)}: "
+            "a read across entities needs an encoded aggregation"
+        )
+    if need.periods - {rule.period} and rule.kind != _PARAMETER_KIND:
+        found.append(
+            f"it has period {rule.period} and is read with period "
+            f"{sorted(need.periods)}"
+        )
     measure = measure_of(rule.dtype, rule.unit)
     for reader, needed in need.measures:
         why = misfit(needed, measure)
@@ -1127,6 +1147,8 @@ class Walk:
     mismatch: dict[str, list[str]] = field(default_factory=dict)
     #: Rules that fit, but that only the name ties to the readers.
     name_alone: dict[str, list[str]] = field(default_factory=dict)
+    #: The files that may have the rule, if one of them has a form that isn't followed.
+    untold: dict[str, list[str]] = field(default_factory=dict)
     #: The scoped parameters and relations by name.
     parameter_rules: dict[str, Rule] = field(default_factory=dict)
     relations: dict[str, tuple[Rule, ...]] = field(default_factory=dict)
@@ -1221,9 +1243,14 @@ def walk(
     loaded = load(start, files, years)
     by_name: dict[str, str] = {}
     pool_index: dict[str, list[Rule]] = {}
+    # A file that nobody can follow stays in doubt, also if a later one has the name.
+    untold: dict[str, list[str]] = {}
+    refused: dict[str, list[str]] = {}
     if discover:
         for target in sorted(files):
             if _target_matches(target, pool):
+                for name in files[target].names if files[target].other_forms else ():
+                    refused.setdefault(name, []).append(target)
                 for rule in files[target].value_rules():
                     pool_index.setdefault(rule.name, []).append(rule)
     while True:
@@ -1330,7 +1357,9 @@ def walk(
                 and not need.unclear
                 and all(_tie(reader, rule, files, brought) for reader in readers)
             ]
-            if len(fitting) > 1 and not years.one_rule(r.module for r in fitting):
+            if odd := set(refused.get(name, ())) - set(scoped):
+                untold[name] = sorted({*odd, *(r.module for r in fitting)})
+            elif len(fitting) > 1 and not years.one_rule(r.module for r in fitting):
                 ambiguous[name] = sorted(r.module for r in fitting)
             elif tied:
                 added.append(tied[0].module)
@@ -1350,6 +1379,7 @@ def walk(
                 read_on_entities=read_on_entities,
                 mismatch=mismatch,
                 name_alone=name_alone,
+                untold=untold,
                 parameter_rules=parameter_rules,
                 relations=relations,
                 readers=readers_of,
@@ -1691,6 +1721,10 @@ def _output_refusals(slot_map: SlotMap, result: Walk) -> list[Refusal]:
         rule = result.reached.get(name)
         if name in result.conflicts:
             continue
+        if name in _FORMULA_WORDS:
+            why = "is a word of the formula language, and the assembler takes no such name"
+            refusals.append(Refusal(name, "output", why))
+            continue
         if rule is not None and rule.kind == "derived":
             if rule.period and _last_start(rule.period, days) is None:
                 why = (
@@ -1720,6 +1754,9 @@ _UNITS = frozenset(
     }
 )
 _NO_THINGS = f": a program is only about {', '.join(sorted(_UNITS))}"
+_ONE_KIND = (
+    ": a filter can take the one for the other, and the program can't ask for both"
+)
 
 
 def _thing_refusals(
@@ -1745,6 +1782,10 @@ def _thing_refusals(
             )
         elif things := sorted(set(rule.members) - _UNITS):
             why = f"is a list with {' and '.join(things)}"
+        elif len(set(rule.members)) == 1:
+            why = f"relates two of one kind ({rule.members[0]})"
+            found.append(Refusal(rule.name, "list", f"{rule.ref} {why}{_ONE_KIND}"))
+            continue
         else:
             continue
         found.append(Refusal(rule.name, "list", f"{rule.ref} {why}{_NO_THINGS}"))
@@ -1875,6 +1916,22 @@ def _address(relation: Rule) -> str:
     return f"{relation.module}#relation.{relation.name}"
 
 
+def _filters_of_one_name(loaded: Iterable[Module]) -> list[Refusal]:
+    """Relations of one name, if one of them filters another list. The engine may count
+    the one for the other. Two plain ones are filled from one list."""
+
+    by_name: dict[str, list[Rule]] = {}
+    for file in loaded:
+        for rule in filter(_is_relation, file.rules):
+            by_name.setdefault(rule.name, []).append(rule)
+    why = "have one name, and one of them is a filter: it needs a name of its own"
+    return [
+        Refusal(name, "scope", f"{' and '.join(map(_address, homes))} {why}")
+        for name, homes in sorted(by_name.items())
+        if len(homes) > 1 and any(rule.kind == "derived_relation" for rule in homes)
+    ]
+
+
 def _filled(
     counted: Iterable[Rule], lists: Mapping[str, StatedList]
 ) -> tuple[dict[Rule, People], list[Refusal]]:
@@ -1889,6 +1946,11 @@ def _filled(
         ref, entry = _address(relation), lists.get(_address(relation))
         if entry is None:
             why = f"no list in {label} fills {ref}, so nobody would be asked for it"
+        elif entry.nobody and formula_reads(entry.nobody) != {entry.nobody}:
+            why = (
+                f"the list {entry.name} in {label} names {entry.nobody} as the fact that "
+                "nobody is on it, and in a formula that is no name"
+            )
         elif (entry.of, entry.about) != relation.members:
             pair = " and ".join(relation.members or ())
             why = (
@@ -1979,7 +2041,7 @@ def _name_bindings(modules: Mapping[str, Module], result: Walk) -> list[Refusal]
     reader's imports bring that file or both rest on one page. That goes for
     every rule of every loaded file, also for one that no output reads. Where an
     output reads the rule, it also has to be what the reader needs, whatever
-    ties them.
+    ties them. Inside one file, only whom the rule is about is asked.
 
     ``modules`` holds the files as they are. A rule of joined years has a home in
     each year's file, and a reader has to be tied to one of them.
@@ -2018,11 +2080,11 @@ def _name_bindings(modules: Mapping[str, Module], result: Walk) -> list[Refusal]
             if rule is not None and _is_relation(rule):
                 rule = _relation_of(reader, name, result.relations)
                 found = [rule] if rule is not None else []
-            if (
-                rule is None
-                or rule.module not in modules
-                or any(own.name == name for own in modules[reader.module].rules)
-            ):
+            if rule is None or rule.module not in modules:
+                continue
+            if any(own.name == name for own in modules[reader.module].rules):
+                if read and (why := _of_somebody_else(reader, rule, known, result)):
+                    refusals.append(Refusal(name, "name", why))
                 continue
             if not any(_tie(reader, home, modules, brought) for home in found):
                 reason = (
@@ -2041,6 +2103,24 @@ def _name_bindings(modules: Mapping[str, Module], result: Walk) -> list[Refusal]
                 )
             refusals.append(Refusal(name, "name", reason))
     return refusals
+
+
+def _of_somebody_else(
+    reader: Rule, rule: Rule, known: Mapping[str, Rule], result: Walk
+) -> str | None:
+    """Why a rule of the reader's own file is about somebody else than its reader. The
+    engine would work it out on the reader's record."""
+
+    if _is_relation(rule) or _of_nobody(rule):
+        return None
+    need = _need(rule.name, [reader], known, result.relations)
+    if not need.entities - {rule.entity}:
+        return None
+    return (
+        f"{reader.ref} reads {rule.ref} on {' and '.join(sorted(need.entities))}, and "
+        f"it's about {rule.entity or 'nobody'}: a read across entities needs an encoded "
+        "aggregation"
+    )
 
 
 def _near(name: str, result: Walk) -> str:
@@ -2066,6 +2146,23 @@ def _inputs_of(name: str, loaded: Iterable[Module]) -> dict[str, Rule]:
         for rule in reversed(module.rules)
         if name in rule.reads
     }
+
+
+def _only_a_filters(name: str, loaded: Iterable[Module]) -> str | None:
+    """Why nobody can answer a fact that no rule reads, but only a filter. The engine
+    does take an answer for what a loaded table is indexed by."""
+
+    rules = [rule for module in loaded for rule in module.rules]
+    readers = [rule for rule in rules if name in rule.reads]
+    if not readers or not all(map(_is_relation, readers)):
+        return None
+    if any(rule.index == name for rule in rules):
+        return None
+    return (
+        f"only the filter {readers[0].ref} reads it, and the engine for published "
+        "programs takes no answer for that: the filter has to name a rule, which reads "
+        "the fact"
+    )
 
 
 def _not_filled(fact: Fact, inputs: Mapping[str, Rule]) -> str | None:
@@ -2099,17 +2196,26 @@ def _open_names(
     result: Walk,
     facts: Mapping[str, Fact],
     loaded: Sequence[Module],
+    modules: Mapping[str, Module],
 ) -> list[Refusal]:
     """Each name that nothing answers, unless a listed fact stands for it."""
 
     refusals = []
-    for name in sorted(result.slots):
+    for name in sorted({*result.slots, *result.untold}):
         readers = result.readers.get(name, ())
         if name in outputs and not readers:
             continue  # said about the output
         asked = ", ".join(reader.ref for reader in readers)
         counted = [reader.ref for reader in readers if name in reader.counts]
-        if name in result.ambiguous:
+        if name in result.untold:
+            files = result.untold[name]
+            odd = next(one for one in files if modules[one].other_forms)
+            _, form = modules[odd].other_forms[0]
+            why = (
+                f"{' and '.join(files)} may work it out, and nobody can tell, because "
+                f"{odd} has {form}, which the assembler doesn't follow"
+            )
+        elif name in result.ambiguous:
             why = (
                 f"{' and '.join(result.ambiguous[name])} both work it out; the "
                 "reader's page has to import the one that it means"
@@ -2128,13 +2234,16 @@ def _open_names(
             )
         else:
             need = _need(name, readers, result.known(), result.relations)
-            why = _fact_misfit(facts[name], need) or _not_filled(
-                facts[name], _inputs_of(name, loaded)
+            why = (
+                _fact_misfit(facts[name], need)
+                or _only_a_filters(name, loaded)
+                or _not_filled(facts[name], _inputs_of(name, loaded))
             )
         if why is not None:
-            refusals.append(
-                Refusal(name, "open", f"read by {asked}, and nothing answers it: {why}")
-            )
+            rule = result.known().get(name)
+            answers = "nothing" if rule is None else f"not only {rule.ref}"
+            why = f"read by {asked}, and {answers} answers it: {why}"
+            refusals.append(Refusal(name, "open", why))
     return refusals
 
 
@@ -2258,47 +2367,43 @@ def assemble(
         for item in _duplicate_names(scope_targets, final.loaded.modules, kept)
         if item.slot not in final.conflicts
     )
+    every = sorted(_import_closure(scope_targets, modules))
+    closure = [target for target in every if target in modules]
+    # Not everything that was read is in the request's pool: a declared year isn't.
+    outside = sorted(
+        {
+            item
+            for target in closure
+            for item in modules[target].imports
+            if item not in modules
+            or not _target_matches(item, [*slot_map.pool, *slot_map.roots])
+        }
+    )
+    why = (
+        "a file imports it, and it isn't in the request's pool, so no program loads it"
+    )
+    refusals.extend(Refusal(target, FORM, why) for target in outside)
     refusals.extend(
         Refusal(
             target,
             "scope",
             "is a composition written by hand: a program rests on encoded pages only",
         )
-        for target in sorted(_import_closure(scope_targets, modules))
-        if target in modules and modules[target].kind == "composition"
-    )
-    closure = sorted(_import_closure(scope_targets, modules))
-    refusals.extend(
-        Refusal(f"{target}#{rule}" if rule else target, "form", f"{form}: {_FORMS}")
         for target in closure
-        if target in modules
-        for rule, form in modules[target].other_forms
-    )
-    # Not everything that was read is in the request's pool: a declared year isn't.
-    outside = sorted(
-        {
-            item
-            for target in closure
-            if target in modules
-            for item in modules[target].imports
-            if item not in modules
-            or not _target_matches(item, [*slot_map.pool, *slot_map.roots])
-        }
+        if modules[target].kind == "composition"
     )
     refusals.extend(
-        Refusal(target, "form", f"an import outside the request's pool: {_FORMS}")
-        for target in outside
+        Refusal(f"{target}#{rule}" if rule else target, FORM, f"{form}: {NOT_FOLLOWED}")
+        for target in closure
+        for rule, form in modules[target].other_forms
     )
     refusals.extend(_name_bindings(modules, final))
     facts = facts or {}
     # Joined years are read as the one rule that the engine gets.
-    loaded = [
-        final.loaded.modules[target]
-        for target in sorted(_import_closure(scope_targets, modules))
-        if target in modules
-    ]
+    loaded = [final.loaded.modules[target] for target in closure]
+    refusals.extend(_filters_of_one_name(loaded))
     refusals.extend(_thing_refusals(asked, final, loaded))
-    refusals.extend(_open_names(slot_map.outputs, final, facts, loaded))
+    refusals.extend(_open_names(slot_map.outputs, final, facts, loaded, modules))
     spec: dict[str, Any] = {
         "program": slot_map.program,
         "period": slot_map.period,
@@ -2991,7 +3096,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--emit",
         type=Path,
-        help="write the generated program file here (outside --root)",
+        help="write the generated program file here (outside --root), unless it's refused",
     )
     parser.add_argument(
         "--no-compare",
@@ -3658,7 +3763,7 @@ def run_programs(argv: Iterable[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
-    if options.emit is not None:
+    if options.emit is not None and not assembly.refusals:
         options.emit.write_bytes(assembly.text)
     if options.json is not None:
         payload = dict(assembly.report)

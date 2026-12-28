@@ -129,29 +129,6 @@ def test_each_output_is_named_with_each_older_amount_at_once(program: Program) -
     assert program.assemble().spec["outputs"] == outputs
 
 
-def test_the_refused_program_is_written_as_a_preview_to_propose_from(
-    program: Program, tmp_path: Path, monkeypatch, capsys
-) -> None:
-    program.file("root", *_limited(), page=ROOT)
-    program.map(outputs=("out",), **YEAR)
-    draft, folder = tmp_path / "draft.yaml", tmp_path / "proposal"
-    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
-    options += ["--emit", str(draft), "--dry-run"]
-    assert pa.run_programs(["assemble", *TOOLS, *options]) == 1
-    said = capsys.readouterr().out
-    assert "REFUSED amount out: reads 19 (the whole value) of" in said
-    assert "it answers" not in said
-    assert "# REFUSED: only a preview." in draft.read_text()
-
-    monkeypatch.setattr(entries, "compile_program", stand_in)
-    options = ["--root", str(program.root), "--corpus", str(tmp_path), *TOOLS]
-    options += ["--program", str(draft), YEAR["until"], "--out", str(folder)]
-    laws = Laws({ROOT: PLAIN})
-    assert entries.run_entries(["propose", *options], laws) == 0
-    [line] = (folder / "proposal.jsonl").read_text().splitlines()
-    assert json.loads(line)["rule"] == f"{MANUAL}/root#limit"
-
-
 def test_an_amount_of_the_year_is_no_older_one(program: Program) -> None:
     program.file(
         "root",
@@ -391,6 +368,81 @@ def test_an_entry_keeps_the_output(limited: Program, capsys) -> None:
     laws[ROOT] = PLAIN.replace("19", "21")
     [refusal] = _assembled(limited, laws).refusals
     assert refusal.reason.endswith(": no entry")
+
+
+def _entries(command: str, program: Program, *more: object) -> int:
+    options = ["--root", program.root, "--corpus", program.root, *TOOLS, *more]
+    options += ["--slot-map", program.slots]
+    return entries.run_entries([command, *map(str, options)], Laws({ROOT: PLAIN}))
+
+
+def _files(folder: Path) -> set[Path]:
+    return {path for path in folder.rglob("*") if path.is_file()}
+
+
+def test_a_proposal_comes_straight_from_the_request(
+    limited: Program, tmp_path: Path
+) -> None:
+    folder, joined = tmp_path / "proposal", tmp_path / "joined.jsonl"
+    before = _files(tmp_path)
+    assert _entries("propose", limited, "--out", folder) == 0
+    # The refused program lies nowhere.
+    assert {path.parent for path in _files(tmp_path) - before} == {folder}
+    [line] = map(json.loads, (folder / "proposal.jsonl").read_text().splitlines())
+    assert line["rule"] == f"{MANUAL}/root#limit"
+    copies = []
+    for model in (ONE, OTHER):
+        read = {"model": model, "read_at": "2027-01-04", "words": LIMIT}
+        read |= {"adjusts": "none", "answers": ANSWERS}
+        copies.append(tmp_path / f"{len(copies)}.jsonl")
+        copies[-1].write_text(json.dumps(line | {"reading": "fixed", "reader": read}))
+    assert _entries("join", limited, "--readings", *copies, "--out", joined) == 0
+    listed = limited.root.joinpath(*entries.ENTRIES_FILE)
+    listed.parent.mkdir(parents=True, exist_ok=True)
+    listed.write_bytes(joined.read_bytes())
+    assert _assembled(limited, Laws({ROOT: PLAIN})).refusals == []
+
+
+@pytest.mark.parametrize("formula", ["limit + asked + open_name", "limit + case"])
+def test_nothing_is_proposed_beside_another_refusal(
+    limited: Program, tmp_path: Path, capsys, formula: str
+) -> None:
+    [_, limit] = _limited()
+    out = _since(_usd("out", formula), "2018-01-01")
+    limited.file("root", out, limit, page=ROOT)
+    folder = tmp_path / "proposal"
+    assert _entries("propose", limited, "--out", folder) == 2
+    assert "the request is refused for something else: " in capsys.readouterr().err
+    assert not folder.exists()
+
+
+def test_only_what_the_assembler_refuses_is_proposed(
+    program: Program, tmp_path: Path, capsys
+) -> None:
+    """A paper states one number, another rule sets the second one, the third is read."""
+
+    program.file("table-one", _since(_usd("part", "12"), *FIRST))
+    program.file("table-two", _since(_usd("part", "13"), *SECOND))
+    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
+    program.file("law", _since(_usd("gap", "0"), "2018-01-01"))
+    relation = {"type": "sets", "target": f"{MANUAL}/law#gap"}
+    relation |= {"value": f"{MANUAL}/root#ours"}
+    program.file(
+        "root",
+        _since(_usd("out", "limit + part + gap"), "2018-01-01"),
+        _levy("limit", ("19", "1990-01-01")),
+        _since(_usd("ours", "95"), "2026-10-01"),
+        {"name": "says", "kind": "source_relation", "source_relation": relation},
+        imports=("table-two", "law"),
+        page=ROOT,
+    )
+    program.map(outputs=("out",), period="2027-01", until=SECOND[1])
+    folder = tmp_path / "proposal"
+    assert _entries("propose", program, "--out", folder) == 1
+    said = f"no entry possible: {MANUAL}/law#gap: {entries.REPLACED}"
+    assert said in capsys.readouterr().out
+    [line] = map(json.loads, (folder / "proposal.jsonl").read_text().splitlines())
+    assert line["rule"] == f"{MANUAL}/root#limit"
 
 
 def test_an_entry_is_for_one_last_day(limited: Program) -> None:

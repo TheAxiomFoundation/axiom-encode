@@ -21,6 +21,8 @@ version of it that began before the program isn't shown to hold.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 from axiom_encode.program_amounts import Reached, numbers_reached
@@ -31,6 +33,7 @@ from axiom_encode.program_assemble import (
 )
 from axiom_encode.program_compiled import Program
 from axiom_encode.program_entries import (
+    REPLACED,
     Asked,
     Entry,
     Sources,
@@ -41,27 +44,55 @@ from axiom_encode.program_entries import (
 from axiom_encode.program_stops import ANSWER
 from axiom_encode.program_years import Years
 
-_REPLACED = "another rule sets it, so its address doesn't say which law states it"
+#: The kind of these refusals.
+OLDER = "amount"
 
 
-def _papers(
-    one: Reached, years: Years, files: Mapping[str, Any]
-) -> list[tuple[str, str, str]]:
-    """The file of each declared year that states the version, and that year's days.
+@dataclass(frozen=True)
+class Papers:
+    """All files that a program loads, by their address, and the declared years."""
 
-    The program has to load that year's own file, and the file has to have the version.
-    The joined rule itself has the address of the first year's file.
-    """
+    files: Mapping[str, Any]
+    years: Years
 
-    target, _, name = (one.rule or "").partition("#")
-    return [
-        (page, str(year.start), str(year.end))
-        for series in years.series
-        if any(target in year.modules for year in series.periods)
-        for year in series.periods
-        for page in year.modules
-        if _has(files.get(page), name, one.version.begins or "")
-    ]
+    @cached_property
+    def replaced(self) -> frozenset[str]:
+        """The address of each rule that another rule sets."""
+
+        return frozenset(_replaced(self.files))
+
+    def stating(self, one: Reached) -> list[tuple[str, str, str]]:
+        """The file of each declared year that states the version, and that year's days.
+
+        The program has to load that year's own file, and the file has to have the
+        version. The joined rule itself has the address of the first year's file.
+        """
+
+        if one.rule in self.replaced:
+            return []
+        target, _, name = (one.rule or "").partition("#")
+        return [
+            (page, str(year.start), str(year.end))
+            for series in self.years.series
+            if any(target in year.modules for year in series.periods)
+            for year in series.periods
+            for page in year.modules
+            if _has(self.files.get(page), name, one.version.begins or "")
+        ]
+
+    def in_question(
+        self, program: Program, output: str, days: tuple[str, str]
+    ) -> list[Reached]:
+        """The numbers of an output that no paper states for as long as it reads them."""
+
+        return [
+            one
+            for one in numbers_reached(program, [output], *days)
+            if not any(
+                start <= (one.version.begins or "") and one.until <= end
+                for _, start, end in self.stating(one)
+            )
+        ]
 
 
 def _has(file: Mapping[str, Any] | None, name: str, begins: str) -> bool:
@@ -88,35 +119,21 @@ def _replaced(files: Mapping[str, Any]) -> Iterator[str]:
 def older_amounts(
     program: Program,
     assembly: Assembly,
-    files: Mapping[str, Any],
+    papers: Papers,
     entries: Mapping[tuple[str, ...], Entry],
     sources: Sources,
 ) -> list[Refusal]:
-    """A refusal for each older number of each output that isn't shown to hold.
+    """A refusal for each older number of each output that isn't shown to hold."""
 
-    ``files`` are all files that the program loads, by their address.
-    """
-
-    spec, days = assembly.spec, (assembly.report["from"], assembly.report["until"])
-    replaced = frozenset(_replaced(files))
-    entries = {key: e for key, e in entries.items() if e.rule not in replaced}
-    asked = Asked(program, *days)
-    refusals = []
-    for output in spec["outputs"]:
-        found, papers = [], {}
-        for one in numbers_reached(program, [output], *days):
-            stated = [] if one.rule in replaced else _papers(one, sources.years, files)
-            begins = one.version.begins or ""
-            if not any(
-                start <= begins and one.until <= end for _, start, end in stated
-            ):
-                found.append(one)
-                papers[one.item, begins] = stated
+    days = assembly.report["from"], assembly.report["until"]
+    asked, refusals = Asked(program, *days), []
+    for output in assembly.spec["outputs"]:
+        found = papers.in_question(program, output, days)
         for one, why in without_an_entry(asked, found, entries, sources):
             page, begins = one.rule or one.item[1], one.version.begins
-            if one.rule in replaced:
-                why = _REPLACED
-            elif stated := papers[one.item, begins or ""]:
+            if one.rule in papers.replaced:
+                why = REPLACED
+            elif stated := papers.stating(one):
                 # A joined rule has the address of its first year, the number doesn't.
                 file, start, end = stated[0]
                 page = f"{file}#{page.partition('#')[2]}"
@@ -126,5 +143,5 @@ def older_amounts(
                 f"reads {'; '.join(numbers)} of {page} until {one.until}, a number "
                 f"{f'since {begins}' if begins else 'without a first day'}: {why}"
             )
-            refusals.append(Refusal(output.removeprefix(ANSWER), "amount", reason))
+            refusals.append(Refusal(output.removeprefix(ANSWER), OLDER, reason))
     return refusals

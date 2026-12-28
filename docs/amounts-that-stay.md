@@ -26,6 +26,9 @@ All three commands need the checkout and the tools:
    axiom-encode programs entries propose ... --program FILE 2027-12-31 --out FOLDER
    ```
 
+   For a program that `programs assemble` refuses, `propose` and `join` take the request
+   instead: `--slot-map REQUEST` (see "What a program does with it").
+
 2. Give each reader a copy of `proposal.jsonl` and the texts, and nothing of what
    the other reader wrote.
 3. Make the entries on which both agree:
@@ -162,9 +165,13 @@ number without an entry that holds. It names all of them at once: the output, th
 the page that states it, and the last day on which the output reads it. Then either the
 request does without these outputs, or the numbers are read:
 
-1. `programs assemble --dry-run --emit FILE` writes the refused program too, and returns 1.
-2. `programs entries propose --program FILE LAST_DAY` writes down what has to be read in
-   it (see "How to make an entry").
+```
+axiom-encode programs entries propose ... --slot-map REQUEST --out FOLDER
+```
+
+This calls the assembler with the same request and writes down what has to be read for
+exactly these refusals. No file of the refused program is written. If the request is
+refused for anything else too, there's no proposal.
 
 If there are entries, `programs assemble` needs `--corpus`, because an entry is bound to
 the stored law.
