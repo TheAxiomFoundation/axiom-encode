@@ -15,6 +15,10 @@ permissions:
 jobs:
   readings:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        piece: [0, 1, 2, 3, 4, 5]
     # 25 to 45 minutes on different runners in December 2026.
     timeout-minutes: 75
     env:
@@ -35,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: 301f3bde45b53ada4662a83132bae6716a070ca3
+          ref: 7a7a39743989441b89cb01bea205d92ee8972060
           persist-credentials: false
 
       - name: Install uv, first try
@@ -158,4 +162,4 @@ jobs:
           .venv/bin/python -I trial/tools/trial_readings.py rulespec-us
           "$RUNNER_TEMP/axiom-compose-launcher"
           "$RUNNER_TEMP/axiom-program-rules-engine/target/release/axiom-rules-engine"
-          us-ca/snap us/fiit
+          ${{ matrix.piece }}/6

@@ -1,6 +1,6 @@
 """Compare each rule of rulespec-us's program files with the engine's reading, and print counts only.
 
-trial_readings.py <checkout of rulespec-us> <composer> <engine>
+trial_readings.py <checkout of rulespec-us> <composer> <engine> [<piece>/<pieces>]
 """
 
 import re
@@ -78,11 +78,11 @@ def kind_of(slot: str, reason: str, every: pa.Loaded) -> str:
 
 kinds: Counter = Counter()
 total = dict.fromkeys(("programs", "rules", "stated", "added", "set", "other", "refused"), 0)
-for file in sorted((root / "programs").rglob("*.yaml")):
+piece, pieces = map(int, (sys.argv[4] if len(sys.argv) > 4 else "0/1").split("/"))
+given = [one for one in sorted((root / "programs").rglob("*.yaml")) if "tariff" not in str(one)]
+for file in given[piece::pieces]:
     spec = yaml.safe_load(file.read_bytes())
-    if not isinstance(spec, dict) or "program" not in spec or "tariff" in str(file):
-        continue
-    if "scope" not in spec or spec["program"] not in (sys.argv[4:] or [spec["program"]]):
+    if not isinstance(spec, dict) or "program" not in spec or "scope" not in spec:
         continue
     began = time.monotonic()
     count = dict.fromkeys(total, 0) | {"programs": 1}
