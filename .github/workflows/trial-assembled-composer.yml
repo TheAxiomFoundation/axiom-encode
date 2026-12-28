@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: e131ed1aaa5e4254f8554db56d0575491bd3d1ce
+          ref: 2bfc3dc11102e6111e5c26d02c672f3917483e76
           persist-credentials: false
 
       - name: Install uv, first try
