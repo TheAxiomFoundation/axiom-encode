@@ -821,14 +821,48 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
   row as the file names it: there a `unit` row holds the units below it only
   for code that has the unit-below rule, so an older kit holds the row's own
   unit only (it refuses the list anyway, see below).
-- The guards are the same. A publish from `scope: all` back to the filter
-  shrinks the list and needs `--allow-shrink`.
+- **Rows below a held row of the same source are left out.** A `unit` row
+  holds every unit below it, and a `tree` row also holds the units above
+  it (`HoldIndex`). So a row on a citation below a row of its own source
+  holds nothing more, and a `scope: all` publish does not store it. The
+  matches that drop rows are `HOLD_MATCHES_CLOSING_BELOW` (both matches
+  today); a new match outside it drops nothing. The rule:
+  - The drop is derived from the rows of this publish only, never from the
+    list before. When the row above goes from its file, the row below is in
+    the next list again, with its own class.
+  - A row below a row of **another** source stays: `queue check`, the
+    `unblock` text and `holds show` keep naming its own source and class.
+    A `tree` row below a `unit` row always has another source, so it stays;
+    it also holds the units above the `unit` row.
+  - A list filtered to the queue drops nothing: it names each member below
+    a held member as a hold of its own.
+  - No claim, check or kit decision changes: each asks whether
+    `HoldIndex.holds_for` finds a hold, and the row above answers. Only the
+    display loses the class of a row below (its source is the same).
+  - A source that lost rows records `named`: the holds that its files name,
+    before the drop. The answer gives the dropped rows per source
+    (`covered`), and stderr adds "N left out below a held row of the same
+    source". In December 2026 the drop took the owner's list from about
+    75,800 holds (18.3 MB) to about 53,200 (13.1 MB).
+  - Code older than `named` refuses such a list (an unknown field) and
+    claims nothing. **Every kit must update before the first `scope: all`
+    publish that drops a row.**
+- The guards are the same. The shrink guard counts what the files name
+  (`named`), never what is stored, so the drop is no loss and cannot hide
+  one: a source is compared with the `named` of the last publish, or with
+  its stored holds when the last list has no `named` for it (a list written
+  before this rule stored every row, so the two counts agree). A publish
+  from `scope: all` back to the filter shrinks the list and needs
+  `--allow-shrink`.
 - Code older than the field refuses the list (an unknown field), so an older
   kit stops at the whole queue. **Every contributor must update the kit
   before the first `--scope all` publish.**
 - **Size.** The hold list holds at most 200,000 holds; the attempt list at
   most 200,000 entries. A whole list over 25,000,000 bytes (serialized as
-  the store writes it) is refused. The store keeps each list in shards of at
+  the store writes it) is refused whole, never cut, and nothing is written.
+  For a `scope: all` list the refusal says to make the files smaller
+  (rows that no longer apply, rows that another row already holds); a
+  higher limit is a guard change. The store keeps each list in shards of at
   most 3 MB (see "Lists in shards"). Measured with the owner's files in
   December 2026: about 50,000 holds are 11.7 MB, about 14,000 attempts
   2.8 MB (about 34,000 with the landed modules). Every transaction parses,
