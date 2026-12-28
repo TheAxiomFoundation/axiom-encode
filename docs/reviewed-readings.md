@@ -428,9 +428,10 @@ list does to it when it is met.
   the last start date of any version in the file.
 * Each case also states every rule that the result reads beside the list, but for a printed
   number or table. The answers of these rules, and the facts that the result reads there
-  itself, are the same in all of them. None of these rules reads an item again. The file
-  declares these facts under `inputs`. A list or an import that the result needs there stands
-  in a rule of its own.
+  itself, are the same in all of them. None of these rules reads the rule of an item again.
+  Whether one of them reads the same facts as an item is for the reviewer. The file declares
+  the facts that the result reads there under `inputs`. A list or an import that the result
+  needs there stands in a rule of its own.
 * No other case of this period with these same answers and facts contradicts them.
 * No rule of the file has an earlier version that is still in force when its last one ends.
 
@@ -439,14 +440,14 @@ does, the check pairs it as always, so that the pair can't go to another conditi
 counts in a text that defines terms, by the same test as for `decided_elsewhere`.
 
 **A reviewer answers the rest in writing:** whether the file uses another module's output in
-each result and the right way round, whether the rule of an item asks what the item asks, and
-whether the page has every ground that the result holds. `reviewer_must_verify` holds these
-questions, word for word as `answered_elsewhere.questions(row)` gives them. Each new version of
-the file or of its cases needs new answers, from a reviewer who wrote neither the file nor the
-entry. They stand in a comment on the pull request that brings the
-file, with the SHA-256 of the file, its cases, the entry and the other file if there is one.
-Without them the file isn't merged. Whoever changes the other file asks these questions again
-for each file that relies on it.
+each result and the right way round, whether the rule of an item asks what the item asks,
+whether a met list raises or lowers the result as the page says, and whether page and file hold
+the same conditions. `reviewer_must_verify` holds these questions, word for word as
+`answered_elsewhere.questions(row)` gives them. Each new version of the file or of its cases
+needs new answers, from a reviewer who wrote neither the file nor the entry. They stand in a
+comment on the pull request that brings the file, with the SHA-256 of the file, its cases, the
+entry and the other file if there is one. Without them the file isn't merged. Whoever changes
+the other file asks these questions again for each file that relies on it.
 
 Where the entry took a demand away, the result holds the advisory finding
 `complete-source-unit:tests/answered-elsewhere`. It names the place, where the answer stands

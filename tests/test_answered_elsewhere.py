@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 
 import pytest
+import yaml
 
 import tests.pair_cases as pairs
 from axiom_encode import checks
@@ -112,8 +114,28 @@ def test_the_other_sentence_keeps_its_demand(check):
     assert SECOND in asked and FIRST not in asked and len(notes) == 1
 
 
+def as_rows(made):
+    """The same cases, each written as a table with one row."""
+    cases = [
+        case
+        | {
+            "input": {},
+            "tables": {"Person": [case["input"]]},
+            "output": {name: [value] for name, value in case["output"].items()},
+        }
+        for case in yaml.safe_load(made.tests)
+    ]
+    return dataclasses.replace(made, tests=yaml.safe_dump(cases, sort_keys=False))
+
+
+@pytest.mark.parametrize("rows", [False, True])
 @pytest.mark.parametrize("answered", ["painted", "emptied"])
-def test_a_pair_that_fits_the_entry_doesnt_go_to_another_sentence(check, answered):
+def test_a_pair_that_fits_the_entry_doesnt_go_to_another_sentence(
+    check, monkeypatch, answered, rows
+):
+    if rows:
+        replay = pairs.replay_case
+        monkeypatch.setattr(pairs, "replay_case", lambda made: replay(as_rows(made)))
     # One fact fits both sentences, so one pair can't show both of them.
     first, second = (
         f"A reader may keep a reading card if the town library has {done} the green shelf."
@@ -274,13 +296,23 @@ def test_an_entry_for_one_demand_doesnt_answer_the_other(check, monkeypatch):
         {"more": "x"},
     ],
 )
-def test_a_broken_entry_is_refused(by):
+def test_a_broken_entry_is_refused(monkeypatch, by):
     assert rr.parse(json.dumps(entry()))
     row = entry()
     row["answered_by"] |= by
-    with pytest.raises((ValueError, TypeError, AttributeError, KeyError)):
-        row["reviewer_must_verify"] = answered_elsewhere.questions(row)
-        rr.parse(json.dumps(row))
+    refused(monkeypatch, row)
+
+
+def refused(monkeypatch, row):
+    """The entry breaks its list, and the check goes on without a list."""
+    try:
+        assert not answered_elsewhere.valid(row)
+    except (ValueError, TypeError):
+        pass
+    monkeypatch.setattr(rr, "load", lambda: rr.parse(json.dumps(row)))
+    with pytest.raises((ValueError, TypeError)):
+        rr.load()
+    assert rr.on_path(CITATION) == ()
 
 
 @pytest.mark.parametrize("path", [None, 7])
@@ -549,6 +581,11 @@ def test_what_the_result_reads_beside_the_list_is_stated_and_the_same():
         for day, facts, results in worked(LIST_RULES, CORNERS)
     ]
     assert not stated(rules, told)
+    # Also if that rule has its formula beside its versions, and not in them.
+    past = changed(card_is_given="not card_is_refused or two_met")
+    for formula, counts in ((HOME, True), (two, False)):
+        aside = {"name": "two_met", "entity": "Person", "formula": formula}
+        assert stated(past, told, more=[aside | {"versions": []}]) == counts
     # One rule further up counts as well.
     further = "card_is_refused or not lives_here"
     up = right | {"refused_or_away": [("2020-01-01", further, OPENS)]}
@@ -767,13 +804,39 @@ def test_only_the_whole_line_counts(listed):
         {"more": "x"},
     ],
 )
-def test_a_broken_entry_for_a_list_is_refused(by):
+def test_a_broken_entry_for_a_list_is_refused(monkeypatch, by):
     assert rr.parse(json.dumps(opening()))
     row = opening()
     row["answered_by"] |= by
-    with pytest.raises((ValueError, TypeError, AttributeError, KeyError)):
-        row["reviewer_must_verify"] = answered_elsewhere.questions(row)
-        rr.parse(json.dumps(row))
+    refused(monkeypatch, row)
+
+
+@pytest.mark.parametrize("field", ["items", "join", "result", "effect"])
+def test_an_entry_for_a_list_says_what_it_lacks(monkeypatch, field):
+    row = opening()
+    del row["answered_by"][field]
+    refused(monkeypatch, row)
+    with pytest.raises(ValueError, match="holds `items` by their marks and exactly"):
+        rr.load()
+
+
+def test_the_reviewer_is_asked_for_the_direction_of_the_list(listed):
+    lowers, raises = (
+        " ".join(opening(effect=effect)["reviewer_must_verify"])
+        for effect in ("lowers", "raises")
+    )
+    assert "When the list is met, this result doesn't hold." in lowers
+    assert "When the list is met, this result holds." in raises
+    _finding, (note,) = listed()
+    assert f"when met, it lowers {OWN}#card_is_given" in note
+
+
+@pytest.mark.parametrize("row", [entry(), opening()])
+def test_the_reviewer_is_asked_for_what_the_file_leaves_out(row):
+    asked = " ".join(row["reviewer_must_verify"])
+    assert "that the file leaves out?" in asked
+    assert "beside each the file's own fact or rule for it" in asked
+    assert "a day that a formula compares with" in asked
 
 
 def test_a_refused_entry_for_a_list_keeps_the_others(listed):

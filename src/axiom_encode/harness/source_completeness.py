@@ -68,8 +68,8 @@ from axiom_encode.checks import (
 )
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
-from axiom_encode.harness import bracket_schedule_rows as brackets
 from axiom_encode.harness import answered_elsewhere, reviewed_readings
+from axiom_encode.harness import bracket_schedule_rows as brackets
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -51972,6 +51972,7 @@ def _unwitnessed_exception_branches(
         missing = _unmatched_exception_branches(normalized)
     elif certified_replacement is not None:
         missing = _unmatched_exception_branches(augmented_witnesses)
+    fitting = augmented_witnesses
     if row_allocation is not None and row_allocation.witnesses and missing:
         if certified_composition is None:
             normalized = {
@@ -52002,9 +52003,10 @@ def _unwitnessed_exception_branches(
             )
         row_allocation.candidates = normalized
         row_allocation.missing = missing
+        fitting = normalized
     if unpaired is not None and certified_composition is None:
-        # Rows of a table fit only in a module that imports nothing.
-        unpaired.update(b for b, pairs in augmented_witnesses.items() if not pairs)
+        # Pairs of cases that are written as rows fit as well.
+        unpaired.update(branch for branch, pairs in fitting.items() if not pairs)
     # New operation evidence cannot retroactively authorize annual evidence
     # from an otherwise unmatched legacy witness. Annual activation is separate.
     if certified_paths is not None:

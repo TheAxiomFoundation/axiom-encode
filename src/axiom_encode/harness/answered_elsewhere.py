@@ -60,9 +60,13 @@ _WRITTEN = (
     " The answers carry the SHA-256 of the file, its cases{other} and this entry."
 )
 _DAYS = (
-    "On the first day of the rule, and on every day on which it or anything it reads changes:"
-    " is the result right? Work out two cases on each of these days, one with {this} and one"
-    " without."
+    "On the first day of the rule, and on every day on which it or anything it reads changes,"
+    " also a day that a formula compares with: is the result right? Work out two cases on each"
+    " of these days, one with {this} and one without."
+)
+_LEFT_OUT = (
+    " Does the page put a condition on {these} that the file leaves out? Write the page's"
+    " words for every condition there, and beside each the file's own fact or rule for it."
 )
 _THERE = (
     "Open {citation_path}. Quote its sentence and the other file's rule for {address}, and"
@@ -78,8 +82,9 @@ _QUESTIONS = {
         " through another rule, the entry is wrong.",
         "Take each result that the sentence and the list under it govern and that no other"
         " rule of this file reads. Work it out for every combination of this output with the"
-        " other conditions, also those in which they aren't met. Is each one right?",
-        "Does a result turn on anything that the page doesn't name?",
+        " other conditions on the page, also those in which they aren't met. Is each one"
+        " right?",
+        "Does a result turn on anything that the page doesn't name?" + _LEFT_OUT,
         "Which rules read the output, also through a rule that hands it on, and what does"
         " each do with it? Does one that should read it not do so?",
     ),
@@ -103,12 +108,14 @@ _QUESTIONS = {
         " result in each.",
         "The words between the items and behind the last one: is there an item among them, and"
         " which rule holds the rest?",
-        'The page joins the items by "{join}", and the cases show {result} {cases}. Is this'
-        " the file's last result for the list? Write down what else decides it. Is that on the"
-        " page, is it the same in all these cases, and does it let the list show, also when two"
-        " items are met at once?",
+        'The page joins the items by "{join}", and the cases show {result} {cases}. When the'
+        " list is met, this result {met}. Do the page's own words say the same? Quote them. Is"
+        " this the file's last result for the list? Write down what else decides it. Is that on"
+        " the page, is it the same in all these cases, and does it let the list show, also when"
+        " two items are met at once?",
         "Write out the words before the colon and mark every condition in them, also one"
-        ' without an "if". Which rule holds each, and which two cases show it?',
+        ' without an "if". Which rule holds each, and which two cases show it?'
+        + _LEFT_OUT,
         "Which other results have to follow this list? Work out one case for each.",
         _DAYS,
     ),
@@ -130,9 +137,12 @@ def questions(row):
     if by["demand"] == "opening":
         words = {"items": _items(by), "join": by["join"], "result": by["result"]}
         words |= {"cases": _CASES[by["join"]], "other": "", "this": "the list met"}
+        words |= {"met": "holds" if by["effect"] == "raises" else "doesn't hold"}
+        words["these"] = "the list, or on one of its items,"
     else:
         words = {"address": address(row), "citation_path": by["citation_path"]}
         words |= {"other": ", the other file", "this": "the output"}
+        words["these"] = "this sentence, or on the list under it,"
     return [question.format(**words) for question in _QUESTIONS[by["demand"]]]
 
 
@@ -142,11 +152,15 @@ def valid(row):
     if not isinstance(by, dict) or not isinstance(cite, str):
         return False
     if by.get("demand") == "opening":
+        if by.keys() != _LIST or not isinstance(by["items"], dict):
+            raise ValueError(
+                "`answered_by` for a list holds `items` by their marks and exactly"
+                f" {', '.join(sorted(_LIST))}, not {', '.join(sorted(map(str, by)))}"
+            )
         items = by["items"]
-        named = [*items.values(), by["result"]] if isinstance(items, dict) else []
+        named = [*items.values(), by["result"]]
         return (
-            by.keys() == _LIST
-            and by["join"] in _CASES
+            by["join"] in _CASES
             and by["effect"] in ("raises", "lowers")
             and len(named) > 2
             and len({*named}) == len(named)
@@ -208,8 +222,8 @@ def _beside(rules, items, result, joins):
     read = {
         name: {
             word
-            for version in rule.get("versions") or ()
-            for word in re.findall(r"[A-Za-z_]\w*", str(version.get("formula")))
+            for part in (rule, *(rule.get("versions") or ()))
+            for word in re.findall(r"[A-Za-z_]\w*", str(part.get("formula") or ""))
         }
         for name, rule in rules.items()
     }
@@ -344,10 +358,10 @@ def steps(row):
             f" no more: {_items(by)}. {by['result']} is another rule and reads that one. Give"
             f" cases {_CASES[by['join']]}. Each states the items' rules, the result, which the"
             f" list {by['effect']} when it is met, and every rule that the result reads beside"
-            " the list. These rules read no item again. Their answers, and the facts that the"
-            " result reads there, declared under `inputs`, stay the same. A list or another file's result"
-            " stands in a rule of its own. The cases have one period, on or after the last"
-            f" change in this file.{fits}"
+            " the list. These rules read no item's rule again. Their answers, and the facts that"
+            " the result reads there, declared under `inputs`, stay the same. A list or another"
+            " file's result stands in a rule of its own. The cases have one period, on or after"
+            f" the last change in this file.{fits}"
         )
     if by["demand"] == "pair":
         return (
@@ -386,8 +400,8 @@ class Places:
                 "[complete-source-unit:tests] The file passes this place under a reviewed"
                 f" entry: `{row['text']}` at {start} of {row['citation_path']}, answered by"
                 f" {_where(row)} (`answered_elsewhere`, {row['answered_by']['demand']},"
-                f" entry {digest(row)}). The check doesn't see all that the file does there."
-                " The entry's questions need written answers for this version of the file.",
+                f" entry {digest(row)}). A reviewer looks at what the file does there: the"
+                " entry's questions need written answers for this version of the file.",
                 check=CHECK_ANSWERED_ELSEWHERE,
                 subject=IssueSubject(citation=row["citation_path"]),
             )
@@ -397,7 +411,10 @@ class Places:
 
 def _where(row):
     by = row["answered_by"]
-    return _items(by) if by["demand"] == "opening" else address(row)
+    if by["demand"] != "opening":
+        return address(row)
+    met = f"when met, it {by['effect']} {by['result']}"
+    return f"{_items(by)}; joined by `{by['join']}`; {met}"
 
 
 def digest(row):
