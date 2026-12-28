@@ -370,18 +370,28 @@ def _covered_holds(
     }
 
 
-def _read_holds_guard(work: _Work, *, repair: bool) -> dict[str, Any] | None:
-    """The stored guard file of the hold list, or ``None`` when there is none.
+def _read_holds_guard(
+    work: _Work, previous: dict[str, Any] | None, *, repair: bool
+) -> dict[str, Any] | None:
+    """The guard file of the stored hold list ``previous``, or ``None`` when
+    there is none or it names another list (``list_sha256``).
 
-    A guard file that is not valid refuses the publish (unless ``repair``):
-    a damaged file must not weaken the shrink guard without a word. With
-    ``repair`` it counts as absent and the publish writes a new one.
+    A guard file that is not valid, or that names ``previous`` with a count
+    below the stored holds of a source, refuses the publish (unless
+    ``repair``): a damaged file must not weaken the shrink guard without a
+    word. With ``repair`` it counts as absent and the publish writes a new
+    one.
     """
 
     try:
         document = work.snapshot.read(model.HOLDS_GUARD_DOC)
         if document is not None:
             model.validate_holds_guard(document)
+            if previous is None or document["list_sha256"] != model.holds_list_digest(
+                previous
+            ):
+                return None
+            model.check_holds_guard_counts(document, previous)
     except QueueError as error:
         if repair:
             return None
@@ -391,6 +401,47 @@ def _read_holds_guard(work: _Work, *, repair: bool) -> dict[str, Any] | None:
             "with repair; the guard then counts the stored holds"
         ) from None
     return document
+
+
+def _holds_before(
+    previous: dict[str, Any] | None, guard: dict[str, Any] | None
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Per source of the stored hold list: the holds that its files named at
+    the last publish, and how the shrink guard knows it.
+
+    - ``exact``: the guard file of that list gives the count.
+    - ``stored``: the stored holds are the count. That is so when there is no
+      list, a list filtered to the queue (it leaves out nothing), a source
+      with no stored hold or with a match that drops nothing, and a
+      ``scope: all`` list that still has a row below a held row of the same
+      source in any source: this code leaves out every such row of every
+      source, so the whole list was written without the drop.
+    - ``refused``: a ``scope: all`` list without such a row and without a
+      guard file of it. Its rows below a held row may have been left out, so
+      the count is unknown; a publish is refused unless ``repair``, which
+      counts the stored holds.
+    """
+
+    before: dict[str, int] = {}
+    for hold in (previous or {}).get("holds", []):
+        before[hold["source"]] = before.get(hold["source"], 0) + 1
+    if previous is None:
+        return before, {}
+    sources = previous["sources"]
+    if guard is not None:
+        for label in sources:
+            before[label] = guard["named"].get(label, before.get(label, 0))
+        return before, dict.fromkeys(sources, "exact")
+    modes = dict.fromkeys(sources, "stored")
+    if previous.get("scope") != model.LIST_SCOPE_ALL:
+        return before, modes
+    keys = {(h["citation"], h["source"]) for h in previous["holds"]}
+    if _covered_holds(keys, sources):
+        return before, modes  # written by code that kept every row
+    for label, source in sources.items():
+        if before.get(label) and source["match"] in model.HOLD_MATCHES_CLOSING_BELOW:
+            modes[label] = "refused"
+    return before, modes
 
 
 def _additions(changes: dict[str, Document | None]) -> int:
@@ -1139,9 +1190,11 @@ class EncodeQueue:
           name (``named``, before the rows below a held row are left out),
           against the ``named`` of the last publish in its guard file
           (:data:`model.HOLDS_GUARD_DOC`, written in the commit of the
-          index). Without a guard file of that list (the first publish, or a
-          list that older code wrote) it counts the stored holds of the last
-          list. A damaged guard file refuses the publish unless ``repair``;
+          index). Without a guard file of that list it counts the stored
+          holds where they are the count, and refuses (unless ``repair``) a
+          ``scope: all`` list whose dropped rows it cannot know
+          (:func:`_holds_before`; ``per_source[label]["guard"]``). A damaged
+          guard file refuses the publish unless ``repair``;
         - only ``clear`` (with no source) publishes an empty list;
         - when the stored list fails its check, or is missing although
           ``packages.json`` says the queue has one, every publish (``clear``
@@ -1219,23 +1272,20 @@ class EncodeQueue:
                     "with repair"
                 )
             previous = None if lost else work.readable_list(model.HOLDS_LIST)
-            # Per source: the holds it named at its last publish, before rows
-            # below a row of the same source were left out. They are in the
-            # guard file of that list; without one (the first publish, or a
-            # list that older code wrote, which left out nothing) the stored
-            # holds count.
-            before: dict[str, int] = {}
-            for hold in (previous or {}).get("holds", []):
-                before[hold["source"]] = before.get(hold["source"], 0) + 1
-            guard = _read_holds_guard(work, repair=repair)
-            if (
-                guard is not None
-                and previous is not None
-                and guard["list_sha256"] == model.holds_list_digest(previous)
-            ):
-                for label, count in guard["named"].items():
-                    if label in previous["sources"]:
-                        before[label] = count
+            before, guard_of = _holds_before(
+                previous, _read_holds_guard(work, previous, repair=repair)
+            )
+            ambiguous = sorted(k for k, v in guard_of.items() if v == "refused")
+            if ambiguous and not repair:
+                raise QueueError(
+                    "the stored hold list is a scope all list with no guard "
+                    f"file of it ({model.HOLDS_GUARD_DOC} is missing or names "
+                    "another list), so the holds that the files of "
+                    f"{ambiguous} named before the rows below a held row were "
+                    "left out are unknown, and the shrink guard cannot "
+                    "compare. Check the hold files, then publish with repair; "
+                    "the guard then counts the stored holds"
+                )
             if previous is not None and not clear:
                 missing = sorted(set(previous["sources"]) - set(sources) - drops)
                 if missing:
@@ -1303,7 +1353,12 @@ class EncodeQueue:
             if len(kept) > model.MAX_HOLDS:
                 raise QueueError(
                     f"{len(kept)} holds "
-                    + ("in the files" if scope_all else "apply to units of the queue")
+                    + (
+                        "to store (the rows of the files, without a row below "
+                        "a held row of the same source)"
+                        if scope_all
+                        else "apply to units of the queue"
+                    )
                     + f"; at most {model.MAX_HOLDS}"
                 )
             stored: dict[str, int] = dict.fromkeys(sources, 0)
@@ -1313,7 +1368,11 @@ class EncodeQueue:
             # is stored: leaving out a covered row is no loss, and it must
             # not hide one.
             per_source = {
-                label: {"before": before.get(label, 0), "after": named.get(label, 0)}
+                label: {
+                    "before": before.get(label, 0),
+                    "after": named.get(label, 0),
+                    "guard": guard_of.get(label, "stored"),
+                }
                 for label in sorted(set(before) | set(named))
             }
             shrunk = sorted(
@@ -1355,7 +1414,7 @@ class EncodeQueue:
                 ),
                 "named": {label: named[label] for label in sorted(sources)},
             }
-            guard_changed = guard != new_guard
+            guard_changed = not _stored(work.snapshot, model.HOLDS_GUARD_DOC, new_guard)
             if guard_changed:
                 work.docs[model.HOLDS_GUARD_DOC] = new_guard
                 work.touch(model.HOLDS_GUARD_DOC)

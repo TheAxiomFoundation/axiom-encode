@@ -588,7 +588,13 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
     for label, count in result["per_source"].items():
         print(
             f"queue: holds of {label}: {count['before']} before, "
-            f"{count['after']} after"
+            f"{count['after']} after (named by the files"
+            + (
+                ""
+                if count.get("guard", "stored") != "refused"
+                else "; the guard could not compare, repair"
+            )
+            + ")"
             + (
                 f" ({result['covered'][label]} left out below a held row of "
                 "the same source)"
@@ -607,7 +613,8 @@ def _holds_text(document: dict[str, Any] | None) -> str:
         f"Hold list published at {document['published_at']} by "
         f"{document['published_by']}: {len(document['holds'])} holds "
         + (
-            "of every row (scope all)"
+            "for every citation (scope all; a row below a held row of its "
+            "own source is left out)"
             if document.get("scope") == model.LIST_SCOPE_ALL
             else "on units of the queue"
         )

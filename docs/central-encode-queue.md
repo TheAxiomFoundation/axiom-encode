@@ -202,7 +202,9 @@ The bound is a **new branch per generation**:
 
 1. A person (later: a scheduled job) creates the next branch, for example
    `encoding-queue-state-2026-12`, with one commit that holds the current
-   documents.
+   documents: all of them, `lists/holds-guard.json` too. Without it the
+   first hold publish on the new branch refuses a trimmed `scope: all` list
+   until `--repair` (see "Lists for every citation").
 2. The same step writes `"moved_to": "<new branch>"` into `packages.json` of
    the old branch, as a normal compare-and-swap write.
 3. From that commit on, every operation on the old branch is refused with
@@ -830,7 +832,9 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
   today); a new match outside it drops nothing. The rule:
   - The drop is derived from the rows of this publish only, never from the
     list before. When the row above goes from its file, the row below is in
-    the next list again, with its own class.
+    the next list again, with its own class. Its `added_at` and `added_by`
+    are those of that publish (the row was not in the list before). No
+    decision reads them; they are for display only.
   - A row below a row of **another** source stays: `queue check`, the
     `unblock` text and `holds show` keep naming its own source and class.
     A `tree` row below a `unit` row always has another source, so it stays;
@@ -846,42 +850,73 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
     commit before this change on a list with dropped rows). So kits,
     machine 1 and other checkouts can update in any order.
   - The answer gives the dropped rows per source (`covered`), and stderr
-    adds "N left out below a held row of the same source". In December 2026
-    the drop took the owner's list from about 75,800 holds (18.3 MB) to
-    about 53,200 (13.1 MB).
+    adds "N left out below a held row of the same source". Measured with
+    the owner's files on 2026-12-28: 79,910 holds (19.3 MB) without the
+    drop, 54,963 holds (13.5 MB) with it.
 - The guards are the same. The shrink guard counts what the files name
   (`named`, before the drop), never what is stored, so the drop is no loss
-  and cannot hide one. A source is compared with its `named` of the last
-  publish. A publish from `scope: all` back to the filter shrinks the list
-  and needs `--allow-shrink`.
+  and cannot hide one. In the answer, `per_source.<label>.after` is that
+  named count, `before` is the count of the last publish, and `guard` says
+  how the guard knows `before` (the table below). A publish from
+  `scope: all` back to the filter shrinks the list and needs
+  `--allow-shrink`.
 - **The guard file `lists/holds-guard.json`** keeps the `named` counts,
   outside the list. Schema `axiom-encode/central-queue/holds-guard/v1`:
   `list_sha256` (the SHA-256 of the whole list as the store writes it, the
-  shards joined) and `named` (per source, a count). The rules:
-  - It is written in the commit of the hold index, so the two change
-    together. It is not under `lists/holds/`, so the cleanup of old shards
-    never deletes it. Readers of the list never open it.
-  - A guard file whose `list_sha256` is not the stored list (a list that
-    code without the file wrote after it), or no guard file (the first
-    publish after this change), is not used: the guard counts the stored
-    holds of the last list. A list written before this rule stored every
-    row, so the two counts agree.
-  - A damaged guard file (not JSON, or not the schema) refuses the publish,
-    so that it cannot weaken the guard without a word. Check the hold files,
-    then publish with `--repair`: the guard then counts the stored holds and
-    the publish writes a new guard file.
+  shards joined) and `named` (per source, a count). It is written in the
+  commit of the hold index, so the two change together. It is not under
+  `lists/holds/`, so the cleanup of old shards never deletes it. Readers of
+  the list never open it. What the guard counts as `before`, per source of
+  the stored list:
+
+  | Stored list and guard file | `before` | `guard` |
+  | --- | --- | --- |
+  | A guard file of this list (`list_sha256` matches) | its `named` | `exact` |
+  | No list, or a list filtered to the queue (it drops nothing) | the stored holds | `stored` |
+  | A `scope: all` list with at least one row below a held row of the same source, in any source, and no guard file of it | the stored holds | `stored` |
+  | The same list without such a row, for a source with no stored hold or a match that drops nothing | the stored holds | `stored` |
+  | The same list without such a row, for any other source | unknown: the publish is refused | `refused` |
+  | A damaged guard file of this list: not JSON, not the schema, no count of a source of the list, or a count below the holds that the list stores of a source | the publish is refused | (refused) |
+
+  The third row is exact: this code leaves out every such row of every
+  source, so a list that still has one was written whole by code without
+  the drop, and it stored every row. That is the case of the first publish
+  after this change over a list of older code (in the 2026-12-28
+  measurement, 24,947 such rows). The fifth row is the case where rows may
+  have been left out and the counts are lost, for example after a hand
+  delete of the guard file, a restore of the list from history, a rollover
+  that did not copy the guard file, or a publish by older code that wrote a
+  list with no such row. Counting the stored holds there would let a
+  source lose up to its named holds minus 80 percent of its stored holds
+  without a word, so the publish is refused.
+
+  For the last two rows, check the hold files, then publish with
+  `--repair`. The guard then counts the stored holds, the answer says
+  `guard: refused` for the sources it could not compare, and the publish
+  writes a new guard file.
+- **A publish by older code over a trimmed list** (code with the shards but
+  without this rule) is not refused. It reads the list, stores every row of
+  its files, and leaves the guard file as it is, which then names another
+  list. Its own guard compares with the stored rows of the trimmed list, so
+  it misses a loss of a source that still names at least 80 percent of that
+  source's stored rows (a test shows 11 named -> 3 passing against 1 stored
+  row). The next publish of this code finds a list with rows below a held
+  row (third row of the table, exact) or without any (fifth row, refused).
+  Publish holds only from an updated checkout.
 - Code older than the field refuses the list (an unknown field), so an older
   kit stops at the whole queue. **Every contributor must update the kit
   before the first `--scope all` publish.**
 - **Size.** The hold list holds at most 200,000 holds; the attempt list at
   most 200,000 entries. A whole list over 25,000,000 bytes (serialized as
   the store writes it) is refused whole, never cut, and nothing is written.
-  For a `scope: all` list the refusal says to make the files smaller
-  (rows that no longer apply, rows that another row already holds); a
-  higher limit is a guard change. The store keeps each list in shards of at
-  most 3 MB (see "Lists in shards"). Measured with the owner's files in
-  December 2026: about 50,000 holds are 11.7 MB, about 14,000 attempts
-  2.8 MB (about 34,000 with the landed modules). Every transaction parses,
+  For a `scope: all` list the refusal says to make the files smaller: for
+  the hold list, the rows that no longer apply and the rows that a row of
+  another file already holds; for the attempt list, the results files and
+  entries that no longer apply. A higher limit is a guard change. The store
+  keeps each list in shards of at most 3 MB (see "Lists in shards").
+  Measured with the owner's files: on 2026-12-28, 54,963 holds are 13.5 MB
+  (79,910 and 19.3 MB without the drop); in December 2026, about 14,000
+  attempts 2.8 MB (about 34,000 with the landed modules). Every transaction parses,
   checks and indexes the lists: about 1 to 1.5 seconds of CPU; a lookup takes
   microseconds. Each machine downloads a changed shard once (blobs are
   cached by SHA).

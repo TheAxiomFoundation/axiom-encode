@@ -79,7 +79,7 @@ def test_a_row_below_a_held_row_of_its_source_is_left_out(store, match):
     )
     assert stored(queue) == [(P, "s")]
     assert result["holds"] == 1 and result["covered"] == {"s": 3}
-    assert result["per_source"] == {"s": {"before": 0, "after": 4}}
+    assert result["per_source"] == {"s": {"before": 0, "after": 4, "guard": "stored"}}
     # The list keeps its format; the counts are in the guard file.
     assert queue.hold_list()["sources"] == sources(("s", match))
     assert guard(store)["named"] == {"s": 4}
@@ -94,8 +94,10 @@ def test_a_row_below_a_held_row_of_its_source_is_left_out(store, match):
 
 def test_a_shrink_guard_on_stored_rows_would_refuse_the_first_publish(store):
     """Known-bad: the first publish after the change replaces a list that
-    stored every row (no ``named``). Main's guard compares stored rows, so
-    it would refuse the drop (11 -> 1) as a loss."""
+    stored every row, with no guard file. A guard on the stored rows of the
+    new list would refuse the drop (11 -> 1) as a loss; this guard counts
+    what the files name (11 -> 11). Main fails here because it does not
+    drop the rows (it stores 11)."""
 
     queue = make_queue(store)
     seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
@@ -106,7 +108,7 @@ def test_a_shrink_guard_on_stored_rows_would_refuse_the_first_publish(store):
     result = queue.publish_holds(
         sources(("s", "unit")), rows([P, *children], "s"), person="alice", scope="all"
     )
-    assert result["per_source"] == {"s": {"before": 11, "after": 11}}
+    assert result["per_source"] == {"s": {"before": 11, "after": 11, "guard": "stored"}}
     assert stored(queue) == [(P, "s")]
 
 
@@ -130,12 +132,12 @@ def test_the_shrink_guard_counts_what_the_files_name(store):
     result = queue.publish_holds(
         src, rows([P, *children[:8]], "s"), person="alice", scope="all"
     )
-    assert result["per_source"]["s"] == {"before": 11, "after": 9}
+    assert result["per_source"]["s"] == {"before": 11, "after": 9, "guard": "exact"}
     result = queue.publish_holds(
         src, rows([P, *children[:2]], "s"), person="alice", scope="all",
         allow_shrink=True,
     )  # fmt: skip
-    assert result["per_source"]["s"] == {"before": 9, "after": 3}
+    assert result["per_source"]["s"] == {"before": 9, "after": 3, "guard": "exact"}
 
 
 def test_a_match_that_does_not_close_the_units_below_drops_nothing(store, monkeypatch):
@@ -172,11 +174,14 @@ def test_a_scope_all_list_over_the_limit_names_the_real_remedy(store, monkeypatc
     assert "filtered to the queue" not in text and "no --scope" not in text
     assert "Nothing was written and the list is never cut" in text
     assert "make the files smaller" in text and "guard change" in text
-    assert "a row below a row of its own file is already left out" in text
+    assert "hold list keeps every row of its files except a row below" in text
+    assert "keeps every row of its files, so" not in text
     assert store.snapshot().revision == revision
     with pytest.raises(QueueError) as error:
         lists.publish_attempts(queue, [lists.entry(c) for c in citations], scope="all")
-    assert "never cut" in str(error.value) and "own file" not in str(error.value)
+    text = str(error.value)
+    assert "never cut" in text and "own file" not in text
+    assert "attempt list keeps every entry of its results files" in text
     # A list filtered to the queue keeps its remedy.
     with pytest.raises(QueueError, match="publish it filtered to the queue"):
         model.check_list_size(
@@ -292,41 +297,148 @@ def test_a_list_filtered_to_the_queue_keeps_its_rows(store):
 # ------------------------------------------------------------ guard file
 
 
-def test_without_a_guard_file_the_guard_counts_the_stored_holds(store):
-    """A missing guard file is the first publish after this change, or a
-    list that older code wrote: the stored holds of the last list count."""
+def scope_all_by_hand(store, holds, *, sources):
+    """A ``scope: all`` hold list as code without the drop writes it: every
+    row of the files, no guard file."""
+
+    snapshot = store.snapshot()
+    document = {
+        "schema": model.HOLDS_SCHEMA,
+        "published_at": "2026-12-28T00:00:00Z",
+        "published_by": "alice",
+        "scope": model.LIST_SCOPE_ALL,
+        "sources": sources,
+        "checked": {},
+        "holds": [
+            {"citation": c, "class": "x", "source": label,
+             "added_at": "2026-12-28T00:00:00Z", "added_by": "alice"}
+            for c, label in holds
+        ],
+    }  # fmt: skip
+    store.commit(snapshot.revision, {"lists/holds.json": document}, "hand")
+
+
+CHILDREN = [f"{P}/{n}" for n in range(10)]
+LEAVES = OTHERS[:4]
+
+
+def test_a_scope_all_list_with_a_row_below_a_held_row_was_never_trimmed(store):
+    """Known-bad (case b): the first publish over the ``scope: all`` list of
+    code without the drop (today's real first publish: about 22,600 such
+    rows). One row below a held row of the same source, in any source,
+    shows that the whole list was written without the drop, so its stored
+    holds are the count of every source, a flat source too. The drop then
+    passes, and a real loss is still refused."""
 
     queue = make_queue(store)
     seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
-    children = [f"{P}/{n}" for n in range(10)]
-    src = sources(("s", "unit"))
-    queue.publish_holds(src, rows([P, *children], "s"), person="alice", scope="all")
-    write_guard(store, None)
-    result = queue.publish_holds(
-        src, rows([P, *children[:2]], "s"), person="alice", scope="all"
-    )
-    assert result["per_source"]["s"] == {"before": 1, "after": 3}
-    assert guard(store)["named"] == {"s": 3}
+    src = sources(("s", "unit"), ("f", "unit"))
+    scope_all_by_hand(
+        store, [(c, "s") for c in [P, *CHILDREN]] + [(c, "f") for c in LEAVES],
+        sources=src,
+    )  # fmt: skip
+    rows_now = rows([P, *CHILDREN], "s") + rows(LEAVES, "f")
+    with pytest.raises(QueueError, match="s 11 -> 3 shrink by more than 20"):
+        queue.publish_holds(
+            src, rows([P, *CHILDREN[:2]], "s") + rows(LEAVES, "f"),
+            person="alice", scope="all",
+        )  # fmt: skip
+    result = queue.publish_holds(src, rows_now, person="alice", scope="all")
+    assert result["per_source"] == {
+        "f": {"before": 4, "after": 4, "guard": "stored"},
+        "s": {"before": 11, "after": 11, "guard": "stored"},
+    }
+    assert stored(queue) == sorted([(P, "s")] + [(c, "f") for c in LEAVES])
+    # From now on the guard file has the counts.
+    again = queue.publish_holds(src, rows_now, person="alice", scope="all")
+    assert again["per_source"]["s"]["guard"] == "exact"
 
 
-def test_a_guard_file_of_another_list_is_not_used(store):
+@pytest.mark.parametrize("guard_file", ["missing", "of another list"])
+def test_a_trimmed_list_without_its_guard_file_refuses_the_publish(store, guard_file):
+    """Known-bad (case c): a trimmed list (P, 10 rows below it and 4 leaves:
+    15 named, 5 stored) without a guard file of it. Counting the 5 stored
+    holds would let a publish of the 4 leaves alone free P (4 is not below
+    80 percent of 5). The count is unknown, so the publish is refused until
+    repair; with the guard file it is refused as a shrink (15 -> 4)."""
+
     queue = make_queue(store)
     seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
-    children = [f"{P}/{n}" for n in range(10)]
     src = sources(("s", "unit"))
-    queue.publish_holds(src, rows([P, *children], "s"), person="alice", scope="all")
-    old = guard(store)
     queue.publish_holds(
-        src, rows([P, *children], "s") + rows(OTHERS, "s"),
-        person="alice", scope="all",
-    )  # fmt: skip
-    write_guard(store, old)  # names the list before: 11 of 19
+        src, rows([P, *CHILDREN, *LEAVES], "s"), person="alice", scope="all"
+    )
+    assert len(stored(queue)) == 5 and guard(store)["named"] == {"s": 15}
+    with pytest.raises(QueueError, match="s 15 -> 4 shrink by more than 20"):
+        queue.publish_holds(src, rows(LEAVES, "s"), person="alice", scope="all")
+    if guard_file == "missing":
+        write_guard(store, None)
+    else:
+        write_guard(store, {**guard(store), "list_sha256": "0" * 64})
+    revision = store.snapshot().revision
+    with pytest.raises(QueueError) as error:
+        queue.publish_holds(src, rows(LEAVES, "s"), person="alice", scope="all")
+    text = str(error.value)
+    assert "scope all list with no guard file of it" in text
+    assert "['s']" in text and "publish with repair" in text
+    assert store.snapshot().revision == revision
+    assert queue.check(P)["free"] is False
+    # The same files again are refused too: the guard cannot know.
+    with pytest.raises(QueueError, match="no guard file of it"):
+        queue.publish_holds(
+            src, rows([P, *CHILDREN, *LEAVES], "s"), person="alice", scope="all"
+        )
     result = queue.publish_holds(
-        src, rows([P, *children], "s") + rows(OTHERS, "s"),
+        src, rows([P, *CHILDREN, *LEAVES], "s"), person="alice", scope="all",
+        repair=True,
+    )  # fmt: skip
+    assert result["per_source"]["s"] == {"before": 5, "after": 15, "guard": "refused"}
+    assert guard(store)["named"] == {"s": 15}
+
+
+def test_a_source_that_cannot_have_dropped_a_row_keeps_its_stored_count(store):
+    """Case c is only for a source that can have dropped a row: one with a
+    stored hold and a match that closes the units below. A filtered list
+    (no scope) drops nothing either."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    src = sources(("s", "unit"), ("e", "unit"))
+    queue.publish_holds(src, rows(LEAVES, "s"), person="alice", scope="all")
+    write_guard(store, None)
+    with pytest.raises(QueueError, match=r"\['s'\]"):  # not 'e': no stored hold
+        queue.publish_holds(
+            src, rows(LEAVES, "s") + rows(OTHERS[4:], "e"),
+            person="alice", scope="all",
+        )  # fmt: skip
+    lists.holds_by_hand(store, [(c, "s") for c in LEAVES], sources=src)  # filtered
+    result = queue.publish_holds(src, rows(LEAVES, "s"), person="alice", scope="all")
+    assert result["per_source"]["s"] == {"before": 4, "after": 4, "guard": "stored"}
+
+
+def test_a_guard_file_below_the_stored_holds_is_damaged(store):
+    """The drop only leaves rows out, so a guard file of the stored list that
+    counts fewer holds of a source than the list stores, or has no count of
+    a source of the list, is damaged."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    src = sources(("s", "unit"), ("t", "unit"))
+    queue.publish_holds(
+        src, rows([P, *CHILDREN], "s") + rows(LEAVES, "t"),
         person="alice", scope="all",
     )  # fmt: skip
-    assert result["per_source"]["s"] == {"before": 9, "after": 19}
-    assert guard(store)["list_sha256"] == model.holds_list_digest(queue.hold_list())
+    good = guard(store)
+    for named, message in (
+        ({"s": 11, "t": 3}, "named.t is 3, below the 4 holds"),
+        ({"s": 11}, "named has no count of t"),
+    ):
+        write_guard(store, {**good, "named": named})
+        with pytest.raises(QueueError, match=message):
+            queue.publish_holds(
+                src, rows([P, *CHILDREN], "s") + rows(LEAVES, "t"),
+                person="alice", scope="all",
+            )  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -356,7 +468,8 @@ def test_a_damaged_guard_file_refuses_the_publish_until_repair(store, damaged):
     result = queue.publish_holds(
         src, rows([P], "s"), person="alice", scope="all", repair=True
     )
-    assert result["per_source"]["s"] == {"before": 1, "after": 1}
+    # Repaired: no guard file to trust, so the stored holds count.
+    assert result["per_source"]["s"] == {"before": 1, "after": 1, "guard": "refused"}
     assert guard(store)["named"] == {"s": 1}
 
 
@@ -542,3 +655,84 @@ def test_code_before_this_change_reads_a_list_with_dropped_rows(tmp_path, clock)
 
 def result_holds(queue):
     return len(queue.hold_list()["holds"])
+
+
+_OLD_PUBLISH = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue.model import QueueError
+from axiom_encode.encode_queue.service import EncodeQueue
+from axiom_encode.encode_queue.store import LocalFileStore
+assert model.__file__.startswith(sys.argv[1]), model.__file__
+assert not hasattr(model, "HOLDS_GUARD_DOC")
+try:
+    result = EncodeQueue(LocalFileStore(sys.argv[2])).publish_holds(
+        json.loads(sys.argv[3]), json.loads(sys.argv[4]), person="bob",
+        scope="all", allow_shrink=sys.argv[5:] == ["allow_shrink"],
+    )
+except QueueError as error:
+    print(json.dumps({"refused": str(error)}))
+else:
+    print(json.dumps({"holds": result["holds"], "per_source": result["per_source"]}))
+"""
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_publish_by_code_before_this_change_is_never_a_silent_weak_guard(
+    tmp_path, clock
+):
+    """This code, then code before it (9dbfbd2b5), then this code again. The
+    old code reads the trimmed list and writes every row; the guard file
+    stays but names the list before. The next publish of this code then
+    knows the stored count (case b: the old list has rows below a held row)
+    or refuses (case c: it has none), never a weak guard. The old code's own
+    guard compares with the trimmed stored rows; that is the limit of code
+    without this change, and it is in the docs."""
+
+    old_src = _code_before_this_change(tmp_path)
+    folder = tmp_path / "q"
+    local = base.LocalFileStore(folder, clock=clock)
+    queue = make_queue(local)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    src = sources(("s", "unit"), ("f", "unit"))
+    full = rows([P, *CHILDREN], "s") + rows(LEAVES, "f")
+
+    def old_publish(publish_rows, *flags):
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", _OLD_PUBLISH, str(old_src), str(folder),
+             json.dumps(src), json.dumps(publish_rows), *flags],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        assert done.returncode == 0, done.stderr[-2000:]
+        return json.loads(done.stdout)
+
+    queue.publish_holds(src, full, person="alice", scope="all")
+    trimmed = guard(local)
+    assert trimmed["named"] == {"f": 4, "s": 11} and len(stored(queue)) == 5
+    # The old code reads the trimmed list and stores every row.
+    old = old_publish(full)
+    assert old["holds"] == 15 and old["per_source"]["s"] == {"before": 1, "after": 11}
+    assert guard(local) == trimmed  # kept: not a shard of the list
+    assert trimmed["list_sha256"] != model.holds_list_digest(queue.hold_list())
+    # Case b: the old list is complete, so its stored count is exact.
+    with pytest.raises(QueueError, match="s 11 -> 3 shrink by more than 20"):
+        queue.publish_holds(
+            src, rows([P, *CHILDREN[:2]], "s") + rows(LEAVES, "f"),
+            person="alice", scope="all",
+        )  # fmt: skip
+    result = queue.publish_holds(src, full, person="alice", scope="all")
+    assert {k: v["guard"] for k, v in result["per_source"].items()} == {
+        "f": "stored", "s": "stored",
+    }  # fmt: skip
+    assert len(stored(queue)) == 5 and guard(local)["named"] == {"f": 4, "s": 11}
+    # The limit of the old code: over a trimmed list it compares with the 1
+    # stored row of s, so it lets a loss of 11 -> 3 named holds through.
+    old = old_publish(rows([P, *CHILDREN[:2]], "s") + rows(LEAVES, "f"))
+    assert old["per_source"]["s"] == {"before": 1, "after": 3}
+    # Case c: the old code wrote a list with no row below a held row; this
+    # code cannot know whether rows were left out, so it refuses.
+    old = old_publish(rows([P], "s") + rows(LEAVES, "f"), "allow_shrink")
+    assert old["holds"] == 5, old
+    with pytest.raises(QueueError, match="no guard file of it"):
+        queue.publish_holds(src, full, person="alice", scope="all")

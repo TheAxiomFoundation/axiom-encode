@@ -807,19 +807,23 @@ def check_list_size(document: dict[str, Any], label: str) -> int:
             "3,000,000 bytes, one jurisdiction each)"
         )
         if document.get("scope") == LIST_SCOPE_ALL:
-            holds = (
-                " (a row on a unit above them, or on the same citation in "
-                "another file); a row below a row of its own file is already "
-                "left out"
-                if "holds" in document
-                else ""
-            )
+            if "holds" in document:
+                keeps = (
+                    "A scope all hold list keeps every row of its files except "
+                    "a row below a held row of its own file, so make the files "
+                    "smaller: remove the rows that no longer apply, and the "
+                    "rows that a row of another file already holds (a row on "
+                    "a unit above them, or on the same citation)"
+                )
+            else:
+                keeps = (
+                    "A scope all attempt list keeps every entry of its results "
+                    "files, so make them smaller: leave out the results files "
+                    "and the entries that no longer apply"
+                )
             raise QueueError(
-                f"{over}. Nothing was written and the list is never cut. A "
-                "scope all list keeps every row of its files, so make the "
-                "files smaller: remove the rows that no longer apply, and the "
-                f"rows that another row already holds{holds}. A higher limit "
-                "is a guard change"
+                f"{over}. Nothing was written and the list is never cut. "
+                f"{keeps}. A higher limit is a guard change"
             )
         raise QueueError(f"{over}; publish it filtered to the queue (no --scope)")
     return size
@@ -943,6 +947,24 @@ def validate_holds_guard(document: Any) -> dict[str, Any]:
         if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             raise QueueError(f"{where}.named.{label} is not a count")
     return document
+
+
+def check_holds_guard_counts(guard: dict[str, Any], holds: dict[str, Any]) -> None:
+    """A guard file of ``holds`` names each source of it, and at least the
+    holds that the list stores of it (the drop only leaves rows out)."""
+
+    stored: dict[str, int] = dict.fromkeys(holds["sources"], 0)
+    for hold in holds["holds"]:
+        stored[hold["source"]] += 1
+    for label, count in sorted(stored.items()):
+        named = guard["named"].get(label)
+        if named is None:
+            raise QueueError(f"{HOLDS_GUARD_DOC}.named has no count of {label}")
+        if named < count:
+            raise QueueError(
+                f"{HOLDS_GUARD_DOC}.named.{label} is {named}, below the "
+                f"{count} holds that the list stores of it"
+            )
 
 
 def citation_ancestors(citation: str) -> list[str]:
