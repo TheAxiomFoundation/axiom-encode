@@ -231,10 +231,7 @@ def test_people_under_another_word_have_no_stop(program: Program) -> None:
     program.file("root", other, _yes("out", "len(member_of_home) == 0"))
     program.map()
     [reason] = program.reasons()
-    assert "asks for the Individual of a Household" in reason
-    assert reason.endswith(
-        "if Individual means a person, the page has to call it Person"
-    )
+    assert "root#member_of_home is a list with Individual: a program is only" in reason
 
 
 def test_a_count_in_a_relation_of_somebody_else_is_refused(program: Program) -> None:

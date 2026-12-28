@@ -1,3 +1,14 @@
+## 0.2.2574
+
+- Let an entry settle words that only describe an arithmetic step (#3348)
+- Test assembled programs with the composer pinned for them (#3366)
+
+## 0.2.2573
+
+- Give the content read one standard for start dates (#3410)
+- Count every try and every drafting call in the run cost summary (#3125)
+- Settle small review points in tests, docs and one message (#3374)
+
 ## 0.2.2572
 
 - End a CFR paragraph at the next one, or refuse the cut (#3402)
