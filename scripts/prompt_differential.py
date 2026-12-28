@@ -59,6 +59,8 @@ class Target:
     complete_source_unit: bool = True
     # Extra keys of the source attestation (for example the corpus dates).
     attestation: tuple[tuple[str, object], ...] = ()
+    # The metadata of the unit's corpus row; None when the row was not read.
+    row_metadata: tuple[tuple[str, object], ...] | None = None
     # Text that the prompt must contain: the proof that this target still
     # reaches the prompt branch it was added for.
     expects: tuple[str, ...] = ()
@@ -136,8 +138,11 @@ TARGETS: tuple[Target, ...] = (
         "us-me/manual/example/program-manual/section-2/block-1",
         "policies/example/program-manual/section-2/block-1.yaml",
         "A household that reports a change keeps its benefit for the month.\n",
-        attestation=(("row", {"source_as_of": "2024-03-15"}),),
-        expects=("Without one, use the evidence floor",),
+        attestation=(
+            ("row", {"source_as_of": "2024-03-15", "expression_date": "2024-03-15"}),
+        ),
+        row_metadata=(),
+        expects=("`snapshot`: the evidence floor `2024-04-01`",),
     ),
     Target(
         "us-manual-dated-expression-later",
@@ -147,7 +152,8 @@ TARGETS: tuple[Target, ...] = (
         attestation=(
             ("row", {"source_as_of": "2024-03-15", "expression_date": "2024-09-01"}),
         ),
-        expects=("it is later than the evidence floor",),
+        row_metadata=(),
+        expects=("`2024-09-01` (`expression_date`)",),
     ),
     Target(
         "us-manual-dated-expression-only",
@@ -155,7 +161,19 @@ TARGETS: tuple[Target, ...] = (
         "policies/example/program-manual/section-2/block-3.yaml",
         "A household that reports a change keeps its benefit for the month.\n",
         attestation=(("row", {"expression_date": "2024-09-01"}),),
-        expects=("without a printed date, use the corpus `expression_date`",),
+        row_metadata=(),
+        expects=("(source_attestation.source_as_of is missing)",),
+    ),
+    Target(
+        "us-manual-dated-effective-field",
+        "us-me/manual/example/program-manual/section-2/block-5",
+        "policies/example/program-manual/section-2/block-5.yaml",
+        "A household that reports a change keeps its benefit for the month.\n",
+        attestation=(
+            ("row", {"source_as_of": "2024-03-15", "expression_date": "2024-03-15"}),
+        ),
+        row_metadata=(("effective_date", "2024-01-01"),),
+        expects=("`2024-01-01` (`effective_date`)",),
     ),
     Target(
         "us-manual-printed-date",
@@ -229,6 +247,18 @@ def render_target(target: Target) -> str:
 
     from axiom_encode.harness import evals
 
+    # A base commit from before the row metadata was read has no such field.
+    stated_metadata = {}
+    if (
+        target.row_metadata is not None
+        and "stated_metadata" in evals.EvalWorkspace.__dataclass_fields__
+    ):
+        from axiom_encode.harness.start_date_evidence import metadata_start_dates
+
+        stated_metadata["stated_metadata"] = metadata_start_dates(
+            dict(target.row_metadata)
+        )
+
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         source = root / "source.txt"
@@ -246,6 +276,7 @@ def render_target(target: Target) -> str:
                     **dict(target.attestation),
                 }
             },
+            **stated_metadata,
         )
         # As the encode path builds its request: the file name of the target
         # and the canonical reference prefix of its repository path.

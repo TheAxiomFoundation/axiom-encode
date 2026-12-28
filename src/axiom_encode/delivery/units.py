@@ -9,8 +9,9 @@ same program. This module is the one definition.
 A unit is the largest corpus row inside the size limits. The rows in scope are
 the rows with text at or under the cited paths. Each row gets one state:
 
-``unit``          inside the limits, no ancestor row in scope inside the limits
-``covered``       an ancestor row in scope is a unit; this row is part of it
+``unit``          inside the limits, and no unit above it in scope is shown to
+                  hold its text
+``covered``       a unit above it in scope is shown to hold its text
 ``split_parent``  over the limit, and its text is shown to be in the rows under
                   it in scope: they are judged in its place
 ``needs_split``   over the limit, and its text is not shown to be in the rows
@@ -42,7 +43,7 @@ few words of a short row are taken out only at the paragraph mark of that
 row. Without ``text`` nothing can be shown: every long row is ``needs_split``.
 
 A short row never leaves the total without proof (decided 2026-12-22): it is
-``covered`` only when ``text`` gives its full text and the full text of the
+``covered`` only when ``text`` gives its full text and the full text of a
 unit above it, and the text of that unit contains the text of the short row as a whole
 clause (white space runs count as one space). The match starts the unit text
 or follows ".", ";", ":" or a long dash (or ", or" / "; and" in a list), and
@@ -56,11 +57,27 @@ covered short rows with their unit. Without ``text`` every short row is a
 ``short_unit``. ``counts()`` reports both groups.
 
 "Largest row" takes the body of a parent row to hold the text of the rows
-under it. That holds for statutes. For a row at or over the floor this is NOT
-tested: where a unit does not hold the text of such a row under it, the row
-is still ``covered``. ``counts()`` gives the number of these rows
-(``covered_not_tested``) and ``covered_not_tested_by_jurisdiction()`` gives it
-by jurisdiction, so that a caller can see the size of this limit.
+under it. That holds for the sections of a statute; it does not hold for a
+title page above a whole code. So a row at or over the floor is ``covered``
+only when the full text of a unit above it contains its full text, not cut
+inside a word, a number or a clause, at a place that no other row uses. The
+place must be the place of the row itself: it starts the unit text, or the
+text of the row starts with its own paragraph mark (the last part of its path,
+such as "(1)"), or that mark is the last paragraph mark before the place. A
+mark that a reference names, such as "subsection (c)", is not the mark of the
+row. Plain words between the mark and the place, a heading or a condition, are
+in the paragraph of the row, and the unit carries them. They end with a clause
+end when the text of the row starts with a small letter or a digit. Not every
+place of another paragraph is seen: "paragraph (1), (2), or (3)", "section 5 (c)"
+and "provided in (c)" are read as marks of the row, only the last part of its path
+is compared, and a text that starts the unit is not asked for its mark. Where no
+unit above it holds its text, the row is judged on its own, by the states
+above, and as a unit it can hold the rows under it. Without ``text`` nothing
+can be shown: each such row is judged on its own.
+
+Every row is held by the nearest unit above it that has a free place for it,
+so that a place in a unit further up stays free for a row that has no other.
+Curly and straight quotation marks count as the same sign.
 
 An ``act_page`` is a row that only tells how to change other text. The state
 is given by the row text alone, never by its document or path, and only when
@@ -69,7 +86,7 @@ repeals or strikes a named section or paragraph, or gives it a new
 designation. A sentence that inserts or adds text, gives text "to read", has
 quoted text, a date or any other clause makes the row a normal row: it stays
 owed. A row is judged only when ``text`` gives its full text (its length
-is the size on record) and only when no unit is above it: under a
+is the size on record) and only when no unit holds it: in a
 unit it is part of that unit like any other row. With no text no row is an
 ``act_page``. An ``act_page`` is not a unit and covers no row: the rows under
 it are judged on their own.
@@ -106,7 +123,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from .scope import CorpusUnits
 
@@ -159,8 +176,12 @@ def is_act_page(body: str) -> bool:
     return bool(sentences) and all(ACT_SENTENCE.fullmatch(part) for part in sentences)
 
 
+_STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
+
+
 def _spaced(body: str) -> str:
-    return " ".join(body.split())
+    """``body`` with single spaces and with straight quotation marks."""
+    return " ".join(body.translate(_STRAIGHT).split())
 
 
 _END_MARKS = ".;:\u2014"  # the end of a clause; a long dash ends a heading
@@ -231,12 +252,63 @@ def _clause_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | 
     return None
 
 
-def _any_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | None:
-    """The first free place where ``needle`` stands in ``hay``."""
+# what stands before a mark that a reference names: "section 5(c)", "subsection
+# (c)", "paragraph (1) or (2)"; the mark of a paragraph never stands there
+_REFERS = re.compile(
+    rf"(?:\w|\b{_PART}\s+|{_MARK}\s+(?:and|or|through|to)\s+)(?:{_MARK})*$",
+    re.IGNORECASE,
+)
+
+
+def _own_place(lead: str, needle: str, row: str) -> bool:
+    """Whether the place after ``lead`` is in the paragraph of ``row`` itself."""
+    own = "(" + row.rsplit("/", 1)[-1] + ")"
+    if not lead.strip():
+        return True
+    if needle.startswith(own):  # the text of the row starts with its mark
+        return not _REFERS.search(lead[-80:])
+    at = lead.rfind(own)
+    while at >= 0 and _REFERS.search(lead[max(0, at - 80) : at]):
+        at = lead.rfind(own, 0, at)
+    start = at + len(own)
+    if at < 0 or lead[start:].lstrip().startswith(","):
+        return False
+    # a mark that no reference names opens the paragraph of another row
+    return all(
+        _REFERS.search(lead[max(0, mark.start() - 80) : mark.start()])
+        for mark in re.compile(_MARK).finditer(lead, start)
+    )
+
+
+_GOES_ON = re.compile(r",(?: (?:and|or))?$")  # a row that ends inside a list
+
+
+def _uncut(lead: str, needle: str, tail: str) -> bool:
+    """Whether no word, number or clause is cut where ``needle`` starts and ends."""
+    if lead and lead[-1] not in " \u2014":
+        return False
+    # plain words before a capital letter can be a heading; before a small
+    # letter or a digit they are a part of the same clause ("10 500")
+    before = lead.rstrip()[-1:]
+    if before not in ").;:\u2014" and (needle[0].islower() or needle[0].isdigit()):
+        return False
+    if not tail.strip() or _MARK_NEXT.match(tail) or _closes(needle, tail):
+        return True
+    return tail[0] == " " and bool(_GOES_ON.search(needle))
+
+
+def _text_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | None:
+    """The first free place of ``row`` where ``needle`` stands uncut in ``hay``."""
     at = hay.find(needle) if needle else -1
     while at >= 0:
-        if _free(at, at + len(needle), row, taken):
-            return (at, at + len(needle), row)
+        end = at + len(needle)
+        lead = hay[:at]
+        if (
+            _uncut(lead, needle, hay[end:])
+            and _own_place(lead, needle, row)
+            and _free(at, end, row, taken)
+        ):
+            return (at, end, row)
         at = hay.find(needle, at + 1)
     return None
 
@@ -411,22 +483,11 @@ class EncodeUnits:
         )
 
     def counts(self) -> dict[str, int]:
-        """Rows by state, and the two parts of ``covered``.
-
-        ``short_covered``: short rows that a unit is shown to hold.
-        ``covered_not_tested``: rows at or over the floor under a unit; no
-        text test is made for them.
-        """
+        """Rows by state; ``short_covered`` is the short rows in ``covered``."""
         found = Counter(self.states.values())
         out = {state: found.get(state, 0) for state in STATES}
         out["short_covered"] = len(self.short_covered)
-        out["covered_not_tested"] = out[COVERED] - len(self.short_covered)
         return out
-
-    def covered_not_tested_by_jurisdiction(self) -> dict[str, int]:
-        """``covered_not_tested`` by the first segment of the citation path."""
-        rows = self.of(COVERED) - set(self.short_covered)
-        return dict(sorted(Counter(row.split("/")[0] for row in rows).items()))
 
 
 def encode_units(
@@ -438,7 +499,7 @@ def encode_units(
     """Judge the corpus rows at or under ``paths`` against ``limits``.
 
     ``text`` gives the body text of rows by citation path. It is needed to
-    show that a unit holds a short row and to find an ``act_page``. A row
+    show that a unit holds a row and to find an ``act_page``. A row
     with no text there is judged as if nothing can be shown.
     """
     result = EncodeUnits()
@@ -509,38 +570,40 @@ def encode_units(
         )
 
     taken: dict[str, list[Span]] = {}  # places of a unit text in use
-    short: list[tuple[str, str]] = []  # short rows under a unit, judged last
-    for row in ordered:
-        # the unit above a row is its highest ancestor inside the limits
-        above = [a for a in _ancestors(row) if a in in_band]
-        if above and corpus.chars[row] >= limits.floor:
+
+    def holder_of(row: str, find: Callable[..., Span | None]) -> str | None:
+        """The nearest unit above ``row`` that is shown to hold its text."""
+        mine = full(row)
+        for unit in _ancestors(row):
+            if result.states.get(unit) != UNIT:
+                continue
+            theirs = full(unit)
+            if mine is None or theirs is None:
+                continue
+            used = taken.setdefault(unit, [])
+            place = find(_spaced(mine), _spaced(theirs), row, used)
+            if place is not None:  # its place is not free for another row
+                used.append(place)
+                return unit
+        return None
+
+    short: list[str] = []  # judged last, when the places of long rows are known
+    for row in ordered:  # a row comes after the rows above it
+        if corpus.chars[row] < limits.floor:
+            short.append(row)
+        elif holder_of(row, _text_place) is not None:
             result.states[row] = COVERED
-            mine, theirs = full(row), full(above[-1])
-            if mine is not None and theirs is not None:
-                used = taken.setdefault(above[-1], [])
-                place = _any_place(_spaced(mine), _spaced(theirs), row, used)
-                if place is not None:  # its place is not free for a short row
-                    used.append(place)
-        elif above:
-            short.append((row, above[-1]))
         elif row in acts:
             result.states[row] = ACT_PAGE
         elif row in in_band:
             result.states[row] = UNIT
-        elif corpus.chars[row] < limits.floor:
-            result.states[row] = SHORT_UNIT
         else:
             result.states[row] = long_row_state(row)
-    for row, unit in short:
-        mine, theirs = full(row), full(unit)
-        place = None
-        if mine is not None and theirs is not None:
-            used = taken.setdefault(unit, [])
-            place = _clause_place(_spaced(mine), _spaced(theirs), row, used)
-        if place is not None:
-            used.append(place)
+    for row in short:
+        unit = holder_of(row, _clause_place)
+        if unit is not None:
             result.states[row] = COVERED
             result.short_covered[row] = unit
         else:
-            result.states[row] = SHORT_UNIT
+            result.states[row] = ACT_PAGE if row in acts else SHORT_UNIT
     return result

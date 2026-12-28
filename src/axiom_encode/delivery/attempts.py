@@ -18,8 +18,11 @@ from .dimensions import mix_cell, unit_dimensions
 ATTEMPT_SCHEMA = "axiom-encode-bulk/attempt/v1"
 PASS_OUTCOME = "clean_candidate"
 INFRA_OUTCOMES = frozenset({"rate_limited", "infra_error", "interrupted"})
-# Records in results.jsonl that are notes, not attempts (the runner's NOTE_OUTCOMES).
-NOTE_OUTCOMES = frozenset({"already_cited_on_main", "review_retry_not_run"})
+# Records in results.jsonl that are notes, not attempts: the runner's NOTE_OUTCOMES, and
+# `context_incomplete`, a stop of the pre-encode gate before any model call.
+NOTE_OUTCOMES = frozenset(
+    {"already_cited_on_main", "review_retry_not_run", "context_incomplete"}
+)
 
 
 def _int(value: object) -> int | None:

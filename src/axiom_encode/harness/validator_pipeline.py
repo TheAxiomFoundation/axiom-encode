@@ -20,6 +20,7 @@ import contextlib
 import copy
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -39,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -118,6 +119,7 @@ from axiom_encode.corpus_resolver import (
     require_canonical_corpus_citation_path,
     resolve_local_corpus_source,
 )
+from axiom_encode.dated_rule_join import DatedRuleJoinError
 from axiom_encode.editorial_source_ancestry import (
     BIBLIOGRAPHIC_NOTICE,
     confirms_bibliographic_editorial_scope,
@@ -146,6 +148,7 @@ from axiom_encode.form_numeric_structure import (
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.generalist_review_chunks import (
     MAX_PROMPT_BYTES,
+    REVIEW_INCOMPLETE,
     SINGLE_CALL_SOURCE_CHARS,
     ReviewSource,
     chunked_prompt_sha256,
@@ -153,7 +156,9 @@ from axiom_encode.generalist_review_chunks import (
     fits_single_call,
     plan_chunked_review,
     prefix_chunks,
+    quoted_block,
     review_coverage_evidence,
+    whole_block,
 )
 from axiom_encode.generalist_review_record import (
     EVIDENCE_EXPLICIT_PASSED,
@@ -161,12 +166,17 @@ from axiom_encode.generalist_review_record import (
     empty_deferred_companion_test,
     review_evidence_digests,
 )
+from axiom_encode.harness.amendment_start_evidence import (
+    amendment_starts,
+    release_page_text,
+)
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
     filter_coverage_demands,
     has_reviewed_repeal,
 )
+from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -175,7 +185,15 @@ from axiom_encode.harness.running_header_witness import (
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
-from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.numeric_equality import (
+    proper_fraction_value,
+    rulespec_numeric_values_equal,
+)
+from axiom_encode.program_year_join import (
+    check_composed_program,
+    composed_program_roots,
+    stage_joined_checkout,
+)
 from axiom_encode.repo_routing import (
     _path_identity_fingerprint,
     _path_mutation_stamp,
@@ -189,6 +207,7 @@ from axiom_encode.repo_routing import (
     jurisdiction_subdir_names,
     monorepo_checkout_name,
 )
+from axiom_encode.reviewed_unit_rows import UnitDutyRows, load_unit_duty_rows
 from axiom_encode.rules_engine_compat import run_rulespec_compile
 from axiom_encode.scan_memo import (
     ParseOutcome,
@@ -205,6 +224,7 @@ from axiom_encode.statute import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
+from .companion_period_start import period_before_start, starts_after
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -224,6 +244,7 @@ from .importer_interface import (
     run_importer_interface_check,
 )
 from .non_computational import corpus_sibling_headings, corpus_unit_heading
+from .parameter_version import version_in_force
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -239,23 +260,28 @@ from .proof_validator import (
     bind_maqaf_space,
     collapse_evidence_whitespace,
     find_plural_corpus_citation_path_issues,
-    find_rulespec_proof_issues,
     interpretation_source_citation_paths,
+    proof_source_evidence_texts,
+    rule_proof_atoms,
     validate_rulespec_proofs,
 )
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
+from .requirement_marks import find_requirement_mark_issues
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
     SameCaseEvidence,
     compilation_snapshot,
+    unused_engine_record,
 )
 from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
     _LINE_BREAK_CHARS,
     CompleteSourceUnitAnalysis,
+    _case_runtime_period_start,
     _is_us_manual_citation_path,
+    _names_grouped_number,
     _nested_outline_marker_spans,
     _qualified_parenthesized_legal_outline_markers,
     _us_manual_prose_scope,
@@ -273,9 +299,15 @@ from .source_statement_checks import (
     source_statement_checks_refuse,
 )
 from .start_date_evidence import (
+    ReplacedModule,
     StartDateEvidence,
+    candidate_start_date_evidence,
+    corpus_publisher_heading,
+    is_manual_citation,
     start_date_evidence_from_metadata,
+    version_bound,
 )
+from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
 
 logger = logging.getLogger(__name__)
 
@@ -351,6 +383,55 @@ CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
     gate="tests",
     site=(
         "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
+CHECK_DERIVED_VERSION_UNTESTED = declare_check(
+    "tests:version-coverage/untested",
+    title="A dated version of a derived rule has no companion case",
+    requires=(
+        "In newly generated output, each version of a derived rule with several "
+        "versions is asserted by a companion case whose period starts while that "
+        "version is in force."
+    ),
+    why=(
+        "The engine runs one version per case, the one in force on the first day "
+        "of the case's period. A version that no case selects is never executed."
+    ),
+    fix=(
+        "Add a companion case whose period starts on a date inside the named "
+        "version and whose `output` asserts the rule."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_untested_derived_version_issues"
+    ),
+)
+CHECK_TEMPORAL_DEPENDENCY_COVERAGE = declare_check(
+    "temporal-dependency-coverage",
+    title="A derived rule outlasts a local rule that it reads",
+    requires=(
+        "Each version of a derived rule applies only in periods in which every "
+        "local rule that its formula names has a version."
+    ),
+    why=(
+        "The engine picks the version of each rule by the date of the case. On a "
+        "day that the named rule does not cover, the formula has no value to read."
+    ),
+    # The hint for the next try. The message keeps its words: they are part of the
+    # fingerprint of every waiver that holds this finding.
+    fix=(
+        "Align the interval of the derived rule with the rules that it reads, or "
+        "extend those rules with authoritative coverage. Add another version to "
+        "the derived rule only when a law replaces the whole computation from a "
+        "stated date, and date that version from the source."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_local_dependency_temporal_coverage_issues"
     ),
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
@@ -503,8 +584,10 @@ def _compile_issue_module(rules_file: Path, roots: Sequence[Path | None]) -> str
 
 
 def _rules_engine_compile_failed_issue(detail: str, module: str) -> str:
-    line_match = _ENGINE_LINE_RE.search(detail)
-    first_line = detail.splitlines()[0] if detail else ""
+    # The message keeps the warnings; the line and the finding are the error's.
+    error = without_engine_warnings(detail)
+    line_match = _ENGINE_LINE_RE.search(error)
+    first_line = error.splitlines()[0] if error else ""
     return ValidationIssue(
         f"Axiom rules engine compile failed: {detail}",
         check=CHECK_RULES_ENGINE_COMPILE_FAILED,
@@ -680,46 +763,6 @@ def _without_sensitive_environment(env: Mapping[str, str]) -> dict[str, str]:
         for name, value in env.items()
         if not any(marker in name.upper() for marker in _SENSITIVE_ENV_NAME_MARKERS)
     }
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    """PyYAML safe loader that rejects duplicate mapping keys."""
-
-
-def _construct_mapping_without_duplicate_keys(
-    loader: yaml.SafeLoader,
-    node: yaml.nodes.MappingNode,
-    deep: bool = False,
-) -> dict[Any, Any]:
-    loader.flatten_mapping(node)
-    seen: set[Any] = set()
-    for key_node, _value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        try:
-            duplicate = key in seen
-        except TypeError:
-            key = repr(key)
-            duplicate = key in seen
-        if duplicate:
-            raise yaml.constructor.ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                f"found duplicate key {key!r}",
-                key_node.start_mark,
-            )
-        seen.add(key)
-    return loader.construct_mapping(node, deep=deep)
-
-
-_UniqueKeySafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_mapping_without_duplicate_keys,
-)
-
-
-def _safe_load_unique_keys(content: str) -> Any:
-    """Load YAML with duplicate mapping keys treated as parse errors."""
-    return yaml.load(content, Loader=_UniqueKeySafeLoader)
 
 
 _YAML_PLAIN_FORMULA_LINE = re.compile(
@@ -2267,6 +2310,8 @@ Review the file holistically for:
 10. **Unsupported ontology fallback**: A file that honestly declares `status: entity_not_supported` is not automatically a blocking failure. If the source slice genuinely depends on an unsupported ontology or granularity, treat that explicit fallback as acceptable so long as the file does not pretend to compute the rule and the unsupported reason is plausible from the source text.
 11. **Editorial omission fallback**: If the embedded source text is only an editorial omission or dotted ellipsis with no operative rule content for the target slice, a top-level `status: deferred` fallback is acceptable and should not be failed merely for lacking a computable rule body.
 12. **Subject-to qualification placeholders**: When a slice says `Subject to paragraphs ...` and the cited provisions are not available in the workspace, paragraph-specific local inputs can be acceptable for an isolated slice artifact so long as they preserve the cited paragraph numbers and the branch-specific legal effect. Prefer imports when available, but do not fail solely because the file cannot import unavailable cited paragraphs.
+13. **Reasons**: Non-blocking: a `reading` (alternatives too), `basis`, `reason`, summary or description resting on a drafting note, instruction or review, not the law.
+14. **Amounts for each group**: Where a yes/no or a category chooses between printed amounts, look up in the source which amount belongs to which, and name each pair in `reasoning`.
 
 What makes an issue blocking. These rules hold for every issue, also for one that a later section asks you to list (a validator warning, an oracle result):
 
@@ -2591,8 +2636,7 @@ _STRUCTURAL_SOURCE_LINE_PATTERN = re.compile(
 # split. The two-line table row key and the value-bearing table row avoid the
 # split in other ways, each noted where it appears.
 _STRUCTURAL_SOURCE_HEADING_PATTERN = re.compile(
-    r"^(?:(?:PART|CHAPTER|SCHEDULE|REGULATION)\b|"
-    r"ARTICLE\b\s*(?:\d+[A-Za-z]?\s*)?$)",
+    r"^(?:PART|CHAPTER|SCHEDULE|REGULATION|ARTICLE)\b\s*(?:\d+[A-Za-z]?\s*)?$",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_CITATION_PATTERN = re.compile(
@@ -2661,6 +2705,127 @@ _STRUCTURAL_LOCATOR_END = (
     r"(?!\s*(?:%|percent\b|dollars?\b|euros?\b|pounds?\b|"
     r"CAD\b|USD\b|EUR\b|years?\b|months?\b|days?\b|hours?\b|weeks?\b|"
     r"kg\b|kilograms?\b|grams?\b|metres?\b|meters?\b|litres?\b|liters?\b|[+*/=]|-\s*\d))"
+)
+# A longer line that begins with "Part", "Chapter", "Schedule" or "Regulation"
+# is a heading only where it has one of the printed forms below. Only the parts
+# that a form names are removed; every other number on the line counts, also in
+# a title: `_structural_heading_spans` lists the forms.
+_HEADING_WORD = r"(?i:PART|CHAPTER|SCHEDULE|REGULATION)"
+# A number before a unit or a word for an age or limit (`18 and over`) is a
+# quantity, not a label. A title has a capital (`Part 2 Hours of work`), so only
+# a small letter makes a unit.
+_HEADING_NO_UNIT_AFTER = (
+    r"(?!(?:\s*-)?\s*(?:\([a-z -]{3,30}\)\s*)?"
+    r"(?:%|per\s?cent|cents?\b|dollars?\b|pounds?\b|euros?\b|"
+    r"(?:calendar\s+|working\s+|business\s+|consecutive\s+)?"
+    r"(?:years?|months?|weeks?|days?|hours?|minutes?)\b|"
+    r"(?:and|or)\s+(?:older|over|younger|under|more|less)\b|"
+    r"persons?\b|people\b|members\b|member(?![\w'’])|times\b))"
+)
+_HEADING_LABEL_END = r"(?![\w$£€%]|[.,:-]\d)" + _HEADING_NO_UNIT_AFTER
+# `67:46:04`, `67 : 46 : 15`, `273`, `10-B`, `5.3`, `182-513`, `13A(1)(c)`. Two
+# numbers around a colon are no label: `Schedule 2: 500`.
+_HEADING_NUMBER = (
+    r"(?:\d{1,3}(?:\s?:\s?\d{1,3}){2,}"
+    r"|\d{1,5}[A-Za-z]{0,2}(?:[.-]\d{1,5}[A-Za-z]{0,2}|-[A-Z]\b)*"
+    r"(?:\([0-9A-Za-z]{1,5}\))*)"
+)
+_HEADING_LABEL = (
+    rf"(?:{_HEADING_NUMBER}{_HEADING_LABEL_END}"
+    # a list of numbers: `Part 3, 4 and 5`, `Schedule 5 or 5A`
+    r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to)\s+)"
+    rf"{_HEADING_NUMBER}{_HEADING_LABEL_END})*"
+    # `K-1`, `M01`, `P5`, `MA-2A`; `K50` and `N50` print kwacha and naira
+    rf"|(?![KN]\d)[A-Z]{{1,2}}-?\d{{1,2}}[A-Za-z]?{_HEADING_LABEL_END}"
+    # `He-W 702`
+    rf"|[A-Z][a-z]{{1,2}}-[A-Z][a-z]?\s\d{{3,4}}{_HEADING_LABEL_END}"
+    # `IV`, `B`
+    r"|(?:[IVXLCDM]{1,7}|[A-Z])(?![\w-]|\.\d)"
+    # `CHAPTER SEVEN: ...`
+    r"|(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|"
+    r"(?:THIR|FOUR|FIF|SIX|SEVEN|EIGH|NINE)TEEN|"
+    r"TWENTY(?:[ -](?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE))?)(?=\s*(?::|$))"
+    r")"
+)
+_STRUCTURAL_HEADING_LABEL_PATTERN = re.compile(
+    rf"{_HEADING_WORD}\s+{_HEADING_LABEL}"
+    # `Regulation .07N`, `Regulation .05-1`
+    rf"|(?i:REGULATION)\s+\.\d{{2}}[A-Z]?(?:-\d{{1,2}}[A-Z]?)?{_HEADING_LABEL_END}"
+    # A page head's number behind a colon or in the next table cell.
+    r"|(?i:CHAPTER)(?::\s*\d{4}(?=\s+[A-Z])|\s*\|\s*\d{3}(?=\s*$))"
+)
+_STRUCTURAL_NESTED_HEADING_PATTERN = re.compile(
+    r"[^\d.;!?$£€%]{0,160}(?<!\S)(?P<label>(?:PART|Part|CHAPTER|Chapter)\s+"
+    rf"{_HEADING_NUMBER}{_HEADING_LABEL_END})"
+)
+_STRUCTURAL_HEADING_WORD_BEFORE_QUANTITY_PATTERN = re.compile(
+    rf"{_HEADING_WORD}\s+(?=\d[\d.,]*(?!{_HEADING_NO_UNIT_AFTER}))"
+)
+# A page head that the stored text runs into the page ends at the page number
+# behind its program codes (`Chapter: 3300 Sample Groups Program: QX 2`); the
+# page prints its section numbers with four and four digits (`3310.0105`).
+_STRUCTURAL_PROGRAM_PAGE_HEAD_PATTERN = re.compile(
+    r"(?i:CHAPTER):\s+\d{4}\s+[A-Z][^\d$%:]{2,80}?\s(?:Program|Definitions):\s+"
+    r"[A-Z]{1,5}(?:(?:,\s?|[/-])[A-Z]{1,5})*(?!\S)"
+    r"(?:\s+\d{1,3}(?!\S)" + _HEADING_NO_UNIT_AFTER + ")?"
+)
+_STRUCTURAL_PROGRAM_PAGE_SECTION_PATTERN = re.compile(
+    r"(?<![\w.,$-])\d{4}\.\d{4}(?:\.\d{2})*(?![\w%]|[.,]\d)"
+)
+# `Chapter 660-2-4 Human Resources Supp. 3/31/95 4-56`
+_STRUCTURAL_SUPPLEMENT_PAGE_HEAD_PATTERN = re.compile(
+    r"[^\d$%]{2,80}\sSupp\.\s+\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,3}-\d{1,3}\s*$"
+)
+# `(Chapters 100 through 900)`, `(CATEGORIES 006, 017 and 086)`
+_STRUCTURAL_HEADING_BRACKET_PATTERN = re.compile(
+    r"\((?:chapters?|categor(?:y|ies))\s+\d{2,4}"
+    r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to|through)\s+|\s*&\s*)\d{2,4})*\)",
+    re.IGNORECASE,
+)
+# A year in a short title: `Part IV Special rules for 2027`.
+_STRUCTURAL_HEADING_YEAR_PATTERN = re.compile(
+    r"(?:(?<=\bfor )|(?<=\bin )|(?<=\byour ))(?:19|20)\d{2}"
+    r"(?![\w%/–-]|[.,]\d)" + _HEADING_NO_UNIT_AFTER +
+    # Two years in a row: `2026/27`, `2026-2027`.
+    r"|(?<![\w.,$£€/–-])(?P<first>(?:19|20)\d{2})[/–-](?P<second>(?:20)?\d{2})"
+    r"(?![\w%/–-]|[.,]\d)"
+)
+_STRUCTURAL_HEADING_TITLE_PATTERN = re.compile(
+    r"\s*(?:[.:,–—-]+\s*)?(?=[A-Z(])[^.;!?$£€%]{1,160}\s*$"
+)
+# The year and page of a tax form: `Schedule 8812 (Form 1040) 2025 Page 2`.
+_STRUCTURAL_HEADING_FORM_YEAR_PATTERN = re.compile(
+    r"(?i:SCHEDULE)\s+[A-Z\d-]{1,6}\s+\(Form\s[^()]{1,60}\)\s+"
+    r"(?P<year>(?:19|20)\d{2}(?:\s+Page\s+\d{1,3})?)(?!\S)" + _HEADING_NO_UNIT_AFTER
+)
+# The section number behind a chapter's title that starts with the chapter's
+# own number, behind a word with a capital: `Chapter 7 Eligibility Factors
+# 7 . 1 RESIDENCY`.
+_STRUCTURAL_HEADING_SECTION_PATTERN = re.compile(
+    r"(?i:CHAPTER)\s+(?P<chapter>\d{1,3})[.:]?\s+"
+    r"(?:[A-Z][^\d.;!?$£€%]{0,120}\s)?[A-Z(][^\s\d.;!?$£€%]*\s+"
+    r"(?P<section>(?P=chapter)\s?\.\s?\d{1,2})(?=\s+[A-Z])"
+    rf"(?i:{_HEADING_NO_UNIT_AFTER})"
+)
+# The paragraph number of a United Kingdom instrument right behind the title:
+# `CHAPTER 7 Capital 63.— Calculation of capital`.
+_STRUCTURAL_HEADING_PARAGRAPH_PATTERN = re.compile(
+    r"[^\d.;!?$£€%]{0,160}(?<!\S)(?P<number>\d{1,3}[A-Z]{0,2})"
+    r"(?=\.\s?[–—]\s?(?:\(\d|[A-Z]))"
+)
+# On such a line a number that only names something stays out: grouped digits
+# behind `Form`, `No.` or `page` (`_names_grouped_number` has the rule), with the
+# volume in `100 Stat. 2,085`; a code such as `abcUSD 45`; and what a mask leaves
+# of a page number, `,234` of `page 1,234`.
+_HEADING_LINE_PATTERN = re.compile(rf"{_HEADING_WORD}\b")
+_HEADING_LINE_GROUPED_NUMBER_PATTERN = re.compile(
+    r"(?<![\w.,])(?:\d{1,4}\s{1,3}(?i:stat)\.\s{0,3})?(?P<number>\d{1,3}(?:,\d{3})+)"
+    r"(?![\w%]|[.,]\d)" + _HEADING_NO_UNIT_AFTER
+)
+_HEADING_LINE_NAME_PATTERN = re.compile(
+    r"(?<=[a-z][A-Z]{3})\s{1,3}\d{1,6}(?![\w%]|[.,]\d)"
+    + _HEADING_NO_UNIT_AFTER
+    + r"|(?<=\s),\d{3}(?:,\d{3})*(?![\w%]|[.,]\d)"
 )
 _STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN = re.compile(
     r"\b(?:Form\s+(?:[A-Z]{1,8}-?\d+[A-Za-z0-9]*(?:\.\d+)*(?:-[A-Za-z0-9]+)*|"
@@ -2767,10 +2932,14 @@ _SYNTHETIC_STATEWIDE_ALLOWANCE_RESTATEMENT_PATTERN = re.compile(
     r"^\s*For\s+[A-Za-z][A-Za-z .'-]*,\s+the\s+allowance\s+is\s+statewide\s+at\s+\$?\d+(?:\.\d+)?\.?\s*$",
     re.IGNORECASE,
 )
+# Keep the historical span of "percent" in "percentage point" while requiring
+# a complete word for both "percentage" and the per cent variants.
+_PERCENT_WORD_PATTERN = r"(?:per\s*cent(?:um)?\b|percent(?=age\b))"
+
 _SOURCE_REFERENCE_TARGET_PATTERN = (
     r"(?:(?:\([A-Za-z0-9ivxlcdmIVXLCDM]+\))+|"
     r"\d+[A-Za-z./-]*(?:\([^)]+\))*(?=$|[\s,.;:])"
-    r"(?!\s*(?:percent|per\s*cent(?:um)?))|"
+    rf"(?!\s*{_PERCENT_WORD_PATTERN})|"
     r"[ivxlcdm]+\b|[A-Z]{1,4}\b|[a-z]\b)"
 )
 _SOURCE_REFERENCE_SEPARATOR_PATTERN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
@@ -10655,7 +10824,11 @@ def _preserve_dotted_leaf_filename_for_normalization(tail: list[str]) -> bool:
     if len(tail) < 2:
         return False
     return bool(
-        re.fullmatch(r"\d+-ccr-\d+-\d+", tail[0], flags=re.IGNORECASE)
+        re.fullmatch(
+            r"\d+-ccr-\d+-\d+(?:--edition-\d{4}-\d{2})?",
+            tail[0],
+            flags=re.IGNORECASE,
+        )
         and re.fullmatch(r"\d+(?:\.\d+)+", tail[-1])
     )
 
@@ -11483,12 +11656,34 @@ def plural_history_unit_paths(payload: Any) -> frozenset[str]:
     return frozenset(listed)
 
 
+def _module_unit_paths(
+    payload: Mapping[str, Any], module_citation_path: str | None
+) -> frozenset[str]:
+    """The corpus paths of the module's own unit: the one it records and the
+    one its caller validates it for."""
+
+    return frozenset(
+        path.strip().strip("/")
+        for path in (_module_numeric_citation_path(payload), module_citation_path)
+        if path and path.strip().strip("/")
+    )
+
+
+def _contains_a_unit(citation_path: str, unit_paths: Iterable[str]) -> bool:
+    """Whether the path is an ancestor of one of the units. The text of an
+    ancestor also holds the paragraphs beside the unit."""
+
+    above = citation_path.strip("/") + "/"
+    return any(path.startswith(above) for path in unit_paths)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
     listed_unit_paths: frozenset[str] = frozenset(),
+    module_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11500,6 +11695,9 @@ def _rule_atom_numeric_evidence_items_by_path(
     unrelated atom in the same rule can launder nothing, because neither its
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
+    A citation-only atom on an ancestor of ``module_unit_paths`` gives nothing:
+    that text holds every sibling paragraph too, so the atom must quote the
+    words that state its number (#2812).
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
 
     ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
@@ -11598,7 +11796,7 @@ def _rule_atom_numeric_evidence_items_by_path(
         if proof_source_texts is not None:
             for citation_path, citation_identity in cited_by_path.get(path, []):
                 text = proof_source_texts.get(citation_path)
-                if text:
+                if text and not _contains_a_unit(citation_path, module_unit_paths):
                     resolved.append(_NumericEvidenceItem(citation_identity, text))
         evidence[path] = tuple(resolved)
     return evidence
@@ -11641,8 +11839,14 @@ def _source_evidence_fragment_is_body_bound(
 def _rule_verified_source_excerpt_pairs_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None,
+    *,
+    module_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[tuple[str | None, str], ...]]:
-    """Map proof anchors to citation-only or verified excerpt/source evidence."""
+    """Map proof anchors to citation-only or verified excerpt/source evidence.
+
+    As for numbers, a citation-only atom on an ancestor of the module's unit
+    gives nothing.
+    """
     if not isinstance(rule, dict) or proof_source_texts is None:
         return {}
     metadata = rule.get("metadata")
@@ -11680,7 +11884,8 @@ def _rule_verified_source_excerpt_pairs_by_path(
                 # Do not widen them to the entire cited provision for semantic
                 # exemptions such as source-described rounding operations.
                 continue
-            by_path.setdefault(path, []).append((None, resolved_text))
+            if not _contains_a_unit(citation_path, module_unit_paths):
+                by_path.setdefault(path, []).append((None, resolved_text))
             continue
         for excerpt in selected_excerpts:
             normalized_excerpt = collapse_evidence_whitespace(excerpt).lower()
@@ -11835,7 +12040,7 @@ _MONTH_OPERAND_DISQUALIFYING_TOKENS = frozenset(
 )
 
 
-def _is_month_operand_name(name: str) -> bool:
+def _is_month_operand_name(name: str, *, whole: bool = True) -> bool:
     """Whether a comparison operand names a calendar month.
 
     An allowlist: the last token is ``month`` and no token before it is a
@@ -11845,7 +12050,18 @@ def _is_month_operand_name(name: str) -> bool:
     ``month_cap``, ``month_index``, ``qualifying_month_threshold`` and
     ``months_employed`` are not months.
     """
-    tokens = name.rsplit(".", 1)[-1].lower().split("_")
+    # Only these full event names override the quantity tokens. In particular,
+    # neither insured_month nor required_contribution_month is a date.
+    leaf = name.rsplit(".", 1)[-1].lower()
+    if whole and leaf in {
+        "insured_birth_month",
+        "insured_person_birth_month",
+        "insured_start_month",
+        "required_payment_month",
+        "required_filing_month",
+    }:
+        return True
+    tokens = leaf.split("_")
     if tokens[-1] == "month":
         return not (set(tokens[:-1]) & _MONTH_OPERAND_DISQUALIFYING_TOKENS)
     return (
@@ -11855,23 +12071,37 @@ def _is_month_operand_name(name: str) -> bool:
     )
 
 
-def _is_month_comparison_operand(text: str, start: int, end: int) -> bool:
+def _is_month_comparison_operand(
+    text: str, start: int, end: int, *, inline: bool = False
+) -> bool:
     """Whether the literal at ``text[start:end]`` is compared with a month."""
+
     # The literal must be the whole operand: ``birth_month >= 12 * 1`` compares
     # the month with a product, not with 12.
-    arithmetic = "+-*/%"
+    # Inline exemptions require a bare name even for legacy month operands
+    # whose grounding historically allowed arithmetic on the name side.
+    def accepts(name: str, *, whole: bool) -> bool:
+        return (whole or not inline) and _is_month_operand_name(name, whole=whole)
+
+    arithmetic = tuple("+-*/%")
     before = _MONTH_OPERAND_BEFORE_PATTERN.search(text, 0, start)
     if (
         before is not None
-        and _is_month_operand_name(before.group("name"))
-        and not text[end:].lstrip(" \t").startswith(tuple(arithmetic))
+        and accepts(
+            before.group("name"),
+            whole=not text[: before.start()].rstrip(" \t").endswith(arithmetic),
+        )
+        and not text[end:].lstrip(" \t").startswith(arithmetic)
     ):
         return True
     after = _MONTH_OPERAND_AFTER_PATTERN.match(text[end:])
     return (
         after is not None
-        and _is_month_operand_name(after.group("name"))
-        and not text[:start].rstrip(" \t").endswith(tuple(arithmetic))
+        and accepts(
+            after.group("name"),
+            whole=not text[end + after.end() :].lstrip(" \t").startswith(arithmetic),
+        )
+        and not text[:start].rstrip(" \t").endswith(arithmetic)
     )
 
 
@@ -13263,7 +13493,7 @@ def _iter_normalized_special_numeric_matches(
         matches.append((match.span(), ((whole or 0) + numerator / 100) / 100))
 
     for match in re.finditer(
-        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13275,7 +13505,7 @@ def _iter_normalized_special_numeric_matches(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13289,7 +13519,7 @@ def _iter_normalized_special_numeric_matches(
             )
 
     for match in re.finditer(
-        r"(\d+(?:\.\d+)?)(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(\d+(?:\.\d+)?)(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13437,7 +13667,7 @@ def _iter_ascii_mixed_fraction_percentage_component_values(text: str) -> list[fl
     values: list[float] = []
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -14427,6 +14657,13 @@ def _danish_equal_length_numeric_mask(text: str) -> _EqualLengthNumericMask:
             line_offset += len(line_with_ending)
             continue
 
+        mask_spans.extend(
+            (line_offset + start, line_offset + end)
+            for start, end in (
+                *_structural_heading_spans(line),
+                *_heading_line_name_spans(line),
+            )
+        )
         quote_prefix_length = len(line) - len(
             line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
         )
@@ -14512,8 +14749,11 @@ def _danish_equal_length_numeric_mask(text: str) -> _EqualLengthNumericMask:
 
     add_matches((_SOURCE_URL_PATTERN,))
     current = masked_text()
+    superseded = _superseded_dollar_brackets(text)
     for match in re.finditer(r"\[[^\]]*\d[^\]]*\]", current):
-        if _strip_superseded_bracketed_numeric_text(match) != match.group(0):
+        if _strip_superseded_bracketed_numeric_text(
+            match, superseded=match.start() in superseded
+        ) != match.group(0):
             mask_spans.append(match.span())
     add_matches(
         (
@@ -14826,6 +15066,95 @@ def _hebrew_move_percent_across_marks(
     )
 
 
+def _structural_heading_spans(line: str) -> list[tuple[int, int]]:
+    """The parts of a line that belong to the heading at its start.
+
+    A line that begins with "Part", "Chapter", "Schedule" or "Regulation" has
+
+    - its label: the word with a number, a letter, a Roman numeral or a rule
+      code, or with a list of numbers;
+    - a page head up to its page number, and the page's own section numbers;
+    - the chapters or categories that it lists in brackets;
+    - a year in a title that is short, has no sentence end and no other number,
+      and the year and page of a tax form;
+    - the number that directly follows the title: a section number that starts
+      with the chapter's own, or a paragraph number with a dash.
+
+    Everything else on the line is text, and its numbers count. So do those of
+    a line with none of these forms, such as "Part of the fee is $10".
+    """
+
+    text = line.lstrip().lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
+    start = len(line) - len(text)
+    head = _STRUCTURAL_PROGRAM_PAGE_HEAD_PATTERN.match(text)
+    if head is not None:
+        found = [head.span()]
+        found.extend(
+            match.span()
+            for match in _STRUCTURAL_PROGRAM_PAGE_SECTION_PATTERN.finditer(
+                text, head.end()
+            )
+        )
+        return [(start + low, start + high) for low, high in found]
+    label = _STRUCTURAL_HEADING_LABEL_PATTERN.match(text)
+    if label is None:
+        # `Schedule 10 days ...`: without its word the number can't be read as
+        # a reference.
+        word = _STRUCTURAL_HEADING_WORD_BEFORE_QUANTITY_PATTERN.match(text)
+        return [(start, start + word.end())] if word is not None else []
+    title = text[label.end() :]
+    if _STRUCTURAL_SUPPLEMENT_PAGE_HEAD_PATTERN.fullmatch(title):
+        return [(start, len(line))]
+    found = [label.span()]
+    after = label.end()
+    found.extend(
+        (after + match.start(), after + match.end())
+        for match in _STRUCTURAL_HEADING_BRACKET_PATTERN.finditer(title)
+    )
+    section = _STRUCTURAL_HEADING_SECTION_PATTERN.match(text)
+    if section is not None:
+        found.append(section.span("section"))
+    form = _STRUCTURAL_HEADING_FORM_YEAR_PATTERN.match(text)
+    if form is not None:
+        found.append(form.span("year"))
+    elif _STRUCTURAL_HEADING_TITLE_PATTERN.fullmatch(title):
+        years = [
+            match
+            for match in _STRUCTURAL_HEADING_YEAR_PATTERN.finditer(title)
+            if match["first"] is None
+            or (int(match["first"]) + 1) % 100 == int(match["second"]) % 100
+        ]
+        if sum(map(str.isdigit, title)) == sum(
+            sum(map(str.isdigit, match[0])) for match in years
+        ):
+            found.extend((after + m.start(), after + m.end()) for m in years)
+    # A second heading may follow the first: `PART 11 Students CHAPTER 1 General`.
+    while nested := _STRUCTURAL_NESTED_HEADING_PATTERN.match(text, after):
+        after = nested.end()
+        found.append((nested.start("label"), after))
+    paragraph = _STRUCTURAL_HEADING_PARAGRAPH_PATTERN.match(text, after)
+    if paragraph is not None:
+        found.append(paragraph.span("number"))
+    return [(start + low, start + high) for low, high in found]
+
+
+def _heading_line_name_spans(line: str) -> list[tuple[int, int]]:
+    """The numbers that only name something on a line that begins with "Part",
+    "Chapter", "Schedule" or "Regulation": `Part B pays the fee in Form 1,040`."""
+
+    text = line.lstrip().lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
+    if _HEADING_LINE_PATTERN.match(text) is None:
+        return []
+    start = len(line) - len(text)
+    found = [
+        match.span()
+        for match in _HEADING_LINE_GROUPED_NUMBER_PATTERN.finditer(text)
+        if _names_grouped_number(text, match.start("number"))
+    ]
+    found.extend(match.span() for match in _HEADING_LINE_NAME_PATTERN.finditer(text))
+    return [(start + low, start + high) for low, high in found]
+
+
 def _clean_source_text_for_numeric_extraction(
     text: str,
     *,
@@ -15075,6 +15404,11 @@ def _clean_source_text_for_numeric_extraction_tracked(
         normalized = content.blank(
             0, len(line) - len(line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS))
         )
+        for start, end in (
+            *_structural_heading_spans(line),
+            *_heading_line_name_spans(line),
+        ):
+            normalized = normalized.blank(start, end)
         # PDF extraction may flatten a table title with currency cells or
         # explicit "size N V" rows. In those recognized cases only the table
         # number is structural; bare numeric grids remain ambiguous and fail
@@ -15105,9 +15439,13 @@ def _clean_source_text_for_numeric_extraction_tracked(
 
     tracked = _TrackedText.concat(cleaned_lines)
     tracked = tracked.sub(_SOURCE_URL_PATTERN, _blank_match)
+    # The headings are read in the source: the lines above are partly blanked here.
+    superseded, offsets = _superseded_dollar_brackets(text), tracked.offsets
     tracked = tracked.sub(
         re.compile(r"\[[^\]]*\d[^\]]*\]"),
-        _strip_superseded_bracketed_numeric_text,
+        lambda match: _strip_superseded_bracketed_numeric_text(
+            match, superseded=offsets[match.start()] in superseded
+        ),
     )
     tracked = tracked.sub(_STRUCTURAL_SOURCE_MANUAL_NUMBER_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_MANUAL_VOLUME_PATTERN, _blank_match)
@@ -15197,9 +15535,63 @@ def _blank_match(match: re.Match[str]) -> str:
     return " " * len(match.group(0))
 
 
-def _strip_superseded_bracketed_numeric_text(match: re.Match[str]) -> str:
+# An amending text prints the old amount in brackets and the new one behind it:
+# `amended to read as follows: ... is [$1,062] $1,100`. Without the dollar sign,
+# `[1,062]` can be a list of two numbers; without a new amount the old one still
+# stands; and in another text both amounts can be in force.
+_AMENDING_TEXT_PATTERN = re.compile(r"(?i)\bamended\s+to\s+read\s+as\s+follows\b")
+_SUPERSEDED_DOLLAR_AMOUNT_PATTERN = re.compile(
+    r"\[\s*\$\s?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*\](?=\s*\$\s?\d)"
+)
+_PROVISION_OPENING_PATTERN = re.compile(
+    r"(?m)(?:^[ \t]*|(?<=[.;:])[ \t]+)(?:§+|(?i:appendix|schedule|section|sec\.|exhibit"
+    r"|attachment|annex|article|part|subpart|chapter|table)\b)[ \t]*[0-9A-Z]"
+)
+_LINE_GOES_ON_PATTERN = re.compile(
+    r"(?i)(?:[.,;]|\b(?:an?|and|as|at|by|for|from|in|is|of|on|or|the|to|with))\Z"
+)
+
+
+def _another_provision_opens(text: str) -> bool:
+    """Whether a heading, an appendix, a schedule or a section opens in `text`.
+
+    A heading is a short line with a capital in front whose next line opens with no small
+    letter.
+    """
+
+    if _PROVISION_OPENING_PATTERN.search(text):
+        return True
+    lines = [line.strip() for line in f"{text}[".splitlines()]
+    # The first line ends the sentence of the amendment, the last one is the bracket's.
+    whole = [line for line in lines[1:-1] if line]
+    return any(
+        line[0].isupper()
+        and len(line.split()) <= 10
+        and _LINE_GOES_ON_PATTERN.search(line) is None
+        and not following[:1].islower()
+        for line, following in zip(whole, [*whole[1:], lines[-1]])
+    )
+
+
+def _superseded_dollar_brackets(text: str) -> frozenset[int]:
+    """Where an amending text prints the old amount in brackets before the new one."""
+
+    cues = [match.end() for match in _AMENDING_TEXT_PATTERN.finditer(text)]
+    return frozenset(
+        match.start()
+        for match in (_SUPERSEDED_DOLLAR_AMOUNT_PATTERN.finditer(text) if cues else ())
+        if (before := [cue for cue in cues if cue <= match.start()])
+        and not _another_provision_opens(text[before[-1] : match.start()])
+    )
+
+
+def _strip_superseded_bracketed_numeric_text(
+    match: re.Match[str], *, superseded: bool = False
+) -> str:
     """Drop superseded bracketed numerics but preserve bracketed formulas."""
     bracketed = match.group(0)
+    if superseded:
+        return " " * len(bracketed)
     inner = bracketed[1:-1]
     if re.search(r"\d+,\d+", inner):
         return bracketed
@@ -17681,8 +18073,24 @@ def _temporal_numeric_component_spans(
     for match in _TEMPORAL_YEAR_RANGE_PATTERN.finditer(text):
         spans.add(match.span("start"))
         spans.add(match.span("end"))
+    # "Years" at the end of a unit caption does not introduce a calendar
+    # year on the next row. Without a colon require an explicit quantity.
+    quantity_starts = {
+        caption.end()
+        for caption in re.finditer(
+            r"\b(?:in[ \t]+years[ \t]*:|"
+            r"(?:ages?|age[ \t]+bands?|durations?|lengths?)[ \t]+in[ \t]+years)"
+            r"[ \t]*\r?\n\s*",
+            text,
+            re.IGNORECASE,
+        )
+    }
     for match in _TEMPORAL_YEAR_CUE_PATTERN.finditer(text):
         years_start = match.start("years")
+        if years_start in quantity_starts and _TEMPORAL_YEAR_TOKEN_PATTERN.fullmatch(
+            match["years"]
+        ):
+            continue
         spans.update(
             (
                 years_start + year_match.start(),
@@ -18928,7 +19336,7 @@ def _tokenize_numeric_occurrences_from_text(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         cleaned,
         re.IGNORECASE,
     ):
@@ -19513,8 +19921,11 @@ def extract_named_scalar_occurrences(content: str) -> list[NamedScalarOccurrence
                         raw = str(formula)
                     elif isinstance(formula, str):
                         stripped = formula.strip()
+                        fraction = proper_fraction_value(rule, formula)
                         if _DIRECT_SCALAR_VALUE_PATTERN.fullmatch(stripped):
                             raw = stripped
+                        elif fraction is not None:
+                            raw = repr(fraction)
                     if raw is not None:
                         with contextlib.suppress(ValueError):
                             occurrences.append(
@@ -19724,6 +20135,44 @@ def _attached_amendment_ungrounded_literal_hint(
         f"`source: {{corpus_citation_path: {citations[0]}, excerpt: <exact "
         "verbatim source span>}`."
     )
+
+
+def _unquoted_ancestor_literal_hint(
+    value: float,
+    owner: tuple[Any, str] | None,
+    proof_source_texts: Mapping[str, str | None] | None,
+    module_unit_paths: frozenset[str],
+) -> str:
+    """Ask for the quote when an atom at this literal's own path (``owner``: its
+    rule and that path) only names a unit above the module's."""
+
+    if owner is None:
+        return ""
+    rule, literal_path = owner
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        if (
+            str(atom.get("path") or "").strip() != literal_path
+            or not isinstance(source, dict)
+            or proof_source_evidence_texts(source)
+        ):
+            continue
+        citation_path = str(source.get("corpus_citation_path") or "").strip()
+        text = (proof_source_texts or {}).get(citation_path)
+        if (
+            text
+            and not source.get("table")
+            and _contains_a_unit(citation_path, module_unit_paths)
+            and value in extract_numbers_from_text(text)
+        ):
+            return (
+                f" A proof atom cites `{citation_path}`, a unit above this "
+                "module's own unit, without an `excerpt`. That text also "
+                "holds the paragraphs beside this unit, so it does not "
+                "ground a number. If the words above the unit state this "
+                "number, quote them verbatim in `source.excerpt`."
+            )
+    return ""
 
 
 def _ungrounded_from_values(
@@ -19970,8 +20419,13 @@ def evaluate_numeric_grounding_values_scoped(
     proof_source_texts: Mapping[str, str | None] | None = None,
     authoritative_source_text: str | None = None,
     require_body_bound_proof_evidence: bool = True,
+    owners: list[tuple[Any, str]] | None = None,
 ) -> list[tuple[int, str, float, bool]]:
-    """Evaluate anchored literals against separately profiled evidence items."""
+    """Evaluate anchored literals against separately profiled evidence items.
+
+    ``owners`` gets the rule and the literal path of each decision, in the same
+    order; it stays empty when the literals cannot be told apart by rule.
+    """
     grounding_values = extract_grounding_values(content)
     if not grounding_values:
         return []
@@ -20000,12 +20454,14 @@ def evaluate_numeric_grounding_values_scoped(
         citation_path=module_citation_path,
     )
     listed_unit_paths = plural_history_unit_paths(payload)
+    module_unit_paths = _module_unit_paths(payload, module_citation_path)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
+            module_unit_paths=module_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20016,6 +20472,7 @@ def evaluate_numeric_grounding_values_scoped(
         tuple[tuple[NumericOccurrence, ...], frozenset[float]],
     ] = {}
     decisions: list[tuple[int, str, float, bool]] = []
+    decision_owners: list[tuple[Any, str]] = []
     for rule, evidence_items_by_path in zip(
         payload["rules"],
         evidence_items_by_rule,
@@ -20031,11 +20488,13 @@ def evaluate_numeric_grounding_values_scoped(
         verified_source_pairs_by_path = _rule_verified_source_excerpt_pairs_by_path(
             rule,
             proof_source_texts,
+            module_unit_paths=module_unit_paths,
         )
         rule_name = (
             str(rule.get("name") or "").strip() if isinstance(rule, dict) else ""
         )
         for anchor_path, raw, value in anchored_values:
+            decision_owners.append((rule, anchor_path))
             direct_half_up_helper = _is_direct_half_up_rounding_helper_value(
                 rule,
                 anchor_path,
@@ -20096,6 +20555,8 @@ def evaluate_numeric_grounding_values_scoped(
             )
 
     if len(decisions) == len(grounding_values):
+        if owners is not None:
+            owners.extend(decision_owners)
         return decisions
     return evaluate_numeric_grounding_values(
         content,
@@ -20152,12 +20613,14 @@ def find_ungrounded_numeric_issues_scoped(
         citation_path=module_citation_path,
     )
     listed_unit_paths = plural_history_unit_paths(payload)
+    module_unit_paths = _module_unit_paths(payload, module_citation_path)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
+            module_unit_paths=module_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20177,12 +20640,17 @@ def find_ungrounded_numeric_issues_scoped(
     # Bind each literal to only the proof atom at its exact RuleSpec path plus
     # the designated module source. The evaluator parses each source fragment
     # under its own citation-selected profile before unioning typed indexes.
-    for _line, raw, value, grounded in evaluate_numeric_grounding_values_scoped(
+    owners: list[tuple[Any, str]] = []
+    decisions = evaluate_numeric_grounding_values_scoped(
         content,
         module_source_text=module_source,
         module_citation_path=module_citation_path,
         proof_source_texts=proof_source_texts,
         require_body_bound_proof_evidence=require_body_bound_proof_evidence,
+        owners=owners,
+    )
+    for (_line, raw, value, grounded), owner in itertools.zip_longest(
+        decisions, owners
     ):
         if grounded:
             continue
@@ -20201,10 +20669,13 @@ def find_ungrounded_numeric_issues_scoped(
         ambiguous_hint = _ambiguous_reading_ungrounded_literal_hint(
             module_source, value
         )
+        ancestor_hint = _unquoted_ancestor_literal_hint(
+            value, owner, proof_source_texts, module_unit_paths
+        )
         issue = (
             "Ungrounded generated numeric literal: "
             f"{display} does not appear as a substantive numeric value in the source text."
-            f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}"
+            f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}{ancestor_hint}"
         )
         if issue not in seen:
             seen.add(issue)
@@ -22608,16 +23079,6 @@ def _source_text_looks_like_table(source_text: str) -> bool:
     )
 
 
-def find_versioned_derived_formula_issues(content: str) -> list[str]:
-    """Return versioned-derived issues.
-
-    Versioned derived formulas are supported by the Axiom runtime. This hook is
-    retained so older manifests and callers can keep invoking the same
-    validation surface without special-casing the capability transition.
-    """
-    return []
-
-
 class LocalRuleUse(NamedTuple):
     """One dated version of a derived rule, and a local rule that it uses."""
 
@@ -22671,7 +23132,9 @@ def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
             if not isinstance(formula, str):
                 continue
             for dependency in sorted(
-                _formula_local_identifiers(formula) & coverage_by_rule.keys()
+                # A name in a comment is no use of the rule.
+                _formula_local_identifiers(_blank_formula_strings_and_comments(formula))
+                & coverage_by_rule.keys()
             ):
                 yield LocalRuleUse(
                     name,
@@ -22702,56 +23165,91 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             else "unbounded"
         )
         issues.append(
-            "[temporal-dependency-coverage] Derived rule "
-            f"`{use.rule}` version {use.version_index + 1} covers "
-            f"{use.effective_from.isoformat()} through {consumer_end} but "
-            f"directly references local rule `{use.used}`, whose "
-            "version intervals "
-            f"({_format_effective_intervals(use.used_intervals)}) "
-            "do not cover that entire period. Align "
-            "the derived interval, extend the dependency with "
-            "authoritative coverage, or add a later derived version."
+            ValidationIssue(
+                "[temporal-dependency-coverage] Derived rule "
+                f"`{use.rule}` version {use.version_index + 1} covers "
+                f"{use.effective_from.isoformat()} through {consumer_end} but "
+                f"directly references local rule `{use.used}`, whose "
+                "version intervals "
+                f"({_format_effective_intervals(use.used_intervals)}) "
+                "do not cover that entire period. Align "
+                "the derived interval, extend the dependency with "
+                "authoritative coverage, or add a later derived version.",
+                check=CHECK_TEMPORAL_DEPENDENCY_COVERAGE,
+                subject=IssueSubject(rule=use.rule),
+            )
         )
     return issues
+
+
+def _dated_versions(
+    versions: Sequence[object],
+) -> list[tuple[int, date, date | None]]:
+    """The index, start and end of each version whose dates can be read."""
+
+    dated: list[tuple[int, date, date | None]] = []
+    for index, version in enumerate(versions):
+        if not isinstance(version, dict):
+            continue
+        start, end = (version_bound(version, bound) for bound in ("from", "to"))
+        if isinstance(start, date) and not isinstance(end, str):
+            dated.append((index, start, end))
+    return dated
+
+
+def _version_index_in_force(
+    dated: Sequence[tuple[int, date, date | None]], day: date
+) -> int | None:
+    """The version the engine runs on a day: the latest start that covers it.
+
+    A version without an end is in force again when a bounded one that replaced
+    it has ended.
+    """
+
+    in_force = [
+        (start, index)
+        for index, start, end in dated
+        if start <= day and (end is None or day <= end)
+    ]
+    return max(in_force)[1] if in_force else None
 
 
 def _rule_effective_intervals(
     rule: Mapping[str, object],
 ) -> tuple[tuple[int, dict[str, Any], date, date | None], ...]:
-    """Return explicit or next-version-bounded inclusive rule intervals."""
+    """Return the inclusive intervals in which each version is in force, in order.
+
+    A version has two intervals when a bounded one interrupts it.
+    """
 
     versions = rule.get("versions")
     if not isinstance(versions, list):
         return ()
-    dated: list[tuple[int, dict[str, Any], date]] = []
-    for index, version in enumerate(versions):
-        if not isinstance(version, dict):
-            continue
-        try:
-            effective_from = date.fromisoformat(str(version["effective_from"]).strip())
-        except (KeyError, TypeError, ValueError):
-            continue
-        dated.append((index, version, effective_from))
-    dated.sort(key=lambda item: (item[2], item[0]))
+    # The version in force can change only on these days.
+    dated = _dated_versions(versions)
+    days: set[date] = set()
+    for _index, start, end in dated:
+        days.add(start)
+        if end is not None and end != date.max:
+            days.add(end + timedelta(days=1))
 
     intervals: list[tuple[int, dict[str, Any], date, date | None]] = []
-    for position, (index, version, effective_from) in enumerate(dated):
-        raw_effective_to = version.get("effective_to")
-        if raw_effective_to not in (None, ""):
-            try:
-                effective_to = date.fromisoformat(str(raw_effective_to).strip())
-            except (TypeError, ValueError):
-                continue
-        elif position + 1 < len(dated):
-            next_effective_from = dated[position + 1][2]
-            if next_effective_from <= effective_from:
-                continue
-            effective_to = date.fromordinal(next_effective_from.toordinal() - 1)
-        else:
-            effective_to = None
-        if effective_to is not None and effective_to < effective_from:
+    ordered = sorted(days)
+    for position, day in enumerate(ordered):
+        index = _version_index_in_force(dated, day)
+        if index is None:
             continue
-        intervals.append((index, version, effective_from, effective_to))
+        last = position + 1 == len(ordered)
+        end = None if last else ordered[position + 1] - timedelta(days=1)
+        if last and version_bound(versions[index], "to") is not None:
+            end = date.max
+        if (
+            intervals
+            and intervals[-1][0] == index
+            and intervals[-1][3] == day - timedelta(days=1)
+        ):
+            day = intervals.pop()[2]
+        intervals.append((index, versions[index], day, end))
     return tuple(intervals)
 
 
@@ -23961,6 +24459,81 @@ def find_missing_derived_companion_output_issues(
             "value that the source text gives for the case's inputs."
         )
 
+    return issues
+
+
+def find_untested_derived_version_issues(
+    content: str,
+    cases: list[Any],
+    *,
+    rules_file: Path,
+    policy_repo_path: Path | None = None,
+) -> list[str]:
+    """Require a case for each version of a derived rule with several versions.
+
+    A rule that no case asserts at all is left to
+    ``find_missing_derived_companion_output_issues``.
+    """
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return []
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return []
+
+    issues: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("kind") != "derived":
+            continue
+        versions = rule.get("versions")
+        if not isinstance(versions, list) or len(versions) < 2:
+            continue
+        target = _canonical_rulespec_file_target(
+            policy_repo_path=policy_repo_path,
+            rules_file=rules_file,
+            symbol=_rulespec_rule_name(rule),
+        )
+        asserting = [
+            case
+            for case in cases
+            if isinstance(case, dict)
+            and isinstance(case.get("output"), dict)
+            and target in case["output"]
+        ]
+        if target is None or not asserting:
+            continue
+        dated = _dated_versions(versions)
+        tested = {
+            _version_index_in_force(dated, start)
+            for case in asserting
+            # A refusal case asserts no value.
+            if "expected_refusal" not in case
+            and isinstance(start := _case_runtime_period_start(case), date)
+        }
+        for index, version in enumerate(versions):
+            if index in tested:
+                continue
+            dates = version if isinstance(version, dict) else {}
+            start, end = (version_bound(dates, bound) for bound in ("from", "to"))
+            span = f"from {start}" if end is None else f"{start} through {end}"
+            issues.append(
+                ValidationIssue(
+                    "[tests:version-coverage] Derived rule version missing "
+                    f"companion output coverage: `{target}` version {index + 1} "
+                    f"({span}) is in force on the first day of no companion case "
+                    f"that asserts `{target}`. Add a companion case whose period "
+                    "starts inside that version and whose `output` asserts "
+                    f"`{target}` with the value that the source text gives.",
+                    check=CHECK_DERIVED_VERSION_UNTESTED,
+                    subject=IssueSubject(
+                        rule=_rulespec_rule_name(rule), field=f"versions[{index}]"
+                    ),
+                    expected="a companion case that runs this version",
+                )
+            )
     return issues
 
 
@@ -26109,6 +26682,64 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     for rule in rules:
         if not isinstance(rule, dict):
             continue
+        found = _source_scope_mismatch_issues(
+            [rule], source_text, unit_relation_aggregate_helper_names
+        )
+        if not found and (respelled := _rule_with_usual_proof_spelling(rule)) != rule:
+            # Only a second look: another spelling never releases a rule.
+            found = _source_scope_mismatch_issues(
+                [respelled], source_text, unit_relation_aggregate_helper_names
+            )
+        issues.extend(found)
+    return issues
+
+
+#: "An employee on family leave is eligible" is about the employee. The name of
+#: the leave is left out only of the texts that only the second look reads.
+#: Limit: "leave" as a verb looks the same, so "Should the family leave the
+#: state, it remains eligible" gives no finding there, as before the second look.
+_FAMILY_LEAVE_NAME_PATTERN = re.compile(
+    r"\bfamily(?=(?:[\s-]+(?:and|medical|care)){0,2}[\s-]+leave\b)", re.IGNORECASE
+)
+
+
+def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
+    """The rule with each proof text that proof validation reads as an excerpt.
+
+    Proof validation also accepts a text in ``source.quote`` and atoms under
+    ``rules[].proof``. The scope check reads ``source.excerpt`` under
+    ``metadata.proof``.
+    """
+    metadata = rule.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    under_metadata = isinstance(metadata.get("proof"), dict)
+    atoms: list[dict[str, Any]] = []
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        texts = [
+            text
+            if field == "excerpt" and under_metadata
+            else _FAMILY_LEAVE_NAME_PATTERN.sub(" ", text)
+            for field, text in proof_source_evidence_texts(source)
+        ]
+        if not isinstance(source, dict) or not texts:
+            atoms.append(atom)
+            continue
+        rest = {key: value for key, value in source.items() if key != "quote"}
+        atoms.extend({**atom, "source": {**rest, "excerpt": text}} for text in texts)
+    if not atoms:
+        return rule
+    proof = metadata["proof"] if under_metadata else {}
+    return {**rule, "metadata": {**metadata, "proof": {**proof, "atoms": atoms}}}
+
+
+def _source_scope_mismatch_issues(
+    rules: list[dict[str, Any]],
+    source_text: str,
+    unit_relation_aggregate_helper_names: set[str],
+) -> list[str]:
+    issues: list[str] = []
+    for rule in rules:
         kind = str(rule.get("kind") or "").strip().lower()
         if kind != "derived":
             continue
@@ -36850,6 +37481,55 @@ def _extract_source_verification_text(
     )
 
 
+def unit_citation_path(content: str, source_citation_path: str | None) -> str:
+    """The corpus path of the unit: the bound one, else the one the module names.
+
+    The complete-source check and the reviewer's entries both take the path from
+    here, and the text of the unit from :func:`unit_source_text`.
+    """
+    if source_citation_path:
+        return source_citation_path
+    source_verification = None
+    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
+        payload = yaml.safe_load(content)
+        if isinstance(payload, dict):
+            source_verification = _source_verification_block(payload)
+    if source_verification is None:
+        return ""
+    citation_paths, _source_label = _source_verification_source_fields(
+        source_verification
+    )
+    return citation_paths[0] if citation_paths else ""
+
+
+def unit_source_text(
+    content: str,
+    source_citation_path: str | None,
+    *,
+    source_texts: dict[str, str] | None = None,
+) -> str | None:
+    """The text of the unit in the bound release, or in ``source_texts``."""
+    if source_citation_path:
+        return _source_verification_text(
+            citation_paths=(source_citation_path,),
+            source_label=source_citation_path,
+            source_texts=source_texts,
+        )
+    return _extract_source_verification_text(content, source_texts=source_texts)
+
+
+def _cited_page_text(content: str) -> str | None:
+    """The body of the module's own page in the bound law release.
+
+    Never a text that a caller hands in: that one can be another page. ``None``
+    when the module names no page, or the release has none under that name.
+    """
+    try:
+        return _extract_source_verification_text(content)
+    except CorpusResolutionError:
+        return None
+
+
 def _format_source_verification_paths(citation_paths: tuple[str, ...]) -> str:
     if len(citation_paths) == 1:
         return f"`{citation_paths[0]}`"
@@ -37457,23 +38137,337 @@ _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS = (
 _DELEGATED_SETTING_AMOUNT_DTYPES = {"money"}
 
 
+CHECK_NAMED_PARAMETER_DIFFERS = declare_check(
+    "rulespec:source-relation/named-parameter-differs",
+    title="Named parameter differs from the rule it restates",
+    requires="A restatement naming a local parameter must match one upstream parameter in kind, effective intervals and exact amounts.",
+    why="A correct verification record can conceal swapped or rounded local amounts.",
+    fix="Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/validator_pipeline.py:find_source_relation_issues",
+)
+
+
+def _relation_fields(node: yaml.Node) -> dict[str, yaml.Node]:
+    if not isinstance(node, yaml.MappingNode):
+        raise ValueError("expected a mapping")
+    fields = {}
+    for key, child in node.value:
+        if not isinstance(key, yaml.ScalarNode):
+            raise ValueError("expected a text key")
+        if key.value == "<<" or key.value in fields:
+            raise ValueError(f"merge or repeated key {key.value!r}")
+        fields[key.value] = child
+    return fields
+
+
+def _relation_text(node: yaml.Node) -> Any:
+    """Keep scalar spellings, including table keys, before YAML coercion."""
+    if isinstance(node, yaml.ScalarNode):
+        return node.value
+    if isinstance(node, yaml.SequenceNode):
+        return [_relation_text(item) for item in node.value]
+    return {key: _relation_text(child) for key, child in _relation_fields(node).items()}
+
+
+def _relation_rules(content: str) -> list[yaml.Node]:
+    rules = _relation_fields(yaml.compose(content)).get("rules")
+    if not isinstance(rules, yaml.SequenceNode):
+        raise ValueError("expected a rules list")
+    return rules.value
+
+
+def _relation_parameter(nodes: list[yaml.Node], symbol: str) -> dict[str, Any]:
+    # Only inspect subtrees that participate in this comparison.
+    matches = [
+        node
+        for node in nodes
+        if isinstance(node, yaml.MappingNode)
+        and any(
+            key.value == "name" and value.value == symbol for key, value in node.value
+        )
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one definition of {symbol!r}")
+    rule = _relation_text(matches[0])
+    if rule.get("kind") != "parameter":
+        raise ValueError(f"{symbol!r} is not a parameter")
+    return rule
+
+
+_RelationIntervals = tuple[tuple[int, dict[str, Any], date, date | None], ...]
+
+
+def _relation_intervals(rule: dict[str, Any]) -> _RelationIntervals:
+    versions = rule.get("versions")
+    if not isinstance(versions, list) or not versions:
+        raise ValueError("missing versions list")
+    dated = _dated_versions(versions)
+    if len({start for _, start, _ in dated}) != len(versions):
+        raise ValueError("missing, unreadable or repeated version dates")
+    intervals = _rule_effective_intervals(rule)
+    if len({index for index, *_ in intervals}) != len(versions):
+        raise ValueError("a version is never in force")
+    forms = {("formula" in v, "values" in v) for v in versions}
+    if forms not in ({(True, False)}, {(False, True)}):
+        raise ValueError("versions must use formula alone or values alone throughout")
+    return intervals
+
+
+def _relation_cells(version: dict[str, Any]) -> dict[str | None, Any]:
+    if "formula" in version:
+        return {None: version["formula"]}
+    table = version["values"]
+    if not isinstance(table, dict) or not table:
+        raise ValueError("expected a nonempty table")
+    return table
+
+
+def _plain_relation_amount(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value.strip()) is not None
+    )
+
+
+def _relation_amount_difference(
+    local: _RelationIntervals, upstream: _RelationIntervals
+) -> str | None:
+    for (_, own, day, _), (_, other, _, _) in zip(local, upstream, strict=True):
+        left, right = _relation_cells(own), _relation_cells(other)
+        for row in dict.fromkeys([*left, *right]):
+            a, b = left.get(row), right.get(row)
+            if not all(_plain_relation_amount(n) for n in (a, b)) or Decimal(
+                a.strip()
+            ) != Decimal(b.strip()):
+                where = f" row {row!r}" if row is not None else " scalar"
+                return f"on {day}{where} has local {a!r} and upstream {b!r} (expected matching plain decimals)"
+    return None
+
+
+def _relation_entries(node: yaml.Node, key: str) -> list[yaml.Node]:
+    """Include inherited fields for discovery only. Comparison rejects merges."""
+    found = []
+    pending = [node]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current in seen or not isinstance(current, yaml.MappingNode):
+            continue
+        seen.add(current)
+        for key_node, value in current.value:
+            if key_node.value == key:
+                found.append(value)
+            elif key_node.value == "<<":
+                pending.extend(
+                    value.value if isinstance(value, yaml.SequenceNode) else [value]
+                )
+    return found
+
+
+def _named_parameter_issues(
+    content: str, rules_file: Path | None, policy_repo_path: Path | None
+) -> list[str]:
+    # Inspect all occurrences before construction can hide a record behind
+    # another rules or source_relation key.
+    try:
+        root = yaml.compose(content)
+    except yaml.YAMLError:
+        return []
+    if not any(n.value == "rulespec/v1" for n in _relation_entries(root, "format")):
+        return []
+    records = []
+    for sequence in _relation_entries(root, "rules"):
+        if not isinstance(sequence, yaml.SequenceNode):
+            continue
+        for node in sequence.value:
+            if not any(
+                str(n.value).lower() == "source_relation"
+                for n in _relation_entries(node, "kind")
+            ):
+                continue
+            for edge in _relation_entries(node, "source_relation"):
+                if not any(
+                    str(n.value).strip().lower() == "restates"
+                    for n in _relation_entries(edge, "type")
+                ):
+                    continue
+                keys = {
+                    str(k.value)
+                    for k, _ in edge.value
+                    if str(k.value).lower() in {"value", "values"}
+                }
+                misplaced = any(str(k.value).lower() == "value" for k, _ in node.value)
+                if not keys and _relation_entries(edge, "value"):
+                    keys.add("value")
+                if not keys and not misplaced:
+                    continue
+                fields = {
+                    str(k.value): v.value
+                    for k, v in edge.value
+                    if isinstance(v, yaml.ScalarNode)
+                }
+                own = _parse_rulespec_target(fields.get("value", ""))
+                target = _parse_rulespec_target(fields.get("target", ""))
+                records.append((node, own, target, misplaced or keys != {"value"}))
+                break
+
+    if not records:
+        return []
+    local_counts = Counter(r[1] for r in records)
+    target_counts = Counter(r[2] for r in records)
+    issues: list[str] = []
+    files = {}
+    for node, own, target, misplaced in records:
+        names = _relation_entries(node, "name")
+        name = str(names[0].value) if names else "<unknown>"
+        values = _relation_entries(
+            _relation_entries(node, "source_relation")[0], "value"
+        )
+        value = values[0].value if values else None
+
+        def report(point: str, detail: str) -> None:
+            issues.append(
+                ValidationIssue(
+                    f"[rulespec:source-relation] {name} parameter {value!r} fails {point} because {detail}.",
+                    check=CHECK_NAMED_PARAMETER_DIFFERS,
+                    subject=IssueSubject(rule=name, field=point),
+                )
+            )
+
+        if misplaced:
+            report("field spelling", "only source_relation.value is allowed")
+        canonical = None
+        if rules_file:
+            canonical = _canonical_rulespec_file_target(
+                policy_repo_path=policy_repo_path,
+                rules_file=rules_file,
+                symbol=own.symbol if own and own.symbol else "local",
+            )
+        here = _parse_rulespec_target(canonical or "")
+        try:
+            nodes = _relation_fields(root)["rules"].value
+            record = _relation_text(node)
+        except (ValueError, yaml.YAMLError, RecursionError) as exc:
+            report("record or file keys", str(exc))
+            continue
+        local = upstream = None
+        if not own or not own.symbol or own != here:
+            report("local reference", "value must name a parameter of this file")
+        else:
+            try:
+                local = _relation_parameter(nodes, own.symbol)
+            except (ValueError, RecursionError) as exc:
+                report("local parameter", str(exc))
+        if (
+            not target
+            or not target.symbol
+            or not here
+            or not here.prefix.startswith(target.prefix + "-")
+        ):
+            report(
+                "upstream reference", "target must name a rule in a parent jurisdiction"
+            )
+        else:
+            try:
+                path = _resolve_rulespec_target_file(target, policy_repo_path)
+                if path is None:
+                    raise ValueError("target file unavailable")
+                if path not in files:
+                    files[path] = _relation_rules(path.read_text())
+                upstream = _relation_parameter(files[path], target.symbol)
+            except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
+                report("upstream parameter", str(exc))
+        if (own and local_counts[own] > 1) or (target and target_counts[target] > 1):
+            report(
+                "one-to-one pairing",
+                "another record names the same parameter or target",
+            )
+        verification = record.get("verification")
+        if isinstance(verification, dict) and "values" in verification:
+            values = verification["values"]
+            if (
+                not target
+                or not isinstance(values, dict)
+                or set(values) != {target.symbol}
+            ):
+                report("verification.values", "its only key must be the target name")
+        if local is None or upstream is None:
+            continue
+        for key in ("dtype", "unit", "indexed_by", "period", "entity"):
+            if local.get(key) != upstream.get(key):
+                report(
+                    "metadata",
+                    f"{key} is {local.get(key)!r} locally and {upstream.get(key)!r} upstream",
+                )
+                break
+        try:
+            left = _relation_intervals(local)
+            right = _relation_intervals(upstream)
+        except ValueError as exc:
+            report("versions", str(exc))
+            continue
+        offset = next(
+            (i for i, item in enumerate(right) if item[2] == left[0][2]), len(right)
+        )
+        run = right[offset : offset + len(left)]
+        for i, (_, _, start, end) in enumerate(left):
+            if i >= len(run) or start != run[i][2]:
+                report(
+                    "effective dates",
+                    f"{start} does not start the corresponding upstream interval",
+                )
+                break
+            last = run[i][3]
+            if end != last and not (last is None and i == len(left) - 1):
+                detail = (
+                    "the last day is missing"
+                    if end is None
+                    else f"the last day is {end}"
+                )
+                report(
+                    "effective dates",
+                    f"from {start} {detail} and the upstream interval ends {last}",
+                )
+                break
+        if len(run) == len(left):
+            try:
+                difference = _relation_amount_difference(left, run)
+                if not difference:
+                    for _, version, day, _ in (
+                        right[:offset] + right[offset + len(run) :]
+                    ):
+                        for row, amount in _relation_cells(version).items():
+                            if not _plain_relation_amount(amount):
+                                raise ValueError(
+                                    f"upstream {day} row {row!r} has non-decimal {amount!r}"
+                                )
+            except ValueError as exc:
+                difference = str(exc)
+            if difference:
+                report("amounts", difference)
+    return issues
+
+
 def find_source_relation_issues(
     content: str,
     *,
+    rules_file: Path | None = None,
     policy_repo_path: Path | None = None,
 ) -> list[str]:
     """Validate non-executable source-relation records."""
+    issues = _named_parameter_issues(content, rules_file, policy_repo_path)
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, ValueError):
-        return []
+        return issues
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
+        return issues
     rules = payload.get("rules")
     if not isinstance(rules, list):
-        return []
+        return issues
 
-    issues: list[str] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -39237,6 +40231,7 @@ class ValidatorPipeline:
         policyengine_rule_hint: str | None = None,
         require_policy_proofs: bool = False,
         require_complete_source_unit: bool = False,
+        require_version_coverage: bool = False,
         enforce_repository_layout: bool = True,
         source_text: str | None = None,
         source_metadata: dict[str, object] | None = None,
@@ -39247,14 +40242,38 @@ class ValidatorPipeline:
         validation_staging_root: Path | None = None,
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
+        engine_record_is_evidence: bool = True,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
         capture_companion_actuals_for: Path | None = None,
         importer_interface: ImporterInterface | None = None,
         importer_interface_record: RemovalRecord | None = None,
         importer_interface_record_error: str | None = None,
+        repair_predecessor_rulespec: str | None = None,
+        replaced_module: ReplacedModule | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
+        # The signed predecessor module of a reviewed repair: its byte-equal
+        # starts are carried, not encoded (start_date_evidence). Only
+        # apply-reviewed-repair sets it.
+        if repair_predecessor_rulespec is not None and not isinstance(
+            repair_predecessor_rulespec, str
+        ):
+            raise TypeError("repair_predecessor_rulespec must be text")
+        self.repair_predecessor_rulespec = repair_predecessor_rulespec
+        # The module that a reviewed replacement replaces: a start that the
+        # silent source does not support may be carried under the same rule
+        # name. Only the replacement promotion sets it, and never beside a
+        # repair predecessor.
+        if replaced_module is not None and not isinstance(
+            replaced_module, ReplacedModule
+        ):
+            raise TypeError("replaced_module must be a ReplacedModule")
+        if replaced_module is not None and repair_predecessor_rulespec is not None:
+            raise ValueError("a replacement has no repair predecessor")
+        self.replaced_module = replaced_module
         self.execution_overlay_origin = execution_overlay_origin
+        # False: the named engine runs the cases, but no check reads its record.
+        self.engine_record_is_evidence = engine_record_is_evidence
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
@@ -39339,6 +40358,9 @@ class ValidatorPipeline:
         if not isinstance(require_complete_source_unit, bool):
             raise TypeError("require_complete_source_unit must be a boolean")
         self.require_complete_source_unit = require_complete_source_unit
+        # Only for newly generated output: most existing modules with several
+        # derived versions don't have a case for each one.
+        self.require_version_coverage = require_version_coverage
         self.enforce_repository_layout = enforce_repository_layout
         self.source_text = source_text
         if source_metadata is not None and not isinstance(source_metadata, dict):
@@ -39717,31 +40739,10 @@ class ValidatorPipeline:
             if validation_source_texts is not None
             else None
         )
-        authoritative_source_text = (
-            _source_verification_text(
-                citation_paths=(self.source_citation_path,),
-                source_label=self.source_citation_path,
-                source_texts=source_texts,
-            )
-            if self.source_citation_path
-            else _extract_source_verification_text(
-                content,
-                source_texts=source_texts,
-            )
+        authoritative_source_text = unit_source_text(
+            content, self.source_citation_path, source_texts=source_texts
         )
-        source_verification = None
-        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
-            rulespec_payload = yaml.safe_load(content)
-            if isinstance(rulespec_payload, dict):
-                source_verification = _source_verification_block(rulespec_payload)
-        citation_paths, _source_label = (
-            _source_verification_source_fields(source_verification)
-            if source_verification is not None
-            else ((), "")
-        )
-        corpus_citation_path = self.source_citation_path or (
-            citation_paths[0] if citation_paths else ""
-        )
+        corpus_citation_path = unit_citation_path(content, self.source_citation_path)
         imported_export_bindings = self._complete_source_unit_import_bindings(
             rules_file
         )
@@ -39806,6 +40807,9 @@ class ValidatorPipeline:
                 corpus_citation_path, self.local_corpus_release
             ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            reviewed_duty_rows=self._complete_source_reviewed_duty_rows(
+                corpus_citation_path
+            ),
             publisher_spans=corpus_publisher_spans(
                 corpus_citation_path, self.local_corpus_release
             ),
@@ -39816,6 +40820,33 @@ class ValidatorPipeline:
             ),
         )
         return completeness
+
+    def _complete_source_reviewed_duty_rows(
+        self, corpus_citation_path: str
+    ) -> UnitDutyRows | None:
+        """The reviewed duty rows of the checkout that this run validates.
+
+        The rows bind the unit text and the row version of the bound corpus
+        release. A file that cannot be read proves nothing.
+        """
+
+        if not isinstance(self.local_corpus_release, LocalCorpusRelease):
+            return None
+        try:
+            source = resolve_local_corpus_source(
+                corpus_citation_path, self.local_corpus_release
+            )
+            return load_unit_duty_rows(
+                _rulespec_checkout_root_for_active_path(self.policy_repo_path),
+                corpus_citation_path,
+                source_sha256=source.resolved_text_sha256,
+                corpus_row_version=source.row.version,
+            )
+        except (CorpusResolutionError, OSError, TypeError, ValueError) as exc:
+            logger.warning(
+                "No reviewed duty rows for %s: %s", corpus_citation_path, exc
+            )
+            return None
 
     def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
         """The unit's heading in the bound corpus release, or ``None``.
@@ -39839,14 +40870,36 @@ class ValidatorPipeline:
         run. Metadata that is supplied but has no readable dates, and a
         citation the bound release does not resolve, still reach the check as
         evidence with problems, which supports nothing.
+
+        A supplied attestation means a new candidate: the check then applies
+        the start-basis rule (#2212) with the unit's corpus row metadata read
+        from the bound release (``None`` when it cannot be read, which bars
+        the snapshot). ``validate`` of an existing module keeps the earlier
+        rule.
         """
 
         amendment_context = bool(
             self.amendment_documents or self.amendment_source_texts
         )
         if self.source_metadata is not None:
-            return start_date_evidence_from_metadata(
-                self.source_metadata, amendment_context=amendment_context
+            return dataclass_replace(
+                candidate_start_date_evidence(
+                    corpus_citation_path,
+                    self.source_metadata,
+                    self.local_corpus_release,
+                    amendment_context=amendment_context,
+                    replaced_module=self.replaced_module,
+                ),
+                predecessor_rulespec=self.repair_predecessor_rulespec,
+                amendment_starts=(
+                    amendment_starts(
+                        self.amendment_documents,
+                        self.amendment_source_texts,
+                        self._release_page_text,
+                    )
+                    if amendment_context
+                    else None
+                ),
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -39861,10 +40914,43 @@ class ValidatorPipeline:
                 ("the bound corpus release does not resolve the citation",),
                 amendment_context,
             )
-        return start_date_evidence_from_metadata(
-            {"source_attestation": attestation},
-            amendment_context=amendment_context,
+        return self._with_publisher_heading(
+            start_date_evidence_from_metadata(
+                {"source_attestation": attestation},
+                amendment_context=amendment_context,
+            ),
+            corpus_citation_path,
+            attestation,
         )
+
+    def _release_page_text(self, citation_path: str) -> str | None:
+        """The text of one page of the bound corpus release, or ``None``."""
+
+        return release_page_text(self.local_corpus_release, citation_path)
+
+    def _with_publisher_heading(
+        self,
+        evidence: StartDateEvidence,
+        corpus_citation_path: str,
+        attestation: object,
+    ) -> StartDateEvidence:
+        """Add the unit's recorded publisher heading from the bound release.
+
+        Only for a manual unit (the scope of the check), and only for the row
+        the attestation resolved for this citation in this release: a heading
+        of any other row or release is never this unit's evidence.
+        """
+
+        if not is_manual_citation(corpus_citation_path):
+            return evidence
+        heading = corpus_publisher_heading(
+            corpus_citation_path,
+            self.local_corpus_release,
+            attestation=attestation,
+        )
+        if heading is None:
+            return evidence
+        return dataclass_replace(evidence, publisher_heading=heading)
 
     def _complete_source_unit_deferred_outputs(
         self,
@@ -40522,7 +41608,11 @@ class ValidatorPipeline:
         result = run_rulespec_compile(
             binary=binary,
             program=compile_file,
-            rulespec_roots=self._rulespec_compile_roots(),
+            rulespec_roots=(
+                self._composed_compile_roots(compile_file)
+                if is_composition
+                else self._rulespec_compile_roots()
+            ),
             output=output_path,
             cwd=self.axiom_rules_path if self.axiom_rules_path.exists() else None,
             env=self._rulespec_engine_env(),
@@ -40585,8 +41675,25 @@ class ValidatorPipeline:
             return subprocess.CompletedProcess([], 1, "", message), None
 
         composed_file = output_directory / "composed-program.yaml"
-        command = [str(compose_binary), str(program_specs[0]), "-o", str(composed_file)]
-        for root in self._rulespec_compile_roots():
+        checkout_root = _rulespec_checkout_root_for_active_path(self.policy_repo_path)
+        program_spec = program_specs[0]
+        try:
+            joined = stage_joined_checkout(
+                checkout_root,
+                program_spec,
+                output_directory,
+                dependency_roots=self.rulespec_dependency_roots,
+            )
+        except DatedRuleJoinError as exc:
+            message = f"the program's fiscal years cannot be joined: {exc}"
+            return subprocess.CompletedProcess([], 1, "", message), None
+        except OSError as exc:
+            self._note_engine_did_not_judge("composer-error")
+            return subprocess.CompletedProcess([], 1, "", str(exc)), None
+        if joined is not None:
+            program_spec = joined.spec
+        command = [str(compose_binary), str(program_spec), "-o", str(composed_file)]
+        for root in self._composed_compile_roots(composed_file):
             command.extend(("--rulespec-root", str(root)))
         try:
             result = subprocess.run(
@@ -40617,7 +41724,22 @@ class ValidatorPipeline:
             message = "axiom-compose succeeded without a regular output file"
             self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
+        if joined is not None:
+            try:
+                check_composed_program(joined, composed_file)
+            except DatedRuleJoinError as exc:
+                message = f"the program's fiscal years cannot be joined: {exc}"
+                return subprocess.CompletedProcess(command, 1, "", message), None
         return result, composed_file
+
+    def _composed_compile_roots(self, composed_file: Path) -> tuple[Path, ...]:
+        """The roots to compile a composed program with (``program_year_join``)."""
+
+        return composed_program_roots(
+            composed_file,
+            _rulespec_checkout_root_for_active_path(self.policy_repo_path),
+            self._rulespec_compile_roots(),
+        )
 
     def _owning_program_specs(self, rules_file: Path) -> tuple[Path, ...]:
         """Return ProgramSpecs whose transitive import scope contains ``rules_file``."""
@@ -41130,6 +42252,29 @@ class ValidatorPipeline:
         executable_directions = executable_directions or {}
         input_entities = input_entities or {}
 
+        # Resolve each input at first use and again when the case is complete,
+        # in first-use order. A file change that invalidates or changes an answer
+        # ends the case. A change undone before the second lookup goes unseen.
+        input_names: dict[str, str] = {}
+
+        def resolve_input(key: str) -> str:
+            return _rulespec_runtime_name_for_test_input_key(
+                key,
+                label="input",
+                require_legal_input_keys=require_legal_input_keys,
+                legal_ids_by_friendly_name=legal_ids_by_friendly_name,
+                module_target=module_target,
+                policy_repo_path=self.policy_repo_path,
+                allow_input_slots=True,
+                allow_relations=False,
+                allow_outputs=True,
+            )
+
+        def input_runtime_name(key: str) -> str:
+            if key not in input_names:
+                input_names[key] = resolve_input(key)
+            return input_names[key]
+
         for name, value in case_input.items():
             input_key = str(name)
             if isinstance(value, list):
@@ -41226,17 +42371,7 @@ class ValidatorPipeline:
                             raise ValueError(
                                 f"relation `{name}` input `{child_name}` must be scalar"
                             )
-                        child_input_name = _rulespec_runtime_name_for_test_input_key(
-                            str(child_name),
-                            label="input",
-                            require_legal_input_keys=require_legal_input_keys,
-                            legal_ids_by_friendly_name=legal_ids_by_friendly_name,
-                            module_target=module_target,
-                            policy_repo_path=self.policy_repo_path,
-                            allow_input_slots=True,
-                            allow_relations=False,
-                            allow_outputs=True,
-                        )
+                        child_input_name = input_runtime_name(str(child_name))
                         child_input_key = str(child_name)
                         child_request_name = _rulespec_engine_request_name_for_test_key(
                             child_input_key,
@@ -41267,17 +42402,7 @@ class ValidatorPipeline:
             if isinstance(value, dict):
                 raise ValueError(f"input `{name}` must be scalar or relation list")
 
-            input_name = _rulespec_runtime_name_for_test_input_key(
-                input_key,
-                label="input",
-                require_legal_input_keys=require_legal_input_keys,
-                legal_ids_by_friendly_name=legal_ids_by_friendly_name,
-                module_target=module_target,
-                policy_repo_path=self.policy_repo_path,
-                allow_input_slots=True,
-                allow_relations=False,
-                allow_outputs=True,
-            )
+            input_name = input_runtime_name(input_key)
             input_request_name = _rulespec_engine_request_name_for_test_key(
                 input_key,
                 input_name,
@@ -41330,17 +42455,7 @@ class ValidatorPipeline:
                                 f"tables.{table_entity} row #{row_index} input "
                                 f"`{child_key}` must be scalar"
                             )
-                        child_input_name = _rulespec_runtime_name_for_test_input_key(
-                            child_key,
-                            label="input",
-                            require_legal_input_keys=require_legal_input_keys,
-                            legal_ids_by_friendly_name=legal_ids_by_friendly_name,
-                            module_target=module_target,
-                            policy_repo_path=self.policy_repo_path,
-                            allow_input_slots=True,
-                            allow_relations=False,
-                            allow_outputs=True,
-                        )
+                        child_input_name = input_runtime_name(child_key)
                         child_request_name = (
                             child_key
                             if _RULESPEC_ABSOLUTE_REFERENCE.match(child_key)
@@ -41387,6 +42502,13 @@ class ValidatorPipeline:
                 flat_entity_ids[input_entity] = entity_id
                 occupied_entity_ids.setdefault(entity_id, set()).add(input_entity)
             record["entity_id"] = flat_entity_ids[input_entity]
+
+        for key, original in input_names.items():
+            if resolve_input(key) != original:
+                raise ValueError(
+                    f"input `{key}` resolved differently because its file changed "
+                    "while the case was read."
+                )
 
         return {"inputs": inputs, "relations": relations}
 
@@ -41446,22 +42568,7 @@ class ValidatorPipeline:
         inputs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return the live scalar value for a compiled scalar or table parameter."""
-        period_start = date.fromisoformat(str(period["start"]))
-        versions = parameter.get("versions") or []
-        live_versions = [
-            version
-            for version in versions
-            if isinstance(version, dict)
-            and date.fromisoformat(str(version["effective_from"])) <= period_start
-        ]
-        if not live_versions:
-            raise ValueError(
-                f"parameter `{parameter.get('name')}` has no version at {period['start']}"
-            )
-        version = max(
-            live_versions,
-            key=lambda item: date.fromisoformat(str(item["effective_from"])),
-        )
+        version = version_in_force(parameter, period["start"])
         values = version.get("values") or {}
         value = values.get("0", values.get(0))
         indexed_by = parameter.get("indexed_by")
@@ -42232,6 +43339,23 @@ class ValidatorPipeline:
                         f"a compiled derived output or scalar parameter in {rules_file.name}."
                     )
 
+            before_start = (
+                None
+                if refusal
+                else period_before_start(
+                    case_name=case_name,
+                    written=case["period"],
+                    period=period,
+                    derived=[derived_by_key[name] for name in derived_outputs],
+                    parameters=[parameter_by_key[name] for name in parameter_outputs],
+                )
+            )
+
+            def late(item: Mapping[str, Any]) -> bool:
+                return before_start is not None and starts_after(
+                    item, date.fromisoformat(str(period["start"]))
+                )
+
             actual_outputs: dict[str, Any] = {}
             if derived_outputs:
                 derived_entities = {
@@ -42282,7 +43406,11 @@ class ValidatorPipeline:
                         input_entities=input_entities,
                     )
                 )
-                issues.extend(execution_issues)
+                issues.extend(
+                    execution_issues
+                    if before_start is None
+                    else map(before_start.of_refusal, execution_issues)
+                )
                 if response_outputs is not None:
                     actual_outputs.update(response_outputs)
 
@@ -42294,7 +43422,10 @@ class ValidatorPipeline:
                         case.get("input", {}),
                     )
                 except ValueError as exc:
-                    issues.append(f"Test case `{case_name}` parameter failed: {exc}")
+                    issue = f"Test case `{case_name}` parameter failed: {exc}"
+                    if late(parameter_by_key[output_name]):
+                        issue = before_start.typed(issue)
+                    issues.append(issue)
                     continue
                 actual_outputs[output_name] = {
                     "kind": "scalar",
@@ -42308,14 +43439,17 @@ class ValidatorPipeline:
                     runtime_key
                 )
                 if actual_output is None:
-                    if (
-                        runtime_key in derived_outputs
-                        or runtime_key in parameter_outputs
-                    ):
-                        issues.append(
-                            f"Test case `{case_name}` output `{output_key}` missing "
-                            "from execution response."
-                        )
+                    if runtime_key in derived_outputs:
+                        item = derived_by_key[runtime_key]
+                    elif runtime_key in parameter_outputs:
+                        item = parameter_by_key[runtime_key]
+                    else:
+                        continue
+                    issue = (
+                        f"Test case `{case_name}` output `{output_key}` missing "
+                        "from execution response."
+                    )
+                    issues.append(before_start.typed(issue) if late(item) else issue)
                     continue
                 mismatch = self._compare_rulespec_output(
                     case_name=case_name,
@@ -42394,6 +43528,15 @@ class ValidatorPipeline:
                     policy_repo_path=self.policy_repo_path,
                 )
             )
+            if getattr(self, "require_version_coverage", False):
+                issues.extend(
+                    find_untested_derived_version_issues(
+                        content,
+                        payload,
+                        rules_file=rules_file,
+                        policy_repo_path=self.policy_repo_path,
+                    )
+                )
         # Static unions include facts on unselected branches. For recognized
         # strict-read IR, ordinary execution is authoritative about reached
         # missing facts. Unknown/default-bearing compiled programs (or no
@@ -42476,6 +43619,13 @@ class ValidatorPipeline:
         )
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        if not getattr(self, "engine_record_is_evidence", True):
+            # The same call as for a validation that names no engine commit.
+            result = self._run_rulespec_ci_impl(rules_file)
+            result.details["engine_record_unused"] = unused_engine_record(
+                self, rules_file
+            )
+            return result
         with compilation_snapshot(self, rules_file) as capture:
             result = self._run_rulespec_ci_impl(rules_file, execution_capture=capture)
             if capture is not None:
@@ -42517,7 +43667,32 @@ class ValidatorPipeline:
                 content, module=self._compile_issue_module(rules_file)
             )
         )
-        issues.extend(self._check_embedded_scalar_literals(rules_file))
+        validation_source_texts = self._source_texts_for_rulespec_content(content)
+        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        proof_source_texts = self._proof_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        validation_source_text = (
+            self.source_text
+            if self.source_text is not None
+            else _extract_source_verification_text(
+                content,
+                source_texts=validation_source_texts,
+            )
+        )
+        issues.extend(
+            self._check_embedded_scalar_literals(
+                rules_file,
+                month_source_texts=(
+                    validation_source_text,
+                    *numeric_source_texts.values(),
+                ),
+            )
+        )
 
         tmpdir_cm = tempfile.TemporaryDirectory()
         tmpdir = Path(tmpdir_cm.name)
@@ -42559,23 +43734,6 @@ class ValidatorPipeline:
                 )
             )
 
-        validation_source_texts = self._source_texts_for_rulespec_content(content)
-        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        proof_source_texts = self._proof_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        validation_source_text = (
-            self.source_text
-            if self.source_text is not None
-            else _extract_source_verification_text(
-                content,
-                source_texts=validation_source_texts,
-            )
-        )
         # Ground each rule's literals against the provisions that rule cites
         # (module source ∪ its own proof-atom sources), not the single
         # module-level source: a benefit/tax module legitimately draws its
@@ -42610,19 +43768,20 @@ class ValidatorPipeline:
         issues.extend(self._trusted_source_binding_issues(content))
         issues.extend(find_source_claim_reference_issues(content))
         issues.extend(find_empty_rules_module_issues(content))
-        proof_issues = (
-            validate_rulespec_proofs(
-                content,
-                require_policy_proofs=self.require_policy_proofs,
-                source_texts=proof_source_texts,
-            ).issues
-            if self.require_policy_proofs
-            else find_rulespec_proof_issues(
-                content,
-                source_texts=proof_source_texts,
-            )
+        proof_result = validate_rulespec_proofs(
+            content,
+            require_policy_proofs=self.require_policy_proofs,
+            source_texts=proof_source_texts,
         )
-        issues.extend(proof_issues)
+        issues.extend(proof_result.issues)
+        # Version coverage distinguishes fresh output from repository validation
+        # and manifest-only refreshes, independently of proof requirements.
+        proof_anchor_notes = proof_result.anchor_notes
+        if self.require_version_coverage:
+            issues.extend(proof_anchor_notes)
+            proof_anchor_notes = []
+        for note in proof_anchor_notes:
+            logger.warning("%s", note)
         # Stating-text checks (source_statement_checks): a finding of a check
         # in "refuse" mode is a blocking CI issue; one in "report" mode is
         # recorded only in `details["source_statement_report"]` and changes
@@ -42685,7 +43844,6 @@ class ValidatorPipeline:
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
-        issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
         issues.extend(
             find_existing_target_oracle_contract_issues(
@@ -42831,7 +43989,9 @@ class ValidatorPipeline:
         issues.extend(self._check_flattened_thresholded_imported_rates(rules_file))
         issues.extend(self._check_unapplied_cross_reference_base_mechanics(rules_file))
         issues.extend(
-            find_source_relation_issues(content, policy_repo_path=self.policy_repo_path)
+            find_source_relation_issues(
+                content, rules_file=rules_file, policy_repo_path=self.policy_repo_path
+            )
         )
         issues.extend(
             find_delegated_policy_setting_issues(content, rules_file=rules_file)
@@ -42975,6 +44135,15 @@ class ValidatorPipeline:
             validation_source_texts=validation_source_texts,
         )
 
+        # Last, because some steps above ask whether there is an issue already.
+        issues.extend(
+            find_requirement_mark_issues(
+                content,
+                page_text=lambda: _cited_page_text(content),
+                module=self._compile_issue_module(rules_file),
+            )
+        )
+
         # A finding of a check declared advisory is kept, apart from the
         # blocking ones: it does not decide `passed` and is not the `error`.
         # Every issue that is not positively advisory stays blocking.
@@ -42997,6 +44166,11 @@ class ValidatorPipeline:
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
                 details={
+                    **(
+                        {"proof_anchor_notes": proof_anchor_notes}
+                        if proof_anchor_notes
+                        else {}
+                    ),
                     **(
                         {"manual_outcome_exception_advice": list(manual_advice)}
                         if manual_advice
@@ -43999,7 +45173,8 @@ class ValidatorPipeline:
     def _normalized_import_parts(self, import_item: str) -> tuple[str, ...]:
         normalized = self._normalize_rulespec_import_path(import_item)
         parts = tuple(Path(normalized).with_suffix("").parts)
-        if parts and parts[0] == "statutes":
+        # A path under policies/ keeps its root: it names no title of a statute.
+        if parts and parts[0] in ("statutes", "policies"):
             return parts
         if len(parts) >= 2 and re.fullmatch(r"[0-9A-Za-z.-]+", parts[0]):
             return ("statutes", *parts)
@@ -44603,7 +45778,12 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
+    def _check_embedded_scalar_literals(
+        self,
+        rulespec_file: Path,
+        *,
+        month_source_texts: Iterable[str | None] = (),
+    ) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
         content = rulespec_file.read_text()
@@ -44613,6 +45793,13 @@ class ValidatorPipeline:
                 content,
             )
         )
+        # A month that the source dates may stay inline beside a month name.
+        # Lifted to a parameter, it would lose the comparison that grounds it.
+        inline_months = frozenset(
+            value
+            for text in month_source_texts
+            for _, value in _iter_hebrew_gregorian_month_matches(text or "")
+        )
         for (
             line_number,
             name,
@@ -44621,6 +45808,7 @@ class ValidatorPipeline:
         ) in self._collect_embedded_scalar_literals(
             content,
             imported_parameter_scalar_values=imported_parameter_scalar_values,
+            inline_months=inline_months,
         ):
             issues.append(
                 "Embedded scalar literal: "
@@ -44727,6 +45915,7 @@ class ValidatorPipeline:
         content: str,
         *,
         imported_parameter_scalar_values: dict[str, set[str]] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[tuple[int, str, str, str]]:
         """Return embedded substantive scalar literals found in RuleSpec formulas."""
         issues: list[tuple[int, str, str, str]] = []
@@ -44801,6 +45990,7 @@ class ValidatorPipeline:
                         for literal in self._extract_embedded_scalar_literals(
                             expression,
                             structural_selector_keys=structural_selector_keys,
+                            inline_months=inline_months,
                         )
                     )
                     previous_stripped = stripped
@@ -44815,6 +46005,7 @@ class ValidatorPipeline:
         expression: str,
         *,
         structural_selector_keys: set[str] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[str]:
         literals: list[str] = []
         scrubbed_expression = _QUOTED_STRING_PATTERN.sub(" ", expression)
@@ -44831,6 +46022,14 @@ class ValidatorPipeline:
                 continue
             literal = match.group(0)
             if literal in _EMBEDDED_SCALAR_ALLOWED_VALUES:
+                continue
+            if (
+                inline_months
+                and float(literal) in inline_months
+                and _is_month_comparison_operand(
+                    scrubbed_expression, start, end, inline=True
+                )
+            ):
                 continue
             if literal == "0.5" and half_up_rounding_expression:
                 continue
@@ -45048,9 +46247,14 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. A candidate with no chunk plan gets the one call.
+        call passes. When the calls cannot show the whole candidate and the
+        reviewed entries of this source text, no call
+        is made: the result has no score and its error starts with
+        ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
         start = time.time()
+        if review_source is not None and review_source.incomplete:
+            return self._incomplete_review_result(review_source.incomplete, start=start)
 
         # Read RuleSpec file content
         review_evidence: dict[str, Any] = {}
@@ -45103,16 +46307,24 @@ class ValidatorPipeline:
             "generalist-reviewer": GENERALIST_REVIEWER_PROMPT,
         }.get(reviewer_type)
 
+        # With reviewed entries, each text that is no instruction of ours stands
+        # in a block that carries its digest, so none can look like the entries.
+        marked = review_source is not None and bool(review_source.reviewed_entries)
         # Build oracle context section if available
         oracle_section = ""
         if oracle_context:
-            oracle_section = "\n## Oracle Validation Results (use to diagnose issues)\n"
+            results = ""
             for oracle_name, ctx in oracle_context.items():
-                oracle_section += f"\n### {oracle_name.upper()}\n"
-                oracle_section += f"- Score: {ctx.get('score', 'N/A')}\n"
-                oracle_section += f"- Passed: {ctx.get('passed', 'N/A')}\n"
+                results += f"\n### {oracle_name.upper()}\n"
+                results += f"- Score: {ctx.get('score', 'N/A')}\n"
+                results += f"- Passed: {ctx.get('passed', 'N/A')}\n"
                 if ctx.get("issues"):
-                    oracle_section += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+                    results += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+            if marked:
+                results = quoted_block("ORACLE RESULTS", results.strip("\n"))
+            oracle_section = (
+                f"\n## Oracle Validation Results (use to diagnose issues)\n{results}"
+            )
         review_context_section = ""
         if review_context:
             review_context_section = f"\n## Review Context\n{review_context}\n"
@@ -45120,9 +46332,11 @@ class ValidatorPipeline:
         # Presence decides, not truthiness: an empty companion file is shown
         # as an empty section, because the evidence names it as reviewed.
         if test_content is not None:
-            test_section = (
-                "\n## Companion Test File\n"
-                f"{test_content[:3000]}{'...' if len(test_content) > 3000 else ''}\n"
+            test_section = "\n## Companion Test File\n" + (
+                whole_block("COMPANION TEST", test_content)
+                if marked
+                else f"{test_content[:3000]}"
+                f"{'...' if len(test_content) > 3000 else ''}\n"
             )
 
         source_text = None if review_source is None else review_source.text
@@ -45135,7 +46349,7 @@ class ValidatorPipeline:
         if reviewer_type == GENERALIST_REVIEWER_NAME and not fits_single_call(
             rulespec_content, test_content, source_text
         ):
-            chunked = self._run_chunked_generalist_review(
+            return self._run_chunked_generalist_review(
                 rulespec_content=rulespec_content,
                 test_content=test_content,
                 review_source=review_source,
@@ -45144,10 +46358,14 @@ class ValidatorPipeline:
                 review_evidence=review_evidence,
                 start=start,
             )
-            if chunked is not None:
-                return chunked
 
         if prompt_template is not None:
+            shown_module = (
+                whole_block("MODULE", rulespec_content)
+                if marked
+                else rulespec_content[:6000]
+                + ("..." if len(rulespec_content) > 6000 else "")
+            )
             prompt = f"""{prompt_template}
 
 ---
@@ -45159,7 +46377,7 @@ Review this encoding holistically.
 File: benchmark artifact (RuleSpec YAML)
 
 Content:
-{rulespec_content[:6000]}{"..." if len(rulespec_content) > 6000 else ""}
+{shown_module}
 {test_section}{review_context_section}{oracle_section}
 If oracle validators show discrepancies, investigate WHY the encoding differs from consensus.
 
@@ -45185,6 +46403,14 @@ Output ONLY valid JSON:
 
 {_REVIEW_REPLY_SHAPE}
 """
+        if (
+            review_source is not None
+            and review_source.reviewed_entries
+            and len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES
+        ):
+            return self._incomplete_review_result(
+                f"the call would need more than {MAX_PROMPT_BYTES} bytes", start=start
+            )
         prompt_sha256 = _sha256_text(prompt)
         # The prompt quotes a bounded prefix of each file; record whether the
         # reviewer was shown the whole of what the digests above name.
@@ -45353,6 +46579,25 @@ Output ONLY valid JSON:
                 codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
 
+    @staticmethod
+    def _incomplete_review_result(reason: str, *, start: float) -> ValidationResult:
+        """The result of a review that could not show the whole candidate.
+
+        ``score`` is None, as for a reviewer that gave no verdict: consumers
+        read it as an unavailable review, never as a yes or a no.
+        """
+
+        error = f"{REVIEW_INCOMPLETE}: {reason}; no reviewer call was made"
+        return ValidationResult(
+            validator_name=GENERALIST_REVIEWER_NAME,
+            passed=False,
+            score=None,
+            issues=[error],
+            duration_ms=int((time.time() - start) * 1000),
+            error=error,
+            details={REVIEW_CALLS_DETAIL: []},
+        )
+
     def _run_chunked_generalist_review(
         self,
         *,
@@ -45363,11 +46608,12 @@ Output ONLY valid JSON:
         oracle_section: str,
         review_evidence: dict[str, Any],
         start: float,
-    ) -> ValidationResult | None:
+    ) -> ValidationResult:
         """Review a candidate that does not fit one call, in ordered chunks.
 
-        None when the candidate has no chunk plan (a cap is exceeded, or a
-        text cannot be split): the caller then makes its one call.
+        No call is made when the candidate has no chunk plan (a cap is
+        exceeded, or a text cannot be split) or when a prompt is above the
+        byte cap: the review is incomplete (:meth:`_incomplete_review_result`).
 
         The calls run in plan order and stop at the first call that does not
         pass. The result passes only when every planned call passed; a call
@@ -45376,13 +46622,25 @@ Output ONLY valid JSON:
         ``passed: true`` itself only when every call did.
         """
 
-        plan = plan_chunked_review(
+        texts = (
             rulespec_content,
             test_content,
             None if review_source is None else review_source.text,
         )
+        plan = plan_chunked_review(*texts)
+        if (
+            plan is None
+            and review_source is not None
+            and review_source.reviewed_entries
+        ):
+            # The stored text may have line ends that the plan above can't cut at.
+            plan = plan_chunked_review(*texts, any_line_end=True)
         if plan is None:
-            return None
+            return self._incomplete_review_result(
+                "the module, the companion test or the source excerpt cannot be "
+                "split into the calls of one review",
+                start=start,
+            )
         try:
             prompts = chunked_review_prompts(
                 plan,
@@ -45394,9 +46652,14 @@ Output ONLY valid JSON:
             if any(
                 len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES for prompt in prompts
             ):
-                return None
+                return self._incomplete_review_result(
+                    f"a call would need more than {MAX_PROMPT_BYTES} bytes",
+                    start=start,
+                )
         except UnicodeError:
-            return None
+            return self._incomplete_review_result(
+                "a text of the review is not valid UTF-8 text", start=start
+            )
         prompt_sha256s = tuple(str(_sha256_text(prompt)) for prompt in prompts)
         prompt_sha256 = chunked_prompt_sha256(prompt_sha256s)
 

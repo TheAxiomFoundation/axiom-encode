@@ -23,6 +23,7 @@ from axiom_encode.harness.eval_board import (
     render_eval_board_text,
     result_gate_pass,
 )
+from axiom_encode.harness.surrounding_context import SURROUNDING_CONTEXT_FILE_NAME
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
 from tests.test_admission import _context_with_packaged_file, _short_timeout
 from tests.test_admission import context as _admission_context
@@ -928,6 +929,7 @@ def test_admission_frozen_context_preflight_refuses_before_production(
         "provision_metadata_file",
         "context_files",
         "review_findings_files",
+        "surrounding_context",
     ],
 )
 @pytest.mark.parametrize("mutation", ["missing", "unreadable", "hash", "valid"])
@@ -937,12 +939,19 @@ def test_admission_frozen_manifest_artifacts_are_preflighted(
     result, options = admission_context(backend=backend)
     manifest_path = Path(result.context_manifest_file)
     manifest = json.loads(manifest_path.read_text())
-    artifact = manifest_path.parent / "frozen-context.txt"
+    artifact = manifest_path.parent / (
+        SURROUNDING_CONTEXT_FILE_NAME
+        if record == "surrounding_context"
+        else "frozen-context.txt"
+    )
     artifact.write_text("Frozen generation context\n")
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
     if record.endswith("_file"):
         manifest[record] = artifact.name
         manifest[record.removesuffix("_file") + "_sha256"] = digest
+        identity_key = record
+    elif record == "surrounding_context":
+        manifest[record] = {"file": artifact.name, "sha256": digest}
         identity_key = record
     else:
         manifest[record] = [{"workspace_path": artifact.name, "sha256": digest}]

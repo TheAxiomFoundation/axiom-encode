@@ -32,6 +32,9 @@ LEVY = (
     "using the formula—\n"
     "full levy × weeks flown ÷ 52.\n"
 )
+# A known gap: "who" is a word that the reader of whole formulas doesn't take before
+# a formula, so this levy asks for no shape, and only the numbers decide.
+UNSHAPED_LEVY = LEVY.replace("for a season", "of a person who flies for a season")
 ROUNDED = (
     "1\n"
     "This section applies to every kite levy set under Part 7 of Schedule 4.\n"
@@ -261,19 +264,25 @@ def test_a_number_of_a_cited_section_is_seen_wherever_the_rule_uses_it(
         (dict(given, band=1), right(**given) * factor(number))
         for given in (SEASON, OTHER_SEASON)
     ]
-    before, after = findings(
-        LEVY, formula.replace("{n}", str(number)), cases, CITED, **helpers(number)
-    )
+    formula = formula.replace("{n}", str(number))
+    before, after = findings(UNSHAPED_LEVY, formula, cases, CITED, **helpers(number))
     assert (before, after) == ({"formula"}, refused)
+    if factor(number) != 1:
+        # The formula that is read whole prints no such factor.
+        found = findings(LEVY, formula, cases, CITED, **helpers(number))
+        assert found == ({"formula"}, {"formula"})
 
 
 @pytest.mark.parametrize("number, refused", [(9, {"formula"}), (8, set())])
 def test_a_number_of_an_imported_constant_counts(number, refused):
     cases = [(given, right(**given) * number) for given in (SEASON, OTHER_SEASON)]
-    marks = marks_of(LEVY, CITED)
     imported = [("their_rate", number)]
-    found = analyse(LEVY, SHARE + " * their_rate", cases, marks, {}, imported)
-    assert found == refused
+    formula = SHARE + " * their_rate"
+    marks = marks_of(UNSHAPED_LEVY, CITED)
+    assert analyse(UNSHAPED_LEVY, formula, cases, marks, {}, imported) == refused
+    # The formula that is read whole prints no such step.
+    marks = marks_of(LEVY, CITED)
+    assert analyse(LEVY, formula, cases, marks, {}, imported) == {"formula"}
 
 
 @pytest.mark.parametrize("number, refused", [(9, {"formula"}), (8, set())])
@@ -756,16 +765,17 @@ def test_long_gaps_are_read_in_one_pass(words, unread):
 
 
 def test_a_number_that_the_row_also_prints_as_an_amount_can_be_used():
-    body = LEVY + "2\nThe full levy is 9 dollars for each kite.\n"
+    amount = "2\nThe full levy is 9 dollars for each kite.\n"
     formula = "full_levy * nine * weeks_flown / weeks_in_year"
-    _before, after = levy(
-        formula,
-        lambda full_levy, weeks_flown: full_levy * 9 * weeks_flown / 52,
-        body=body,
-        nine=9,
-        weeks_in_year=52,
-    )
-    assert after == set()
+    for body, refused in ((UNSHAPED_LEVY, set()), (LEVY, {"formula"})):
+        _before, after = levy(
+            formula,
+            lambda full_levy, weeks_flown: full_levy * 9 * weeks_flown / 52,
+            body=body + amount,
+            nine=9,
+            weeks_in_year=52,
+        )
+        assert after == refused
 
 
 @pytest.mark.parametrize(
@@ -812,10 +822,21 @@ def test_a_blanked_label_and_a_shared_lead_in_lose_their_cited_numbers():
     assert "divide" in unmarked[1]
 
 
-def test_without_a_marked_number_the_sign_asks_for_nothing_new():
-    body = LEVY.removeprefix("1\n").replace(CITED, "this Act")
+def test_qualified_levy_that_is_read_whole():
+    body = LEVY.replace("for a season", "of a resident person for a season")
+    cases = [(SEASON, right(**SEASON))]
+    assert findings(body, SHARE, cases, CITED)[1] == set()
+    wrong = [(SEASON, 104 * 26 * 52)]
+    formula = "full_levy * weeks_flown * 52"
+    assert findings(body, formula, wrong, CITED) == ({"formula"}, {"formula"})
+
+
+def test_without_a_marked_number_the_sign_counts_where_the_formula_is_read_whole():
     cases = [(SEASON, 104 * 26 * 52)]
-    assert findings(body, "full_levy * weeks_flown * 52", cases) == (set(), set())
+    for levy_text, found in ((UNSHAPED_LEVY, set()), (LEVY, {"formula"})):
+        body = levy_text.removeprefix("1\n").replace(CITED, "this Act")
+        formula = "full_levy * weeks_flown * 52"
+        assert findings(body, formula, cases) == (found, found)
 
 
 def test_rounding_sentence_with_a_label_needs_no_two():

@@ -76,10 +76,15 @@ _BASIS_EVIDENCE_FIELD: Final = {
 # v2 added ``admission_basis`` and the per-basis evidence field.
 SCHEMA = "axiom-encode/live-reviewed-pr-admission/v2"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_CANDIDATE_FILE_BYTES: Final = 10 * 1024 * 1024
+# GitHub's contents API returns no content for a file over 1 MB (``encoding``
+# is ``none``). A candidate file whose tree entry states more bytes than this
+# is read by its Git blob id instead: one read, as for every other file.
+CONTENTS_API_MAX_BYTES: Final = 1_000_000
 MAX_PAGES = 10
 INDEX_PATH = ".axiom/index/provisions_to_rules.json"
 
-# --- Several units in one candidate ("batch"). ON FOR THE HOSTED CANARY. ------
+# --- Several units in one candidate ("batch"). ON. ----------------------------
 #
 # Issue #2301; ``docs/reviewed-pr-promotion.md``, "Several units in one
 # candidate". With the switch on, one candidate pull request may carry up to
@@ -94,7 +99,7 @@ INDEX_PATH = ".axiom/index/provisions_to_rules.json"
 # they had before the switch existed, and every single-unit read, result and
 # error is unchanged.
 #
-# ``True`` since the hosted canary (docs, "The hosted canary"). Nothing
+# ``True`` since the hosted canary, which passed (docs, same title). Nothing
 # dispatches a batch by itself: a run is a batch only when its dispatch names
 # ``units``. To roll back, set this to ``False`` again; the tests pin the
 # shipped value and the document in one place each.
@@ -127,6 +132,10 @@ MULTI_UNIT_PROMOTION_ENABLED: Final[bool] = True
 # which only makes the preflight wait sooner. The limit of 6 units stays the
 # bound of a run without the token.
 # ``tests/test_multi_unit_promotion_admission.py`` pins the arithmetic.
+# A cut list replaces the two tree reads with at most 26 per admission.
+# With the job token, six units then cost at most 34 + 26 = 60 anonymous
+# reads. Without it even the usual three extra reads per pass exceed 60
+# for six units. Reserve the same extra reads for the provisioner's pass.
 MAX_PROMOTION_UNITS: Final[int] = 6
 ANONYMOUS_REQUESTS_PER_HOUR: Final = 60
 BATCH_SCHEMA: Final = "axiom-encode/live-reviewed-pr-batch-admission/v1"
@@ -256,7 +265,8 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 # The preflight also waits BEFORE the budget is used up when its admission
 # passed but the budget left is too small for the reads the rest of the job
 # still takes (``reserve_reads``; ``reads_after_preflight``: ``23 + 2k``, and
-# one more when the run reads its review records): it waits for the
+# one more when the run reads its review records, plus the tree reads
+# beyond two for the provisioner to repeat this walk): it waits for the
 # stated reset, as the one wait of the job, and takes its admission again.
 # The later processes then start with a fresh budget instead of failing in
 # the middle of the job. The budget headers decide only whether to wait: the
@@ -630,21 +640,35 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         if response.status != 200:
             raise AdmissionError("GitHub admission query did not succeed")
         raw = response.read(MAX_RESPONSE_BYTES + 1)
+        _read_budget.size = len(raw)
         headers = getattr(response, "headers", None)
         _read_budget.value = _budget_text(headers)
         _read_budget.last = (*_budget_numbers(headers), _response_time(headers))
         return raw
 
 
+# The two token formats a read may send. The first is the older opaque one. The
+# second is the stateless installation token (``ghs_APPID_JWT``), which GitHub
+# also issues as the workflow token: only there, after ``ghs_``, are dots and
+# hyphens allowed. Its characters and its minimum of 36 are GitHub's recommended
+# pattern (changelog of 2026-05-15). GitHub gives a length of about 520 that
+# varies and states no maximum; the bound of 2,048 characters in all is ours.
+_READ_TOKEN_FORMAT = re.compile(
+    r"[A-Za-z0-9_]{20,255}|ghs_[A-Za-z0-9._-]{36,2044}", re.ASCII
+)
+
+
 def _read_token_header(token: object) -> dict[str, str]:
     """The ``Authorization`` header for a caller's read token, or none.
 
     ``None`` or an empty string means an anonymous read. Anything else must
-    look like a GitHub token; the refusal does not repeat the value.
+    look like a GitHub token; the refusal does not repeat the value. This is
+    a format check of one header value, not a proof of the token: GitHub
+    decides that.
     """
     if token is None or token == "":
         return {}
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", token):
+    if not isinstance(token, str) or not _READ_TOKEN_FORMAT.fullmatch(token):
         raise AdmissionError("the admission read token is not a GitHub token")
     return {"Authorization": f"Bearer {token}"}
 
@@ -965,6 +989,193 @@ def _leaf_entries(tree: dict) -> dict[str, dict]:
     return leaves
 
 
+def _git_blob_id(raw: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+
+
+_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+_MAX_TREE_READS = 26
+
+
+def _rebuilt_tree_id(children: list[dict]) -> str:
+    records = []
+    for entry in children:
+        try:
+            name = entry["path"].rpartition("/")[2].encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise AdmissionError("Git name is not UTF-8") from exc
+        key = name + (b"/" if entry["type"] == "tree" else b"")
+        record = (
+            entry["mode"].lstrip("0").encode()
+            + b" "
+            + name
+            + b"\0"
+            + bytes.fromhex(entry["sha"])
+        )
+        records.append((key, record))
+    body = b"".join(record for _, record in sorted(records))
+    return hashlib.sha1(f"tree {len(body)}\0".encode() + body).hexdigest()
+
+
+def _proved_folders(
+    answer: dict, sha: str, prefix: str, recursive: bool
+) -> dict[str, list[dict]]:
+    """Verify each listing against its parent, up to the requested id."""
+    if answer.get("sha") != sha:
+        raise AdmissionError("unexpected Git tree sha")
+    try:
+        _leaf_entries(answer)
+    except TypeError as exc:
+        # A JSON array or object in the type or mode field is unhashable.
+        raise AdmissionError("invalid Git tree entry") from exc
+    ids = {prefix: sha}
+    folders: dict[str, list[dict]] = {prefix: []}
+    for entry in answer["tree"]:
+        if not isinstance(entry["sha"], str) or "\0" in entry["path"]:
+            raise AdmissionError("invalid Git tree entry")
+        if not recursive and "/" in entry["path"]:
+            raise AdmissionError("invalid nested path in one-level tree")
+        if recursive and entry["type"] == "tree":
+            path = prefix + entry["path"] + "/"
+            ids[path] = entry["sha"]
+            folders[path] = []
+    for entry in answer["tree"]:
+        path = prefix + entry["path"]
+        parent = path[: path.rfind("/") + 1]
+        if parent not in folders:
+            raise AdmissionError("Git tree entry lacks a listed parent")
+        folders[parent].append(dict(entry, path=path))
+    for path, children in folders.items():
+        if _rebuilt_tree_id(children) != ids[path]:
+            raise AdmissionError("Git tree entries do not rebuild their id")
+    return folders
+
+
+def read_changed_folders(
+    fetch: Callable[[str], object],
+    root: str,
+    base_tree_id: str,
+    head_tree_id: str,
+    *,
+    max_reads: int,
+) -> tuple[dict, dict, int]:
+    """Return two listings for comparison only and the number of API reads.
+
+    A path absent from these lists may still exist under an equal folder.
+    """
+    reads = opened = 0
+    output = ([], [])
+    # If only one recursive answer is cut, retain the other side's proven
+    # listings. Descend in lockstep so equal folders stay opaque on both sides.
+    cached = ({}, {})
+
+    def read(sha: str, prefix: str, recursive: bool) -> dict | None:
+        nonlocal reads, opened
+        if reads >= max_reads:
+            raise AdmissionError("Git tree read limit exceeded")
+        reads += 1
+        suffix = "?recursive=1" if recursive else ""
+        answer = _object(fetch(f"{root}/git/trees/{sha}{suffix}"), "Git tree")
+        if answer.get("truncated") is True:
+            if recursive:
+                return None
+            raise AdmissionError("one-level Git tree truncated")
+        if answer.get("truncated") is not False:
+            raise AdmissionError("invalid Git tree truncated flag")
+        folders = _proved_folders(answer, sha, prefix, recursive)
+        opened += len(folders)
+        return folders
+
+    pending = [("", base_tree_id, head_tree_id)]
+    while pending:
+        prefix, base, head = pending.pop()
+        children = ({}, {})
+        for side, sha in enumerate((base, head)):
+            if sha is None or sha == _EMPTY_TREE:
+                continue
+            if prefix not in cached[side]:
+                folders = read(sha, prefix, True) if prefix else None
+                if folders is None:
+                    folders = read(sha, prefix, False)
+                cached[side].update(folders)
+            entries = cached[side].pop(prefix)
+            output[side].extend(entries)
+            children[side].update(
+                (e["path"], e["sha"]) for e in entries if e["type"] == "tree"
+            )
+        left, right = children
+        for path in sorted(left.keys() | right.keys(), reverse=True):
+            child = path + "/"
+            # Include all descendants when both complete answers already
+            # supplied them, even if the corresponding child ids match.
+            if left.get(path) != right.get(path) or (
+                child in cached[0] and child in cached[1]
+            ):
+                pending.append((child, left.get(path), right.get(path)))
+    print(f"GitHub tree walk: {reads} reads, {opened} opened folders", file=sys.stderr)
+    return (
+        {"truncated": False, "tree": output[0]},
+        {"truncated": False, "tree": output[1]},
+        reads,
+    )
+
+
+def _comparison_tree_id(item: dict) -> str:
+    commit = _object(item.get("commit"), "comparison commit")
+    sha = _object(commit.get("tree"), "comparison tree").get("sha")
+    if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha):
+        raise AdmissionError("invalid comparison tree id")
+    return sha
+
+
+def _walk_comparison(
+    fetch: Callable[[str], object], root: str, comparison: dict, head: str, spent: int
+) -> tuple[dict, dict]:
+    commits = comparison.get("commits")
+    if not isinstance(commits, list):
+        raise AdmissionError("missing comparison commits")
+    matches = [c for c in commits if isinstance(c, dict) and c.get("sha") == head]
+    if len(matches) != 1:
+        raise AdmissionError("missing or ambiguous comparison head")
+    base_tree, head_tree, reads = read_changed_folders(
+        fetch,
+        root,
+        _comparison_tree_id(comparison["merge_base_commit"]),
+        _comparison_tree_id(matches[0]),
+        max_reads=_MAX_TREE_READS - spent,
+    )
+    _read_budget.extra_tree_reads = spent + reads - 2
+    return base_tree, head_tree
+
+
+def _whole_tree(
+    fetch: Callable[[str], object], root: str, commit: str, side: str
+) -> dict | None:
+    """Return None only for an explicitly cut listing."""
+    _read_budget.size = None
+    answer = _object(fetch(f"{root}/git/trees/{commit}?recursive=1"), f"{side} tree")
+    entries = answer.get("tree")
+    count = len(entries) if isinstance(entries, list) else 0
+    size = _read_budget.size
+    warning = count >= 90_000 or (size is not None and size >= 6_000_000)
+    # GitHub identifies a listing by sha. Keep the quiet contract of
+    # minimal providers that supply only entries and a completeness flag,
+    # except that warnings and cut listings are always reported.
+    if "sha" in answer or warning or answer.get("truncated") is True:
+        print(
+            ("warning: " if warning else "")
+            + f"GitHub {side} tree: {count} entries"
+            + (f", {size} bytes" if size is not None else "")
+            + " (limits: 100000 entries, 7000000 bytes)",
+            file=sys.stderr,
+        )
+    if answer.get("truncated") is True:
+        return None
+    if answer.get("truncated") is not False or not isinstance(entries, list):
+        raise AdmissionError(f"{side} tree cannot be inspected completely")
+    return answer
+
+
 def _require_immutable_delta(
     base_tree: dict, head_tree: dict, files: list[dict], comparison: dict
 ) -> dict[str, dict]:
@@ -986,7 +1197,7 @@ def _require_immutable_delta(
             if new is not None and (new["type"] != "blob" or new["mode"] != "100644"):
                 raise AdmissionError("changed candidate file is not a regular blob")
     # PR files can race or contradict an immutable comparison. Neither can
-    # substitute a permitted index for a workflow changed at the approved SHA.
+    # hide a workflow changed at the approved SHA.
     for evidence in (files, comparison.get("files")):
         if not isinstance(evidence, list):
             raise AdmissionError("immutable comparison lacks its file delta")
@@ -1440,8 +1651,8 @@ def _read_at_one_moment(
       and the decision is refused. An admission passes ``0.0``: any sleep
       between its reads discards the pass.
     - With ``may_wait_for_reset`` and ``reserve_reads``, a pass that decided
-      but whose last read left fewer than ``reserve_reads`` requests in the
-      budget is discarded too: the stated reset is waited for (the one wait
+      but whose last read left fewer requests than the reserve (including
+      extra tree reads) is discarded too: the stated reset is waited for (the one wait
       of the process, within the same bounds) and the next pass reads
       everything again. A budget that is not stated, a reset beyond the
       bound, or a wait that was already used leaves the pass as it is.
@@ -1462,6 +1673,7 @@ def _read_at_one_moment(
         rerun_used = False
         for _ in range(_ONE_MOMENT_MAX_PASSES):
             waited_before = _reset_waits.waited
+            _read_budget.extra_tree_reads = 0
             _read_budget.last = None
             try:
                 result = read_all()
@@ -1483,13 +1695,16 @@ def _read_at_one_moment(
                     file=sys.stderr,
                 )
                 continue
+            reserve = reserve_reads
+            if type(reserve) is int and reserve > 0:
+                reserve += _read_budget.extra_tree_reads
             reserve_wait = (
-                _reserve_wait_seconds(reserve_reads) if _may_wait_for_reset else None
+                _reserve_wait_seconds(reserve) if _may_wait_for_reset else None
             )
             if reserve_wait is None:
                 return result
             print(
-                f"GitHub admission {label}: fewer than {reserve_reads} requests "
+                f"GitHub admission {label}: fewer than {reserve} requests "
                 f"are left for the rest of the job; waiting {reserve_wait:.0f}s "
                 "for the stated reset, then reading all of it again",
                 file=sys.stderr,
@@ -1682,9 +1897,9 @@ def _batch_scope_issue(
     """Name the unit or the file that makes a batch's change set wrong.
 
     The change set of the candidate must be exactly the named units: each
-    unit's primary and companion, both added, and at most the derived index
-    besides. A unit the operator did not name shows as a file of no named
-    unit; a named unit the candidate lacks shows as a missing file.
+    unit's primary and companion, both added, and nothing else. A unit the
+    operator did not name shows as a file of no named unit; a named unit the
+    candidate lacks shows as a missing file.
     """
     status = {}
     for item in files:
@@ -1702,7 +1917,7 @@ def _batch_scope_issue(
             if status[path] != "added":
                 return f"candidate PR does not add {path} of {label}"
     for path in sorted(status):
-        if path not in owned and path != INDEX_PATH:
+        if path not in owned:
             return (
                 f"candidate PR changes {path}, which belongs to no unit named "
                 "in the dispatch"
@@ -1829,9 +2044,10 @@ def verify_reviewed_pr(
     of the run (``False``) or an independent enrolled owner's approval of the
     exact head (``True``). The admission names its basis.
 
-    New modules only. The exact primary/companion and optional derived index
-    are the only allowed changes. No fork, stacked base, deleted/renamed file,
-    signed-manifest change, workflow change or unrelated candidate is admitted.
+    New modules only. The exact primary and companion are the only allowed
+    changes; the derived index (``INDEX_PATH``) is refused like any other file.
+    No fork, stacked base, deleted/renamed file, signed-manifest change,
+    workflow change or unrelated candidate is admitted.
 
     A ``BatchPromotionSelector`` (``MULTI_UNIT_PROMOTION_ENABLED``) names every
     unit of the candidate. The same reads and rules apply; the change set must
@@ -2076,11 +2292,10 @@ def _verify_reviewed_pr_once(
         raise AdmissionError("candidate branch moved")
     files = _pages(fetch, pr_path + "/files")
     expected = {path for unit in units for path in (unit.rulespec_path, unit.companion)}
-    base_tree = _object(fetch(f"{root}/git/trees/{base}?recursive=1"), "base tree")
-    if base_tree.get("truncated") is not False or not isinstance(
-        base_tree.get("tree"), list
-    ):
-        raise AdmissionError("base tree cannot be inspected completely")
+    tree = None
+    base_tree = _whole_tree(fetch, root, base, "base")
+    if base_tree is None:
+        base_tree, tree = _walk_comparison(fetch, root, comparison, selector.head, 1)
     if batch:
         on_main = {
             entry.get("path") for entry in base_tree["tree"] if isinstance(entry, dict)
@@ -2106,15 +2321,9 @@ def _verify_reviewed_pr_once(
             raise AdmissionError(issue)
     if (
         len(set(paths)) != len(paths)
-        or not expected.issubset(paths)
-        or not set(paths).issubset(expected | {INDEX_PATH})
+        or set(paths) != expected
         or before.get("changed_files") != len(files)
-        or any(
-            item.get("status") != "added"
-            for item in files
-            if item.get("filename") in expected
-        )
-        or any(item.get("status") not in {"added", "modified"} for item in files)
+        or any(item.get("status") != "added" for item in files)
     ):
         raise AdmissionError("candidate PR changes files outside its new module scope")
 
@@ -2134,25 +2343,35 @@ def _verify_reviewed_pr_once(
 
     digests = {}
     contents = {}
-    tree = _object(
-        fetch(f"{root}/git/trees/{selector.head}?recursive=1"), "candidate tree"
-    )
-    if tree.get("truncated") is not False or not isinstance(tree.get("tree"), list):
-        raise AdmissionError("candidate tree cannot be inspected completely")
+    if tree is None:
+        tree = _whole_tree(fetch, root, selector.head, "candidate")
+        if tree is None:
+            base_tree, tree = _walk_comparison(
+                fetch, root, comparison, selector.head, 2
+            )
     entries = _require_immutable_delta(base_tree, tree, files, comparison)
     for path in sorted(expected):
         entry = entries.get(path, {})
         if entry.get("type") != "blob" or entry.get("mode") != "100644":
             raise AdmissionError("candidate file is not a non-executable regular blob")
+        listed = entry.get("size")
+        by_blob_id = type(listed) is int and listed > CONTENTS_API_MAX_BYTES
+        if by_blob_id and listed > MAX_CANDIDATE_FILE_BYTES:
+            raise AdmissionError("candidate file exceeds its size bound")
         blob = _object(
             fetch(
-                f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
+                f"{root}/git/blobs/{entry['sha']}"
+                if by_blob_id
+                else f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
             ),
             "candidate file",
         )
         if (
-            blob.get("type") != "file"
-            or blob.get("path") != path
+            # A blob answer names no path and no type: both come from the tree.
+            (
+                not by_blob_id
+                and (blob.get("type") != "file" or blob.get("path") != path)
+            )
             or blob.get("encoding") != "base64"
             or blob.get("sha") != entry.get("sha")
         ):
@@ -2161,8 +2380,14 @@ def _verify_reviewed_pr_once(
             raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
         except (KeyError, TypeError, ValueError) as exc:
             raise AdmissionError("candidate content encoding is invalid") from exc
-        if len(raw) != blob.get("size") or len(raw) > 10 * 1024 * 1024:
+        if (
+            len(raw) != blob.get("size")
+            or len(raw) > MAX_CANDIDATE_FILE_BYTES
+            or (by_blob_id and len(raw) != listed)
+        ):
             raise AdmissionError("candidate content size differs")
+        if by_blob_id and _git_blob_id(raw) != entry["sha"]:
+            raise AdmissionError("candidate content does not hash to its Git blob id")
         digests[path] = hashlib.sha256(raw).hexdigest()
         contents[path] = raw
     # Under both admission bases: a candidate without the source pin fails the

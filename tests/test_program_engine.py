@@ -713,11 +713,23 @@ def test_the_provisioner_gets_the_program_engine_only_when_enabled():
     assert words[position + 1 : position + 3] == ["\\", '"${reviewed_pr_args[@]}"']
 
 
+def _program_engine_block_start(lines: list[str]) -> int:
+    """The switch-value check that opens the program-engine block.
+
+    An earlier line may name the switch too (the reviewed replacement
+    selector requires it on), so the block starts at its own check.
+    """
+    check = 'test "$PROGRAM_ENGINE_ENABLED" = "true" || test'
+    starts = [i for i, line in enumerate(lines) if line.strip().startswith(check)]
+    assert len(starts) == 1, starts
+    return starts[0]
+
+
 @pytest.mark.parametrize("value", ["", "on", "ON", "True", "yes", "1"])
 def test_the_provision_step_refuses_an_enabled_value_that_is_not_exact(tmp_path, value):
     script = _steps()[PROVISION]["run"]
     lines = script.splitlines()
-    start = next(i for i, line in enumerate(lines) if "PROGRAM_ENGINE_ENABLED" in line)
+    start = _program_engine_block_start(lines)
     end = next(i for i, line in enumerate(lines) if line.strip() == "fi" and i > start)
     fragment = "\n".join(lines[start : end + 1]) + (
         '\nprintf "%s\\n" "${#program_engine_args[@]}"\n'
@@ -734,7 +746,7 @@ def test_the_provision_step_refuses_an_enabled_value_that_is_not_exact(tmp_path,
 def test_the_provision_array_is_empty_unless_enabled(tmp_path, value, count):
     script = _steps()[PROVISION]["run"]
     lines = script.splitlines()
-    start = next(i for i, line in enumerate(lines) if "PROGRAM_ENGINE_ENABLED" in line)
+    start = _program_engine_block_start(lines)
     end = next(i for i, line in enumerate(lines) if line.strip() == "fi" and i > start)
     fragment = "\n".join(lines[start : end + 1]) + (
         '\nprintf "%s\\n" "${#program_engine_args[@]}"\n'

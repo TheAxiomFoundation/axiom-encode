@@ -111,7 +111,31 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
       - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: "0.11.7"
@@ -224,7 +248,8 @@ jobs:
     needs: [bump-proof]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 25 to 45 minutes on different runners in December 2026.
+    timeout-minutes: 75
     concurrency:
       group: ${{ github.workflow }}-real-engine-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -239,13 +264,40 @@ jobs:
       # composer (its pin axiom_compose_ref). Move them with rulespec-us.
       AXIOM_PROGRAM_RULES_ENGINE_REF: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
       AXIOM_COMPOSE_REF: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
+      # The composer of the programs that `axiom-encode programs assemble` writes
+      # (rulespec-us's pin axiom_assembled_compose_ref). It keeps a rule's last day.
+      AXIOM_ASSEMBLED_COMPOSE_REF: 7700375eeddcc90797f5863686657cebc2372a50
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
 
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
       - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: "0.11.7"
@@ -273,7 +325,7 @@ jobs:
           git -C "$engine" checkout -q --detach FETCH_HEAD
           test "$(git -C "$engine" rev-parse HEAD)" = "$AXIOM_RULES_ENGINE_REF"
 
-      - name: Check out the pinned program engine and composer
+      - name: Check out the pinned program engine and both composers
         run: |
           set -euo pipefail
           checkout() {
@@ -287,6 +339,8 @@ jobs:
           checkout axiom-rules-engine "$AXIOM_PROGRAM_RULES_ENGINE_REF" \
             "$RUNNER_TEMP/axiom-program-rules-engine"
           checkout axiom-compose "$AXIOM_COMPOSE_REF" "$RUNNER_TEMP/axiom-compose"
+          checkout axiom-compose "$AXIOM_ASSEMBLED_COMPOSE_REF" \
+            "$RUNNER_TEMP/axiom-assembled-compose"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
@@ -317,23 +371,25 @@ jobs:
           --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
 
       # No install: this job's Python environment is exactly the locked dev
-      # set. The pinned composer's only dependency is PyYAML, which that set
-      # holds at the composer lock's version (6.0.3); the launcher imports the
-      # package from the pinned checkout. The signing runtime provisions the
-      # composer separately, on its own locked runtime.
-      - name: Create the pinned composer launcher
+      # set. A composer's only dependency is PyYAML, which that set holds at the
+      # composer lock's version (6.0.3); each launcher imports the package from
+      # its pinned checkout. The signing runtime provisions the composer
+      # separately, on its own locked runtime.
+      - name: Create the launchers of both pinned composers
         run: |
           set -euo pipefail
-          launcher="$RUNNER_TEMP/axiom-compose-launcher"
-          {
-            echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
-            echo "import sys"
-            echo "sys.path.insert(0, '$RUNNER_TEMP/axiom-compose/src')"
-            echo "from axiom_compose.cli import main"
-            echo "raise SystemExit(main())"
-          } > "$launcher"
-          chmod 0755 "$launcher"
-          "$launcher" --help > /dev/null
+          for composer in axiom-compose axiom-assembled-compose; do
+            launcher="$RUNNER_TEMP/$composer-launcher"
+            {
+              echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
+              echo "import sys"
+              echo "sys.path.insert(0, '$RUNNER_TEMP/$composer/src')"
+              echo "from axiom_compose.cli import main"
+              echo "raise SystemExit(main())"
+            } > "$launcher"
+            chmod 0755 "$launcher"
+            "$launcher" --help > /dev/null
+          done
 
       - name: Run real-engine tests
         env:
@@ -342,6 +398,8 @@ jobs:
           AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-program-rules-engine
           AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
           AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
+          AXIOM_ASSEMBLED_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-assembled-compose-launcher
+          AXIOM_ASSEMBLED_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-assembled-compose
         run: .venv/bin/pytest tests/ -m real_engine
 
   # The verification staging steps build the locked sdists that have no wheel
@@ -370,7 +428,31 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
       - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: "0.11.7"
@@ -405,7 +487,31 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
       - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: "0.11.7"
@@ -461,7 +567,31 @@ jobs:
           # The pull request's merge commit and its first parent, the base.
           fetch-depth: 2
 
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
       - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: "0.11.7"
@@ -523,7 +653,31 @@ jobs:
           # push's commit and its parent.
           fetch-depth: 2
 
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
       - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: "0.11.7"

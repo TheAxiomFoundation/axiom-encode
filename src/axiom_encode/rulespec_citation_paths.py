@@ -331,6 +331,8 @@ def _dotted_leaf_to_nested_yaml_path(tail: list[str]) -> Path:
     ``["mpp", "63-503.132"]`` → ``mpp/63-503/132.yaml``
     ``["mpp", "63-503.131.a"]`` → ``mpp/63-503/131/a.yaml``
     ``["10-ccr-2506-1", "4.207.2"]`` → ``10-ccr-2506-1/4.207.2.yaml``
+    ``["10-ccr-2506-1--edition-2026-10", "4.207.3"]`` →
+    ``10-ccr-2506-1--edition-2026-10/4.207.3.yaml``
     """
     if _preserve_dotted_leaf_filename(tail):
         return Path(*tail[:-1]) / f"{tail[-1]}.yaml"
@@ -347,7 +349,11 @@ def _preserve_dotted_leaf_filename(tail: list[str]) -> bool:
     if len(tail) < 2:
         return False
     return bool(
-        re.fullmatch(r"\d+-ccr-\d+-\d+", tail[0], flags=re.IGNORECASE)
+        re.fullmatch(
+            r"\d+-ccr-\d+-\d+(?:--edition-\d{4}-\d{2})?",
+            tail[0],
+            flags=re.IGNORECASE,
+        )
         and re.fullmatch(r"\d+(?:\.\d+)+", tail[-1])
     )
 

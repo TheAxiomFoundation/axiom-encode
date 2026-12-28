@@ -1,0 +1,1 @@
+Let a reviewed entry cover a whole row of SNAP amounts that prints its month as “10/26” and its last group size as “6+ AG”. The slash and the plus sign no longer ask for a formula, and the month and its year leave the two counts of printed numbers. The row has one fixed form, any other line or name in it refuses the entry, and every other number still needs its name.

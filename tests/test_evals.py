@@ -1557,7 +1557,13 @@ def test_repair_candidate_overlay_normalizes_destination_root_deferrals(tmp_path
 def test_run_model_eval_appends_repair_parameters_after_existing_public_parameters():
     signature = inspect.signature(run_model_eval)
     parameters = list(signature.parameters)
-    # Appended last, and off unless a non-apply encode asks for it.
+    # Appended last, and off without --generate-from-repair-candidate.
+    assert parameters.pop() == "generate_from_candidate"
+    assert signature.parameters["generate_from_candidate"].default is None
+    # Appended before it, and empty unless an encode requires an import.
+    assert parameters.pop() == "required_import_paths"
+    assert signature.parameters["required_import_paths"].default == ()
+    # Appended before it, and off unless a non-apply encode asks for it.
     assert parameters.pop() == "bind_source_verification"
     assert signature.parameters["bind_source_verification"].default is False
     assert parameters.pop() == "producer_review_guidance"
@@ -3818,6 +3824,27 @@ def test_verdict_evidence_refuses_an_inconsistent_quote_repair_record(lines, fla
         evals_module._eval_result_verdict_evidence_payload(result, result.admission)
 
 
+def test_retry_trace_for_long_legacy_slug(tmp_path):
+    # The old temporary filename used all 255 bytes for a 212-byte slug.
+    slug = "x" * 212
+    first = evals_module._write_eval_trace(tmp_path, "runner", slug, {"try": 1})
+    second = evals_module._write_eval_trace(tmp_path, "runner", slug, {"try": 2})
+    assert first.name == f"{slug}.json"
+    assert second.name == f"{slug}~2.json"
+    assert json.loads(first.read_text()) == {"try": 1}
+    assert json.loads(second.read_text()) == {"try": 2}
+
+
+def test_retry_trace_on_a_file_system_without_locks(tmp_path, monkeypatch):
+    def refuse(*_args):
+        raise OSError("no locks here")
+
+    monkeypatch.setattr(evals_module.fcntl, "flock", refuse)
+    for name in ("case.json", "case~2.json"):
+        trace = evals_module._write_eval_trace(tmp_path, "runner", "case", {})
+        assert trace.name == name
+
+
 def test_model_eval_marks_each_encode_try_phase_in_order(tmp_path):
     """Inside an encode try, one generation walks prepare -> model call ->
     staging -> validation -> result recording, each a timeline phase."""
@@ -5538,7 +5565,35 @@ class TestCorpusSourceResolution:
         assert result.error == "Generated RuleSpec failed CI validation"
 
 
+def _claude_cli_stdout(text, **fields):
+    """The JSON that the Claude CLI prints for one whole, finished answer."""
+    return json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "num_turns": 1,
+            "stop_reason": "end_turn",
+            "result": text,
+            "usage": {},
+            **fields,
+        }
+    )
+
+
 class TestClaudePromptEval:
+    @pytest.fixture(autouse=True)
+    def _claude_program(self, monkeypatch):
+        # The tests replace the launch; no `claude` program has to be installed.
+        monkeypatch.setattr(
+            evals_module, "_local_reviewer_context_active", lambda: True
+        )
+        monkeypatch.setattr(
+            evals_module,
+            "_resolve_local_reviewer_executable",
+            lambda name: f"/synthetic/bin/{name}",
+        )
+
     def test_prompt_eval_uses_configurable_encoder_timeout_and_records_it(
         self,
         tmp_path,
@@ -5554,7 +5609,7 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps({"result": "review complete", "usage": {}}),
+            stdout=_claude_cli_stdout("review complete"),
             stderr="",
         )
 
@@ -5615,7 +5670,7 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps({"result": "late success", "usage": {}}),
+            stdout=_claude_cli_stdout("late success"),
             stderr="",
         )
 
@@ -5674,7 +5729,7 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps({"result": "review complete", "usage": {}}),
+            stdout=_claude_cli_stdout("review complete"),
             stderr="",
         )
 
@@ -5706,11 +5761,8 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps(
-                {
-                    "result": "review complete",
-                    "usage": {"input_tokens": 2, "output_tokens": 3},
-                }
+            stdout=_claude_cli_stdout(
+                "review complete", usage={"input_tokens": 2, "output_tokens": 3}
             ),
             stderr="",
         )
@@ -6490,7 +6542,7 @@ def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
     )
     assert "do not invent a predicate fact for an unfiltered sum" in prompt
     assert "Do not write `amount + if condition: extra else: 0`" in prompt
-    assert "Do not emit more than one `versions:` entry for `kind: derived`" in prompt
+    assert "Give a `kind: derived` rule one `versions:` entry." in prompt
     assert (
         "A `kind: table_cell` proof atom must include `source.table.header`" in prompt
     )
@@ -19253,6 +19305,34 @@ class TestEvalSuiteManifest:
                 source_unit=source,
             )
 
+    def test_routed_amendment_trace_names(self, tmp_path):
+        from tests.test_amending_section_context import (
+            _AMENDING_SECTION,
+            _PRINCIPAL_TARGET,
+        )
+
+        result = _fake_eval_result("openai-gpt-5.4", _PRINCIPAL_TARGET)
+        result.amendment_request = _AMENDING_SECTION
+        result.output_file = result.context_manifest_file = ""
+        case = EvalSuiteCase(
+            kind="citation", name="demo", mode="cold", citation=_AMENDING_SECTION
+        )
+        directory = tmp_path / "01-demo" / "traces" / result.runner
+        slug = _slugify(_PRINCIPAL_TARGET)
+
+        def validate(name):
+            result.trace_file = str(directory / name)
+            evals_module._validate_eval_suite_result_generation_artifact_ownership(
+                result, output_root=tmp_path, case_index=1, case=case, seen_paths=set()
+            )
+
+        validate(f"{slug}.json")
+        validate(f"{slug}~2.json")
+        validate(f"{slug}~10.json")
+        for invalid in ("~1", "~02", "~extra", "-other~2", "/nested~2"):
+            with pytest.raises(ValueError, match="routed principal artifact path"):
+                validate(f"{slug}{invalid}.json")
+
     def test_routed_amendment_suite_rejects_amending_artifact_path(self, tmp_path):
         from tests.test_amending_section_context import (
             _AMENDING_SECTION,
@@ -24889,6 +24969,11 @@ rules:
                 ),
             ],
             policy_prefix="us-la",
+            context_copy_sha256={
+                Path("context/statutes/47/295.yaml"): hashlib.sha256(
+                    sibling.read_bytes()
+                ).hexdigest()
+            },
         )
         eval_root = tmp_path / "eval-root"
         generated_target = eval_root / "statutes" / "47" / "294.yaml"
@@ -25171,7 +25256,9 @@ rules:
 
         assert "`1998-01-01`" in prompt
         assert "`2018-01-01`" in prompt
-        assert "Prefer the earliest scaffold date" in prompt
+        # A copied date is listed but never offered as a start (#2212).
+        assert "Prefer the earliest scaffold date" not in prompt
+        assert "A date copied from a precedent or a sibling module" in prompt
 
 
 class TestCodexEvalHomeLogin:

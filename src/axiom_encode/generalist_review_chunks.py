@@ -17,9 +17,19 @@ of the law. A module that has a plan without such a cut keeps that plan. These
 cuts need a module in which every value stands where the parser puts it. A
 module with an alias, a merge key or a repeated key gets none of them.
 
+A test case that is larger than one chunk is cut inside, at the start of an
+entry of the case: a mapping key or a list item that starts its line. The
+outermost entries that give parts within the budget are used
+(:func:`companion_case_cuts`). A companion whose cases all fit keeps the cuts
+between cases.
+
 A cut is always the first character after a line feed, so no line is split. It
-is never inside a rule, a recorded reading or a test case. The chunks of one
-text, joined in order, are that text: every byte is in exactly one chunk.
+is never inside a rule or a recorded reading, and it is inside a test case only
+when that case is larger than one chunk. The chunks of one text, joined in
+order, are that text: every byte is in exactly one chunk.
+
+A module that still has no plan is shown whole, as one chunk, when it has at
+most :data:`WHOLE_RULESPEC_CHARS` characters.
 
 Each call shows one chunk of the module (or, in a call for the companion
 test of a module with several chunks, the outline of the module), at most
@@ -39,11 +49,10 @@ module is cut at a reading, each call is told which readings it shows.
 
 The cost is bounded: at most :data:`MAX_CHUNKS_PER_FILE` chunks for one text
 and at most :data:`MAX_REVIEW_CALLS` calls for one unit. A candidate that
-needs more, that has more than one chunk of text between two possible cuts
-(one rule or one reading can be that long), or that the YAML parser cannot
-read, has no plan here. The caller then makes the one call it made before this
-module existed, and the record of that review says it saw the start of a file
-only.
+needs more, or that has a text that cannot be split, has no plan here. The
+caller then makes no call: the result is :data:`REVIEW_INCOMPLETE`, which is
+no pass and no refusal. A reviewer that sees only the start of a file judges
+the missing rest as a defect of the candidate.
 
 Nothing here calls a model, and nothing here reads a verdict.
 """
@@ -71,6 +80,8 @@ CHUNK_SOURCE_CHARS = 24_000
 # input and rule. A name or an attribute is shown only when it is a plain
 # identifier of the stated form.
 OUTLINE_CHARS = 16_000
+# The largest module that one call shows whole when the module has no other plan.
+WHOLE_RULESPEC_CHARS = 56_000
 OUTLINE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.:/#-]{0,159}")
 OUTLINE_ATTRIBUTE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 
@@ -80,12 +91,26 @@ MAX_REVIEW_CALLS = 12
 # argument above 131,072 bytes.
 MAX_PROMPT_BYTES = 120_000
 
+# The start of the error of a review that was not made, because the calls could
+# not show the whole candidate.
+REVIEW_INCOMPLETE = "review_incomplete"
+
 _CHUNKED_PROMPT_DIGEST_LABEL = "axiom-encode/generalist-review-calls/v1"
 _ENTRY_PREFIX = re.compile(r" *(?:- +)*")
+# As above, and also the `?` of a long key.
+_INNER_ENTRY_PREFIX = re.compile(r" *(?:[-?] +)*")
+# The keys of a test case that a notice may name. The notice stands outside the
+# quoted blocks, so another key of the candidate is given by its position.
+_TEST_KEYS = frozenset(
+    {"input", "inputs", "output", "outputs", "tables", "expected_refusal"}
+)
+# A notice names at most this many keys and items on the way to a cut.
+_POSITION_DEPTH = 6
 # The dash of a list item, on the line where the item itself starts.
 _ITEM_PREFIX = re.compile(r" *- +")
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _STR_TAG = "tag:yaml.org,2002:str"
+_ANY_LINE_END = re.compile(r"\r\n?|\n")
 _PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
 
 
@@ -315,6 +340,171 @@ def chunk_yaml(
     return None if pieces is None else _chunked_text(text, pieces)
 
 
+@dataclass(frozen=True)
+class _Entry:
+    """An entry of a companion test that starts its line.
+
+    ``case`` is the number of its test case from 1. ``depth`` is 1 for the
+    case itself. ``path`` gives the keys and items from the case to the entry:
+    fixed words and numbers only (:data:`_TEST_KEYS`), no text of the candidate.
+    """
+
+    cut: int
+    depth: int
+    case: int
+    path: tuple[str, ...]
+
+
+def _test_case_nodes(text: str) -> list[yaml.Node]:
+    """The items of the root list of a companion test; empty when it has none."""
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, RecursionError, ValueError):
+        return []
+    return list(root.value) if isinstance(root, yaml.SequenceNode) else []
+
+
+def _case_keys(case: yaml.Node) -> str:
+    """The keys of :data:`_TEST_KEYS` that a whole test case has, in order."""
+
+    pairs = case.value if isinstance(case, yaml.MappingNode) else []
+    names = [getattr(key, "value", None) for key, _value in pairs]
+    present = [name for name in names if isinstance(name, str) and name in _TEST_KEYS]
+    return ", ".join(f"`{name}`" for name in dict.fromkeys(present)) or "none"
+
+
+def _test_entries(text: str) -> list[_Entry]:
+    """Every block entry of the root list of a companion test, in text order.
+
+    Empty when the parser cannot read the text or its root is no list. An
+    alias has the node of its anchor, so it is met a second time: it is no
+    entry, and nothing below it is. An anchor can contain its own alias.
+    """
+
+    entries: list[_Entry] = []
+    seen: set[int] = set()
+    position = -1
+    # The next node to visit is the last one of the list.
+    waiting: list[tuple[yaml.Node, int, int, tuple[str, ...], bool]] = [
+        (item, 1, number, (), True)
+        for number, item in enumerate(_test_case_nodes(text), start=1)
+    ][::-1]
+    while waiting:
+        node, depth, case, path, is_entry = waiting.pop()
+        start = node.start_mark.index
+        # The second test finds an alias to a node inside a flow value, whose
+        # inner nodes are not visited.
+        if id(node) in seen or start < position:
+            continue
+        seen.add(id(node))
+        position = start
+        if is_entry:
+            line_start = text.rfind("\n", 0, start) + 1
+            if _INNER_ENTRY_PREFIX.fullmatch(text, line_start, start) is not None and (
+                not entries or line_start > entries[-1].cut
+            ):
+                entries.append(_Entry(line_start, depth, case, path))
+        if getattr(node, "flow_style", None):
+            position = node.end_mark.index
+            continue
+        below: list[tuple[yaml.Node, int, int, tuple[str, ...], bool]] = []
+        if isinstance(node, yaml.SequenceNode):
+            for number, item in enumerate(node.value, start=1):
+                below.append((item, depth + 1, case, (*path, f"item {number}"), True))
+        elif isinstance(node, yaml.MappingNode):
+            for number, (key, value) in enumerate(node.value, start=1):
+                name = getattr(key, "value", None)
+                if not isinstance(name, str) or name not in _TEST_KEYS:
+                    name = f"entry {number}"
+                below.append((key, depth + 1, case, (*path, name), True))
+                below.append((value, depth + 1, case, (*path, name), False))
+        waiting.extend(reversed(below))
+    return entries
+
+
+def companion_case_cuts(text: str, budget: int) -> list[int] | None:
+    """The cuts between test cases, and cuts inside a case above ``budget``.
+
+    The text between two cuts that is larger than the budget gets the cuts of
+    its outermost entries, then of the entries one level further in, until each
+    piece fits or no entry is left. Cases that fit get no cut inside.
+    """
+
+    cuts = yaml_entry_cuts(text)
+    if cuts is None:
+        return None
+    entries = _test_entries(text)
+    for depth in range(2, max((entry.depth for entry in entries), default=1) + 1):
+        bounds = [0, *cuts, len(text)]
+        large = [(a, b) for a, b in zip(bounds, bounds[1:]) if b - a > budget]
+        if not large:
+            break
+        inner = {
+            entry.cut
+            for entry in entries
+            if entry.depth == depth and any(a < entry.cut < b for a, b in large)
+        }
+        cuts = sorted({*cuts, *inner})
+    return cuts
+
+
+def chunk_companion_test(
+    text: str, max_chunks: int = MAX_CHUNKS_PER_FILE
+) -> tuple[ChunkedText | None, tuple[str, ...]]:
+    """The chunks of a companion test, and where each chunk cuts a test case.
+
+    The second value is empty when no test case is cut. Otherwise it holds one
+    sentence part for each chunk (:func:`_case_positions`).
+    """
+
+    whole_cases = chunk_yaml(text, CHUNK_TEST_CHARS, max_chunks)
+    if whole_cases is not None:
+        return whole_cases, ()
+    chunked = chunk_yaml(
+        text,
+        CHUNK_TEST_CHARS,
+        max_chunks,
+        lambda value: companion_case_cuts(value, CHUNK_TEST_CHARS),
+    )
+    return chunked, () if chunked is None else _case_positions(text, chunked)
+
+
+def _case_positions(text: str, chunked: ChunkedText) -> tuple[str, ...]:
+    """For each chunk, the test case that its start and its end are inside of.
+
+    Each cut case comes with the list of its keys of :data:`_TEST_KEYS`, so
+    a call that sees a part knows whether the case has the others at all.
+    """
+
+    entries = {entry.cut: entry for entry in _test_entries(text)}
+    cases = _test_case_nodes(text)
+
+    def inside(cut: int, where: str) -> str | None:
+        entry = entries.get(cut)
+        if entry is None or entry.depth == 1:
+            return None
+        path = " / ".join(entry.path[:_POSITION_DEPTH])
+        if len(entry.path) > _POSITION_DEPTH:
+            path += " / ..."
+        return (
+            f"test case {entry.case}, {where} `{path}` (input, table, output "
+            f"and refusal keys of that whole case: {_case_keys(cases[entry.case - 1])})"
+        )
+
+    positions: list[str] = []
+    start = 0
+    for chunk in chunked.chunks:
+        end = start + len(chunk.text)
+        first, last = inside(start, "at"), inside(end, "before")
+        parts = [] if first is None else [f"starts inside {first}"]
+        if last is not None:
+            parts.append(f"stops inside {last}")
+        positions.append(" and ".join(parts) or "starts and stops between test cases")
+        start = end
+    return tuple(positions)
+
+
 def source_cuts(text: str, budget: int) -> list[int]:
     """Character offsets after each blank line of a source excerpt.
 
@@ -338,10 +528,33 @@ def source_cuts(text: str, budget: int) -> list[int]:
 
 
 def chunk_source(
-    text: str, budget: int, max_chunks: int = MAX_CHUNKS_PER_FILE
+    text: str,
+    budget: int,
+    max_chunks: int = MAX_CHUNKS_PER_FILE,
+    *,
+    any_line_end: bool = False,
 ) -> ChunkedText | None:
-    """Split a source excerpt at paragraph boundaries, never inside a line."""
+    """Split a source excerpt at paragraph boundaries, never inside a line.
 
+    With ``any_line_end``, a carriage return ends a line too, alone or before a
+    line feed, and each line end counts as one character. The chunks hold the
+    text as it is.
+    """
+
+    if any_line_end:
+        plain = chunk_source(_ANY_LINE_END.sub("\n", text), budget, max_chunks)
+        if plain is None:
+            return None
+        # A chunk stops after a line end or with the text.
+        ends = [0, *(end.end() for end in _ANY_LINE_END.finditer(text))]
+        lines = 0
+        cuts = [0]
+        for chunk in plain.chunks[:-1]:
+            lines += chunk.text.count("\n")
+            cuts.append(ends[lines])
+        return _chunked_text(
+            text, tuple(text[a:b] for a, b in zip(cuts, [*cuts[1:], len(text)]))
+        )
     if len(text) > budget * max_chunks:
         return None
     if len(text) <= budget:
@@ -426,17 +639,25 @@ class ReviewSource:
 
     ``single_call_context`` is the review context of the one call that shows
     the start of the excerpt; a chunked call puts one chunk of ``text``
-    between the same two context strings.
+    between the same two context strings. Every call ends its context with
+    ``reviewed_entries``, whole: with it, a prompt above the byte cap is
+    never sent, and each text of the prompt that is no instruction of ours
+    stands in a marked block, so that none can look like the entries. No call
+    is made either when ``incomplete`` gives a reason.
     """
 
     text: str
     context_before: str = ""
     context_after: str = ""
+    reviewed_entries: str = ""
+    incomplete: str = ""
 
     def single_call_context(self) -> str:
+        shown = self.text[:SINGLE_CALL_SOURCE_CHARS]
+        if self.reviewed_entries:
+            shown = whole_block("SOURCE EXCERPT", shown)
         return (
-            f"{self.context_before}{self.text[:SINGLE_CALL_SOURCE_CHARS]}"
-            f"{self.context_after}"
+            f"{self.context_before}{shown}{self.context_after}{self.reviewed_entries}"
         )
 
 
@@ -454,7 +675,9 @@ class ChunkedReviewPlan:
     """The chunks of each text and the ordered calls that show them.
 
     ``readings`` is the number of recorded readings in each module chunk. It is
-    empty unless the plan needed a cut at a reading.
+    empty unless the plan needed a cut at a reading. ``test_positions`` says
+    for each companion chunk which test case it cuts. It is empty unless a test
+    case is larger than one chunk.
     """
 
     rulespec: ChunkedText
@@ -463,6 +686,7 @@ class ChunkedReviewPlan:
     outline: str | None
     calls: tuple[ReviewCall, ...]
     readings: tuple[int, ...] = ()
+    test_positions: tuple[str, ...] = ()
 
 
 def fits_single_call(
@@ -574,28 +798,35 @@ def plan_chunked_review(
     *,
     max_calls: int = MAX_REVIEW_CALLS,
     max_chunks: int = MAX_CHUNKS_PER_FILE,
+    any_line_end: bool = False,
 ) -> ChunkedReviewPlan | None:
     """Plan the calls that show every byte of every text, or None.
 
     The module is cut at root-level entries. When that gives no plan, it is
-    cut at its recorded readings too (:func:`entry_and_reading_cuts`).
+    cut at its recorded readings too (:func:`entry_and_reading_cuts`). When that
+    gives no plan either, the module is one chunk if it has at most
+    :data:`WHOLE_RULESPEC_CHARS` characters. The companion test is cut between
+    test cases, and inside a case only when the case is larger than one chunk.
+
+    ``any_line_end`` is for the source text (:func:`chunk_source`).
 
     None when a text cannot be split within its chunk size and the chunk
-    cap, when a text is not valid UTF-8 text, when a module with several
-    chunks has no outline, or when the calls exceed ``max_calls``.
+    cap, when a text is not valid UTF-8 text, or when the calls exceed
+    ``max_calls``.
     """
 
+    test_positions: tuple[str, ...] = ()
     try:
         rulespec = chunk_yaml(rulespec_text, CHUNK_RULESPEC_CHARS, max_chunks)
-        test = (
-            None
-            if test_text is None
-            else chunk_yaml(test_text, CHUNK_TEST_CHARS, max_chunks)
-        )
+        test = None
+        if test_text is not None:
+            test, test_positions = chunk_companion_test(test_text, max_chunks)
         source = (
             None
             if source_text is None
-            else chunk_source(source_text, CHUNK_SOURCE_CHARS, max_chunks)
+            else chunk_source(
+                source_text, CHUNK_SOURCE_CHARS, max_chunks, any_line_end=any_line_end
+            )
         )
     except UnicodeError:
         return None
@@ -605,14 +836,25 @@ def plan_chunked_review(
         return None
     plan = _plan_for_chunks(rulespec_text, rulespec, test, source, max_calls)
     if plan is not None:
-        return plan
+        return replace(plan, test_positions=test_positions)
     rulespec = chunk_yaml(
         rulespec_text, CHUNK_RULESPEC_CHARS, max_chunks, entry_and_reading_cuts
     )
     plan = _plan_for_chunks(rulespec_text, rulespec, test, source, max_calls)
-    if plan is None:
+    if plan is not None:
+        return replace(
+            plan,
+            readings=_readings_per_chunk(rulespec_text, plan.rulespec),
+            test_positions=test_positions,
+        )
+    if len(rulespec_text) > WHOLE_RULESPEC_CHARS:
         return None
-    return replace(plan, readings=_readings_per_chunk(rulespec_text, plan.rulespec))
+    try:
+        rulespec = _chunked_text(rulespec_text, (rulespec_text,))
+    except UnicodeError:
+        return None
+    plan = _plan_for_chunks(rulespec_text, rulespec, test, source, max_calls)
+    return None if plan is None else replace(plan, test_positions=test_positions)
 
 
 def review_coverage_evidence(
@@ -656,6 +898,24 @@ def _data_block(label: str, chunk: TextChunk, index: int, count: int) -> str:
         f"{label} PART {index + 1} OF {count}",
         f" bytes {chunk.start}-{chunk.end}",
         chunk.text,
+    )
+
+
+def whole_block(label: str, text: str) -> str:
+    """The one part of a text that a single call shows, as a marked block."""
+
+    [chunk] = prefix_chunks(text, len(text)).chunks
+    return _data_block(label, chunk, 0, 1)
+
+
+def quoted_block(marker: str, text: str) -> str:
+    """A text around the candidate as a marked block.
+
+    What UTF-8 can't hold is escaped, so that the block can be sent.
+    """
+
+    return _marked_block(
+        marker, "", text.encode("utf-8", "backslashreplace").decode("utf-8")
     )
 
 
@@ -706,6 +966,12 @@ _NOTICE_READINGS = (
     "that the source leaves open, the reading that records the choice can be in "
     "another part. A reading that is not shown is not a defect of this call, "
     "and it does not show that the choice is right.\n"
+)
+_NOTICE_SPLIT_CASE = (
+    "- A test case of the companion test file is larger than one call can show, "
+    "so the file is also split inside that case. The part in this call {position}. "
+    "Another call shows the rest of that case. An input, a table row or an "
+    "expected output that is in another part is not a defect of this call.\n"
 )
 _NOTICE_SPLIT_SOURCE = (
     "- The source excerpt is shown in part. A rule whose source words are not "
@@ -785,6 +1051,8 @@ def call_notice(plan: ChunkedReviewPlan, number: int) -> str:
             count=sum(plan.readings),
             shown=_shown_readings(plan.readings, call.rulespec),
         )
+    if plan.test_positions and call.test is not None:
+        notice += _NOTICE_SPLIT_CASE.format(position=plan.test_positions[call.test])
     if (
         plan.source is not None
         and call.source is not None
@@ -847,7 +1115,7 @@ def chunked_review_prompts(
             sections += (
                 "\n## Review Context\n"
                 f"{review_source.context_before}{shown}"
-                f"{review_source.context_after}\n"
+                f"{review_source.context_after}{review_source.reviewed_entries}\n"
             )
         elif review_context:
             sections += f"\n## Review Context\n{review_context}\n"

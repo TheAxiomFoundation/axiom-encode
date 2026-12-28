@@ -738,8 +738,9 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "this encoder commit, bound to the pinned corpus and the base ref.",
         _GUARD_WHY,
         "Read the guard's JSON diagnostics in the step's log; they name each "
-        "file and the reason. Without guard JSON, the last command "
-        "(`git diff --check`) found a whitespace error.",
+        "file and the reason. Without guard JSON, either the last command "
+        "(`git diff --check`) found a whitespace error, or the reviewed base of "
+        "a replacement could not be read; the last line of the log says which.",
     ),
     (
         "Verify existing signed import integrity",

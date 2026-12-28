@@ -1,0 +1,1 @@
+Every workflow job installs the pinned uv in at most three tries, with a wait of 15 and then 45 seconds, so one failed download of the version list no longer fails a merge group. The third try decides: a job never goes on without the pinned uv.

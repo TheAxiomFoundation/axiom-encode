@@ -1,17 +1,27 @@
-"""EncodeBench encoder-track commands (no model call, no network).
+"""EncodeBench encoder-track commands.
+
+Only ``content-read read`` calls a model.
 
     python -m axiom_encode.harness.encodebench_cli facts ...
     python -m axiom_encode.harness.encodebench_cli report ...
     python -m axiom_encode.harness.encodebench_cli encoder-track ...
+    python -m axiom_encode.harness.encodebench_cli kit-records ...
     python -m axiom_encode.harness.encodebench_cli reference ...
+    python -m axiom_encode.harness.encodebench_cli content-read ...
+    python -m axiom_encode.harness.encodebench_cli check-cases ...
+    python -m axiom_encode.harness.encodebench_cli engine-cases ...
 
 ``facts`` builds the fact table (JSON lines) from queue ``results.jsonl``
 files, ``eval-suite`` outputs and/or local A/B attempt record files. ``report`` cuts it into sliced tables
 and one ``/ops`` summary row. ``encoder-track`` pairs two encoder arms of one
 suite, from ``eval-suite`` outputs or (``--input local``) from local A/B
-attempt records. ``reference`` folds one run of the reference set (or the
-stored queue attempts of a runtime that match its pins) into one ledger row
-with a paired comparison to the previous row. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
+attempt records. ``kit-records`` writes those records from a finished A/B kit
+folder, or the replay records of a kit that runs the reviewer on known cases. ``reference`` folds one run of the reference set (or the stored queue
+attempts of a runtime that match its pins, or one run of a kit arm) into one
+ledger row with a paired comparison to an earlier row. ``content-read`` samples
+reviewed passes for blind readers and folds their votes. ``check-cases`` runs a
+validator check on stored modules with a known answer. ``engine-cases`` computes
+one output of landed modules on the engine, against the answer of the text. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
 they read local files and write only the paths given.
 """
 
@@ -22,14 +32,24 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from axiom_encode import __version__
+from axiom_encode.harness import encodebench_engine_cases as engine_cases
+from axiom_encode.harness.encodebench_check_cases import BAD, load_index, run_case
+from axiom_encode.harness.encodebench_check_cases import summary as check_summary
+from axiom_encode.harness.encodebench_content_cli import (
+    add_content_read,
+    add_engine_check,
+)
 from axiom_encode.harness.encodebench_encoder_track import (
     fold_encoder_track,
     render_encoder_track_markdown,
 )
+from axiom_encode.harness.encodebench_engine_check import PolicyTree, engine_runner
 from axiom_encode.harness.encodebench_facts import (
     eval_suite_facts,
     join_oracle_classes,
@@ -37,6 +57,15 @@ from axiom_encode.harness.encodebench_facts import (
     load_admitted_eval_suites,
     queue_fact,
     read_queue_records,
+)
+from axiom_encode.harness.encodebench_kit import (
+    build_kit_run,
+    corpus_texts,
+    kit_runs,
+    load_kit,
+    reference_deviations,
+    reference_outcomes,
+    write_kit_run,
 )
 from axiom_encode.harness.encodebench_local_ab import (
     fold_local_encoder_track,
@@ -46,6 +75,7 @@ from axiom_encode.harness.encodebench_local_ab import (
 )
 from axiom_encode.harness.encodebench_reference import (
     RESULTS_FILE_KEY,
+    Reference,
     append_ledger,
     build_run,
     check_manifest,
@@ -69,6 +99,17 @@ from axiom_encode.harness.encodebench_report import (
     slice_rates,
     stage_fail_rates,
     stage_shares,
+)
+from axiom_encode.harness.encodebench_reviewer_replay import (
+    load_cases,
+    read_kit,
+    summarize,
+)
+from axiom_encode.harness.encodebench_starts import (
+    NO_RELEASE,
+    BoundRelease,
+    StartsError,
+    bind_release,
 )
 from axiom_encode.harness.encodebench_tags import UnitTags, compute_tags
 from axiom_encode.harness.eval_board import EvalBoardError
@@ -294,18 +335,190 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
     return 0
 
 
+def _reviewer_kit_records(args: argparse.Namespace) -> int:
+    """The records of a kit that replays the reviewer on known cases."""
+    if args.arm or args.run or args.runner_name:
+        raise ValueError("--arm, --run and --runner-name are for a kit of the encoder")
+    if not (args.check or args.out_dir):
+        raise ValueError("--reviewer-cases needs --out-dir (or --check)")
+    cases = load_cases(args.reviewer_cases)
+    backends = sorted(path.stem for path in (args.kit / "results").glob("*.jsonl"))
+    if not backends:
+        raise ValueError("the kit has no results")
+    options = {
+        "reason_column": args.reason_column,
+        "cli_version": args.cli_version,
+        "cli_sha256": args.cli_sha256,
+    }
+    # Every backend is read before the first file is written.
+    runs = {name: read_kit(args.kit, name, cases, **options) for name in backends}
+    for name, run in runs.items():
+        if not args.check:
+            args.out_dir.mkdir(parents=True, exist_ok=True)
+            (args.out_dir / f"reviewer-{name}.jsonl").write_text(
+                "".join(json.dumps(r, sort_keys=True) + "\n" for r in run.records),
+                encoding="utf-8",
+            )
+        line = {"backend": name, "written": not args.check, **summarize(run)}
+        print(json.dumps(line, sort_keys=True))
+    return 0
+
+
+def cmd_kit_records(args: argparse.Namespace) -> int:
+    if args.reviewer_cases:
+        return _reviewer_kit_records(args)
+    kit = load_kit(args.kit)
+    texts = corpus_texts(kit, load_corpus_texts)
+    runs = [
+        (arm, run)
+        for arm, run in kit_runs(kit)
+        if args.arm in (None, arm) and args.run in (None, run)
+    ]
+    if not runs and args.check:
+        # Before the run: the units, texts and pins must already give records.
+        runs = [(arm, "r1") for arm in kit.config["arms"] if args.arm in (None, arm)]
+    if not runs:
+        raise ValueError("the kit has no attempt folder for that arm and run")
+    for arm, run in runs:
+        built = build_kit_run(
+            kit, arm, run, texts, runner_name=args.runner_name or "sol"
+        )
+        if args.check:
+            built.check()
+        else:
+            write_kit_run(kit, built, args.out_dir or kit.root / "records")
+        print(
+            json.dumps(
+                {
+                    "file": built.file_name,
+                    "run_id": built.run_id,
+                    "records": built.by_status(),
+                    "left_out": built.left_out,
+                    "written": not args.check,
+                },
+                sort_keys=True,
+            )
+        )
+    return 0
+
+
+def _starts_file(args: argparse.Namespace) -> Path | None:
+    """``--starts``, else ``<reference>.starts.yaml`` beside ``<reference>.expect.yaml``."""
+    if args.starts:
+        return args.starts
+    name = args.reference.name
+    beside = args.reference.with_name(name.replace(".expect.yaml", ".starts.yaml"))
+    return beside if beside.name != name and beside.is_file() else None
+
+
+def _start_release(
+    args: argparse.Namespace, reference: Reference, corpus: Path, kept: Any
+) -> BoundRelease:
+    """The pinned release for the start audit, or the reason why there is none.
+
+    ``--trust-roots`` asks for the audit, so a release that does not fit then
+    refuses. With ``kept``, the key file that the run or kit used, it makes the
+    starts "not measured", and the rest of the row stands.
+    """
+    if reference.starts is None:
+        return NO_RELEASE
+    pins = reference.pins["corpus"]
+    if args.trust_roots:
+        return bind_release(corpus, pins, args.trust_roots)
+    if kept is None:
+        return NO_RELEASE
+    try:
+        return bind_release(corpus, pins, Path(kept).expanduser())
+    except StartsError as exc:
+        # The detail can hold a local path, so it stays out of the row.
+        print(f"encodebench: starts not measured: {exc}", file=sys.stderr)
+        return "the corpus release or its key file is gone or does not fit"
+
+
+def _kit_row(args: argparse.Namespace, reference, manifest_sha: str) -> dict[str, Any]:
+    """The reference row of one run of one arm of a kit."""
+    if not (args.arm and args.run):
+        raise ValueError("--kit needs --arm and --run")
+    kit = load_kit(args.kit)
+    if (args.arm, args.run) not in kit_runs(kit):
+        raise ValueError(f"the kit has no run {args.run!r} of arm {args.arm!r}")
+    deviations = reference_deviations(kit, args.arm, reference)
+    texts = corpus_texts(kit, load_corpus_texts)
+    run = build_kit_run(
+        kit, args.arm, args.run, texts, runner_name=reference.pins["runner"]["name"]
+    )
+    release = _start_release(
+        args,
+        reference,
+        Path(kit.config["corpus"]).expanduser(),
+        kit.config.get("trust_roots"),
+    )
+    outcomes = reference_outcomes(run, reference, texts, release)
+    version, commit = kit.encoder(args.arm)
+    wanted = set(reference.citations)
+    starts = [
+        r["timing"]["started_at"][:10]
+        for r in run.records
+        if r["kind"] == "attempt" and r["unit"]["citation"] in wanted
+    ]
+    if not starts:
+        raise ValueError("the kit run has no attempt of a reference unit")
+    extra: dict[str, Any] = {
+        "kit": {
+            "name": kit.name,
+            "arm": args.arm,
+            "run": args.run,
+            "settings": kit.settings(args.arm),
+            "pin_deviations": deviations,
+            "freeze_sha256": kit.freeze_sha256,
+            "folded_with": __version__,
+        }
+    }
+    if args.backfilled:
+        extra["backfill"] = {
+            "backfilled_on": date.today().isoformat(),
+            "source_kit": kit.name,
+            "caveats": list(args.caveat or []),
+        }
+    return fold_row(
+        reference,
+        outcomes,
+        origin="kit",
+        encoder={"version": version, "commit": commit},
+        run_date=max(starts),
+        run_id=run.run_id,
+        manifest_sha256=manifest_sha,
+        extra=extra,
+    )
+
+
 def cmd_reference(args: argparse.Namespace) -> int:
-    reference = load_reference(args.reference)
+    reference = load_reference(args.reference, _starts_file(args))
     manifest_sha = check_manifest(reference, args.suite_manifest)
-    if bool(args.run_dir) == bool(args.queue_results):
-        raise ValueError("give exactly one of --run-dir and --queue-results")
-    if args.run_dir:
+    if sum(map(bool, (args.run_dir, args.queue_results, args.kit))) != 1:
+        raise ValueError("give exactly one of --run-dir, --queue-results and --kit")
+    if (args.backfilled or args.arm or args.run) and not args.kit:
+        raise ValueError("--arm, --run and --backfilled need --kit")
+    if args.caveat and not args.backfilled:
+        raise ValueError("--caveat needs --backfilled")
+    if args.kit:
+        row = _kit_row(args, reference, manifest_sha)
+    elif args.run_dir:
         if not args.corpus:
             raise ValueError("--run-dir needs --corpus (the pinned corpus clone)")
         texts = load_corpus_texts(
             args.corpus / "data" / "corpus" / "provisions", reference.citations
         )
-        run = build_run(args.run_dir, reference, args.suite_manifest, texts)
+        runtime = json.loads(
+            (args.run_dir / "freeze.json").read_text(encoding="utf-8")
+        ).get("runtime")
+        release = _start_release(
+            args,
+            reference,
+            args.corpus,
+            Path(runtime) / "signing-trust-roots.json" if runtime else None,
+        )
+        run = build_run(args.run_dir, reference, args.suite_manifest, texts, release)
         write_records(args.records_out or args.run_dir / "records.jsonl", run.records)
         state = run.freeze["state"]
         starts = [
@@ -398,20 +611,36 @@ def cmd_reference(args: argparse.Namespace) -> int:
             manifest_sha256=manifest_sha,
             extra={"stored_selection": {**meta, "source_texts": len(texts or {})}},
         )
+    # A context_incomplete unit is final without a measurement: a resumed run
+    # stops at it again, so it does not make the row partial.
+    open_units = row["units"] - row["units_measured"] - row["context_incomplete"]
     if (
-        row["origin"] == "run"
-        and row["units_measured"] < row["units"]
+        row["origin"] in ("run", "kit")
+        and open_units
         and args.ledger
         and not args.dry_run
         and not args.allow_partial
     ):
         raise ValueError(
-            f"{row['units'] - row['units_measured']} units are not measured yet; "
+            f"{open_units} units are not measured yet; "
             "resume the run first, or pass --allow-partial (the ledger keeps one "
-            "run row per version)"
+            "row per run id)"
+        )
+    if (
+        row["origin"] in ("run", "kit")
+        and row["starts"]
+        and row["starts"]["not_measured"]
+        and args.ledger
+        and not args.dry_run
+        and not args.allow_partial
+    ):
+        raise ValueError(
+            f"the starts are not measured: {row['starts']['not_measured']}; give "
+            "--trust-roots, or pass --allow-partial (the ledger keeps one row per "
+            "run id)"
         )
     ledger_rows = read_ledger(args.ledger) if args.ledger else []
-    previous = previous_row(ledger_rows, row)
+    previous = previous_row(ledger_rows, row, run_id=args.compare_to)
     if previous is not None:
         row["comparison"] = compare_rows(previous, row)
     site = None
@@ -431,7 +660,9 @@ def cmd_reference(args: argparse.Namespace) -> int:
         k: row[k]
         for k in (
             "origin",
+            "run_id",
             "units_measured",
+            "context_incomplete",
             "attempts",
             "gate_passes",
             "substantive_passes",
@@ -444,10 +675,49 @@ def cmd_reference(args: argparse.Namespace) -> int:
         )
     }
     summary["version"] = row["encoder"]["version"]
+    summary["commit"] = row["encoder"]["commit"]
     summary["controls_refused_correctly"] = row["controls"]["refused_correctly"]
+    summary["starts"] = row["starts"]
     summary["comparison"] = row["comparison"]
     print(json.dumps(summary, sort_keys=True))
     return 0
+
+
+def cmd_check_cases(args: argparse.Namespace) -> int:
+    index = load_index(args.index)
+    cases = [c for c in index.cases if args.only is None or args.only in c.case_id]
+    if not cases:
+        raise ValueError("no case has that text in its id")
+    release: BoundRelease = NO_RELEASE
+    if args.corpus and args.trust_roots and index.corpus:
+        release = bind_release(args.corpus, index.corpus, args.trust_roots)
+    lines = [run_case(case, args.bundle, release) for case in cases]
+    for line in lines:
+        print(json.dumps(line, sort_keys=True))
+    print(json.dumps(check_summary(index, lines), sort_keys=True))
+    return 1 if any(line["result"] in BAD for line in lines) else 0
+
+
+def cmd_engine_cases(args: argparse.Namespace) -> int:
+    index = engine_cases.load_index(args.index)
+    cases = [c for c in index.cases if args.only is None or args.only in c.case_id]
+    if not cases:
+        raise ValueError("no case has that text in its id")
+    commit = args.policy_commit
+    if commit is not None:  # an empty name is an error, not the default
+        commit = engine_cases.full_commit(args.policy_repo, commit)
+    engines = [engine_runner(path) for path in args.engine]
+    lines = []
+    with tempfile.TemporaryDirectory() as work:
+        tree = PolicyTree(Path(work), args.policy_repo, commit or "")
+        for case in cases:
+            line = engine_cases.run_case(
+                case, args.bundle, args.policy_repo, tree, engines, commit
+            )
+            lines.append(line)
+            print(json.dumps(line, sort_keys=True), flush=True)
+    print(json.dumps(engine_cases.summary(index, lines), sort_keys=True))
+    return 1 if any(line["result"] in engine_cases.BAD for line in lines) else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -547,6 +817,37 @@ def build_parser() -> argparse.ArgumentParser:
     track.add_argument("--markdown-out", type=Path)
     track.set_defaults(func=cmd_encoder_track)
 
+    kit = sub.add_parser(
+        "kit-records",
+        help="write records/<arm>-<run>.jsonl of a finished A/B kit (after post.sh)",
+    )
+    kit.add_argument("--kit", type=Path, required=True, help="folder with config.json")
+    kit.add_argument("--arm", help="only this arm (default: every arm)")
+    kit.add_argument("--run", help="only this run, r1, r2, ... (default: every run)")
+    kit.add_argument("--runner-name", help="runner.name of the records (default: sol)")
+    kit.add_argument(
+        "--out-dir",
+        type=Path,
+        help="default <kit>/records; required with --reviewer-cases",
+    )
+    kit.add_argument(
+        "--check",
+        action="store_true",
+        help="build and validate the records, write nothing; also before the run",
+    )
+    kit.add_argument(
+        "--reviewer-cases",
+        type=Path,
+        help="the kit replays the reviewer: the index of its known cases",
+    )
+    kit.add_argument(
+        "--reason-column",
+        help="(--reviewer-cases) SCORES.tsv column: does the no name the known fault?",
+    )
+    kit.add_argument("--cli-version", help="(--reviewer-cases) of the model CLI")
+    kit.add_argument("--cli-sha256", help="(--reviewer-cases) of the model CLI")
+    kit.set_defaults(func=cmd_kit_records)
+
     ref = sub.add_parser(
         "reference", help="fold a reference-set run (or stored attempts) into a row"
     )
@@ -560,7 +861,37 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("benchmarks/encodebench_reference_v1.yaml"),
     )
+    ref.add_argument(
+        "--starts",
+        type=Path,
+        help="start expectations of a v1 reference file "
+        "(default: <reference>.starts.yaml beside <reference>.expect.yaml)",
+    )
+    ref.add_argument(
+        "--trust-roots",
+        type=Path,
+        help="signing-trust-roots.json that checks the corpus release for the "
+        "start audit (default: the one of the run's runtime or of the kit)",
+    )
     ref.add_argument("--run-dir", type=Path, help="run folder of run_reference.py")
+    ref.add_argument("--kit", type=Path, help="A/B kit that ran the reference units")
+    ref.add_argument("--arm", help="(--kit) the arm")
+    ref.add_argument("--run", help="(--kit) the run, r1, r2, ...")
+    ref.add_argument(
+        "--backfilled",
+        action="store_true",
+        help="(--kit) mark the row as added after the fact",
+    )
+    ref.add_argument(
+        "--caveat",
+        action="append",
+        help="(--backfilled) a limit of the row; repeatable",
+    )
+    ref.add_argument(
+        "--compare-to",
+        metavar="RUN_ID",
+        help="compare with this ledger row (default: the last earlier runtime)",
+    )
     ref.add_argument(
         "--corpus",
         type=Path,
@@ -595,9 +926,37 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument(
         "--allow-partial",
         action="store_true",
-        help="append a run row with unmeasured units to the ledger",
+        help="append a run or kit row with unmeasured units or starts to the ledger",
     )
     ref.set_defaults(func=cmd_reference)
+
+    check = sub.add_parser(
+        "check-cases", help="stored modules against the answer a check must give"
+    )
+    check.add_argument("--index", type=Path, required=True)
+    check.add_argument("--bundle", type=Path, required=True, help="the stored files")
+    check.add_argument("--only", metavar="TEXT", help="cases whose id holds this text")
+    check.add_argument("--corpus", type=Path, help="corpus clone, for a start check")
+    check.add_argument("--trust-roots", type=Path, help="key file of the release")
+    check.set_defaults(func=cmd_check_cases)
+
+    engine = sub.add_parser(
+        "engine-cases", help="landed modules on the engine, against the text's answer"
+    )
+    engine.add_argument("--index", type=Path, required=True)
+    engine.add_argument("--bundle", type=Path, required=True, help="the case files")
+    engine.add_argument("--policy-repo", type=Path, required=True)
+    engine.add_argument(
+        "--policy-commit", help="the commit to judge; the default is that of each case"
+    )
+    engine.add_argument(
+        "--engine", type=Path, required=True, action="append", help="may stand twice"
+    )
+    engine.add_argument("--only", metavar="TEXT", help="cases whose id holds this text")
+    engine.set_defaults(func=cmd_engine_cases)
+
+    add_content_read(sub)
+    add_engine_check(sub)
     return parser
 
 

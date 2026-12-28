@@ -472,6 +472,62 @@ def test_live_generate_event_carries_try_timing(tmp_path):
     assert generate.attrs["encode_loop_timing"] == loop_timing
 
 
+@pytest.mark.parametrize(
+    ("passed", "issues", "status", "reason"),
+    [
+        (True, [], "passed", None),
+        (False, ["a defect"], "failed", "reviewer_rejected"),
+        (False, [], "failed", "reviewer_rejected"),
+        (False, ["review_incomplete: a reason"], "error", "review_incomplete"),
+        (False, ["review_incomplete formula"], "failed", "reviewer_rejected"),
+        (
+            False,
+            ["review_incomplete: a reason", "a defect"],
+            "failed",
+            "reviewer_rejected",
+        ),
+    ],
+)
+def test_an_incomplete_review_is_no_refusal_in_the_run_log(
+    passed, issues, status, reason
+):
+    stage = rx._review_stage(passed, issues)
+
+    assert (stage["status"], stage["reason_code"]) == (status, reason)
+
+
+@pytest.mark.parametrize(
+    ("score", "status", "reason"),
+    [(None, "error", "review_incomplete"), (3.0, "failed", "reviewer_rejected")],
+)
+def test_a_review_with_a_score_is_never_incomplete_in_the_run_log(
+    score, status, reason
+):
+    from axiom_encode.cli import _review_results_from_eval_metrics
+
+    metrics = SimpleNamespace(
+        compile_pass=True,
+        ci_pass=True,
+        ungrounded_numeric_count=0,
+        compile_issues=[],
+        ci_issues=[],
+        grounding=[],
+        generalist_review_pass=False,
+        generalist_review_score=score,
+        generalist_review_issues=["review_incomplete: a reason"],
+        policyengine_score=None,
+    )
+    live = rx._gate_events_from_metrics(metrics)
+    stored = rx.synthesize_backfill_events(
+        _fake_run(review_results=_review_results_from_eval_metrics(metrics)), None
+    )
+
+    (event,) = [event for event in live if event["stage"] == "gate.review"]
+    assert (event["status"], event["reason_code"]) == (status, reason)
+    (event,) = [event for event in stored if event.stage == "gate.review"]
+    assert (event.status, event.reason_code) == (status, reason)
+
+
 def test_live_generate_event_without_timing_records_nulls(tmp_path):
     result = SimpleNamespace(success=True, output_file="/tmp/out.yaml", metrics=None)
     rx.emit_live_encode_events(result, "untimed", {}, log_dir=tmp_path)
