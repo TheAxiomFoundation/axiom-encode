@@ -1196,17 +1196,33 @@ def related(row: str, citation: str) -> bool:
     )
 
 
-def test_the_export_blocks_exactly_what_check_calls_not_free(store):
+def test_the_export_blocks_exactly_what_check_calls_not_free(store, clock):
     """Known-bad on main (a ready member of an assigned package): for every
-    unit of a synthetic queue, its parents, a child and a unit outside, and
+    unit of a synthetic queue, its parents, a child and units outside, and
     for every reader, a tree row of the export applies to the unit exactly
-    when ``queue check`` with that person says it is not free."""
+    when ``queue check`` with that person says it is not free.
+
+    The queue has an unassigned package in every lease state, assigned
+    packages (one paused, one ``one_attempt``, one with an expired
+    ``reserved`` lease), units nested across packages (``e``, ``e/sec``,
+    ``e/sec/p``) and a live direct claim outside the queue."""
 
     queue = make_queue(store)
     snap = [f"{DOC}/{n}" for n in ("ready", "leased", "refused", "encoding")]
     tanf = [f"{B}/p1", f"{B}/p2"]
     wic = [f"{C}/x/once", f"{C}/y"]
-    seed(queue, {"snap-us-az": snap, "tanf-us-az": tanf, "wic-us-az": wic})
+    nested = base.cite("e")
+    seed(
+        queue,
+        {
+            "snap-us-az": snap,
+            "tanf-us-az": tanf,
+            "wic-us-az": wic,
+            "medicaid-us-az": [nested],
+            "ccdf-us-az": [f"{nested}/sec", f"{base.cite('f')}/once"],
+            "liheap-us-az": [f"{nested}/sec/p", base.cite("g")],
+        },
+    )
     ready, _leased, refused, encoding = snap
     leases = {
         x["citation"]: x["lease_id"]
@@ -1217,21 +1233,40 @@ def test_the_export_blocks_exactly_what_check_calls_not_free(store):
         refused, "refused", lease_id=leases[refused], category="x/y", **base.ME
     )
     queue.heartbeat({encoding: leases[encoding]}, encoding=True, **base.ME)
+    # A reserved lease in a package assigned later, which then expires.
+    [short] = claim(queue, package="tanf-us-az", count=1, lease_seconds=60)
+    assert short["citation"] == tanf[0]
+    clock.advance(600)
     queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
     queue.set_package_policy("wic-us-az", person="alice", assigned_to="bob")
+    queue.set_package_policy(
+        "ccdf-us-az", person="alice", assigned_to="erin", one_attempt=True
+    )
+    queue.set_package_policy("liheap-us-az", person="alice", assigned_to="frank")
+    queue.set_package_status("liheap-us-az", "paused", person="alice")
     [lease] = queue.claim(
         machine="m2", person="bob", encoder_version=V1, package="wic-us-az"
     )
     assert lease["citation"] in wic
-    units = set(snap + tanf + wic)
+    outside = "us-nh/manual/dhhs/fam/600/601"
+    queue.init_claims(person="alice")
+    queue.claim_citation(
+        outside, machine="direct-line", person="bob", encoder_version=V1, hold_hours=6
+    )
+    units = {*snap, *tanf, *wic, nested, f"{nested}/sec", f"{nested}/sec/p"}
+    units.update([f"{base.cite('f')}/once", base.cite("g")])
     for unit in list(units):
         # Every parent that is a citation (``us-az/manual`` is not one).
         units.update(x for x in model.citation_ancestors(unit) if x.count("/") >= 2)
         units.add(f"{unit}/child")
-    units.add("us-nh/manual/dhhs/fam/600/601")
-    for person in (None, "alice", "bob", "carol", "dave"):
+    units.update(
+        [outside, f"{outside}/a", "us-nh/manual/dhhs/fam/600", "us-nh/manual/x/y"]
+    )
+    for person in (None, "alice", "bob", "carol", "dave", "erin", "frank"):
         rows = [r["unit"] for r in export_rows(queue, person=person)]
         for unit in sorted(units):
             blocked = any(related(row, unit) for row in rows)
             free = queue.check(unit, person=person)["free"]
             assert blocked is not free, (person, unit, rows)
+    # The reader's own packages leave rows out: the exemption is exercised.
+    assert len(export_rows(queue, person="erin")) < len(export_rows(queue))

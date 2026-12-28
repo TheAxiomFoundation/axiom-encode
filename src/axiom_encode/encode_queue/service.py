@@ -1749,8 +1749,9 @@ class EncodeQueue:
         if assigned:
             # A member of a package assigned to another person blocks every
             # other party (``check``, a direct claim). A member that has a
-            # row already keeps it; a plain ``ready`` one gets this row, from
-            # the first such package in rank order.
+            # row already keeps it; a plain ``ready`` one gets this row.
+            # ``apply_build`` keeps a unit in one package only (the first by
+            # rank); ``seen`` keeps a hand-edited store to one row too.
             for package in work.ranked():
                 assignee = package.get("assigned_to")
                 if assignee is None or assignee == person:
@@ -1771,8 +1772,8 @@ class EncodeQueue:
                             "category": "",
                             "candidate_pr": None,
                             "assigned_to": assignee,
-                            "updated_at": (units or {}).get("built_at")
-                            or model.format_time(now),
+                            # ``validate_units`` requires a parsed time.
+                            "updated_at": units["built_at"],
                             "match": model.EXPORT_MATCH_TREE,
                         }
                     )

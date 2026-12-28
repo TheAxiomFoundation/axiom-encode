@@ -737,17 +737,20 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   it and below it. So the export writes a `central-assigned` row with `match`
   `tree` for each such member that has no other row (a `ready` member with no
   attempt). A member that has a row already (claimed, encoding, decided or
-  attempted) keeps that row and its class, and has no second row. A unit
-  that is a member of two assigned packages has one row, from the first
-  package in rank order. `--person P` leaves out the members of packages
+  attempted) keeps that row and its class, and has no second row
+  (`apply_build` keeps a unit in one package only, the first by rank).
+  `--person P` leaves out the members of packages
   assigned to `P`, as `queue check --person P` judges them; without it every
   assigned package gives rows. Machine 1 encodes outside the packages, so its
   export runs without `--person`.
 - **Schema.** `central-assigned` is a new class value, and the schema stays
-  `attempts-export/v1`. `read_hold_file` takes `class` as a label and checks
-  no list of values, and machine 1's filter skips each row with the class as
-  its rule. A reader that keeps a closed list of `central-*` classes must add
-  this one.
+  `attempts-export/v1`. `read_hold_file` checks a class only as text: not
+  empty and at most `MAX_HOLD_CLASS` characters, with no list of values.
+  Today machine 1's filter does not read the export. The planned filter
+  wiring (step 2 of "How machine 1 uses the export", outside this
+  repository) is to skip each row with the class as its rule and to block
+  every `central-*` class under the tree rule. A reader that keeps a closed
+  list of `central-*` classes must add this one.
 - A row names one unit, and its `match` column says how far it reaches.
   Every row is `tree` today: it blocks the unit, every unit above it and
   every unit below it, as the queue's own tree rule does. A filter that
