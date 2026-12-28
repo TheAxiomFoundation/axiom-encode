@@ -67,6 +67,7 @@ _ALIKE = re.compile(
 #: The engine rounds a number with more digits.
 _DIGITS = 15
 _TEXT = "tag:yaml.org,2002:str"
+_A_DAY = "tag:yaml.org,2002:timestamp"
 
 
 #: The engine's reader is built on libyaml, and so is this one.
@@ -78,12 +79,7 @@ class NotRead(ValueError):
 
 
 def _not_read(sign: str, at: yaml.Event | yaml.Node) -> NotRead:
-    line = at.start_mark.line + 1
-    return NotRead(
-        f"{sign} in line {line}: PyYAML and the engine may read it in two ways. Write "
-        "text and days in quotes, numbers like 1000 or 0.5, and leave out what has no "
-        "value"
-    )
+    return NotRead(f"{sign} in line {at.start_mark.line + 1}")
 
 
 class _LawFile(_LIBYAML or yaml.SafeLoader):
@@ -91,8 +87,9 @@ class _LawFile(_LIBYAML or yaml.SafeLoader):
         made = super().construct_mapping(node, deep)
         if len(made) < len(node.value):
             raise _not_read("a key that is there twice, in the table", node)
-        if any(isinstance(key, date) for key in made):  # For the engine it's text.
-            raise _not_read("a key that is a day without quotes, in the table", node)
+        for key, _ in node.value:
+            if key.tag == _A_DAY:  # For the engine it's text.
+                raise _not_read("a key that is a day without quotes", key)
         return made
 
 
@@ -136,12 +133,10 @@ def load_law_file(text: bytes) -> tuple[Any, tuple[tuple[str, str], ...]]:
     return data, tuple(dict.fromkeys(shown))
 
 
-def _text(value: Any, what: str) -> str:
-    """``value``, if PyYAML takes it for text: a report has to say what the file says."""
+def _quotes(value: Any) -> str:
+    """The advice for a field of text, where quotes are all that it needs."""
 
-    if not isinstance(value, str):
-        raise NotRead(f"{what} is {value} for PyYAML, and no text: write it in quotes")
-    return value
+    return "; write it in quotes" if isinstance(value, bool | int | float) else ""
 
 
 def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
@@ -153,7 +148,10 @@ def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
         )
         source = module.get("source_verification")
         if isinstance(source, Mapping):
-            _text(source.get("corpus_citation_path", ""), "corpus_citation_path")
+            path = source.get("corpus_citation_path", "")
+            if not isinstance(path, str):
+                sign = f"corpus_citation_path is {path} for PyYAML, and no text"
+                raise NotRead(sign + _quotes(path))
     else:
         yield "", "a module that isn't a mapping"
     for rule in rules if isinstance(rules, list) else ():
@@ -164,16 +162,21 @@ def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
 
 
 def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
-    name, kind = _text(rule.get("name", ""), "the name of a rule"), rule.get("kind")
+    name, kind = rule.get("name", ""), rule.get("kind")
+    other = "a name that isn't one word"
+    if not isinstance(name, str):  # A report has to say it as the file does.
+        raise NotRead(other)
     if not _NAME.fullmatch(name):
-        yield "a name that isn't one word"
+        yield other
     if not isinstance(kind, str) or kind not in RULES:
         yield f"the kind {kind}"
         return
     yield from (f"the key {key}" for key in rule if key not in RULES[kind])
     for key in _TEXTS:
         if key in rule and not isinstance(rule[key], str):
-            yield f"a value of {key} that isn't text"
+            # An entity has to be one word, and 5 in quotes isn't.
+            advice = "" if key == "entity" else _quotes(rule[key])
+            yield f"a value of {key} that isn't text{advice}"
         elif key == "entity" and not _NAME.fullmatch(rule.get(key, "none")):
             # The engine copies it into a text of its own, where a line break counts.
             yield "an entity that isn't one word"
@@ -211,14 +214,18 @@ def _of_a_version(version: Mapping[Any, Any]) -> Iterator[str]:
     for key in ("effective_from", "effective_to"):
         day = version.get(key, "0001-01-01")
         if not isinstance(day, str) or not is_a_day(day):
-            none = "; without a last day, leave the line out" * (day is None)
-            yield f"a value of {key} that isn't a day in quotes{none}"
+            empty = key == "effective_to" and day in (None, "")
+            advice = "; without a last day, leave the line out" if empty else ""
+            yield f"a value of {key} that isn't a day in quotes{advice}"
     formula = version.get("formula", "")
     if not isinstance(formula, str | int | float):
         yield "a formula that is neither text nor a number"
     elif isinstance(formula, float) and "e" in str(formula):
         # The assembler takes a number as Python writes it.
-        yield f"a formula that is {formula} for Python: write it in quotes"
+        yield (
+            f"a formula that is {formula} for Python; write the decimal number in "
+            "quotes, as it stands in the file"
+        )
     if not isinstance(version.get("values", {}), Mapping):
         yield "values that aren't a table"
     # False and 0 are formulas.

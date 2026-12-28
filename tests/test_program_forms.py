@@ -225,15 +225,18 @@ rules:
         ("name: pay", "name: !!str pay", "the tag tag:yaml.org,2002:str in line 4"),
         ("name: pay", "name: on", "on without quotes in line 4"),
         # A report would say True or None here, and not what the file says.
-        ("name: pay", "name: true", "the name of a rule is True for PyYAML, and no "),
-        ("name: pay", "name: 5", "the name of a rule is 5 for PyYAML, and no text"),
-        ("name: pay", "name: ", "the name of a rule is None for PyYAML, and no text"),
+        ("name: pay", "name: true", "a name that isn't one word"),
+        ("name: pay", "name: ", "a name that isn't one word"),
         (
             "us-xx/manual/other",
             "123",
             "corpus_citation_path is 123 for PyYAML, and no ",
         ),
-        ("{here: 1}", "{2026-01-01: 1}", "a key that is a day without quotes, in the "),
+        (
+            "{here: 1}",
+            "{2026-01-01: 1}",
+            "a key that is a day without quotes in line 7",
+        ),
         ("name: pay", "name: pay, name: other", "a key that is there twice, in the "),
         ("{here: 1}", "{here: 1, 1: a, true: b}", "a key that is there twice, in the "),
         # PyYAML reads 8 here, and the engine 10.
@@ -281,7 +284,6 @@ def test_a_file_that_two_readers_may_take_in_two_ways_is_not_read(
     assert pa.run_programs(["assemble", *TOOLS, *options, "--dry-run"]) == 2
     said = capsys.readouterr().err
     assert f"other.yaml: {sign}" in said
-    assert "in quotes" in said
     # Outside the pool it stops nothing.
     program.map(pool=[f"{MANUAL}/root"])
     assert program.reasons() == []
@@ -314,30 +316,101 @@ def test_what_both_readers_take_alike_is_read(written: str, instead: str) -> Non
 
 
 @pytest.mark.parametrize(
-    ("version", "form"),
+    ("written", "instead", "message"),
+    [
+        ("name: pay", "name: 5", "a name that isn't one word"),
+        (
+            "{proof: {here: 1}}",
+            "{proof: {first: 1, first: 2}}",
+            "a key that is there twice, in the table in line 7",
+        ),
+        ("unit: USD,", "source: !!str 'a note',", f"the tag {forms._TEXT} in line 5"),
+        (
+            "{proof: {here: 1}}",
+            "{\n     first: 1,\n     2026-05-20: 2}",
+            "a key that is a day without quotes in line 9",
+        ),
+        (
+            "us-xx/manual/other",
+            "123",
+            "corpus_citation_path is 123 for PyYAML, and no text; write it in quotes",
+        ),
+        (
+            "us-xx/manual/other",
+            "~",
+            "corpus_citation_path is None for PyYAML, and no text",
+        ),
+    ],
+)
+def test_a_file_is_not_read_with_these_words(
+    written: str, instead: str, message: str
+) -> None:
+    assert written in PAGE
+    with pytest.raises(forms.NotRead) as error:
+        forms.load_law_file(PAGE.replace(written, instead, 1).encode())
+    assert str(error.value) == message
+
+
+@pytest.mark.parametrize(
+    ("written", "instead", "form"),
     [
         (
-            "effective_from: 2026-01-01, formula: 5",
+            "effective_from: '2026-01-01', formula",
+            "effective_from: ~, effective_to: '2026-12-31', formula",
+            "a value of effective_from that isn't a day in quotes",
+        ),
+        (
+            "effective_from: '2026-01-01', formula",
+            "effective_from: 2026-01-01, formula",
             "a value of effective_from that isn't a day in quotes",
         ),
         *(
             (
-                f"effective_from: '2026-01-01', effective_to: {nothing}, formula: 5",
+                "formula: 5",
+                f"effective_to: {nothing}, formula: 5",
                 "a value of effective_to that isn't a day in quotes; without a last day, "
                 "leave the line out",
             )
-            for nothing in ("~", "")
+            for nothing in ("~", "", "''")
         ),
         (
-            "effective_from: '2026-01-01', formula: 0.00001",
-            "a formula that is 1e-05 for Python: write it in quotes",
+            "formula: 5",
+            "formula: 0.00001",
+            "a formula that is 1e-05 for Python; write the decimal number in quotes, as "
+            "it stands in the file",
         ),
+        *(
+            (
+                "dtype: Money",
+                f"dtype: {word}",
+                "a value of dtype that isn't text; write it in quotes",
+            )
+            for word in ("true", "5", "0.5")
+        ),
+        ("dtype: Money", "dtype: [Money]", "a value of dtype that isn't text"),
+        ("entity: Household", "entity: 5", "a value of entity that isn't text"),
     ],
 )
-def test_the_form_says_what_to_write_instead(version: str, form: str) -> None:
-    text = PAGE.replace("effective_from: '2026-01-01', formula: 5", version)
-    assert text != PAGE
+def test_a_form_is_refused_with_these_words(
+    written: str, instead: str, form: str
+) -> None:
+    assert written in PAGE
+    text = PAGE.replace(written, instead, 1)
     assert forms.load_law_file(text.encode())[1] == (("pay", form),)
+
+
+@pytest.mark.parametrize(
+    ("written", "instead"),
+    [
+        ("us-xx/manual/other", "'123'"),
+        ("formula: 5", "formula: '0.00001'"),
+        ("dtype: Money", "dtype: '5'"),
+    ],
+)
+def test_the_advice_is_enough(written: str, instead: str) -> None:
+    text = PAGE.replace(written, instead, 1)
+    assert text != PAGE
+    assert forms.load_law_file(text.encode())[1] == ()
 
 
 def test_without_the_reader_of_the_engine_no_file_is_read(
