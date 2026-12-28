@@ -26067,33 +26067,50 @@ def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
 # that member and of nothing else: "A SNAP budgetary unit gets a standard medical
 # deduction if at least one member is 60 years or older or has a verified disability",
 # "The deduction is given to an assistance unit that has at least one eligible member
-# who is elderly or disabled". The parts:
-# - the unit and its result in front, without a second condition or a test of the unit
-#   (`_ANOTHER_TEST`);
-# - "if", "when", "that has" or "that includes", directly before "at least one" and a
-#   member noun;
-# - the test of the member up to the end of the sentence, without a unit or a word that
-#   can stand for one (`_ANY_UNIT_NOUN_PATTERN`, `_STANDS_FOR_THE_UNIT`).
-# "At least one" says that the test is done for each member: a rule about the member
-# states it, and a rule about the unit counts the members.
-_ONE_MEMBER_CONDITION = re.compile(
-    r"\A[ \t]*(?P<front>[A-Z][^.;:!?]{0,200}?)\s+"
-    r"(?:(?:if|when)\s+at\s+least\s+one\s+(?P<noun>{noun})"
-    r"|(?:that|which)\s+(?:has|includes)\s+at\s+least\s+one\s+{noun}\s+(?:who|that))"
-    r"\s+(?P<test>(?:is|has|was|receives|gets|meets|does|did|cannot|must)\b"
-    r"[^.;:!?]{0,240})\.?\s*\Z".replace(
-        "{noun}",
-        r"(?:(?:eligible|household|family|budgetary\s+unit)\s+){0,2}"
-        r"(?:member|person|individual|participant)",
-    )
+# who is elderly or disabled". Each part is a closed form, so a word that no form names
+# keeps the refusal:
+# - the unit with its article, directly in front of its result, and the result: a
+#   benefit or eligible;
+# - "if", "when" or "that has", directly in front of "at least one" and a member noun;
+# - the test up to the end of the sentence: an age, a disability or the receipt of a
+#   benefit, joined by "or".
+_ONE_MEMBER_UNIT = (
+    r"(?:snap\s+|mixed\s+|eligible\s+)?"
+    r"(?:households?|family|families|(?:budgetary|assistance|snap)\s+units?)"
+    r"(?:\s?\(\w{1,3}\))?"
 )
-_ANOTHER_TEST = re.compile(
-    r"\b(?:if|when|where|unless|until|only|and|or|but|whose|with|without|not|no"
-    r"|incomes?|resources?|assets?|limits?|tests?)\b",
+_ONE_MEMBER_RESULT = r"(?:(?:the|an?)\s+)?(?:[a-z]+\s+){0,4}(?:deductions?|credits?|allowances?|benefits?)"
+_ONE_MEMBER_NOUN = (
+    r"at\s+least\s+one\s+(?:eligible\s+)?(?:(?:household|family|unit)\s+)?"
+    r"(?:member|person|individual|participant)"
+)
+_ONE_MEMBER_TEST = (
+    r"(?:(?:is\s+)?(?:age\s+)?\d{2}\s+(?:years\s+)?(?:of\s+age\s+|old\s+)?or\s+(?:older|over)"
+    r"|(?:is\s+)?(?:elderly|disabled)(?:\s+\(\d{2}\s+years\s+of\s+age\s+or\s+older\))?"
+    r"|has\s+a\s+(?:verified\s+)?disability"
+    r"|receives\s+(?:an?\s+)?(?-i:[A-Z]{2,6})(?:\s+(?:benefits?|payments?))?)"
+)
+_ONE_MEMBER_CONDITION = re.compile(
+    rf"\s*(?:(?:the\s+|an?\s+|any\s+)?{_ONE_MEMBER_UNIT}\s+"
+    rf"(?:(?:gets?|receives?|qualif(?:y|ies)\s+for)\s+{_ONE_MEMBER_RESULT}"
+    r"|(?:is|are)\s+(?:considered\s+(?:to\s+be\s+)?)?"
+    r"[\"\u201c]?(?:categorically\s+)?eligible[\"\u201d]?"
+    rf"(?:\s+for\s+{_ONE_MEMBER_RESULT})?)"
+    rf"\s+(?:if|when)\s+{_ONE_MEMBER_NOUN}\s+"
+    rf"|(?:the\s+|an?\s+){_ONE_MEMBER_RESULT}\s+is\s+(?:given|allowed)\s+to\s+an?\s+"
+    rf"{_ONE_MEMBER_UNIT}\s+that\s+has\s+{_ONE_MEMBER_NOUN}\s+who\s+)"
+    rf"{_ONE_MEMBER_TEST}(?:\s+or\s+{_ONE_MEMBER_TEST}){{0,3}}"
+    # "as defined by Supplemental Nutrition Assistance Program (SNAP) policy"
+    r"(?:\s+as\s+(?:defined|described)\s+(?:by|in)\s+"
+    r"(?-i:(?:[A-Z][A-Za-z]*|\([A-Z]+\)|\d+)(?:\s+(?:[A-Z][A-Za-z]*|\([A-Z]+\)|\d+)){0,6})"
+    r"(?:\s+policy)?)?\s*\.?\s*",
     re.IGNORECASE,
 )
-_STANDS_FOR_THE_UNIT = re.compile(
-    r"\b(?:it|its|they|their|them|units?|group|combined|total|all|each|every|both)\b",
+# What an excerpt beside such a sentence may not hold, because it can be a test of the
+# unit that `_classify_source_scope` finds unclear.
+_CAN_TEST_THE_UNIT = re.compile(
+    r"\b(?:incomes?|earnings|resources?|assets?|limits?|poverty|combined|total|size"
+    r"|units?|group|together)\b",
     re.IGNORECASE,
 )
 
@@ -26101,13 +26118,16 @@ _STANDS_FOR_THE_UNIT = re.compile(
 def _states_one_member_condition_only(text: str) -> bool:
     """Whether the text is one sentence that tests a member for a result of the unit."""
 
-    found = _ONE_MEMBER_CONDITION.match(text)
-    return (
-        found is not None
-        and len(_ANY_UNIT_NOUN_PATTERN.findall(found["front"])) == 1
-        and not _ANOTHER_TEST.search(found["front"])
-        and not _ANY_UNIT_NOUN_PATTERN.search(found["test"])
-        and not _STANDS_FOR_THE_UNIT.search(found["test"])
+    return _ONE_MEMBER_CONDITION.fullmatch(text) is not None
+
+
+def _rests_on_one_member_conditions(texts: Sequence[str]) -> bool:
+    """Whether some texts are such sentences and no other can be a test of a unit."""
+
+    others = [text for text in texts if not _states_one_member_condition_only(text)]
+    return len(others) < len(texts) and not any(
+        _ANY_UNIT_NOUN_PATTERN.search(text) or _CAN_TEST_THE_UNIT.search(text)
+        for text in others
     )
 
 
@@ -26115,10 +26135,7 @@ def _person_rule_unit_scope_rests_on_person_subject_sentences(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> bool:
-    """Whether each unit-scoped text of a Person rule has the unit only as an object.
-
-    The unit is what the person is left out of, or, for a judgment, what gets a result
-    because one member passes the test (`_states_one_member_condition_only`).
+    """Whether each unit-scoped text of a Person rule is only a left-out object.
 
     The texts are the ones `_rule_source_scope` classifies. Only the unit
     reading of a `Person` rule is released here, so no other entity's check
@@ -26132,10 +26149,8 @@ def _person_rule_unit_scope_rests_on_person_subject_sentences(
         for text in source_texts
         if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
     ]
-    judgment = str(rule.get("dtype") or "").strip().lower() == "judgment"
     return bool(unit_texts) and all(
-        (judgment and _states_one_member_condition_only(text))
-        or _unit_reading_rests_on_person_subject_sentences(
+        _unit_reading_rests_on_person_subject_sentences(
             _mask_person_resource_type_description(
                 _mask_family_expense_table_instruction(
                     _mask_household_filing_statuses(text)
@@ -26815,6 +26830,16 @@ def _source_scope_mismatch_issues(
             ):
                 # The only unit reading is the object that a person subject
                 # is left out of: a person-level effect on a unit count.
+                continue
+            if (
+                name in unit_relation_aggregate_helper_names
+                and str(rule.get("dtype") or "").strip().lower() == "judgment"
+                and _rests_on_one_member_conditions(
+                    _rule_proof_source_excerpts(rule) or [source_text]
+                )
+            ):
+                # "At least one member is elderly": a rule about the unit counts the
+                # members, and this judgment is the test of each member.
                 continue
             if source_unit_entity is not None:
                 issues.append(

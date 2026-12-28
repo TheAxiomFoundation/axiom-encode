@@ -1920,20 +1920,22 @@ or a tax unit read the excerpt as it stands.
 ## A unit's result that rests on a test of one member
 
 "A budgetary unit gets the deduction if at least one member is 60 years or older or has
-a verified disability" gives a unit the result and tests a member. "At least one" says
-that the test is done for each member, so a judgment about a person can state it. The
-source scope check accepts such an excerpt for a rule on `Person` with the dtype
-`Judgment`, when all of this is true:
+a verified disability" gives a unit the result and tests a member. The source scope
+check accepts such an excerpt for a rule on `Person` with the dtype `Judgment`, when all
+of this is true:
 
-- The excerpt is one sentence: the unit and its result, then "if at least one member",
-  "when at least one member" or "that has at least one member who", then the test.
-- The front has one unit noun, and no second condition, no negation, no income or
-  resource word and no "with".
-- The test has no unit noun and no word that can stand for the unit ("its", "they",
-  "total").
+- A rule about the unit in the same file counts the members by this rule
+  (`count_where`), or by a rule that reads it. So the unit's own result on a person
+  stays refused.
+- The excerpt is one sentence of a closed form (`_ONE_MEMBER_CONDITION`): the unit
+  directly in front of its result, "if", "when" or "that has", "at least one member", and
+  an age, a disability or the receipt of a benefit, joined by "or".
+- No other excerpt of the rule names a unit, income, resources, a limit or another word
+  that can be a test of the unit (`_CAN_TEST_THE_UNIT`).
 
-Every other excerpt is read as before. An amount or a count about a person, a rule with
-another excerpt that tests the unit, and "unless at least one member" stay refused.
+Every other rule and excerpt is read as before. Limits, still refused: a true judgment
+about the member in a file without a rule that counts it, a member test in other words
+("is a fleeing felon"), and a result in other words ("is disqualified").
 
 ## Roman numerals in U.S. Code units
 
