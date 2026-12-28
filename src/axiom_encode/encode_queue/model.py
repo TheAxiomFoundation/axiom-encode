@@ -1105,6 +1105,27 @@ def validate_attempts(document: Any) -> dict[str, Any]:
 # the attempted citation (the tree rule of the corpus hold format).
 ATTEMPT_MATCH_UNIT = "unit"
 ATTEMPT_MATCH_TREE = "tree"
+# Sources whose attempts block their own unit only, never the units above or
+# below it: the landed citations that only modules with zero rules name
+# (``landed_attempts.py --empty-output``). Such a module encodes nothing, so
+# the text above and below it is not encoded; its own unit stays blocked (a
+# new encode of it goes through the replacement lane). Only an entry of a
+# version-less ``blocked`` attempt that no other source names counts; every
+# other entry keeps the tree rule (fail closed). The label is a plain source
+# of kind ``local-runner``, so code without this rule reads the same list and
+# applies the tree rule to it (it blocks more, never less).
+ATTEMPT_UNIT_ONLY_SOURCES = ("rulespec-main-empty",)
+
+
+def attempt_unit_only(entry: dict[str, Any]) -> bool:
+    """The attempt blocks its own unit only (:data:`ATTEMPT_UNIT_ONLY_SOURCES`)."""
+
+    return (
+        entry["outcome"] == ATTEMPT_BLOCKED
+        and not entry["encoder_version"]
+        and bool(entry["sources"])
+        and all(label in ATTEMPT_UNIT_ONLY_SOURCES for label in entry["sources"])
+    )
 
 
 class AttemptIndex:
@@ -1113,16 +1134,22 @@ class AttemptIndex:
     An attempt applies to its own unit and, by the tree rule of the corpus
     hold format, to every unit above or below the attempted citation, for
     every outcome: the text of the units overlaps, so an encode of one is
-    an encode of the other's text (fail closed). ``None`` (no list
-    published) blocks nothing and checks nothing.
+    an encode of the other's text (fail closed). The one exception is an
+    attempt that only a source of :data:`ATTEMPT_UNIT_ONLY_SOURCES` names
+    (:func:`attempt_unit_only`): it applies to its own unit only. ``None``
+    (no list published) blocks nothing and checks nothing.
     """
 
     def __init__(self, document: dict[str, Any] | None):
         self.published = document is not None
         self.document = document or empty_attempts()
+        self._own: dict[str, list[dict[str, Any]]] = {}
         self._by: dict[str, list[dict[str, Any]]] = {}
         self._below: dict[str, list[dict[str, Any]]] = {}
         for entry in self.document["attempts"]:
+            self._own.setdefault(entry["citation"], []).append(entry)
+            if attempt_unit_only(entry):
+                continue  # its own unit only: not in the tree indexes
             self._by.setdefault(entry["citation"], []).append(entry)
             for ancestor in citation_ancestors(entry["citation"]):
                 self._below.setdefault(ancestor, []).append(entry)
@@ -1132,7 +1159,9 @@ class AttemptIndex:
         ``match``: ``unit`` (the unit itself) or ``tree`` (a unit above or
         below it). The unit's own attempts come first."""
 
-        found = [{**e, "match": ATTEMPT_MATCH_UNIT} for e in self._by.get(citation, [])]
+        found = [
+            {**e, "match": ATTEMPT_MATCH_UNIT} for e in self._own.get(citation, [])
+        ]
         tree = []
         for ancestor in citation_ancestors(citation):
             tree += self._by.get(ancestor, [])  # the unit is below the attempt

@@ -19,6 +19,13 @@ blocks the units above and below the citation too. No schema changes. The
 ``unblock`` text of such a unit still says "attempted on machine 1"; a source
 kind of its own would fix the wording later, but older kits would refuse it.
 
+``--empty-output FILE`` writes the citations that only modules with zero
+rules name (``build.has_rules``) to a second file, for ``--results
+rulespec-main-empty=FILE``. Their attempts block their own unit only, never
+the units above or below it (``model.ATTEMPT_UNIT_ONLY_SOURCES``): such a
+module encodes nothing, so the text around it is not encoded. Without the
+option every citation goes to ``--output`` and blocks the tree, as before.
+
 The citations of a module are ``module.source_verification.corpus_citation_path``
 and every entry of ``module.source_verification.corpus_citation_paths``. A
 ``corpus_citation_path`` inside a rule (``source:`` of one formula) names text
@@ -47,11 +54,14 @@ from typing import Any
 import yaml
 
 from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue.build import has_rules
 from axiom_encode.encode_queue.model import QueueError
 
 LANDED_OUTCOME = "already_cited_on_main"
 # The label to publish the file with (``--results rulespec-main=FILE``).
 DEFAULT_LABEL = "rulespec-main"
+# The label of the ``--empty-output`` file: a unit-only source.
+EMPTY_LABEL = model.ATTEMPT_UNIT_ONLY_SOURCES[0]
 # ``format: rulespec/v1``, quoted (``"rulespec/v1"``, ``'rulespec/v1'``), or
 # block style with the value on the next line (``format:`` or ``format: >-``,
 # then an indented ``rulespec/v1``).
@@ -144,6 +154,27 @@ def _citations(document: Any) -> tuple[list[str], str]:
     return found, kind
 
 
+def _named_anywhere(value: Any) -> set[str]:
+    """Every ``corpus_citation_path`` value and ``corpus_citation_paths`` entry
+    anywhere in a loaded module (also the source of a rule)."""
+
+    found: set[str] = set()
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            for key, inner in item.items():
+                if key == "corpus_citation_path" and isinstance(inner, str):
+                    found.add(inner)
+                elif key == "corpus_citation_paths" and isinstance(inner, list):
+                    found.update(x for x in inner if isinstance(x, str))
+                else:
+                    stack.append(inner)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
 def _last_changes(repo: Path, commit: str) -> dict[str, str]:
     """Path -> the time of the newest commit on the first-parent line of
     ``commit`` that changed it (the time it landed on main, for a merge),
@@ -214,6 +245,7 @@ def landed(
     )
     counts: Counter[str] = Counter(yaml_files=len(blobs))
     by_citation: dict[str, list[str]] = {}
+    with_rules: set[str] = set()
     uncited: list[str] = []
     position = 0
     for path, sha, mode in blobs:
@@ -240,6 +272,13 @@ def landed(
         except QueueError as error:
             raise QueueError(f"{path}: {error}") from None
         counts[f"modules_{how}"] += 1
+        ruled = has_rules(document)
+        if ruled:
+            # A path that a module with rules names, also in the source of
+            # one rule, is not empty (as in the build).
+            with_rules.update(_named_anywhere(document))
+        else:
+            counts["modules_zero_rules"] += 1
         if not found:
             uncited.append(path)
         for citation in found:
@@ -275,15 +314,19 @@ def landed(
         1 for paths in by_citation.values() for p in paths if p not in changes
     )
     per_jurisdiction = Counter(c.split("/", 1)[0] for c in by_citation)
+    # A landed citation that no module with rules names.
+    empty = sorted(c for c in by_citation if c not in with_rules)
     return {
         "rulespec_commit": commit,
         "committed_at": committed_at,
         "accepted_uncited": sorted(uncited),
         "times": {c: times[c] for c in sorted(times)},
         "citations": {c: sorted(by_citation[c]) for c in sorted(by_citation)},
+        "empty": empty,
         "counts": {
             **{key: counts[key] for key in sorted(counts)},
             "citations": len(by_citation),
+            "citations_zero_rules": len(empty),
             "citations_named_by_two_or_more_modules": sum(
                 1 for paths in by_citation.values() if len(paths) > 1
             ),
@@ -292,8 +335,12 @@ def landed(
     }
 
 
-def results_lines(result: dict[str, Any]) -> list[str]:
-    """One runner-format line per landed citation, sorted."""
+def results_lines(result: dict[str, Any], *, empty: bool | None = None) -> list[str]:
+    """One runner-format line per landed citation, sorted. ``empty``: only
+    the citations that only zero-rule modules name (``True``), only the
+    others (``False``), or all (``None``)."""
+
+    zero = set(result.get("empty", []))
 
     return [
         json.dumps(
@@ -308,7 +355,15 @@ def results_lines(result: dict[str, Any]) -> list[str]:
             ensure_ascii=False,
         )
         for citation, paths in result["citations"].items()
+        if empty is None or (citation in zero) == empty
     ]
+
+
+def _write(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    temporary.replace(path)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -343,11 +398,27 @@ def _parser() -> argparse.ArgumentParser:
     action.add_argument(
         "--dry-run", action="store_true", help="Print the counts; write nothing."
     )
+    parser.add_argument(
+        "--empty-output",
+        type=Path,
+        help="With --output: write the citations that only modules with zero "
+        "rules name here, not to --output, for `--results "
+        f"{EMPTY_LABEL}=FILE`. Their attempts block their own unit only, "
+        "never the units above or below it. Without it every citation goes "
+        "to --output and blocks the tree.",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.empty_output is not None and args.output is None:
+        parser.error("--empty-output needs --output")
+    if args.empty_output is not None and (
+        args.empty_output.resolve() == args.output.resolve()
+    ):
+        parser.error("--empty-output and --output name the same file")
     try:
         result = landed(
             args.rulespec, args.ref, allow_uncited=tuple(args.allow_uncited)
@@ -365,12 +436,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(json.dumps({**summary, "written": None}, indent=1, sort_keys=True))
         return 0
-    text = "".join(line + "\n" for line in results_lines(result))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = args.output.with_name(f".{args.output.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(args.output)
-    print(
-        json.dumps({**summary, "written": str(args.output)}, indent=1, sort_keys=True)
-    )
+    if args.empty_output is None:
+        _write(args.output, results_lines(result))
+        written: Any = str(args.output)
+    else:
+        _write(args.empty_output, results_lines(result, empty=True))
+        _write(args.output, results_lines(result, empty=False))
+        written = {DEFAULT_LABEL: str(args.output), EMPTY_LABEL: str(args.empty_output)}
+    print(json.dumps({**summary, "written": written}, indent=1, sort_keys=True))
     return 0

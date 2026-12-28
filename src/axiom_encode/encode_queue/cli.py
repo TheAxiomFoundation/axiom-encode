@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Set as AbstractSet
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -739,6 +740,17 @@ def read_results_file(path: Path, label: str) -> tuple[list[dict[str, str]], dic
             counts["notes"] += 1
             continue
         version = record.get("encoder_version") or ""
+        if label in model.ATTEMPT_UNIT_ONLY_SOURCES and (
+            outcome != "already_cited_on_main" or version
+        ):
+            # Its attempts block their own unit only: only the landed import
+            # of zero-rule modules writes this label (landed_attempts.py
+            # --empty-output), never a runner.
+            raise QueueError(
+                f"results file {label}: line {number} is not a landed citation "
+                f"with no version; the label {label} is only for the zero-rule "
+                "file of landed_attempts.py (--empty-output)"
+            )
         at = _runner_time(record)
         try:
             model.check_citation(citation)
@@ -1177,7 +1189,7 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
             if root:
                 jurisdictions.add(root.split("/")[0])
     index = queue_build.index_corpus(args.corpus, jurisdictions)
-    modules, cited = queue_build.scan_rulespec(args.rulespec)
+    modules, cited, empty = queue_build.scan_rulespec_landed(args.rulespec)
     inputs = {
         "corpus_ref": args.corpus_ref or _git_head(args.corpus),
         "rulespec_ref": rulespec_commit,
@@ -1192,6 +1204,7 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
             corpus_index=index,
             main_modules=modules,
             main_cited=cited,
+            main_empty=empty,
             open_prs=open_prs,
             now=now,
             inputs={
@@ -1237,13 +1250,16 @@ def seed_document(
     open_prs: dict[str, int],
     now: datetime,
     inputs: dict[str, Any],
+    main_empty: AbstractSet[str] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     """The units document of a seeded package, and what the seed left out.
 
     The worklist order is the claim order. A row is left out when its
     citation is not a valid unit citation, repeats, or is on RuleSpec main
-    (the target file exists, or a module cites it, a parent or a part). A
-    row with an open pull request for its target stays, as a candidate.
+    (the target file exists, or a module cites it, or a module with rules
+    cites a parent or a part; ``main_empty`` names the cited paths that only
+    modules with zero rules name). A row with an open pull request for its
+    target stays, as a candidate.
     """
 
     sorted_cited = sorted(main_cited)
@@ -1263,7 +1279,7 @@ def seed_document(
             continue
         seen.add(citation)
         if target in main_modules or queue_build._on_main(
-            citation, main_cited, sorted_cited
+            citation, main_cited, sorted_cited, main_empty
         ):
             left_out["on_main"].append(citation)
             continue
@@ -1306,7 +1322,7 @@ def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         raise QueueError(f"package {args.package} is not in the queue; add it first")
     rulespec_commit = _rulespec_commit(args.rulespec, args.rulespec_ref)
     open_prs, warnings = _open_prs(args.open_prs)
-    modules, cited = queue_build.scan_rulespec(args.rulespec)
+    modules, cited, empty = queue_build.scan_rulespec_landed(args.rulespec)
     now = datetime.fromisoformat(status["at"].replace("Z", "+00:00"))
     document, left_out = seed_document(
         args.package,
@@ -1314,6 +1330,7 @@ def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         worklist_sha256=hashlib.sha256(raw).hexdigest(),
         main_modules=modules,
         main_cited=cited,
+        main_empty=empty,
         open_prs=open_prs,
         now=now,
         inputs={

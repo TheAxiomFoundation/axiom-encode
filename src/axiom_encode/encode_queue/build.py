@@ -6,7 +6,8 @@
         corpus checkout) lists for the jurisdiction
       - units that are already on the RuleSpec main checkout
         (the module file exists, or a module cites the unit, a parent of it
-        or a part of it)
+        or a part of it; a parent or a part counts only when a module that
+        names it has rules, see ``has_rules``)
 
 A unit with an open candidate pull request stays in the list with
 ``open_pr`` set, so the queue shows it as a candidate and never hands it out.
@@ -21,6 +22,7 @@ import bisect
 import json
 import re
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,7 @@ _RULESPEC_FORMAT = re.compile(r"^format:\s*rulespec/", re.M)
 _CITATION = re.compile(r"corpus_citation_path:\s*[\"']?([^\s\"']+)")
 _CITATION_BLOCK = re.compile(r"corpus_citation_paths:\s*\n((?:\s*-\s*\S+\n?)+)")
 _CITATION_ITEM = re.compile(r"-\s*[\"']?([^\s\"']+)")
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def _plain(text: Any) -> str:
@@ -118,11 +121,36 @@ def index_corpus(
     return index
 
 
-def scan_rulespec(rulespec_root: Path) -> tuple[set[str], set[str]]:
-    """Module files and cited corpus paths of a RuleSpec checkout."""
+def has_rules(document: Any) -> bool:
+    """Whether a loaded RuleSpec module has at least one rule.
+
+    A module has zero rules when it is a mapping and its top-level ``rules``
+    is missing, ``null`` or an empty list. Nothing else counts: ``status``
+    (also ``deferred``), ``module.deferred_outputs``, ``inputs`` and
+    ``imports`` are not rules. Every other value (a list with any entry, a
+    mapping, a text) has rules, and so does a document that is not a
+    mapping (fail closed: the module keeps blocking the units above and
+    below its citation).
+    """
+
+    if not isinstance(document, dict):
+        return True
+    rules = document.get("rules")
+    return not (rules is None or (isinstance(rules, list) and not rules))
+
+
+def scan_rulespec_landed(rulespec_root: Path) -> tuple[set[str], set[str], set[str]]:
+    """Module files, cited corpus paths, and the cited paths that only
+    modules with zero rules name (``empty``), of a RuleSpec checkout.
+
+    A path is in ``empty`` only when every module whose text names it has
+    zero rules (:func:`has_rules`). A module that is not valid YAML counts
+    as one with rules (fail closed).
+    """
 
     modules: set[str] = set()
     cited: set[str] = set()
+    with_rules: set[str] = set()
     for file in sorted(rulespec_root.rglob("*.yaml")):
         relative = file.relative_to(rulespec_root)
         if relative.parts[0].startswith(".") or file.name.endswith(".test.yaml"):
@@ -131,9 +159,23 @@ def scan_rulespec(rulespec_root: Path) -> tuple[set[str], set[str]]:
         if not _RULESPEC_FORMAT.search(text):
             continue
         modules.add(relative.as_posix())
-        cited.update(match.group(1) for match in _CITATION.finditer(text))
+        named = {match.group(1) for match in _CITATION.finditer(text)}
         for block in _CITATION_BLOCK.finditer(text):
-            cited.update(_CITATION_ITEM.findall(block.group(1)))
+            named.update(_CITATION_ITEM.findall(block.group(1)))
+        cited.update(named)
+        try:
+            document = yaml.load(text, Loader=_LOADER)  # noqa: S506 - safe loader
+        except yaml.YAMLError:
+            document = None
+        if has_rules(document):
+            with_rules.update(named)
+    return modules, cited, cited - with_rules
+
+
+def scan_rulespec(rulespec_root: Path) -> tuple[set[str], set[str]]:
+    """Module files and cited corpus paths of a RuleSpec checkout."""
+
+    modules, cited, _empty = scan_rulespec_landed(rulespec_root)
     return modules, cited
 
 
@@ -167,16 +209,33 @@ def _under(sorted_paths: list[str], document: str) -> list[str]:
     return rows
 
 
-def _on_main(citation: str, cited: set[str], sorted_cited: list[str]) -> bool:
+def _on_main(
+    citation: str,
+    cited: set[str],
+    sorted_cited: list[str],
+    empty: AbstractSet[str] = frozenset(),
+) -> bool:
+    """The unit is on main: a module cites it, or a module with rules cites
+    a parent or a part of it.
+
+    A cited path in ``empty`` (only modules with zero rules name it) keeps
+    its own unit off the queue, never the units above or below it.
+    """
+
     if citation in cited:
         return True
     parts = citation.split("/")
-    if any("/".join(parts[:n]) in cited for n in range(len(parts) - 1, 2, -1)):
-        return True
-    position = bisect.bisect_left(sorted_cited, citation + "/")
-    return position < len(sorted_cited) and sorted_cited[position].startswith(
-        citation + "/"
-    )
+    for n in range(len(parts) - 1, 2, -1):
+        parent = "/".join(parts[:n])
+        if parent in cited and parent not in empty:
+            return True
+    prefix = citation + "/"
+    position = bisect.bisect_left(sorted_cited, prefix)
+    while position < len(sorted_cited) and sorted_cited[position].startswith(prefix):
+        if sorted_cited[position] not in empty:
+            return True
+        position += 1
+    return False
 
 
 def derive_package(
@@ -190,8 +249,10 @@ def derive_package(
     open_prs: dict[str, int],
     now: datetime,
     inputs: dict[str, Any],
+    main_empty: AbstractSet[str] = frozenset(),
 ) -> dict[str, Any]:
-    """The units document of one package."""
+    """The units document of one package. ``main_empty``: the cited paths
+    that only modules with zero rules name (:func:`scan_rulespec_landed`)."""
 
     package = model.package_id(program, jurisdiction)
     documents = in_scope_documents(bundle, jurisdiction)
@@ -234,7 +295,9 @@ def derive_package(
                 target = model.target_path(citation)
             except QueueError:
                 continue
-            if target in main_modules or _on_main(citation, main_cited, sorted_cited):
+            if target in main_modules or _on_main(
+                citation, main_cited, sorted_cited, main_empty
+            ):
                 on_main.add(citation)
                 continue
             unit = {

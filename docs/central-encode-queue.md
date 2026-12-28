@@ -621,9 +621,10 @@ uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository>
   --dry-run                                    # the counts only; writes nothing
 uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
   --ref origin/main --allow-uncited us/statutes/42/1437l.yaml \
-  --output landed.jsonl
+  --output landed.jsonl --empty-output landed-empty.jsonl
 axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
-  --results rulespec-main=landed.jsonl --person <login>
+  --results rulespec-main=landed.jsonl \
+  --results rulespec-main-empty=landed-empty.jsonl --person <login>
 ```
 
 - **Git only.** The script reads one commit with `git rev-parse`,
@@ -669,6 +670,29 @@ axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
 - A module removed from main (for example by a replacement) drops its
   citations. If the list loses an entry that applies to a unit of the queue,
   the shrink guard asks for `--allow-shrink`.
+- **Zero-rule modules block their own unit only.** A module has zero rules
+  when its top-level `rules` is missing, `null` or `[]`; `status`
+  (`deferred` too), `module.deferred_outputs`, `inputs` and `imports` are
+  not rules, and any other `rules` value counts as rules (fail closed). A
+  citation that only zero-rule modules name (no module with rules names it,
+  also not in the source of a rule) goes to `--empty-output`. Its source
+  `rulespec-main-empty` (`model.ATTEMPT_UNIT_ONLY_SOURCES`) blocks the
+  citation's own unit, for every version, and never the units above or
+  below it: such a module encodes nothing, so the text around it is not
+  encoded. A new encode of the empty unit itself goes through the
+  replacement lane. Only a version-less `blocked` entry that no other
+  source names is unit-only; every other entry keeps the tree rule. The
+  publish refuses a line under that label that is not a landed citation
+  with no version. `build`, `seed` and the kit's re-check use the same
+  rule (`build.scan_rulespec_landed`). Without `--empty-output`, every
+  citation goes to `--output` and blocks the tree, as before. The label is
+  a plain `local-runner` source: code without this rule reads the list and
+  blocks the tree for it (more, never less).
+  The first publish with the split moves those entries from `rulespec-main`
+  to `rulespec-main-empty` (no entry is lost); when `rulespec-main` shrinks
+  by more than 20 percent of what it named, the guard asks for
+  `--allow-shrink`. On `rulespec-us` main of 2026-12-27 (scope all): 718 of
+  18,897 citations, 3.8 percent.
 - **Known wording.** The `unblock` text of such a unit says "attempted on
   machine 1 at an unknown version (blocked, rulespec-main, ...)". A source
   kind of its own (for example `rulespec-main`) would fix the wording, but
