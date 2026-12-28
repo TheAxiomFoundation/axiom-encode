@@ -1161,33 +1161,33 @@ Known limits of the rule:
   the close of" in front of the day, "from ... and ending", a day that a sentence in
   the 240 characters in front of it names as a day of each year, and a proof quote that
   prints the same day a second time where the quote is cut.
-- In every document class a date is no printed start when each place that prints it is
-  a last day (above), or one where nothing says what the date is
-  (`_says_nothing_of_the_date`):
-  - **The number of a notice stands directly in front of it**, wherever it is in the
-    text (`_NOTICE_NUMBER`): the memos of the Missouri manual ("IM-65 July 12, 2023"),
-    the bulletins in the page heads of the Michigan manuals ("BPB 2026-002 1-1-2026"),
-    the change notices of North Carolina ("Change #02-2024 October 01, 2024") and the
-    page heads of the Arkansas manuals ("SNAP MANUAL 07/01/02").
-  - **It stands behind a bare title** (`_is_title_line`): the line holds only titles or
-    numbers of documents, each with a date behind it ("2271 Definition of a Resource
-    07/01/97", "Executive Order 14389 of February 20, 2026").
-
-  The day can be the day of a memo: IM-143 has December 5, 2022, and its rule starts on
-  January 1, 2023. In North Carolina it is the day of the last revision of the section,
-  which is too late for its older rules. A start on such a day needs a corpus field that
-  says what the day is; a revision date of the corpus is proved by such a line. A word
-  for the date keeps it ("Effective", "Revised", "Reissued", "R.", "In Effect",
-  "Issue"): on the line of the title or in a column head directly above it, or directly
-  in front of the number of the notice, in its sentence. So a sentence that has the word
-  farther away loses the day: "Effective under IM-65, July 12, 2023", "As stated in the
-  SNAP Manual, October 1, 2025 is the first day". Also kept: a period ("October 1, 2025, through
-  September 30, 2026"), a date alone in its line or table cell or in front of its title,
-  an item of a list ("(1) July 1, 2029"), and a single word ("Washington, July 23,
-  2026"). A table title with a date behind it ("Payment Standards October 1, 2025",
-  "Section 5 January 1, 2024") is read as a bare title, so its start needs another
-  basis. Not seen: a bare title in front of running text, one of more than 24 words or
-  on a line of more than 160 characters, and a line with a full stop at its end.
+- In every document class a date is no printed start when each place that prints it is a
+  last day (above), or one where nothing says what the date is
+  (`_says_nothing_of_the_date`): - **The number of a notice stands directly in front of
+  it**, wherever it is in the text (`_NOTICE_NUMBER`): the memos of the Missouri manual
+  ("IM-65 July 12, 2023"), the bulletins in the page heads of the Michigan manuals ("BPB
+  2026-002 1-1-2026"), the change notices of North Carolina ("Change #02-2024 October
+  01, 2024") and the page heads of the Arkansas manuals ("SNAP MANUAL 07/01/02"). - **It
+  stands behind a bare title** (`_is_title_line`): the line holds only titles or numbers
+  of documents, each with a date behind it ("2271 Definition of a Resource 07/01/97",
+  "Executive Order 14389 of February 20, 2026"). The day can be the day of a memo:
+  IM-143 has December 5, 2022, and its rule starts on January 1, 2023. In North Carolina
+  it is the day of the last revision of the section, which is too late for its older
+  rules. A start on such a day needs a corpus field that says what the day is; a
+  revision date of the corpus is proved by such a line. A word for the date keeps it
+  ("Effective", "Revised", "Reissued", "R.", "In Effect", "Issue"): on the line of the
+  title or in a column head directly above it, or directly in front of the number of the
+  notice, in its sentence. So a sentence that has the word farther away loses the day:
+  "Effective under IM-65, July 12, 2023", "As stated in the SNAP Manual, October 1, 2025
+  is the first day". Also kept: a period ("October 1, 2025, through September 30,
+  2026"), a date alone in its line or table cell or in front of its title, an item of a
+  list ("(1) July 1, 2029"), and a single word ("Washington, July 23, 2026"). A table
+  title with a date behind it ("Payment Standards October 1, 2025", "Section 5 January
+  1, 2024") is read as a bare title, so its start needs another basis. Not seen: a bare
+  title in front of running text, one of more than 24 words or on a line of more than
+  160 characters, a line with a full stop at its end, a notice number and its day on two
+  lines, and a two-digit year in a number without "#" or "No." ("Change 02-24 October 1,
+  2024").
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
