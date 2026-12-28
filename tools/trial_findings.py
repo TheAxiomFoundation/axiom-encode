@@ -17,7 +17,7 @@ from pathlib import Path
 SIDE, RULES, CORPUS, PIECE, OUT, *MORE = sys.argv[1:]
 sys.path[:0] = [f"{SIDE}/src", SIDE]
 ROOTS = ("legislation", "policies", "regulations", "statutes")
-LIMIT = 240
+LIMIT = 900
 PATH = re.compile(rb'"citation_path":\s*"([^"]*)"')
 
 

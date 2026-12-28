@@ -1,6 +1,6 @@
 name: Trial, the findings of two versions over the rule files
 
-# A trial, by hand, on a branch of its own, never merged. It prints counts only.
+# A trial on a branch of its own, never merged. It prints counts only.
 
 on:
   push:
@@ -22,19 +22,19 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        piece: ["us 0/200", "us 1/200", others]
+        piece: ["us 0/8", "us 1/8", "us 2/8", "us 3/8", "us 4/8", "us 5/8", "us 6/8", "us 7/8", "ca 0/2", "ca 1/2", others-1, others-2]
     timeout-minutes: 300
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: fba82e9800fea63211fd5922c6887c4405f8037f
+          ref: 6cb7d9d6988130c7daf8f701b6f8c7d38d45d177
           path: after
           persist-credentials: false
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: b319fb4bcbbb87bd03eb654b4cab36f37578a1a3
+          ref: 4c7badf7588f65d94328fdea9fdbbd2a59a61e46
           path: before
           persist-credentials: false
 
@@ -100,20 +100,72 @@ jobs:
             date -u +%H:%M:%S
             after/.venv/bin/python -I trial/tools/trial_compare.py "$RUNNER_TEMP/before.jsonl" "$RUNNER_TEMP/after.jsonl"
           }
-          if [ "$PIECE" = others ]; then
-            for one in ca nz uk us-ca; do compare "$one" 0/10; done
-          else
-            compare ${PIECE% *} "${PIECE#* }"
-          fi
+          case "$PIECE" in
+            others-1) for one in am bo co dk eg et gh mz no pe tw tz-znz uk vn us-al us-az us-co us-fl us-id us-md us-nh us-ok us-tn; do compare "$one" 0/1; done ;;
+            others-2) for one in be ch de ec es fr il ng nz rw tz ug uk-kingston-upon-thames zm us-ar us-ca us-de us-ga us-ma us-nc us-ny us-sc us-tx; do compare "$one" 0/1; done ;;
+            *) compare ${PIECE% *} "${PIECE#* }" ;;
+          esac
           case "$PIECE" in
             "us 0/"*)
               echo "Control: the same files, and each demand that an entry could take away is gone."
               part="${PIECE#* 0/}"
-              run after us "0/$((part * 1))" few.jsonl
-              run after us "0/$((part * 1))" none.jsonl control
+              run after us "0/$((part * 10))" few.jsonl
+              run after us "0/$((part * 10))" none.jsonl control
               after/.venv/bin/python -I trial/tools/trial_compare.py "$RUNNER_TEMP/few.jsonl" "$RUNNER_TEMP/none.jsonl"
               ;;
           esac
+
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 6cb7d9d6988130c7daf8f701b6f8c7d38d45d177
+          path: after
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 4c7badf7588f65d94328fdea9fdbbd2a59a61e46
+          path: before
+          persist-credentials: false
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-1.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Install locked dependencies
+        working-directory: after
+        run: |
+          set -euo pipefail
+          cmp uv.lock ../before/uv.lock
+          uv python install 3.13
+          uv sync --locked --python 3.13 --extra dev
+
+      - name: Check out the scripts of this branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: trial
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Compare
+        run: after/.venv/bin/python trial/tools/trial_guards.py after
 
   tests:
     runs-on: ubuntu-latest
@@ -121,19 +173,19 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        piece: ["0/40"]
+        piece: ["0/8", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8"]
     timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: fba82e9800fea63211fd5922c6887c4405f8037f
+          ref: 6cb7d9d6988130c7daf8f701b6f8c7d38d45d177
           path: after
           persist-credentials: false
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: b319fb4bcbbb87bd03eb654b4cab36f37578a1a3
+          ref: 4c7badf7588f65d94328fdea9fdbbd2a59a61e46
           path: before
           persist-credentials: false
 
@@ -179,6 +231,8 @@ jobs:
           one() {
             mkdir -p "$RUNNER_TEMP/$1"
             split -n "r/$2/2" files.txt > "$1-$2.txt"
+            # Without a name pytest would run every test.
+            [ -s "$1-$2.txt" ] || return 0
             cd "$1"
             TRIAL_RECORD="$RUNNER_TEMP/$1" PYTHONPATH="$GITHUB_WORKSPACE/$1/src:$GITHUB_WORKSPACE/trial/tools" \
               ../after/.venv/bin/python -m pytest -q -o addopts= -p trial_record -p no:cacheprovider \
