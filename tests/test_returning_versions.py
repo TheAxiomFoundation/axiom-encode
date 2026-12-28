@@ -38,7 +38,8 @@ def _said(earlier, day, later, last_day, rule="fee"):
 def _writes(day):
     return (
         f"the file writes the day `{day}`. Write each first and last day as YYYY-MM-DD, "
-        "as the source states it."
+        "as the source states it. The checks read the years 0001 to 9999, and 0000-01-01 "
+        "as a first day alone. If the source needs another day, stop and say so."
     )
 
 
@@ -50,6 +51,7 @@ def _rule(*days, name="fee", page=PAGE, **more):
     ]
     return {
         "name": name,
+        "kind": "parameter",
         **({"id": f"{page}#{name}"} if page else {}),
         "versions": versions,
         **more,
@@ -186,7 +188,9 @@ def test_only_the_rules_of_the_file_itself_are_judged():
 )
 @pytest.mark.parametrize("field", ["effective_from", "from"])
 def test_a_day_that_the_checks_cannot_read(written, read, other, field):
-    in_file = f"rules: [{{name: fee, versions: [{{{field}: '{written}'}}]}}]"
+    in_file = (
+        f"rules: [{{name: fee, kind: derived, versions: [{{{field}: '{written}'}}]}}]"
+    )
     issues = _issues(_rule((read, None)), written=in_file)
     if not other:
         assert issues == []
@@ -199,7 +203,9 @@ def test_a_day_that_the_checks_cannot_read(written, read, other, field):
 @pytest.mark.parametrize("nothing", ["", "~", "null"])
 def test_a_last_day_and_the_days_beside_a_formula_are_read_too(nothing):
     rule = _rule(("2023-01-01", "2023-12-31"))
-    beside = "rules: [{{name: fee, formula: 17, from: 2023-01-01, to: {}}}]"
+    beside = (
+        "rules: [{{name: fee, kind: parameter, formula: 17, from: 2023-01-01, to: {}}}]"
+    )
     assert _issues(rule, written=beside.format("2023-12-31")) == []
     [issue] = _issues(rule, written=beside.format("+2023-12-31"))
     assert _writes("+2023-12-31") in issue
@@ -208,7 +214,10 @@ def test_a_last_day_and_the_days_beside_a_formula_are_read_too(nothing):
 
 
 def test_the_year_0_is_no_last_day():
-    written = "rules: [{name: fee, versions: [{from: 0000-01-01, to: 0000-01-01}]}]"
+    written = (
+        "rules: [{name: fee, kind: parameter,"
+        " versions: [{from: 0000-01-01, to: 0000-01-01}]}]"
+    )
     [issue] = _issues(_rule(("0000-01-01", "0000-01-01")), written=written)
     assert _writes("0000-01-01") in issue
 
@@ -481,6 +490,59 @@ SHARED = {
             "from: 2020-01-01, to: 2020-12-31, formula: 4",
             name="other",
         ),
+        [],
+    ),
+    "a rule with an odd day is set for it": (
+        _fee("from: '+2023-01-01', formula: 17") + SETS,
+        OTHER,
+        [],
+    ),
+    # A limit: the engine sets the first declaration, and keeps the second one.
+    "a second declaration of a rule that is set isn't looked at": (
+        _fee("from: 2018-01-01, to: 2018-12-31, formula: 9")
+        + _fee(OPEN, FOR_A_YEAR.format(21))
+        + SETS,
+        _fee("from: 2019-01-01, to: 2019-12-31, formula: 3", name="other"),
+        [],
+    ),
+    "a source relation of the same name has no version": (
+        _fee(FOR_A_YEAR.format(17))
+        + SETS.replace("takes_it", "fee, from: 2022-01-01")
+        .replace("sets", "delegates")
+        .replace("us-zz:policies/snap/page-1#fee", "us:regulations/7-cfr/900/2#other")
+        .replace(VALUE, "")
+        + USES,
+        _fee(OPEN) + OTHER,
+        [],
+    ),
+    "a table of the file without a row is no version of its own": (
+        _fee(
+            "from: 2022-01-01, values: {}",
+            "from: 2023-01-01, to: 2023-12-31, values: {1: 17}",
+            about=TABLE,
+        )
+        + USES,
+        _fee("from: 2022-01-01, values: {1: 17}", about=TABLE) + OTHER,
+        [],
+    ),
+    "an imported table without a row changes nothing": (
+        _fee(
+            "from: 2022-01-01, values: {1: 17}",
+            "from: 2023-01-01, to: 2023-12-31, values: {1: 21}",
+            about=TABLE,
+        )
+        + USES,
+        _fee(
+            "from: 2019-01-01, to: 2019-12-31, values: {1: 3}",
+            "from: 2022-01-01, values: {}",
+            about=TABLE,
+        )
+        + OTHER,
+        [_said(*BACK)],
+    ),
+    "the version that ends begins like an imported one": (
+        _fee(OPEN, "from: 2023-01-01, to: 2023-06-30, formula: 17") + USES,
+        _fee(FOR_A_YEAR.format(17)) + OTHER,
         [],
     ),
     "a relation of another type sets nothing": (

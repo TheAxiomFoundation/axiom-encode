@@ -2917,15 +2917,17 @@ it. It names the rule, both versions and the first day on which the earlier one 
   compile, the check says nothing.
 - It judges the versions that the file itself writes. A version that an imported file has
   for a rule of the same name isn't one of them. A rule that takes the amounts of another
-  one (`sets`) isn't judged.
+  one (`sets`) is left out whole, also a second declaration of its name, which the
+  engine keeps.
 - Two versions with one first day give no finding.
 - Tables by interval (`interval_table`), which a newer engine has, aren't covered.
 - `static_ci_findings` runs no engine, so it doesn't have this check.
 
 `rulespec:version/other-day` refuses a first or last day that the engine reads and the
 checks here can't, such as `+2023-01-01`, `2023 - 01 - 01` and `23-1-1` (the year 23).
-Some checks would leave such a version out. In the year 0 only the first day `0000-01-01`
-is allowed, written like that.
+Some checks would leave such a version out. They read the years 0001 to 9999, and
+`0000-01-01` as a first day alone, written like that. If the source needs another day,
+stop and say so.
 
 ## The engine's record of a test case
 
