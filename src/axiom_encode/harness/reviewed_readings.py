@@ -1040,6 +1040,10 @@ def evaluate(
     found = lookup(cite, text)
     steps = [row for row in found if row["reading"] == "arithmetic_step"]
     accepted = arithmetic_step.settled(steps, text, branches, payload)
+    listed = [c for c in cases or [] if isinstance(c, dict)]
+    decided = decided_elsewhere.settled(
+        [row for row in found if "decided_by" in row], text, payload, listed
+    )
     for row in found:
         if row in steps:
             continue
@@ -1099,13 +1103,11 @@ def evaluate(
         }
         try:
             if "decided_by" in row:
-                listed = [c for c in cases or [] if isinstance(c, dict)]
-                require(decided_elsewhere.shown(row, text, payload, listed))
+                require(row in decided)
                 accepted.append(row)
                 continue
             covering = {n: rules[n] for n in owners}
             if "fixed_by" in row:
-                listed = [c for c in cases or [] if isinstance(c, dict)]
                 require(settles(row, text, payload, covering, listed, extract))
                 accepted.append(row)
                 continue

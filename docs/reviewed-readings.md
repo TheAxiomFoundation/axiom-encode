@@ -300,6 +300,8 @@ the exact addresses of two to twelve outputs:
 ["us:statutes/7/9998#has_number", "us:statutes/7/9998#is_married"]
 ```
 
+If a single output decides, see [A single output](#a-single-output).
+
 `text` is the span of the stored text that the check cut out for this condition, unshortened
 and with its line breaks and blanks, and `physical_start` is its place. It can leave out the
 label, or end with "or" and the blank after it. The finding prints it on one line, without
@@ -328,6 +330,8 @@ The pair of cases that the check asks for at this place then comes from these ru
   rules of the first kind and parameters don't count.
 * **What else the page asks** stands in another rule. It reads this one and quotes other
   words, or only a part of these.
+* **Each entry has a rule and pairs of its own.** If one rule holds the conditions of two
+  entries, neither of them counts. Two entries can't use the same two cases either.
 
 All rules of the first two kinds are derived Judgments with the same entity, the same
 period and one version. They have no field for a relation, an index, a default, a unit or
@@ -362,6 +366,40 @@ Everything else is asked as before, the readings of numbers and the formula clau
 name counts for anything. Whether an address is the right one, how the addresses are
 joined, and whether an asserted value is what the other module gives is for the reviewer to
 say. State what stays open under `not_examined`.
+
+### A single output
+
+If one output decides a condition, `decided_by` is its address and what it does to the
+result: `raises` if the result can hold only with it, `lowers` if it keeps the result from
+holding.
+
+```json
+{"address": "us:statutes/7/9998#state_has_opted", "effect": "lowers"}
+```
+
+A list with one address is refused. Everything above holds here too, but for this:
+
+* **The condition's rule can read other rules** beside the one that hands the output on. They
+  are derived Judgments of the same file, entity and period. A fact, an amount or another
+  import that these words ask for stands in such a rule: "When it moves, a household may
+  choose unless the State has opted" gives `household_moves and not state_sets_allowance`.
+* **The two cases** state the condition's rule and every rule that it reads. They differ there
+  only in the rule that hands the output on and in the condition's rule. The other rules have
+  the same answers in both.
+* **The effect** is the one of the output, also if a rule hands on its opposite. Whatever the
+  other rules say, the output moves the result this way or not at all.
+
+`reviewer_must_verify` holds these questions word for word:
+
+* "Is us:statutes/7/9998#state_has_opted the right output for this condition?"
+* "When this output holds, does it keep the result from holding, and never let it hold, by the
+  page's words?" For `raises`: "When this output holds, does it let the result hold, and never
+  keep it from holding, by the page's words?"
+* "What else in these words decides the condition: another result, an amount, a count, a day or
+  a fact? Name the rule that holds each of them, and see that the condition's rule joins them
+  as the page does (and, or, not)."
+* "Does the file's last result really read the rule in which the pair is shown, in every case?
+  Name a case in which that rule changes it."
 
 ## Slashes that join words
 

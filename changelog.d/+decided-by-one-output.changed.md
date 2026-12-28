@@ -1,0 +1,1 @@
+A reviewed entry of the kind `decided_elsewhere` can also name a single output of another module, with the way in which it moves the result. The condition's rule can then read other yes or no rules of the file, and the pair of cases keeps their answers. Each entry needs a rule and pairs of cases of its own, also an entry with a list of outputs.
