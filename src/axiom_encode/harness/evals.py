@@ -14983,10 +14983,14 @@ _NAMED_PROVISION_INPUT_RULE = """\
     Boolean of the exception. For such an amount this form replaces the rule against an
     exception that stands only in a standalone helper;
   - an exception in the opening words of a parent paragraph applies only to the
-    result that the parent states. This explains the surrounding-context lines
-    and has the same rank. Keep the exception when this unit completes the
-    parent's sentence, states a part of the same result, or is covered by the
-    exception's own words. When this unit states another result, leave it out;
+    result that the parent states. This line says how to read "only" and
+    "unless" in the surrounding-context lines; those lines do not overrule it.
+    Keep the exception when this unit completes the parent's sentence, when this
+    unit decides the same consequence, or when the parent says that the exception
+    applies to the paragraphs below it (`except as provided in (d), the following
+    apply`). A unit with its own condition and a different consequence states
+    another result: leave the exception out, also when both concern the same
+    household;
   - `subject to` a cited limit: name the input for the limit being met or
     exceeded, never `subject_to_...`. `Notwithstanding section X` needs no
     input;
