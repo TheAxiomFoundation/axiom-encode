@@ -75,7 +75,7 @@ So ingest must declare each amended provision of the Code. Limits: a provision t
 act names only by a section of the amended act ("section 8 of such Act"), that it
 renumbers or moves without its number in the Code, or that it changes through words for
 the whole act without "is amended" ("In the Food and Nutrition Act of 2008, strike
-...") is not seen. A module that cites
+...", "Under section 4 the provisions of such Act are amended") is not seen. A module that cites
 an act row as proof without that row among its documents gets no check of the start
 against the commencement date of the act.
 

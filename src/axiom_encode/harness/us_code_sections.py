@@ -31,11 +31,11 @@ _YEAR_BEFORE = re.compile(
 )
 _ISO_DATE = re.compile(r"(?<![\w-])\d{4}-\d\d-\d\d(?!\d)")
 _RANGE = re.compile(
-    # A section with a hyphen has one or two digits behind it ("1396r-8").
-    rf"(?<![\w-])(\d+)([A-Za-z]*)(?:-\d{{1,2}}(?!\d)[a-z]*)?{_DESIGNATORS}"
-    r"(?:\s+of\s+(?:such\s+)?title(?:\s+\d+)?(?:,\s+United\s+States\s+Code,?)?)?"
+    # A section with a hyphen has at most three digits behind it ("1395w-101").
+    rf"(?<![\w-])(\d+)([A-Za-z]*)(?:-(?:\d{{1,2}}(?!\d)[a-z]*|\d{{3}}(?!\w)))?{_DESIGNATORS}"
+    r"(?:\s+of\s+(?:such\s+|this\s+)?title(?:\s+\d+)?(?:,\s+United\s+States\s+Code,?)?)?"
     r"(\s*-+\s*|\s*\b(?:through|thru|to)\b\s*)"
-    r"(?:and\s+including\s+)?(?:sections?\s+)?(\d+)",
+    r"(?:and\s+including\s+)?(?:(?:sections?|secs?\.?|§+)\s*)?(\d+)",
     re.I,
 )
 _BETWEEN = re.compile(
@@ -63,11 +63,23 @@ _WHOLE_AMENDED = re.compile(
     re.I,
 )
 # "Section 643(a) of the Internal Revenue Code", in front of such words: one section.
+# Not where another act or a comma stands between: "Except as provided in section 4407
+# of this Act, the Food and Nutrition Act of 2008 is amended".
 _SECTION_OF = re.compile(
-    r"\bsections?\s+\d(?:(?!amend|repeal|str(?:ik|uck))[^.;]){0,120}\bof\b"
-    r"(?:(?!amend|repeal|str(?:ik|uck))[^.;]){0,90}$",
+    r"\bsections?\s+\d(?:(?!amend|repeal|str(?:ik|uck))[^.;]){0,120}?\bof\b"
+    r"((?:(?!amend|repeal|str(?:ik|uck))[^.;]){0,90})$",
     re.I,
 )
+_ANOTHER_ACT = re.compile(
+    r"(?:,|\band)\s+(?:the|such|that|title|chapter|subchapter|part)\b", re.I
+)
+
+
+def _amends_one_section(front: str) -> bool:
+    """Whether the words in front of "Act is amended" name one section of the act."""
+
+    found = _SECTION_OF.search(front)
+    return found is not None and not _ANOTHER_ACT.search(found[1])
 
 
 def us_code_section(segments: tuple[str, ...]) -> tuple[str, ...] | None:
@@ -91,7 +103,8 @@ def text_names_section(text: str, section: str) -> bool:
     of the Code, or amends a whole act or title, without a number of a section.
     """
 
-    text = _ISO_DATE.sub(" ", _LAW_NUMBER.sub(" ", text.translate(_CHARACTERS)))
+    text = text.translate(_CHARACTERS).replace("--", " - ")
+    text = _ISO_DATE.sub(" ", _LAW_NUMBER.sub(" ", text))
     # "/us/usc/t7/s2017/a", "USC-prelim-title7-section2017", "7USC2017".
     text = re.sub(r"(/[ts]|sections?|sec|U\.?S\.?C\.?)(?=\d)", r"\1 ", text, flags=re.I)
     number = re.compile(rf"(?<![\w-]){re.escape(section)}(?!\w|-\w|\.\d)(\s*\()?", re.I)
@@ -116,6 +129,6 @@ def text_names_section(text: str, section: str) -> bool:
         if int(first) <= base <= int(last):
             return True
     return bool(_WHOLE_PART.search(text)) or any(
-        not _SECTION_OF.search(text[max(0, match.start() - 220) : match.start()])
+        not _amends_one_section(text[max(0, match.start() - 220) : match.start()])
         for match in _WHOLE_AMENDED.finditer(text)
     )
