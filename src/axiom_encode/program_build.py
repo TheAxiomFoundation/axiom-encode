@@ -39,6 +39,7 @@ from axiom_encode.program_assemble import (
     Module,
     Refusal,
     SlotMap,
+    _load,
     _render,
     assemble,
     input_modules,
@@ -61,8 +62,10 @@ from axiom_encode.program_entries import (
 )
 from axiom_encode.program_formula_use import formula_names
 from axiom_encode.program_older_amounts import older_amounts
+from axiom_encode.program_readings import other_readings
 from axiom_encode.program_stops import _NEVER
 from axiom_encode.program_year_join import imported_files
+from axiom_encode.program_years import Years
 from axiom_encode.yaml_serialization import is_yaml12_core_non_string, safe_dump_yaml
 
 
@@ -304,9 +307,13 @@ def assemble_and_build(
     assembly = assemble(slot_map, *inputs)
     try:
         program = build(root, assembly, inputs[0], means)
+        years = next((one for one in inputs[1:] if isinstance(one, Years)), Years())
+        loaded = _load(assembly.report["scope"], inputs[0], years)
+        own = [entry["name"] for entry in assembly.spec["transformations"]]
+        more = other_readings(program, loaded, own)
         files = imported_files(assembly.report["scope"], root)
         sources = Sources(root, means.law)
-        older = older_amounts(program, assembly, files, means.entries, sources)
+        more += older_amounts(program, assembly, files, means.entries, sources)
     except ValueError as error:
         return _unbuilt(assembly, slot_map, error)
-    return _refuse(assembly, slot_map, older) if older else assembly
+    return _refuse(assembly, slot_map, more) if more else assembly

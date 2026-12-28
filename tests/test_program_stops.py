@@ -489,7 +489,9 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
         _usd("aside", "answer_out"),
     )
     assert program.reasons() == [
-        "scope answer_out: is a name that the script keeps for its own stops"
+        "scope answer_out: is a name that the script keeps for its own stops",
+        f"reading {MANUAL}/root#aside: its version of 2026-01-01 reads answer_out "
+        "(asked) for the assembler, and answer_out (a rule) for the engine",
     ]
 
 
