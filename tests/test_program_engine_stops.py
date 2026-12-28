@@ -206,3 +206,51 @@ def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
             {"part": part_of_them, "root": everybody},
         ):
             assert ask("out", given, lists).startswith("stopped: ")
+
+
+#: Ways of writing that the two read differently: the rules, and what is refused.
+_CAP = _rule("cap", None, "Money", "5", kind="parameter", unit="USD")
+_OLD = {"effective_from": "2025-01-01", "effective_to": "2025-12-31", "formula": "7"}
+_BOTH = {"versions": [_OLD, {"effective_from": "2026-01-01", "values": {1: 5}}]}
+WAYS = {
+    "a word that is no name for the assembler": (
+        [_usd("out", "asked + case")],
+        "reads nothing for the assembler, and case (asked) for the engine",
+    ),
+    "a word for nothing": (
+        [_usd("out", "if asked > 0: None else: 1")],
+        "reads nothing for the assembler, and None (asked) for the engine",
+    ),
+    "a path": (
+        [_usd("out", "if 1 > 0: asked/cap else: 0"), _CAP],
+        "reads asked (asked), cap (a rule) for the assembler, and asked/cap (asked) for "
+        "the engine",
+    ),
+    "a pattern with a text after it": (
+        [_usd("out", 'match asked:\n  late """note""" => 4\n  _ => 2')],
+        "reads nothing for the assembler, and late (asked) for the engine",
+    ),
+    "a parameter as a member's field": (
+        [RELATION, _usd("out", "sum(member_of_home.cap)"), _CAP],
+        "reads cap (a rule of each member_of_home) for the assembler, and cap (asked of "
+        "each member_of_home) for the engine",
+    ),
+    "a formula and a table": (
+        [_usd("out", "asked + cap[1]"), {**_CAP, "indexed_by": "size", **_BOTH}],
+        "its versions are 2025-01-01 to 2025-12-31; 2026-01-01 to no last day for the "
+        "assembler, and 2026-01-01 to no last day for the engine",
+    ),
+}
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_what_the_engine_reads_in_another_way_is_refused(
+    program: Program, real_program_tools, real_assembled_composer, way: str
+) -> None:
+    rules, why = WAYS[way]
+    program.file("root", *rules)
+    program.map()
+    engine = real_program_tools.program_engine
+    refused = _assemble(program, real_assembled_composer, engine).refusals
+    said = [one.reason for one in refused if one.op == "reading"]
+    assert any(reason.endswith(why) for reason in said), refused
