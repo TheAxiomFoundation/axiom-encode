@@ -650,7 +650,8 @@ class StartDateEvidence:
 
     ``replaced_module`` is the module of main that a reviewed replacement
     replaces (the replacement promotion, only while the signed manifest can
-    label the start, and a local replacement trial, which signs nothing;
+    label the start, a local replacement trial, and an encode of one paragraph
+    of a split, which gives the landed section; the last two sign nothing;
     ``None`` everywhere else). A start with no
     basis of its own may then have the basis ``carried``
     (:func:`replacement_carry_refusal`).

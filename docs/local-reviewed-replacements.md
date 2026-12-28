@@ -476,8 +476,8 @@ The path is an argument because the citation of a module does not give it:
 The encode is refused with `--apply`, with a replacement path and with a repair
 candidate; when the paragraph is not below the section; and when the checkout
 holds the section, the module of the paragraph, a module between them, a module
-below the paragraph, or a companion of one of them. The workspace then has
-`split-section.txt`: the names of the rules of the paragraph, each with its
+below the paragraph, or a companion of one of them. When at least one rule is
+offered, the workspace has `split-section.txt`: the names of the rules of the paragraph, each with its
 interface and the names that its formulas read. It has no formula and no value.
 
 The `source` of a landed rule gives its place. A rule is offered when every
@@ -488,7 +488,8 @@ states such a rule, so a section that has one cannot pass the split content
 check today. A rule whose
 place is not clear (no labels, a range, labels without a section number) is not
 offered either. The outcome of the run names the offered rules and both other groups
-under `split_offer`; read the group `unclear` before the encode counts.
+under `split_offer`; read the group `unclear` before the encode counts. A sync
+uploads no run with that record, as it uploads no replacement trial.
 
 A listed rule can read a rule of another paragraph. The encode imports that rule
 when the module of that paragraph is in the context, and reads the name as an

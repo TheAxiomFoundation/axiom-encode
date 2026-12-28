@@ -1001,7 +1001,8 @@ One start of a replacement may have the basis `carried` (owner decision
 no start (`replacement_carry_refusal`). All of these hold:
 
 - The lane is the reviewed-replacement promotion, and the start has none of
-  the other bases. A new module has no replaced module and carries nothing.
+  the other bases. A new module has no replaced module and carries nothing
+  (except in the encode of one paragraph of a split, below, which signs nothing).
 - Both modules write the date once, for the one rule with the same name, at
   the same version and the same start key. A changed name, a moved date, a
   rule without a name and a file with a repeated name carry nothing.
@@ -1103,7 +1104,8 @@ is refused), and asks for the carried start only where no printed or heading
 date states one. With amendment documents the trial, like the promotion,
 refuses the default dates, `2008-10-01` without a reviewed statement, and the
 old starts of a listed module. An `--apply` encode, a move to another path and
-every new module get neither the text nor the module. The offer reads the whole
+every new module get neither the text nor the module, except the encode of one
+paragraph of a split, below. The offer reads the whole
 evidence of the validation, also the title months that the rest of the prompt
 leaves out. A unit with an `unchanged_since` basis is offered nothing: that proof
 is a metadata date.
