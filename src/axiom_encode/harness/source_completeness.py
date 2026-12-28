@@ -878,10 +878,11 @@ _MANUAL_SPACED_WORD_DASH = re.compile(r"(?<=[A-Za-z])[ \t]+[-–][ \t]+(?=[A-Za-
 # with a digit and no comma or currency sign; the title starts with a
 # capitalized word and is not itself a word with a number or an identifier.
 # `Line 5 - Deductions`, `Column B2 - Column A` and `Form 9 - 2` stay
-# subtraction.
+# subtraction. "Policy" counts only behind "See", because an insurance policy
+# can have a number and an amount beside it.
 _REFERENCE_IDENTIFIER = r"(?=[A-Za-z0-9.]*\d)[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*"
 _MANUAL_REFERENCE_TITLE_DASH = re.compile(
-    r"(?<![\w$.,/-])(?:Chart|CHART|Section|SECTION|Form|FORM)[ \t]+"
+    r"(?<![\w$.,/-])(?:Chart|CHART|Section|SECTION|Form|FORM|See[ \t]+Policy)[ \t]+"
     rf"{_REFERENCE_IDENTIFIER}"
     r"(?P<dash>[ \t]+[-–][ \t]+)"
     r"(?=[A-Z][A-Za-z]+(?![\w$]))"
