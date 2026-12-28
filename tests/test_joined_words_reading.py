@@ -529,3 +529,50 @@ def test_a_slash_with_a_blank_elsewhere_is_no_part_of_an_entry(monkeypatch):
 def test_control(cite, word, count):
     text = word + (" is $30." if "guidance" in cite else "")
     assert len(formulas(text, cite)) == count
+
+
+@pytest.mark.parametrize(
+    "text,pair,expected",
+    [
+        (
+            "The heating/cooling allowance may change one additional time "
+            "thereafter during each 12-month period.",
+            PAIR,
+            [12],
+        ),
+        (
+            "Colorado Works/Temporary Assistance to Needy Families (TANF)/Title IV-A "
+            "is available.",
+            "Works/Temporary",
+            [],
+        ),
+    ],
+)
+def test_reviewed_joined_clause(monkeypatch, text, pair, expected):
+    assert formulas(text)
+    install(monkeypatch, entry(text, pairs=[pair]))
+    assert formulas(text) == ()
+    assert demands(text, CITE) == (expected, expected)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The heating/cooling allowance may change once during each 12-month period.",
+        "The heating/cooling allowance may change once in a 12-month period.",
+        "The heating/cooling allowance may change during each 24-month period.",
+        "The heating/cooling allowance may change during each 12-month period and 3 times more.",
+        "The heating/cooling costs are averaged over each 12-month period.",
+        "The heating/cooling allowance equals the average of the costs during each 12-month period.",
+        "The heating/cooling allowance is the sum of the costs in each 12-month period.",
+        "The heating/cooling allowance is divided by each 12-month period.",
+        "Works/Temporary/Title is available.",
+        "Temporary/Works is available.",
+        "The limit is works/household size.",
+        "The heating/cooling allowance may change thereafter during each 24-month period.",
+    ],
+)
+def test_unreviewable_joined_clause(text):
+    pair = next(word for word in text.split() if "/" in word)
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(text, pairs=[pair])))
