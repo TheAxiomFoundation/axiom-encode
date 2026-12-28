@@ -230,11 +230,9 @@ jobs:
             failed=1
           fi
           # Compare even after a failed job, so that one failure can't hide
-          # another. Only locked-builds makes the plan.
-          if [ "$LOCKED_BUILDS_RESULT" = "success" ]; then
-            python3 -I tests/ci_shards.py gate ordinary "$PLAN" "$REPORTS" || failed=1
-            python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$ENGINE_REPORTS" || failed=1
-          fi
+          # another. locked-builds can publish its plan and then fail.
+          python3 -I tests/ci_shards.py gate ordinary "$PLAN" "$REPORTS" || failed=1
+          python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$ENGINE_REPORTS" || failed=1
           exit "$failed"
 
   # Keep the required check separate so a cancelled group fails it. Drafts

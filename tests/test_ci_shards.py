@@ -1298,11 +1298,9 @@ def test_required_check_is_the_gate_over_all_shards():
         "'$LOCKED_BUILDS_RESULT'\" >&2 "
         "failed=1 fi "
         "# Compare even after a failed job, so that one failure can't hide "
-        "# another. Only locked-builds makes the plan. "
-        'if [ "$LOCKED_BUILDS_RESULT" = "success" ]; then '
+        "# another. locked-builds can publish its plan and then fail. "
         'python3 -I tests/ci_shards.py gate ordinary "$PLAN" "$REPORTS" || failed=1 '
         'python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$ENGINE_REPORTS" || failed=1 '
-        "fi "
         'exit "$failed"'
     )
 
@@ -1834,12 +1832,56 @@ def test_the_gates_name_a_lost_file_even_when_a_group_failed():
     for group in ("ordinary", "real_engine"):
         assert all(f"{group} {line}" in result.stderr for line in named)
         assert f"{group} shard 1 published no valid report" in result.stderr
+    # A failed locked build comes after the plan. Every group passed here, so
+    # the build's failure and the lost files are all there is to report.
+    result = _run_gate(
+        "success",
+        "success",
+        "false",
+        _agreeing_reports(),
+        locked_builds_result="failure",
+        plan=plan,
+    )
+    assert result.returncode == 1
+    assert "and the locked builds as 'failure'" in result.stderr
+    for group in ("ordinary", "real_engine"):
+        assert all(f"{group} {line}" in result.stderr for line in named)
     engine = _run_engine_gate(
         "failure", ["", *_agreeing_reports("real_engine")[1:]], plan
     )
     assert engine.returncode == 1
     assert "error: the real-engine groups finished as 'failure'" in engine.stderr
     assert all(line in engine.stderr for line in named)
+
+
+@pytest.mark.parametrize("group", ["ordinary", "real_engine"])
+@pytest.mark.parametrize(
+    "outputs,problem",
+    [
+        ("", "has no valid reports"),
+        ("{", "has no valid reports"),
+        ("[]", "has no valid reports"),
+        ("null", "has no valid reports"),
+        ("{}", "expected"),
+        (None, "published an invalid report"),
+    ],
+)
+def test_a_malformed_report_fails_and_still_names_a_lost_file(group, outputs, problem):
+    lost = _gate_files(group)[1]
+    plan = json.dumps(_gate_plan.__wrapped__(without=lost))
+    if outputs is None:  # The right keys, but one value isn't a string.
+        reports = json.loads(_outputs(_agreeing_reports(group)))
+        outputs = json.dumps({**reports, "shard_1": 1})
+
+    problems = ci_shards.check_gate(group, plan, outputs)
+
+    assert problems[0] == f"{group} has no test in any group from {lost}"
+    assert len(problems) == 2 and problems[1].startswith(f"{group} {problem}")
+    # Without a plan nothing can pass, whatever the reports say.
+    for missing in ("", "{", "{}", "null"):
+        assert ci_shards.check_gate(
+            group, missing, _outputs(_agreeing_reports(group))
+        ) == [f"{group} has no valid collection plan"]
 
 
 def test_the_file_list_has_nested_files_and_both_name_patterns(tmp_path):
