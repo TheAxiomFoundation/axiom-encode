@@ -1,2514 +1,3043 @@
 {
- "attempts": [],
- "checked": {
-  "income_tax-us-nd": "43d3aaeaf2aa449fa9c8f8d73448e4165bbb089f192254ebf6098888fbedfb2e",
-  "income_tax-us-pa": "98bd80030cb64857b08964829bcaa990e49636198dcb2fbac18f4116f6e80807",
-  "income_tax-us-ut": "3e5a692ff72714f8fce01d0f38b3b196de468fef053a90101e82078c730cfc00",
-  "snap-us-al": "7e87dd8c9dedb90ff675dcb080e1562ef52bcb5702f8c82f646910ae08b8a666"
- },
- "published_at": "2026-12-27T15:22:13Z",
- "published_by": "PavelMakarchuk",
- "schema": "axiom-encode/central-queue/attempts/v1",
- "sources": {
-  "bulk.az-faa5-cash-r2387": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-gates-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-parallel-canary-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-retry-r2387": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-retry18-parallel-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-shelter-serial-check-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-tier1": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-tier1-r2386": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-tier1-r2387": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.az-faa5-tier2-r2387": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.azclean-273-1-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.incstd-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q02-medicaid-us-fl-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q03-snap-us-nc-b01-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q03-snap-us-nc-b01a-r2399": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q03-snap-us-nc-b01b-r2399": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q04-probe-r2399": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q05-ma-vt-b01-r2399": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q06-vt-b02-r2399": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q07-vt-b03-r2399": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q08-vt-b04-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q08b-vt-b04-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q09-vt-b05-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q10-probe2-r2399": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q100-ssi-fed-man-r0-b101-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q101-ssi-fed-man-r0-b102-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q102-ssi-fed-man-r0-b103-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q103-ssi-fed-man-r0-b104-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q104-ssi-fed-man-r0-b105-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q105-ssi-fed-man-r0-b106-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q106-ssi-fed-man-r0-b107-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q107-ssi-fed-man-r0-b108-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q108-ssi-fed-man-r0-b109-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q109-ssi-fed-man-r0-b11-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q11-pa-b01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q110-ssi-fed-man-r0-b110-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q111-snap-st-man-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q112-snap-st-man-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q113-snap-st-man-r0-b03-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q114-snap-st-man-r0-b04-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q115-snap-st-man-r0-b05-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q116-snap-st-man-r0-b06-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q117-snap-st-man-r0-b07-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q118-snap-st-man-r0-b08-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q119-snap-st-man-r0-b09-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q12-ia-b01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q120-snap-st-man-r0-b10-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q121-snap-st-man-r0-b10-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q122-snap-st-man-r0-b11-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q123-snap-st-man-r0-b12-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q124-snap-st-man-r0-b13-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q125-snap-st-man-r0-b14-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q128-snap-st-man-r0-b15-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q129-snap-st-man-r0-b16-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q13-nc-retest-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q130-snap-st-man-r0-b17-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q132-snap-st-man-r0-b18-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q133-snap-st-man-r0-b19-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q134-snap-st-man-r0-b20-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q135-snap-st-man-r0-b21-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q136-snap-st-man-r0-b22-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q137-snap-st-man-r0-b23-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q138-snap-st-man-r0-b24-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q139-snap-st-man-r0-b25-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q14-mo-b01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q140-snap-st-man-r0-b26-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q141-snap-st-man-r0-b27-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q142-snap-st-man-r0-b27-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q144-snap-st-man-r0-b28-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q145-snap-st-man-r0-b29-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q146-snap-st-man-r0-b30-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q147-snap-st-man-r0-b31-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q148-snap-st-man-r0-b32-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q149-snap-st-man-r0-b33-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q15-me-b01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q150-snap-st-man-r0-b34-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q151-snap-st-man-r0-b35-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q152-snap-st-man-r0-b36-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q153-snap-st-man-r0-b37-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q154-snap-st-man-r0-b38-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q155-snap-st-man-r0-b39-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q156-snap-st-man-r0-b40-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q157-snap-st-man-r0-b41-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q158-t1-snap-az-st-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q159-t1-snap-az-st-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q16-ga-probe-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q160-t1-snap-az-st-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q161-t1-snap-az-st-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q162-t1-snap-otherst-st-reg-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q163-t1-snap-otherst-st-reg-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q164-t1-snap-otherst-st-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q165-t1-tanf-st-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q168-t1-tanf-st-man-b02-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q169-t1-tanf-st-man-b03-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q17-ga-b01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q172-t1-snap-az-st-man-r1-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q173-t1-snap-otherst-st-reg-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q174-t1g-snap-fed-stat-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q175-t1g-snap-me-st-reg-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q176-t1g-snap-de-st-reg-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q177-t1g-snap-de-st-reg-b02-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q178-t1g-snap-ar-st-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q18-pa-b02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q180-t1-tanf-st-man-b04-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q181-t1-tanf-st-man-b05-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q182-t1-tanf-st-man-b06-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q183-t1-tanf-st-man-b07-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q184-t1-tanf-st-man-b08-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q185-t1-tanf-st-man-b09-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q186-t1-tanf-st-man-b10-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q187-t1-tanf-st-man-b11-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q188-t1-tanf-fed-man-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q189-t1-tanf-fed-man-b02-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q19-mo-b02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q190-t1-medicaid-fed-stat-b01-r2426": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q192-t1-snap-otherst-st-reg-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q193-t1-snap-otherst-st-reg-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q194-t1-snap-otherst-st-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q195-t1-tanf-st-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q196-t1-tanf-fed-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q197-t1-medicaid-fed-stat-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q198-t1-medicaid-st-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q199-t1-chip-fed-stat-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q20-mo-b03-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q200-t1-chip-fed-stat-b02-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q201-t1-snap-otherst-st-reg-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q202-t1-chip-fed-stat-b03-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q203-t1-chip-fed-reg-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q204-t1-ssi-st-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q205-t1-ssi-fed-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q206-t1-ssi-fed-man-b02-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q207-t1-ssi-fed-man-b02-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q208-t1-ssi-fed-man-b02-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q209-t1-ssi-fed-man-b03-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q20b-mo-b03-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q21-ga-b02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q210-t1-ssi-fed-stat-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q211-t1-incometax-fed-stat-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q212-t1-incometax-fed-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q213-t1-wic-fed-reg-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q214-t1-ccdf-st-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q215-t1-medicare-fed-stat-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q216-t2-snap-served-fed-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q217-t2-snap-served-st-man-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q218-t2-snap-served-fed-stat-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q219-t2-snap-served-fed-stat-b02-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q22-pa-b03-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q220-t2-snap-served-fed-stat-b03-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q221-t2-snap-served-fed-stat-b04-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q222-snap-st-reg-t1-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q223-snap-st-man-t1-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q224-medicaid-fed-reg-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q225-medicaid-fed-stat-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q226-snap-st-reg-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q227-snap-fed-stat-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q228-tax-fed-stat-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q229-tanf-st-reg-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q23-mix-b01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q230-wic-fed-reg-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q231-medicare-fed-stat-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q232-ssi-fed-stat-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q233-snap-fed-reg-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q234-ssi-st-reg-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q235-medicaid-fed-man-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q236-medicaid-st-man-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q237-ssi-fed-man-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q238-snap-st-man-r0-b01-r2445": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q24-mix-b02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q240-t1-snap-otherst-st-reg-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q241-t1-snap-otherst-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q242-t1-tanf-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q243-t1-tanf-fed-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q244-t1-medicaid-fed-stat-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q245-t1-medicaid-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q246-t1-chip-fed-stat-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q247-t1-chip-fed-reg-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q248-t1-ssi-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q249-t1-ssi-fed-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q24b-ct-mt-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q25-mix-probe-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q250-t1-ssi-fed-man-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q251-t1-ssi-fed-man-b03-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q252-t1-ssi-fed-stat-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q253-t1-incometax-fed-stat-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q254-t1-incometax-fed-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q255-t1-wic-fed-reg-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q256-t1-ccdf-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q257-t1-medicare-fed-stat-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q258-t2-snap-served-fed-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q259-t2-snap-served-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q26-il-b01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q260-t2-snap-served-fed-stat-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q261-snap-st-reg-t1-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q262-snap-st-man-t1-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q263-medicaid-fed-reg-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q264-medicaid-fed-stat-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q265-snap-st-reg-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q266-snap-fed-stat-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q267-tax-fed-stat-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q268-tanf-st-reg-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q269-wic-fed-reg-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q27-il-b02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q270-medicare-fed-stat-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q271-ssi-fed-stat-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q272-snap-fed-reg-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q273-ssi-st-reg-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q274-medicaid-fed-man-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q275-medicaid-st-man-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q276-ssi-fed-man-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q277-snap-st-man-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q278-snap-st-man-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q279-tanf-st-man-r0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q28-il-b03-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q280-t1g-snap-fed-stat-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q281-t1g-snap-me-st-reg-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q282-t1g-snap-de-st-reg-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q283-t1g-snap-de-st-reg-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q284-t1g-snap-ar-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q285-t1g-snap-ar-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q286-t1g-snap-ar-st-man-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q287-t1g-snap-ar-st-man-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q288-t1g-snap-ar-st-man-b03-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q289-t1g-snap-ar-st-man-b04-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q29-il-b04-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q290-t1g-snap-ar-st-man-b05-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q291-t1g-snap-ar-st-man-b06-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q292-t1g-snap-ar-st-man-b07-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q293-t1g-snap-ar-st-man-b08-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q294-t1g-snap-ar-st-man-b09-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q296-t1g-snap-ar-st-man-b10-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q297-t1g-snap-mo-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q298-t1g-snap-ia-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q299-t1g-snap-ia-st-man-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q30-il-b05-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q300-t1g-snap-nj-st-reg-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q301-t1g-snap-nj-st-reg-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q302-t1g-snap-va-st-man-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q303-t1g-snap-va-st-man-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q304-t1g-snap-va-st-man-b03-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q306-t2-snap-served-fed-stat-n0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q308-snap-st-man-r0-n0-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q309-snap-st-man-r0-n0-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q31-il-b06-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q310-snap-st-man-r0-n0-b03-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q311-snap-st-man-r0-n0-b04-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q312-snap-st-man-r0-n0-b05-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q313-snap-st-man-r0-n0-b05-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q314-snap-st-man-r0-n0-b06-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q315-snap-st-man-r0-n0-b07-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q316-snap-st-man-r0-n0-b08-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q318-snap-st-man-r0-n0-b09-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q319-snap-st-man-r0-n0-b10-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q32-il-b07-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q320-snap-st-man-r0-n0-b11-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q321-snap-st-man-r0-n0-b12-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q322-snap-st-man-r0-n0-b13-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q323-snap-st-man-r0-n0-b14-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q324-snap-st-man-r0-n0-b15-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q325-snap-st-man-r0-n0-b16-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q327-t1-snap-az-need-r2446-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q329-t1-snap-az-r1215-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q330-t1-snap-az-r1215-b02-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q331-t1-snap-az-r1215-b03-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q332-t1-snap-az-incl-cited-r2446-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q333-t1-snap-az-reviewno-r2446-b01-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q335-snap-st-man-r0-n0-b17-r2446": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q337-t1-snap-az-incl-cited-r2446-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q338-t1-snap-az-need-r2446-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q340-t1-snap-az-r1215-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q341-t1-snap-az-r1215-b02-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q342-t1-snap-az-r1215-b03-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q343-t1-snap-az-st-man-r2445-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q344-t1-snap-otherst-st-reg-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q345-t1-snap-otherst-st-man-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q347-t1g-snap-fed-stat-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q348-t1g-snap-me-st-reg-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q350-t1g-snap-de-st-reg-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q351-t1g-snap-de-st-reg-b02-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q352-t1g-snap-mo-st-man-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q353-t2-snap-served-fed-stat-n0-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q354-snap-st-man-r0-n0-b01-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q355-snap-st-man-r0-n0-b02-r2461": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q357-t1-snap-az-need-r2446-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q358-t1-snap-az-r1215-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q359-t1-snap-az-r1215-b02-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q360-t1-snap-az-r1215-b03-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q361-t1-snap-az-st-man-r2445-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q362-t1-snap-otherst-st-reg-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q363-t1-snap-otherst-st-man-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q364-t1g-snap-me-st-reg-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q365-t1g-snap-de-st-reg-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q366-snap-st-man-r0-n0-b01-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q367-snap-st-man-r0-n0-b02-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q368-snap-st-man-r0-n0-b03-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q369-snap-st-man-r0-n0-b04-r2469": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q372-t1-snap-az-r1215-outputs-incl-cited-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q373-t1-snap-az-need-r2446-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q374-t1-snap-az-r1215-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q375-t1-snap-az-r1215-b02-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q376-t1-snap-otherst-st-reg-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q377-t1g-snap-de-st-reg-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q378-snap-st-man-r0-n0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q379-snap-fed-stat-r0-n0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q380-snap-fed-stat-r0-n0-b02-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q381-snap-st-reg-r0-n0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q382-snap-st-reg-r0-n0-b02-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q383-snap-st-reg-r0-n0-b03-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q385-t1-snap-az-r1215-children-first-kids-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q386-snap-st-reg-r0-n0-b04-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q387-snap-st-reg-r0-n0-b05-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q388-snap-st-reg-r0-n0-b06-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q389-snap-st-reg-r0-n0-b07-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q391-t1-snap-az-r1215-outputs-incl-cited-b02-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q392-t1-snap-az-r1215-outputs-incl-cited-b04-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q393-t1-snap-az-r1215-outputs-incl-cited-b05-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q394-t1-snap-az-r1215-outputs-incl-cited-b06-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q395-t1-snap-az-r1215-outputs-incl-cited-b07-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q396-t1-snap-az-r1215-outputs-incl-cited-b08-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q397-t1-snap-az-r1215-outputs-incl-cited-b09-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q398-t1-snap-az-r1215-outputs-incl-cited-b10-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q399-t1-snap-az-r1215-outputs-incl-cited-b11-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q40-me-b02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q400-t1-snap-az-r1215-outputs-incl-cited-b12-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q402-t1-snap-az-r1215-children-first-kids-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q403-t1-snap-az-r1215-children-first-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q404-t1-snap-az-r1215-children-first-b02-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q405-snap-st-reg-r0-n0-b04-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q406-snap-st-reg-r0-n0-b05-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q408-snap-st-reg-r0-n0-b08-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q409-snap-st-reg-r0-n0-b09-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q41-canary-2409-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q410-snap-st-reg-r0-n0-b10-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q411-t2-snap-served-fed-man-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q412-t2-snap-served-st-man-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q413-t2-snap-served-fed-stat-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q414-snap-st-reg-t1-r0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q415-snap-st-man-t1-r0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q416-snap-st-reg-r0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q417-snap-st-reg-r0-b02-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q418-snap-fed-stat-r0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q419-snap-fed-reg-r0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q42-mix-2409-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q420-snap-st-man-r0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q421-snap-fed-man-r0-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q422-t1g-ssi-fed-man-b01-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q423-t1g-ssi-fed-man-b02-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q424-t1g-ssi-fed-man-b03-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q425-t1g-ssi-fed-man-b04-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q426-t1g-ssi-fed-man-b05-r2472": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q428-t1-snap-az-r1215-outputs-incl-cited-b02-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q429-t1-snap-az-r1215-outputs-incl-cited-b07-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q43-zr2409-b01-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q430-t1-snap-az-r1215-children-first-kids-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q432-t1-snap-n2472-d0-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q433-t1-snap-az-need-r2446-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q434-t1-snap-az-r1215-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q435-t1-snap-az-r1215-b02-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q436-t1-snap-otherst-st-reg-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q437-t1g-snap-de-st-reg-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q438-snap-st-n2472-d0-b01-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q44-zr2409-b02-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q440-snap-st-n2472-d0-b02-r2478": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q442-t1-snap-az-r1215-outputs-incl-cited-b07-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q444-t1-snap-az-r1215-children-first-kids-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q445-t1-snap-az-r1215-outputs-defects-incl-cited-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q446-t1-snap-az-r1215-outputs-defects-incl-cited-b02-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q447-t1-snap-az-need-r2446-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q449-t1-snap-az-r1215-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q45-zr2409-b03-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q450-t1-snap-az-r1215-b02-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q451-t1-snap-otherst-st-reg-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q452-t1g-snap-de-st-reg-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q453-t1g-snap-ar-st-man-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q454-t1g-snap-ar-st-man-b02-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q456-snap-st-n2472-d0-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q458-t1g-snap-ar-st-man-d0-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q46-zr2409-b04-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q460-t1g-snap-va-st-man-d0-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q462-t1s-snap-fed-stat-r0-snap-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q464-t1s-snap-fed-stat-r0-snap-b02-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q465-snap-st-man-t1-r0-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q466-snap-st-reg-t1-r0-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q467-t1r-t1g-snap-held-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q468-t1r-t1g-snap-held-b02-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q469-t1r-snap-refill-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q47-zr2409-b05-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q471-t1r-snap-refill-b02-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q472-t1r-snap-refill-b03-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q473-t1s-snap-fed-stat-r0-snap-t1o-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q474-t1-chip-fed-stat-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q476-t1g-snap-ar-st-man-b03-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q477-t1g-snap-ar-st-man-b04-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q478-t1g-snap-ar-st-man-b05-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q479-t1g-snap-ar-st-man-b06-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q48-zr2409-b06-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q481-t1g-snap-ia-st-man-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q482-t1z-t1g-snap-man3000-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q483-t1z-t1g-snap-man3000-b02-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q485-medicaid-fed-stat-r0-b01-r2480": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q487-t1-snap-az-r1215-outputs-incl-cited-b07-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q488-t1-snap-az-r1215-children-first-kids-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q489-t1-snap-az-need-r2446-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q48b-zr2409-b06-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q49-zr2409-b07-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q491-t1-snap-az-r1215-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q492-t1-snap-otherst-st-reg-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q493-t1g-snap-de-st-reg-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q494-t1s-snap-fed-stat-r0-snap-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q495-snap-st-reg-t1-r0-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q497-t1g-snap-va-st-man-p-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q499-t1g-snap-va-st-man-d0-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q50-zr2409-b08-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q500-t1h-snap-va-held-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q502-t1-snap-az-r1215-azin-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q504-t1-snap-az-r1215-azin-children-first-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q505-t1-snap-az-r1215-outputs-azin-incl-cited-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q506-t1-snap-az-r1215-outputs-azin-incl-cited-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q507-t1s-snap-fed-stat-r0-snap-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q508-t1h-snap-va-held-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q509-t1z-t1g-snap-va-man3000-p-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q51-zr2409-b09-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q510-t1r-snap-refill-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q511-t1r-snap-refill-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q512-t1r-snap-refill-b03-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q513-t1r-snap-refill-b04-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q514-t1r-snap-refill-b05-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q515-t1r-snap-refill-b06-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q516-t1g-snap-va-st-man-q-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q517-t1g-snap-va-st-man-q-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q519-t1r-snap-refill-b07-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q520-t1g-snap-va-st-man-q-b03-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q521-t1z-t1g-snap-va-man3000-q-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q522-t1z-t1g-snap-va-man3000-q-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q523-t1-chip-fed-stat-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q525-t1-chip-fed-stat-b03-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q527-t1-snap-az-r1215-azsh-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q528-medicaid-fed-stat-r0-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q529-t1s-snap-fed-stat-r0-mc-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q53-r0-mo-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q530-t1g-chip-fed-man-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q531-t1g-chip-fed-stat-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q532-t1-medicaid-fed-stat-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q533-t1s-medicaid-fed-man-r0-mc-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q534-t1s-medicaid-fed-reg-r0-mc-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q535-t1g-medicaid-st-man-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q536-t1s-medicaid-st-man-r0-mc-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q537-t1g-medicaid-fed-man-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q538-t1-ssi-fed-stat-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q539-t1g-chip-st-man-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q54-r1-b01-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q540-t1g-medicare-fed-stat-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q542-t1-medicare-fed-stat-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q543-t1-medicaid-st-man-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q544-t1-medicaid-fed-reg-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q545-t1-chip-fed-reg-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q546-t1g-chip-fed-reg-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q547-t1r-mc-refill-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q549-t1z-mc-man3000-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q55-r1-b02-2416-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q550-t1r-mc-refill-t1o-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q551-t1s-snap-fed-stat-r0-mc-t1o-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q552-t1s-snap-st-n2472-d0-ccdf-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q553-t1s-snap-st-man-r0-n0-ccdf-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q554-t1s-snap-st-man-r0-n0-ccdf-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q555-t1s-snap-st-man-r0-n0-ccdf-b03-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q556-t1-tanf-st-man-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q557-t1-tanf-st-man-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q558-t1-tanf-st-man-b03-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q559-t1-tanf-st-man-b04-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q56-snap-st-reg-t1-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q560-t1-tanf-st-man-b05-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q561-t1-tanf-st-man-b06-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q562-t1-tanf-st-man-b07-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q563-t1-tanf-st-man-b08-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q564-t1-tanf-st-man-b09-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q565-t1-tanf-st-man-b10-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q566-t1-tanf-st-man-b11-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q567-t1-tanf-st-man-b12-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q568-t1-tanf-st-man-b13-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q569-t1-tanf-st-man-b14-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q57-snap-st-man-t1-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q570-t1-tanf-fed-man-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q571-t1-tanf-fed-man-b02-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q575-t1-snap-az-r1215-azsh-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q576-t1-snap-az-r1215-outputs-incl-cited-b07-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q579-t1-snap-az-r1215-children-first-kids-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q58-snap-st-man-t1-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q580-t1-snap-az-need-r2446-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q582-t1-snap-az-r1215-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q584-t1s-snap-fed-stat-r0-snap-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q585-t1g-snap-va-st-man-p-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q586-t1g-snap-va-st-man-d0-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q587-t1h-snap-va-held-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q588-t1z-t1g-snap-va-man3000-p-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q590-t1-snap-az-r1215-azread-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q591-t1-snap-az-r1215-azread-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q593-t1-snap-az-r1215-azread-b03-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q594-t1-snap-az-r1215-azread-b04-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q595-t1-snap-az-r1215-need-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q596-t1-snap-need-ga-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q598-t1r-snap-refill-b05-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q60-medicaid-fed-stat-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q600-t1r-snap-refill-b06-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q601-t1r-snap-refill-b07-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q602-t1r-snap-refill-b08-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q603-t1g-snap-va-st-man-q-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q604-t1g-snap-va-st-man-q-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q605-t1g-snap-va-st-man-q-b03-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q607-t1g-snap-va-st-man-q-b04-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q609-t1-chip-fed-stat-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q61-snap-st-reg-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q610-medicaid-fed-stat-r0-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q611-medicaid-fed-stat-r0-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q613-medicaid-fed-stat-r0-b03-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q614-t1r-mc-refill-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q618-az13-note-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q62-snap-st-reg-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q620-t1-ui-az-benefit-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q622-t1c-chip-stat-open-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q623-t1-ui-az-benefit-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q626-t1r-mc-refill-b03-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q627-t1-ui-fed-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q628-t1-ui-fed-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q631-t1-ui-az-employer-b01-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q632-t1-ui-az-employer-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q634-t1-ui-az-employer-b03-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q636-t1s-snap-st-man-r0-n0-ccdf-b02-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q638-t1-tanf-st-man-b15-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q639-t1-tanf-st-man-b16-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q64-snap-st-reg-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q640-t1-tanf-st-man-b17-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q642-t1-tanf-st-man-b18-r2495": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q644-az13-note-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q645-t1-snap-az-r1215-route-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q647-t1-snap-az-r1215-route-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q649-az13-note3-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q65-snap-st-reg-r0-b03-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q650-t1-snap-az-r1215-abawd-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q651-t1-snap-az-r1215-route2-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q652-t1-snap-az-r1215-route2-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q654-t1-snap-az-r1215-man-nodate-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q655-t1-snap-az-r1215-man-nodate-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q656-t1-snap-us-or-page1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q658-t1-snap-us-or-page1224-b02-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q660-mixed-start-n1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q661-t1-medicaid-us-fl-page1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q662-snap-us-sc-n1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q664-snap-us-in-n1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q666-snap-us-pa-n1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q668-snap-us-pa-n1224-b02-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q67-tax-fed-stat-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q670-snap-us-pa-n1224-b03-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q671-snap-us-pa-n1224-b03-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q673-snap-us-ut-n1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q675-snap-us-wa-n1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q677-snap-us-il-n1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q679-snap-us-pa-m1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q681-snap-us-in-m1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q683-snap-us-sc-m1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q684-snap-us-ut-s1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q686-snap-us-ut-s1224-b02-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q688-snap-us-ut-s1224-b03-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q69-tax-st-stat-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q690-snap-us-il-s1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q692-snap-us-il-s1224-b02-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q694-snap-us-wa-s1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q696-snap-us-fl-s1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q698-medicaid-us-mo-s1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q70-tax-st-stat-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q700-medicaid-us-mo-s1224-b02-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q702-medicaid-us-il-s1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q704-medicaid-us-il-s1224-b02-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q706-medicaid-us-mixed-s1224-b01-r2523": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q71-wic-fed-reg-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q710-own-heading-fault-sbasis-b01-r2531": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q711-own-heading-sbasis-b01-r2531": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q72-medicaid-fed-reg-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q73-snap-fed-stat-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q74-tanf-st-reg-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q75-tanf-st-reg-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q76-wic-fed-reg-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q77-medicare-fed-stat-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q78-ssi-fed-stat-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q79-snap-fed-reg-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q80-ssi-st-reg-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q81-medicaid-fed-man-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q82-medicaid-fed-man-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q83-medicaid-st-man-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q84-ssi-fed-man-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q85-ssi-fed-man-r0-b02-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q86-ssi-fed-man-r0-b03-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q87-ssi-fed-man-r0-b04-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q88-snap-st-man-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q89-tanf-st-man-r0-b01-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q90-ssi-fed-man-r0-b04-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q91-ssi-fed-man-r0-b05-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q92-ssi-fed-man-r0-b05-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q93-ssi-fed-man-r0-b06-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q94-ssi-fed-man-r0-b07-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q95-ssi-fed-man-r0-b08-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q96-ssi-fed-man-r0-b09-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q97-ssi-fed-man-r0-b10-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.q99-ssi-fed-man-r0-b100-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-a01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-a02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-a03-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-a04-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-a05-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-d01-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-d02-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.t1-fed-probe-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.trial-273-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.trial2-273-10-a-1-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.trial3-e2ii-ctx-r2402": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.trial4-e2ii-auto-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.us-medicaid-fed-t1-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "bulk.us-snap-parity-r2390": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "chain.trial-az-clean-federal-2026-12-02.run-r2409": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "chain.trial-federal-replacement-2026-12-04.run-r2416": {
-   "kind": "local-runner",
-   "named": 0
-  },
-  "chain.trial-snap-cola-2026-12-02.run-r2409": {
-   "kind": "local-runner",
-   "named": 0
+ "header": {
+  "checked": {},
+  "published_at": "2026-12-28T20:51:03Z",
+  "published_by": "PavelMakarchuk",
+  "schema": "axiom-encode/central-queue/attempts/v1",
+  "scope": "all",
+  "sources": {
+   "bulk.az-faa5-cash-r2387": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.az-faa5-gates-r2390": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.az-faa5-parallel-canary-r2390": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.az-faa5-retry-r2387": {
+    "kind": "local-runner",
+    "named": 16
+   },
+   "bulk.az-faa5-retry18-parallel-r2390": {
+    "kind": "local-runner",
+    "named": 18
+   },
+   "bulk.az-faa5-shelter-serial-check-r2390": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.az-faa5-tier1": {
+    "kind": "local-runner",
+    "named": 35
+   },
+   "bulk.az-faa5-tier1-r2386": {
+    "kind": "local-runner",
+    "named": 10
+   },
+   "bulk.az-faa5-tier1-r2387": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.az-faa5-tier2-r2387": {
+    "kind": "local-runner",
+    "named": 14
+   },
+   "bulk.azclean-273-1-r2409": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.incstd-b01-r2446": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q02-medicaid-us-fl-r2390": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q03-snap-us-nc-b01-r2390": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q03-snap-us-nc-b01a-r2399": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q03-snap-us-nc-b01b-r2399": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q04-probe-r2399": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q05-ma-vt-b01-r2399": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q06-vt-b02-r2399": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q07-vt-b03-r2399": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q08-vt-b04-r2402": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q08b-vt-b04-r2402": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q09-vt-b05-r2402": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q10-probe2-r2399": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q100-ssi-fed-man-r0-b101-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q101-ssi-fed-man-r0-b102-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q102-ssi-fed-man-r0-b103-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q103-ssi-fed-man-r0-b104-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q104-ssi-fed-man-r0-b105-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q105-ssi-fed-man-r0-b106-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q106-ssi-fed-man-r0-b107-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q107-ssi-fed-man-r0-b108-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q108-ssi-fed-man-r0-b109-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q109-ssi-fed-man-r0-b11-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q11-pa-b01-r2402": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q110-ssi-fed-man-r0-b110-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q111-snap-st-man-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q112-snap-st-man-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q113-snap-st-man-r0-b03-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q114-snap-st-man-r0-b04-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q115-snap-st-man-r0-b05-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q116-snap-st-man-r0-b06-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q117-snap-st-man-r0-b07-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q118-snap-st-man-r0-b08-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q119-snap-st-man-r0-b09-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q12-ia-b01-r2402": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q120-snap-st-man-r0-b10-r2416": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q121-snap-st-man-r0-b10-r2416": {
+    "kind": "local-runner",
+    "named": 35
+   },
+   "bulk.q122-snap-st-man-r0-b11-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q123-snap-st-man-r0-b12-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q124-snap-st-man-r0-b13-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q125-snap-st-man-r0-b14-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q128-snap-st-man-r0-b15-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q129-snap-st-man-r0-b16-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q13-nc-retest-r2402": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q130-snap-st-man-r0-b17-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q132-snap-st-man-r0-b18-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q133-snap-st-man-r0-b19-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q134-snap-st-man-r0-b20-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q135-snap-st-man-r0-b21-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q136-snap-st-man-r0-b22-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q137-snap-st-man-r0-b23-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q138-snap-st-man-r0-b24-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q139-snap-st-man-r0-b25-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q14-mo-b01-r2402": {
+    "kind": "local-runner",
+    "named": 16
+   },
+   "bulk.q140-snap-st-man-r0-b26-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q141-snap-st-man-r0-b27-r2426": {
+    "kind": "local-runner",
+    "named": 41
+   },
+   "bulk.q142-snap-st-man-r0-b27-r2426": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q144-snap-st-man-r0-b28-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q145-snap-st-man-r0-b29-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q146-snap-st-man-r0-b30-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q147-snap-st-man-r0-b31-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q148-snap-st-man-r0-b32-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q149-snap-st-man-r0-b33-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q15-me-b01-r2402": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q150-snap-st-man-r0-b34-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q151-snap-st-man-r0-b35-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q152-snap-st-man-r0-b36-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q153-snap-st-man-r0-b37-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q154-snap-st-man-r0-b38-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q155-snap-st-man-r0-b39-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q156-snap-st-man-r0-b40-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q157-snap-st-man-r0-b41-r2426": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q158-t1-snap-az-st-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q159-t1-snap-az-st-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q16-ga-probe-r2402": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q160-t1-snap-az-st-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q161-t1-snap-az-st-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q162-t1-snap-otherst-st-reg-b01-r2426": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q163-t1-snap-otherst-st-reg-b01-r2426": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q164-t1-snap-otherst-st-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q165-t1-tanf-st-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q168-t1-tanf-st-man-b02-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q169-t1-tanf-st-man-b03-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q17-ga-b01-r2402": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q172-t1-snap-az-st-man-r1-b01-r2426": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q173-t1-snap-otherst-st-reg-b01-r2426": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q174-t1g-snap-fed-stat-b01-r2426": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q175-t1g-snap-me-st-reg-b01-r2426": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q176-t1g-snap-de-st-reg-b01-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q177-t1g-snap-de-st-reg-b02-r2426": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q178-t1g-snap-ar-st-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q18-pa-b02-r2402": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q180-t1-tanf-st-man-b04-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q181-t1-tanf-st-man-b05-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q182-t1-tanf-st-man-b06-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q183-t1-tanf-st-man-b07-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q184-t1-tanf-st-man-b08-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q185-t1-tanf-st-man-b09-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q186-t1-tanf-st-man-b10-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q187-t1-tanf-st-man-b11-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q188-t1-tanf-fed-man-b01-r2426": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q189-t1-tanf-fed-man-b02-r2426": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q19-mo-b02-r2402": {
+    "kind": "local-runner",
+    "named": 46
+   },
+   "bulk.q190-t1-medicaid-fed-stat-b01-r2426": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q192-t1-snap-otherst-st-reg-b01-r2445": {
+    "kind": "local-runner",
+    "named": 13
+   },
+   "bulk.q193-t1-snap-otherst-st-reg-b01-r2445": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q194-t1-snap-otherst-st-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q195-t1-tanf-st-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q196-t1-tanf-fed-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q197-t1-medicaid-fed-stat-b01-r2445": {
+    "kind": "local-runner",
+    "named": 18
+   },
+   "bulk.q198-t1-medicaid-st-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q199-t1-chip-fed-stat-b01-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q20-mo-b03-r2402": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q200-t1-chip-fed-stat-b02-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q201-t1-snap-otherst-st-reg-b01-r2445": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q202-t1-chip-fed-stat-b03-r2445": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q203-t1-chip-fed-reg-b01-r2445": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q204-t1-ssi-st-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q205-t1-ssi-fed-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q206-t1-ssi-fed-man-b02-r2445": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q207-t1-ssi-fed-man-b02-r2445": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q208-t1-ssi-fed-man-b02-r2445": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q209-t1-ssi-fed-man-b03-r2445": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q20b-mo-b03-r2402": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q21-ga-b02-r2402": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q210-t1-ssi-fed-stat-b01-r2445": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q211-t1-incometax-fed-stat-b01-r2445": {
+    "kind": "local-runner",
+    "named": 24
+   },
+   "bulk.q212-t1-incometax-fed-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q213-t1-wic-fed-reg-b01-r2445": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q214-t1-ccdf-st-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q215-t1-medicare-fed-stat-b01-r2445": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q216-t2-snap-served-fed-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q217-t2-snap-served-st-man-b01-r2445": {
+    "kind": "local-runner",
+    "named": 33
+   },
+   "bulk.q218-t2-snap-served-fed-stat-b01-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q219-t2-snap-served-fed-stat-b02-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q22-pa-b03-r2402": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q220-t2-snap-served-fed-stat-b03-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q221-t2-snap-served-fed-stat-b04-r2445": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q222-snap-st-reg-t1-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 13
+   },
+   "bulk.q223-snap-st-man-t1-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q224-medicaid-fed-reg-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q225-medicaid-fed-stat-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 35
+   },
+   "bulk.q226-snap-st-reg-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q227-snap-fed-stat-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q228-tax-fed-stat-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 39
+   },
+   "bulk.q229-tanf-st-reg-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q23-mix-b01-r2402": {
+    "kind": "local-runner",
+    "named": 46
+   },
+   "bulk.q230-wic-fed-reg-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q231-medicare-fed-stat-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 16
+   },
+   "bulk.q232-ssi-fed-stat-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q233-snap-fed-reg-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q234-ssi-st-reg-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q235-medicaid-fed-man-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q236-medicaid-st-man-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q237-ssi-fed-man-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 21
+   },
+   "bulk.q238-snap-st-man-r0-b01-r2445": {
+    "kind": "local-runner",
+    "named": 21
+   },
+   "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q24-mix-b02-r2402": {
+    "kind": "local-runner",
+    "named": 18
+   },
+   "bulk.q240-t1-snap-otherst-st-reg-b01-r2446": {
+    "kind": "local-runner",
+    "named": 21
+   },
+   "bulk.q241-t1-snap-otherst-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q242-t1-tanf-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q243-t1-tanf-fed-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q244-t1-medicaid-fed-stat-b01-r2446": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q245-t1-medicaid-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q246-t1-chip-fed-stat-b01-r2446": {
+    "kind": "local-runner",
+    "named": 32
+   },
+   "bulk.q247-t1-chip-fed-reg-b01-r2446": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q248-t1-ssi-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q249-t1-ssi-fed-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 32
+   },
+   "bulk.q24b-ct-mt-r2402": {
+    "kind": "local-runner",
+    "named": 10
+   },
+   "bulk.q25-mix-probe-r2402": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q250-t1-ssi-fed-man-b02-r2446": {
+    "kind": "local-runner",
+    "named": 18
+   },
+   "bulk.q251-t1-ssi-fed-man-b03-r2446": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q252-t1-ssi-fed-stat-b01-r2446": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q253-t1-incometax-fed-stat-b01-r2446": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q254-t1-incometax-fed-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q255-t1-wic-fed-reg-b01-r2446": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q256-t1-ccdf-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 38
+   },
+   "bulk.q257-t1-medicare-fed-stat-b01-r2446": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q258-t2-snap-served-fed-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q259-t2-snap-served-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q26-il-b01-r2402": {
+    "kind": "local-runner",
+    "named": 48
+   },
+   "bulk.q260-t2-snap-served-fed-stat-b01-r2446": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q261-snap-st-reg-t1-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q262-snap-st-man-t1-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q263-medicaid-fed-reg-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 35
+   },
+   "bulk.q264-medicaid-fed-stat-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 33
+   },
+   "bulk.q265-snap-st-reg-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q266-snap-fed-stat-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 21
+   },
+   "bulk.q267-tax-fed-stat-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 39
+   },
+   "bulk.q268-tanf-st-reg-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q269-wic-fed-reg-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q27-il-b02-r2402": {
+    "kind": "local-runner",
+    "named": 48
+   },
+   "bulk.q270-medicare-fed-stat-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q271-ssi-fed-stat-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q272-snap-fed-reg-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q273-ssi-st-reg-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q274-medicaid-fed-man-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 24
+   },
+   "bulk.q275-medicaid-st-man-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q276-ssi-fed-man-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q277-snap-st-man-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q278-snap-st-man-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q279-tanf-st-man-r0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q28-il-b03-r2402": {
+    "kind": "local-runner",
+    "named": 48
+   },
+   "bulk.q280-t1g-snap-fed-stat-b01-r2446": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q281-t1g-snap-me-st-reg-b01-r2446": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q282-t1g-snap-de-st-reg-b01-r2446": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q283-t1g-snap-de-st-reg-b02-r2446": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q284-t1g-snap-ar-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 10
+   },
+   "bulk.q285-t1g-snap-ar-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q286-t1g-snap-ar-st-man-b02-r2446": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q287-t1g-snap-ar-st-man-b02-r2446": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q288-t1g-snap-ar-st-man-b03-r2446": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q289-t1g-snap-ar-st-man-b04-r2446": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q29-il-b04-r2402": {
+    "kind": "local-runner",
+    "named": 48
+   },
+   "bulk.q290-t1g-snap-ar-st-man-b05-r2446": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q291-t1g-snap-ar-st-man-b06-r2446": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q292-t1g-snap-ar-st-man-b07-r2446": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q293-t1g-snap-ar-st-man-b08-r2446": {
+    "kind": "local-runner",
+    "named": 41
+   },
+   "bulk.q294-t1g-snap-ar-st-man-b09-r2446": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q296-t1g-snap-ar-st-man-b10-r2446": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q297-t1g-snap-mo-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q298-t1g-snap-ia-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q299-t1g-snap-ia-st-man-b02-r2446": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q30-il-b05-r2402": {
+    "kind": "local-runner",
+    "named": 48
+   },
+   "bulk.q300-t1g-snap-nj-st-reg-b01-r2446": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q301-t1g-snap-nj-st-reg-b02-r2446": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q302-t1g-snap-va-st-man-b01-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q303-t1g-snap-va-st-man-b02-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q304-t1g-snap-va-st-man-b03-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q306-t2-snap-served-fed-stat-n0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q308-snap-st-man-r0-n0-b01-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q309-snap-st-man-r0-n0-b02-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q31-il-b06-r2402": {
+    "kind": "local-runner",
+    "named": 48
+   },
+   "bulk.q310-snap-st-man-r0-n0-b03-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q311-snap-st-man-r0-n0-b04-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q312-snap-st-man-r0-n0-b05-r2446": {
+    "kind": "local-runner",
+    "named": 38
+   },
+   "bulk.q313-snap-st-man-r0-n0-b05-r2446": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q314-snap-st-man-r0-n0-b06-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q315-snap-st-man-r0-n0-b07-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q316-snap-st-man-r0-n0-b08-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q318-snap-st-man-r0-n0-b09-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q319-snap-st-man-r0-n0-b10-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q32-il-b07-r2402": {
+    "kind": "local-runner",
+    "named": 39
+   },
+   "bulk.q320-snap-st-man-r0-n0-b11-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q321-snap-st-man-r0-n0-b12-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q322-snap-st-man-r0-n0-b13-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q323-snap-st-man-r0-n0-b14-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q324-snap-st-man-r0-n0-b15-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q325-snap-st-man-r0-n0-b16-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q327-t1-snap-az-need-r2446-b01-r2446": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q329-t1-snap-az-r1215-b01-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q330-t1-snap-az-r1215-b02-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q331-t1-snap-az-r1215-b03-r2446": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q332-t1-snap-az-incl-cited-r2446-b01-r2446": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q333-t1-snap-az-reviewno-r2446-b01-r2446": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q335-snap-st-man-r0-n0-b17-r2446": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q337-t1-snap-az-incl-cited-r2446-b01-r2461": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q338-t1-snap-az-need-r2446-b01-r2461": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q340-t1-snap-az-r1215-b01-r2461": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q341-t1-snap-az-r1215-b02-r2461": {
+    "kind": "local-runner",
+    "named": 33
+   },
+   "bulk.q342-t1-snap-az-r1215-b03-r2461": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q343-t1-snap-az-st-man-r2445-b01-r2461": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q344-t1-snap-otherst-st-reg-b01-r2461": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q345-t1-snap-otherst-st-man-b01-r2461": {
+    "kind": "local-runner",
+    "named": 16
+   },
+   "bulk.q347-t1g-snap-fed-stat-b01-r2461": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q348-t1g-snap-me-st-reg-b01-r2461": {
+    "kind": "local-runner",
+    "named": 38
+   },
+   "bulk.q350-t1g-snap-de-st-reg-b01-r2461": {
+    "kind": "local-runner",
+    "named": 38
+   },
+   "bulk.q351-t1g-snap-de-st-reg-b02-r2461": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q352-t1g-snap-mo-st-man-b01-r2461": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q353-t2-snap-served-fed-stat-n0-b01-r2461": {
+    "kind": "local-runner",
+    "named": 35
+   },
+   "bulk.q354-snap-st-man-r0-n0-b01-r2461": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q355-snap-st-man-r0-n0-b02-r2461": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q357-t1-snap-az-need-r2446-b01-r2469": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q358-t1-snap-az-r1215-b01-r2469": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q359-t1-snap-az-r1215-b02-r2469": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q360-t1-snap-az-r1215-b03-r2469": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q361-t1-snap-az-st-man-r2445-b01-r2469": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q362-t1-snap-otherst-st-reg-b01-r2469": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q363-t1-snap-otherst-st-man-b01-r2469": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q364-t1g-snap-me-st-reg-b01-r2469": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q365-t1g-snap-de-st-reg-b01-r2469": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q366-snap-st-man-r0-n0-b01-r2469": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q367-snap-st-man-r0-n0-b02-r2469": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q368-snap-st-man-r0-n0-b03-r2469": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q369-snap-st-man-r0-n0-b04-r2469": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q372-t1-snap-az-r1215-outputs-incl-cited-b01-r2472": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q373-t1-snap-az-need-r2446-b01-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q374-t1-snap-az-r1215-b01-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q375-t1-snap-az-r1215-b02-r2472": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q376-t1-snap-otherst-st-reg-b01-r2472": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q377-t1g-snap-de-st-reg-b01-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q378-snap-st-man-r0-n0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q379-snap-fed-stat-r0-n0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q380-snap-fed-stat-r0-n0-b02-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q381-snap-st-reg-r0-n0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q382-snap-st-reg-r0-n0-b02-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q383-snap-st-reg-r0-n0-b03-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q385-t1-snap-az-r1215-children-first-kids-b01-r2472": {
+    "kind": "local-runner",
+    "named": 67
+   },
+   "bulk.q386-snap-st-reg-r0-n0-b04-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q387-snap-st-reg-r0-n0-b05-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q388-snap-st-reg-r0-n0-b06-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q389-snap-st-reg-r0-n0-b07-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q391-t1-snap-az-r1215-outputs-incl-cited-b02-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q392-t1-snap-az-r1215-outputs-incl-cited-b04-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q393-t1-snap-az-r1215-outputs-incl-cited-b05-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q394-t1-snap-az-r1215-outputs-incl-cited-b06-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q395-t1-snap-az-r1215-outputs-incl-cited-b07-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q396-t1-snap-az-r1215-outputs-incl-cited-b08-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q397-t1-snap-az-r1215-outputs-incl-cited-b09-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q398-t1-snap-az-r1215-outputs-incl-cited-b10-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q399-t1-snap-az-r1215-outputs-incl-cited-b11-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q40-me-b02-r2402": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q400-t1-snap-az-r1215-outputs-incl-cited-b12-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q402-t1-snap-az-r1215-children-first-kids-b01-r2472": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q403-t1-snap-az-r1215-children-first-b01-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q404-t1-snap-az-r1215-children-first-b02-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q405-snap-st-reg-r0-n0-b04-r2472": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q406-snap-st-reg-r0-n0-b05-r2472": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q408-snap-st-reg-r0-n0-b08-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q409-snap-st-reg-r0-n0-b09-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q41-canary-2409-r2409": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q410-snap-st-reg-r0-n0-b10-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q411-t2-snap-served-fed-man-b01-r2472": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q412-t2-snap-served-st-man-b01-r2472": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q413-t2-snap-served-fed-stat-b01-r2472": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q414-snap-st-reg-t1-r0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q415-snap-st-man-t1-r0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 32
+   },
+   "bulk.q416-snap-st-reg-r0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q417-snap-st-reg-r0-b02-r2472": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q418-snap-fed-stat-r0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q419-snap-fed-reg-r0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q42-mix-2409-r2409": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q420-snap-st-man-r0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 24
+   },
+   "bulk.q421-snap-fed-man-r0-b01-r2472": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q422-t1g-ssi-fed-man-b01-r2472": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q423-t1g-ssi-fed-man-b02-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q424-t1g-ssi-fed-man-b03-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q425-t1g-ssi-fed-man-b04-r2472": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q426-t1g-ssi-fed-man-b05-r2472": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q428-t1-snap-az-r1215-outputs-incl-cited-b02-r2478": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q429-t1-snap-az-r1215-outputs-incl-cited-b07-r2478": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q43-zr2409-b01-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q430-t1-snap-az-r1215-children-first-kids-b01-r2478": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q432-t1-snap-n2472-d0-b01-r2478": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q433-t1-snap-az-need-r2446-b01-r2478": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q434-t1-snap-az-r1215-b01-r2478": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q435-t1-snap-az-r1215-b02-r2478": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q436-t1-snap-otherst-st-reg-b01-r2478": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q437-t1g-snap-de-st-reg-b01-r2478": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q438-snap-st-n2472-d0-b01-r2478": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q44-zr2409-b02-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q440-snap-st-n2472-d0-b02-r2478": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q442-t1-snap-az-r1215-outputs-incl-cited-b07-r2480": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q444-t1-snap-az-r1215-children-first-kids-b01-r2480": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q445-t1-snap-az-r1215-outputs-defects-incl-cited-b01-r2480": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q446-t1-snap-az-r1215-outputs-defects-incl-cited-b02-r2480": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q447-t1-snap-az-need-r2446-b01-r2480": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q449-t1-snap-az-r1215-b01-r2480": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q45-zr2409-b03-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q450-t1-snap-az-r1215-b02-r2480": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q451-t1-snap-otherst-st-reg-b01-r2480": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q452-t1g-snap-de-st-reg-b01-r2480": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q453-t1g-snap-ar-st-man-b01-r2480": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q454-t1g-snap-ar-st-man-b02-r2480": {
+    "kind": "local-runner",
+    "named": 38
+   },
+   "bulk.q456-snap-st-n2472-d0-b01-r2480": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q458-t1g-snap-ar-st-man-d0-b01-r2480": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q46-zr2409-b04-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q460-t1g-snap-va-st-man-d0-b01-r2480": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q462-t1s-snap-fed-stat-r0-snap-b01-r2480": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q464-t1s-snap-fed-stat-r0-snap-b02-r2480": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q465-snap-st-man-t1-r0-b01-r2480": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q466-snap-st-reg-t1-r0-b01-r2480": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q467-t1r-t1g-snap-held-b01-r2480": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q468-t1r-t1g-snap-held-b02-r2480": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q469-t1r-snap-refill-b01-r2480": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q47-zr2409-b05-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q471-t1r-snap-refill-b02-r2480": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q472-t1r-snap-refill-b03-r2480": {
+    "kind": "local-runner",
+    "named": 41
+   },
+   "bulk.q473-t1s-snap-fed-stat-r0-snap-t1o-b01-r2480": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q474-t1-chip-fed-stat-b01-r2480": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q476-t1g-snap-ar-st-man-b03-r2480": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q477-t1g-snap-ar-st-man-b04-r2480": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q478-t1g-snap-ar-st-man-b05-r2480": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q479-t1g-snap-ar-st-man-b06-r2480": {
+    "kind": "local-runner",
+    "named": 33
+   },
+   "bulk.q48-zr2409-b06-r2409": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q481-t1g-snap-ia-st-man-b01-r2480": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q482-t1z-t1g-snap-man3000-b01-r2480": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q483-t1z-t1g-snap-man3000-b02-r2480": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q485-medicaid-fed-stat-r0-b01-r2480": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q487-t1-snap-az-r1215-outputs-incl-cited-b07-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q488-t1-snap-az-r1215-children-first-kids-b01-r2490": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q489-t1-snap-az-need-r2446-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q48b-zr2409-b06-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q49-zr2409-b07-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q491-t1-snap-az-r1215-b02-r2490": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q492-t1-snap-otherst-st-reg-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q493-t1g-snap-de-st-reg-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q494-t1s-snap-fed-stat-r0-snap-b01-r2490": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q495-snap-st-reg-t1-r0-b01-r2490": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q497-t1g-snap-va-st-man-p-b01-r2490": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q499-t1g-snap-va-st-man-d0-b01-r2490": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q50-zr2409-b08-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q500-t1h-snap-va-held-b01-r2490": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q502-t1-snap-az-r1215-azin-b01-r2490": {
+    "kind": "local-runner",
+    "named": 18
+   },
+   "bulk.q504-t1-snap-az-r1215-azin-children-first-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q505-t1-snap-az-r1215-outputs-azin-incl-cited-b01-r2490": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q506-t1-snap-az-r1215-outputs-azin-incl-cited-b02-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q507-t1s-snap-fed-stat-r0-snap-b02-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q508-t1h-snap-va-held-b02-r2490": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q509-t1z-t1g-snap-va-man3000-p-b01-r2490": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q51-zr2409-b09-r2409": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q510-t1r-snap-refill-b01-r2490": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q511-t1r-snap-refill-b02-r2490": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q512-t1r-snap-refill-b03-r2490": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q513-t1r-snap-refill-b04-r2490": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q514-t1r-snap-refill-b05-r2490": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q515-t1r-snap-refill-b06-r2490": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q516-t1g-snap-va-st-man-q-b01-r2490": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q517-t1g-snap-va-st-man-q-b02-r2490": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q519-t1r-snap-refill-b07-r2490": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q520-t1g-snap-va-st-man-q-b03-r2490": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q521-t1z-t1g-snap-va-man3000-q-b01-r2490": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q522-t1z-t1g-snap-va-man3000-q-b02-r2490": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q523-t1-chip-fed-stat-b02-r2490": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q525-t1-chip-fed-stat-b03-r2490": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q527-t1-snap-az-r1215-azsh-b01-r2490": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q528-medicaid-fed-stat-r0-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q529-t1s-snap-fed-stat-r0-mc-b01-r2490": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q53-r0-mo-r2409": {
+    "kind": "local-runner",
+    "named": 24
+   },
+   "bulk.q530-t1g-chip-fed-man-b01-r2490": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q531-t1g-chip-fed-stat-b01-r2490": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q532-t1-medicaid-fed-stat-b01-r2490": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q533-t1s-medicaid-fed-man-r0-mc-b01-r2490": {
+    "kind": "local-runner",
+    "named": 13
+   },
+   "bulk.q534-t1s-medicaid-fed-reg-r0-mc-b01-r2490": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q535-t1g-medicaid-st-man-b01-r2490": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q536-t1s-medicaid-st-man-r0-mc-b01-r2490": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q537-t1g-medicaid-fed-man-b01-r2490": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q538-t1-ssi-fed-stat-b01-r2490": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q539-t1g-chip-st-man-b01-r2490": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q54-r1-b01-r2409": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q540-t1g-medicare-fed-stat-b01-r2490": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q542-t1-medicare-fed-stat-b01-r2490": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q543-t1-medicaid-st-man-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q544-t1-medicaid-fed-reg-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q545-t1-chip-fed-reg-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q546-t1g-chip-fed-reg-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q547-t1r-mc-refill-b01-r2490": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q549-t1z-mc-man3000-b01-r2490": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q55-r1-b02-2416-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q550-t1r-mc-refill-t1o-b01-r2490": {
+    "kind": "local-runner",
+    "named": 13
+   },
+   "bulk.q551-t1s-snap-fed-stat-r0-mc-t1o-b01-r2490": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q552-t1s-snap-st-n2472-d0-ccdf-b01-r2490": {
+    "kind": "local-runner",
+    "named": 32
+   },
+   "bulk.q553-t1s-snap-st-man-r0-n0-ccdf-b01-r2490": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q554-t1s-snap-st-man-r0-n0-ccdf-b02-r2490": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q555-t1s-snap-st-man-r0-n0-ccdf-b03-r2490": {
+    "kind": "local-runner",
+    "named": 34
+   },
+   "bulk.q556-t1-tanf-st-man-b01-r2490": {
+    "kind": "local-runner",
+    "named": 18
+   },
+   "bulk.q557-t1-tanf-st-man-b02-r2490": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q558-t1-tanf-st-man-b03-r2490": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q559-t1-tanf-st-man-b04-r2490": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q56-snap-st-reg-t1-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 27
+   },
+   "bulk.q560-t1-tanf-st-man-b05-r2490": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q561-t1-tanf-st-man-b06-r2490": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q562-t1-tanf-st-man-b07-r2490": {
+    "kind": "local-runner",
+    "named": 33
+   },
+   "bulk.q563-t1-tanf-st-man-b08-r2490": {
+    "kind": "local-runner",
+    "named": 33
+   },
+   "bulk.q564-t1-tanf-st-man-b09-r2490": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q565-t1-tanf-st-man-b10-r2490": {
+    "kind": "local-runner",
+    "named": 33
+   },
+   "bulk.q566-t1-tanf-st-man-b11-r2490": {
+    "kind": "local-runner",
+    "named": 41
+   },
+   "bulk.q567-t1-tanf-st-man-b12-r2490": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q568-t1-tanf-st-man-b13-r2490": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q569-t1-tanf-st-man-b14-r2490": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q57-snap-st-man-t1-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q570-t1-tanf-fed-man-b01-r2490": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q571-t1-tanf-fed-man-b02-r2490": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q575-t1-snap-az-r1215-azsh-b01-r2495": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q576-t1-snap-az-r1215-outputs-incl-cited-b07-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q579-t1-snap-az-r1215-children-first-kids-b01-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q58-snap-st-man-t1-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q580-t1-snap-az-need-r2446-b01-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q582-t1-snap-az-r1215-b02-r2495": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q584-t1s-snap-fed-stat-r0-snap-b01-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q585-t1g-snap-va-st-man-p-b01-r2495": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q586-t1g-snap-va-st-man-d0-b01-r2495": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q587-t1h-snap-va-held-b01-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q588-t1z-t1g-snap-va-man3000-p-b01-r2495": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q590-t1-snap-az-r1215-azread-b01-r2495": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q591-t1-snap-az-r1215-azread-b02-r2495": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q593-t1-snap-az-r1215-azread-b03-r2495": {
+    "kind": "local-runner",
+    "named": 14
+   },
+   "bulk.q594-t1-snap-az-r1215-azread-b04-r2495": {
+    "kind": "local-runner",
+    "named": 18
+   },
+   "bulk.q595-t1-snap-az-r1215-need-b01-r2495": {
+    "kind": "local-runner",
+    "named": 21
+   },
+   "bulk.q596-t1-snap-need-ga-b01-r2495": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q598-t1r-snap-refill-b05-r2495": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q60-medicaid-fed-stat-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q600-t1r-snap-refill-b06-r2495": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q601-t1r-snap-refill-b07-r2495": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q602-t1r-snap-refill-b08-r2495": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q603-t1g-snap-va-st-man-q-b01-r2495": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q604-t1g-snap-va-st-man-q-b02-r2495": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q605-t1g-snap-va-st-man-q-b03-r2495": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q607-t1g-snap-va-st-man-q-b04-r2495": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q609-t1-chip-fed-stat-b02-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q61-snap-st-reg-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q610-medicaid-fed-stat-r0-b02-r2495": {
+    "kind": "local-runner",
+    "named": 39
+   },
+   "bulk.q611-medicaid-fed-stat-r0-b02-r2495": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q613-medicaid-fed-stat-r0-b03-r2495": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q614-t1r-mc-refill-b02-r2495": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q618-az13-note-b01-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q62-snap-st-reg-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q620-t1-ui-az-benefit-b01-r2495": {
+    "kind": "local-runner",
+    "named": 27
+   },
+   "bulk.q622-t1c-chip-stat-open-b01-r2495": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q623-t1-ui-az-benefit-b02-r2495": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q626-t1r-mc-refill-b03-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q627-t1-ui-fed-b01-r2495": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q628-t1-ui-fed-b02-r2495": {
+    "kind": "local-runner",
+    "named": 27
+   },
+   "bulk.q631-t1-ui-az-employer-b01-r2495": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q632-t1-ui-az-employer-b02-r2495": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q634-t1-ui-az-employer-b03-r2495": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q636-t1s-snap-st-man-r0-n0-ccdf-b02-r2495": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q638-t1-tanf-st-man-b15-r2495": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q639-t1-tanf-st-man-b16-r2495": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q64-snap-st-reg-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q640-t1-tanf-st-man-b17-r2495": {
+    "kind": "local-runner",
+    "named": 41
+   },
+   "bulk.q642-t1-tanf-st-man-b18-r2495": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q644-az13-note-b01-r2523": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q645-t1-snap-az-r1215-route-b01-r2523": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q647-t1-snap-az-r1215-route-b01-r2523": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q649-az13-note3-b01-r2523": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q65-snap-st-reg-r0-b03-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q650-t1-snap-az-r1215-abawd-b01-r2523": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q651-t1-snap-az-r1215-route2-b01-r2523": {
+    "kind": "local-runner",
+    "named": 23
+   },
+   "bulk.q652-t1-snap-az-r1215-route2-b01-r2523": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q654-t1-snap-az-r1215-man-nodate-b01-r2523": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q655-t1-snap-az-r1215-man-nodate-b01-r2523": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q656-t1-snap-us-or-page1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q658-t1-snap-us-or-page1224-b02-r2523": {
+    "kind": "local-runner",
+    "named": 41
+   },
+   "bulk.q660-mixed-start-n1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q661-t1-medicaid-us-fl-page1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q662-snap-us-sc-n1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q664-snap-us-in-n1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q666-snap-us-pa-n1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q668-snap-us-pa-n1224-b02-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q67-tax-fed-stat-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q670-snap-us-pa-n1224-b03-r2523": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q671-snap-us-pa-n1224-b03-r2523": {
+    "kind": "local-runner",
+    "named": 10
+   },
+   "bulk.q673-snap-us-ut-n1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 32
+   },
+   "bulk.q675-snap-us-wa-n1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 10
+   },
+   "bulk.q677-snap-us-il-n1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q679-snap-us-pa-m1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q681-snap-us-in-m1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q683-snap-us-sc-m1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 25
+   },
+   "bulk.q684-snap-us-ut-s1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q686-snap-us-ut-s1224-b02-r2523": {
+    "kind": "local-runner",
+    "named": 21
+   },
+   "bulk.q688-snap-us-ut-s1224-b03-r2523": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q69-tax-st-stat-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q690-snap-us-il-s1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q692-snap-us-il-s1224-b02-r2523": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q694-snap-us-wa-s1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q696-snap-us-fl-s1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q698-medicaid-us-mo-s1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q70-tax-st-stat-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q700-medicaid-us-mo-s1224-b02-r2523": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q702-medicaid-us-il-s1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q704-medicaid-us-il-s1224-b02-r2523": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q706-medicaid-us-mixed-s1224-b01-r2523": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q71-wic-fed-reg-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 24
+   },
+   "bulk.q710-own-heading-fault-sbasis-b01-r2531": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q711-own-heading-sbasis-b01-r2531": {
+    "kind": "local-runner",
+    "named": 34
+   },
+   "bulk.q712-t1-snap-az-r1215-sbasis-b01-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q716-t1-snap-az-r1215-sbasis-b03-r2531": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q718-t1-snap-az-r1215-sbasis-b04-r2531": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q719-t1-snap-az-r1215-p24c-b01-r2531": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q72-medicaid-fed-reg-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 43
+   },
+   "bulk.q720-t1-snap-az-r1215-p24c-b01-r2531": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q721-t1-snap-fed-sbasis-b01-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q723-t1-snap-fed-sbasis-b02-r2531": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q724-new-snap-r1227b-b01-r2531": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q725-new-snap-r1227b-b01-r2531": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q726-route-snap-b01-r2531": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q727-route-sbasis-b01-r2531": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q728-rep-snap-r1227-b01-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q73-snap-fed-stat-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 27
+   },
+   "bulk.q730-rep-snap-r1227-b02-r2531": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q732-edition-az-snap-b01-r2531": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q733-fed-back-sbasis-b01-r2531": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q734-enc-snap-r1227-b01-r2531": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q735-w8-snap-b01-r2531": {
+    "kind": "local-runner",
+    "named": 27
+   },
+   "bulk.q736-w8-snap-b02-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q738-w8-snap-b03-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q74-tanf-st-reg-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q740-w8-snap-b04-r2531": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q742-ri-snap-b01-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q744-s7-snap-b01-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q746-s7-snap-b02-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q748-s7-snap-b03-r2531": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q75-tanf-st-reg-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.q750-dc-snap-b01-r2531": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q751-dc-snap-b02-r2531": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q752-ia-snap-trial-b01-r2531": {
+    "kind": "local-runner",
+    "named": 31
+   },
+   "bulk.q754-back-snap-r1228-b01-r2531": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q755-ia-snap-b02-r2531": {
+    "kind": "local-runner",
+    "named": 27
+   },
+   "bulk.q757-w8b-snap-b01-r2531": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q758-w8b-snap-b02-r2531": {
+    "kind": "local-runner",
+    "named": 37
+   },
+   "bulk.q759-num-snap-r1227-b01-r2531": {
+    "kind": "local-runner",
+    "named": 34
+   },
+   "bulk.q76-wic-fed-reg-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q760-num-snap-r1227-b02-r2531": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q762-s7-snap-b04-r2579": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q763-num-snap-r1227-b03-r2579": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q764-num-snap-r1227-b03-r2579": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q765-num-snap-r1227-b04-r2579": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q77-medicare-fed-stat-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q78-ssi-fed-stat-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 17
+   },
+   "bulk.q79-snap-fed-reg-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q80-ssi-st-reg-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q81-medicaid-fed-man-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q82-medicaid-fed-man-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q83-medicaid-st-man-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 19
+   },
+   "bulk.q84-ssi-fed-man-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q85-ssi-fed-man-r0-b02-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q86-ssi-fed-man-r0-b03-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q87-ssi-fed-man-r0-b04-r2416": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q88-snap-st-man-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q89-tanf-st-man-r0-b01-r2416": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q90-ssi-fed-man-r0-b04-r2416": {
+    "kind": "local-runner",
+    "named": 42
+   },
+   "bulk.q91-ssi-fed-man-r0-b05-r2416": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q92-ssi-fed-man-r0-b05-r2416": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q93-ssi-fed-man-r0-b06-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q94-ssi-fed-man-r0-b07-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q95-ssi-fed-man-r0-b08-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q96-ssi-fed-man-r0-b09-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q97-ssi-fed-man-r0-b10-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.q99-ssi-fed-man-r0-b100-r2416": {
+    "kind": "local-runner",
+    "named": 44
+   },
+   "bulk.t1-a01-r2402": {
+    "kind": "local-runner",
+    "named": 46
+   },
+   "bulk.t1-a02-r2402": {
+    "kind": "local-runner",
+    "named": 46
+   },
+   "bulk.t1-a03-r2402": {
+    "kind": "local-runner",
+    "named": 46
+   },
+   "bulk.t1-a04-r2402": {
+    "kind": "local-runner",
+    "named": 36
+   },
+   "bulk.t1-a05-r2402": {
+    "kind": "local-runner",
+    "named": 24
+   },
+   "bulk.t1-d01-r2402": {
+    "kind": "local-runner",
+    "named": 46
+   },
+   "bulk.t1-d02-r2402": {
+    "kind": "local-runner",
+    "named": 27
+   },
+   "bulk.t1-fed-probe-r2402": {
+    "kind": "local-runner",
+    "named": 34
+   },
+   "bulk.trial-273-r2402": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.trial2-273-10-a-1-r2402": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.trial3-e2ii-ctx-r2402": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.trial4-e2ii-auto-r2409": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.us-medicaid-fed-t1-r2390": {
+    "kind": "local-runner",
+    "named": 98
+   },
+   "bulk.us-snap-parity-r2390": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "chain.trial-az-clean-federal-2026-12-02.run-r2409": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "chain.trial-federal-replacement-2026-12-04.run-r2416": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "chain.trial-snap-cola-2026-12-02.run-r2409": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "rulespec-main": {
+    "kind": "local-runner",
+    "named": 18910
+   }
   }
- }
+ },
+ "list": "attempts",
+ "rows": 34427,
+ "schema": "axiom-encode/central-queue/list-index/v1",
+ "shards": [
+  {
+   "jurisdiction": "us-ak",
+   "part": 0,
+   "path": "lists/attempts/us-ak.b65a72052fb69616.json",
+   "rows": 16,
+   "sha256": "b65a72052fb69616a3ef1b773db06f3da36d971a486209820a188502ff62a0dc"
+  },
+  {
+   "jurisdiction": "us-al",
+   "part": 0,
+   "path": "lists/attempts/us-al.39dcec5a0dce0f2c.json",
+   "rows": 167,
+   "sha256": "39dcec5a0dce0f2c5464632e0e3736193d16f25e7e35d0d3582b86e1721f5398"
+  },
+  {
+   "jurisdiction": "us-ar",
+   "part": 0,
+   "path": "lists/attempts/us-ar.c28f80e1023f233f.json",
+   "rows": 973,
+   "sha256": "c28f80e1023f233f5781839b3c227b7379f20e7e4866b3ae156814bf31ecdc08"
+  },
+  {
+   "jurisdiction": "us-az",
+   "part": 0,
+   "path": "lists/attempts/us-az.19a743eb4cf96b5c.json",
+   "rows": 532,
+   "sha256": "19a743eb4cf96b5c2b91c1a606b84d041da1bd0a088235cbcf96e72dc3e422df"
+  },
+  {
+   "jurisdiction": "us-ca",
+   "part": 0,
+   "path": "lists/attempts/us-ca.d4343db88ae01b35.json",
+   "rows": 409,
+   "sha256": "d4343db88ae01b358029ecf6d10822640d335a671280921c0eacf8d16bf10780"
+  },
+  {
+   "jurisdiction": "us-co",
+   "part": 0,
+   "path": "lists/attempts/us-co.90239205541fef0e.json",
+   "rows": 1239,
+   "sha256": "90239205541fef0e9a3b7b1196152fbac8e2e7006ba99670bf83ee1cecd8d548"
+  },
+  {
+   "jurisdiction": "us-ct",
+   "part": 0,
+   "path": "lists/attempts/us-ct.9d6d33f584c47b1f.json",
+   "rows": 723,
+   "sha256": "9d6d33f584c47b1f6a4994e7a9a7f814767953ac2e301fff960851d0c378a4ec"
+  },
+  {
+   "jurisdiction": "us-dc",
+   "part": 0,
+   "path": "lists/attempts/us-dc.9eaf48a28ec83828.json",
+   "rows": 96,
+   "sha256": "9eaf48a28ec83828ce93ec0220b76bf0e0fb74ef2978fc7cefdcfb6ccf77f79c"
+  },
+  {
+   "jurisdiction": "us-de",
+   "part": 0,
+   "path": "lists/attempts/us-de.0f39d46ac905ac30.json",
+   "rows": 415,
+   "sha256": "0f39d46ac905ac305909d6aa07813acf257e41d9f2d3e16e4b481395ab3fff78"
+  },
+  {
+   "jurisdiction": "us-fl",
+   "part": 0,
+   "path": "lists/attempts/us-fl.236ba32bcbf784e7.json",
+   "rows": 190,
+   "sha256": "236ba32bcbf784e79f25a4c45883c6ff5c92030044b4b358efeab7d2020c1352"
+  },
+  {
+   "jurisdiction": "us-ga",
+   "part": 0,
+   "path": "lists/attempts/us-ga.9d77e079910e9208.json",
+   "rows": 570,
+   "sha256": "9d77e079910e9208579ad44452ccaa73cb60fbd6e446851d126a583d231485ca"
+  },
+  {
+   "jurisdiction": "us-hi",
+   "part": 0,
+   "path": "lists/attempts/us-hi.c874695ce5aecd6a.json",
+   "rows": 79,
+   "sha256": "c874695ce5aecd6ab29fdb833c72b52ffaace8cd1b02d2c7db5c1b5a809b8f1d"
+  },
+  {
+   "jurisdiction": "us-ia",
+   "part": 0,
+   "path": "lists/attempts/us-ia.b4d7ebf1b42775e6.json",
+   "rows": 304,
+   "sha256": "b4d7ebf1b42775e6663ef29127f9c801c9067e751f4f622dbcd5c60cef8eb4ce"
+  },
+  {
+   "jurisdiction": "us-id",
+   "part": 0,
+   "path": "lists/attempts/us-id.3a3dadc0706b1cca.json",
+   "rows": 24,
+   "sha256": "3a3dadc0706b1cca45485b7e814eb98415ce3342a06d67a2321d9550a16d4beb"
+  },
+  {
+   "jurisdiction": "us-il",
+   "part": 0,
+   "path": "lists/attempts/us-il.6b95ef6a4f679ee8.json",
+   "rows": 1788,
+   "sha256": "6b95ef6a4f679ee85eeafe98caaed8b945494fe605d1147614b2240529a3a432"
+  },
+  {
+   "jurisdiction": "us-in",
+   "part": 0,
+   "path": "lists/attempts/us-in.563e81efc84c8c76.json",
+   "rows": 285,
+   "sha256": "563e81efc84c8c76f43030f1ab93247960594ec8b13670dd59b07922353cb353"
+  },
+  {
+   "jurisdiction": "us-ks",
+   "part": 0,
+   "path": "lists/attempts/us-ks.b0e70f38a654f5c6.json",
+   "rows": 27,
+   "sha256": "b0e70f38a654f5c6ff9ed8ed653d19b72041859f8735c80efc87d4ff33f979c3"
+  },
+  {
+   "jurisdiction": "us-ky",
+   "part": 0,
+   "path": "lists/attempts/us-ky.59b664fb4ff77e80.json",
+   "rows": 85,
+   "sha256": "59b664fb4ff77e8000052f1d91ac563a300b44163ba33d170f4cebf16c2543c7"
+  },
+  {
+   "jurisdiction": "us-la",
+   "part": 0,
+   "path": "lists/attempts/us-la.edb4ab6061b7d791.json",
+   "rows": 21,
+   "sha256": "edb4ab6061b7d791aa6668d2a4cc7e409be9399862a870e743d62fc9d74ac741"
+  },
+  {
+   "jurisdiction": "us-ma",
+   "part": 0,
+   "path": "lists/attempts/us-ma.6e681b053b005e30.json",
+   "rows": 557,
+   "sha256": "6e681b053b005e303133ac745322dd8f166fb49ad59d4fcb7212b8a46057462b"
+  },
+  {
+   "jurisdiction": "us-md",
+   "part": 0,
+   "path": "lists/attempts/us-md.919465cde0c3da64.json",
+   "rows": 53,
+   "sha256": "919465cde0c3da6457a834d03dfe6db48edcf9096078427502e7607310ddc9f0"
+  },
+  {
+   "jurisdiction": "us-me",
+   "part": 0,
+   "path": "lists/attempts/us-me.bf1f6ad8d5528a5e.json",
+   "rows": 377,
+   "sha256": "bf1f6ad8d5528a5e0bb070a334d47271296d0a63ae7f841d317dc509c9921842"
+  },
+  {
+   "jurisdiction": "us-mi",
+   "part": 0,
+   "path": "lists/attempts/us-mi.b3c79209b1b00306.json",
+   "rows": 193,
+   "sha256": "b3c79209b1b0030695dfee47bf95cd12186ef2bd15a892f7394564cb690c681c"
+  },
+  {
+   "jurisdiction": "us-mn",
+   "part": 0,
+   "path": "lists/attempts/us-mn.283fe1cae54d9230.json",
+   "rows": 13,
+   "sha256": "283fe1cae54d923042873c713b50e64fd22e04f7c0e4b2aa8a938532bf32e5a8"
+  },
+  {
+   "jurisdiction": "us-mo",
+   "part": 0,
+   "path": "lists/attempts/us-mo.453285585c56b18a.json",
+   "rows": 398,
+   "sha256": "453285585c56b18a5a2bc6deeef4ce1156249b040d60a5bfb6c660d6110dfcd9"
+  },
+  {
+   "jurisdiction": "us-ms",
+   "part": 0,
+   "path": "lists/attempts/us-ms.e98ec5c75b92e920.json",
+   "rows": 159,
+   "sha256": "e98ec5c75b92e920bc7ecc15709e3ad10d6aca7afa9522a06af56ad2290015c2"
+  },
+  {
+   "jurisdiction": "us-mt",
+   "part": 0,
+   "path": "lists/attempts/us-mt.fc72f61236d125de.json",
+   "rows": 72,
+   "sha256": "fc72f61236d125dec7eab7e7d893a709aa41c5e6809eb0fe8d2da1091f317130"
+  },
+  {
+   "jurisdiction": "us-nc",
+   "part": 0,
+   "path": "lists/attempts/us-nc.cda8ced4a5c51bee.json",
+   "rows": 594,
+   "sha256": "cda8ced4a5c51beec1789f935e9fad29abf27d316009a3a3d9248cfb3258362b"
+  },
+  {
+   "jurisdiction": "us-nd",
+   "part": 0,
+   "path": "lists/attempts/us-nd.06eab15757c47e01.json",
+   "rows": 64,
+   "sha256": "06eab15757c47e015fa7ed27c829ee68d3da8a35cb1c1bd79dd660714d36c629"
+  },
+  {
+   "jurisdiction": "us-ne",
+   "part": 0,
+   "path": "lists/attempts/us-ne.0700085c79f717bd.json",
+   "rows": 419,
+   "sha256": "0700085c79f717bd1400dd58e956db5fa1307c974cf609c1a7ab8949c791a443"
+  },
+  {
+   "jurisdiction": "us-nh",
+   "part": 0,
+   "path": "lists/attempts/us-nh.da58966f6de96ac5.json",
+   "rows": 6,
+   "sha256": "da58966f6de96ac5dca17421a0d43966e07fcfa72bf04370e96eec3854f82b94"
+  },
+  {
+   "jurisdiction": "us-nj",
+   "part": 0,
+   "path": "lists/attempts/us-nj.1559abe3c568c280.json",
+   "rows": 220,
+   "sha256": "1559abe3c568c2803c5dc8e80282f9c6c1079de9287272ae4396602cb60332b3"
+  },
+  {
+   "jurisdiction": "us-nm",
+   "part": 0,
+   "path": "lists/attempts/us-nm.22c79b38353d074b.json",
+   "rows": 34,
+   "sha256": "22c79b38353d074b32c57392a50ec47940a146902a14b310bb9578194aca9ae7"
+  },
+  {
+   "jurisdiction": "us-nv",
+   "part": 0,
+   "path": "lists/attempts/us-nv.885c6438095381ab.json",
+   "rows": 3,
+   "sha256": "885c6438095381ab8aef2b2d5bc67777b49087a92f5678d4fe13601c717bfe5f"
+  },
+  {
+   "jurisdiction": "us-ny",
+   "part": 0,
+   "path": "lists/attempts/us-ny.9e5fba315ffc652e.json",
+   "rows": 132,
+   "sha256": "9e5fba315ffc652eeedc309d74bfa3c56351db0e9e9a91b7ddbe35441f13e4ea"
+  },
+  {
+   "jurisdiction": "us-oh",
+   "part": 0,
+   "path": "lists/attempts/us-oh.970ac5a638ad6f6e.json",
+   "rows": 4,
+   "sha256": "970ac5a638ad6f6eb7af7cc048ca4cc377d7875ac7b2ed54a27f52306dd9c746"
+  },
+  {
+   "jurisdiction": "us-ok",
+   "part": 0,
+   "path": "lists/attempts/us-ok.ff56ce6ff40d8275.json",
+   "rows": 37,
+   "sha256": "ff56ce6ff40d8275cebc2d6fbd017b15a1108a0daff10f1776b5d5677b004f7c"
+  },
+  {
+   "jurisdiction": "us-or",
+   "part": 0,
+   "path": "lists/attempts/us-or.dbf2f8dcd8e782eb.json",
+   "rows": 449,
+   "sha256": "dbf2f8dcd8e782eb757c7a0a47f5b2ca3da7bdc2d3b27cd65662d91d15b15c92"
+  },
+  {
+   "jurisdiction": "us-pa",
+   "part": 0,
+   "path": "lists/attempts/us-pa.e45819e959da8bc4.json",
+   "rows": 469,
+   "sha256": "e45819e959da8bc4d250cc05b3487accef7ef205a0d8cb6f9727fcb4ede41621"
+  },
+  {
+   "jurisdiction": "us-ri",
+   "part": 0,
+   "path": "lists/attempts/us-ri.3be1c4c3620d5e2a.json",
+   "rows": 114,
+   "sha256": "3be1c4c3620d5e2a1bf70e0de05472e25ff893a0c18ff3584cae93ba788dcbc8"
+  },
+  {
+   "jurisdiction": "us-sc",
+   "part": 0,
+   "path": "lists/attempts/us-sc.068944b4f60fdc76.json",
+   "rows": 434,
+   "sha256": "068944b4f60fdc7678a7429e60873e6c0b462210d8e565862547f9e0337c2e45"
+  },
+  {
+   "jurisdiction": "us-sd",
+   "part": 0,
+   "path": "lists/attempts/us-sd.5f550579daa92620.json",
+   "rows": 2,
+   "sha256": "5f550579daa92620082aa7c4059d755237b85bdaa0a59e075ffc41908b5802c0"
+  },
+  {
+   "jurisdiction": "us-tn",
+   "part": 0,
+   "path": "lists/attempts/us-tn.6ac42ad1971f55a7.json",
+   "rows": 180,
+   "sha256": "6ac42ad1971f55a75191826db5fd0ba44017da014996ed6d42317178682ba0e2"
+  },
+  {
+   "jurisdiction": "us-tx",
+   "part": 0,
+   "path": "lists/attempts/us-tx.3bcee60679bfdc81.json",
+   "rows": 119,
+   "sha256": "3bcee60679bfdc81d13b360d3dd26ecdf56270671f831d773b02b28f4a1b7848"
+  },
+  {
+   "jurisdiction": "us-ut",
+   "part": 0,
+   "path": "lists/attempts/us-ut.41a4a7f610f77a43.json",
+   "rows": 248,
+   "sha256": "41a4a7f610f77a43a5d3e9530c1490fcfbd772813eecf4cd0f47f108043b5904"
+  },
+  {
+   "jurisdiction": "us-va",
+   "part": 0,
+   "path": "lists/attempts/us-va.e337bf19d03ab6d2.json",
+   "rows": 461,
+   "sha256": "e337bf19d03ab6d258c54dac9a6c80f42b30524d2824cfa8eb595ed61a4ed824"
+  },
+  {
+   "jurisdiction": "us-vt",
+   "part": 0,
+   "path": "lists/attempts/us-vt.5cf646211ef26f80.json",
+   "rows": 419,
+   "sha256": "5cf646211ef26f8067f91252f8b397022780eb2f1e6e644f451d1bd550eeb0ab"
+  },
+  {
+   "jurisdiction": "us-wa",
+   "part": 0,
+   "path": "lists/attempts/us-wa.2fe1490d4e3bccd7.json",
+   "rows": 91,
+   "sha256": "2fe1490d4e3bccd776bc7a6599df5debcca316d1c2d4b781b54ab748807ad7ee"
+  },
+  {
+   "jurisdiction": "us-wi",
+   "part": 0,
+   "path": "lists/attempts/us-wi.b628e2fb5ea3f772.json",
+   "rows": 7,
+   "sha256": "b628e2fb5ea3f772d9719d80b66edbaec174e32bbe33d9dbbd5fa5a8bb506720"
+  },
+  {
+   "jurisdiction": "us-wv",
+   "part": 0,
+   "path": "lists/attempts/us-wv.4fa55bf47e80d03b.json",
+   "rows": 998,
+   "sha256": "4fa55bf47e80d03b14bc56a38cadddcb5d02914734611b2bf554aff18bf1de92"
+  },
+  {
+   "jurisdiction": "us-wy",
+   "part": 0,
+   "path": "lists/attempts/us-wy.c4db3c0f073ef306.json",
+   "rows": 1,
+   "sha256": "c4db3c0f073ef306a3f10f385dfbe16c814b1af30fa7c67fca6aa365aecf2461"
+  },
+  {
+   "jurisdiction": "us",
+   "part": 0,
+   "path": "lists/attempts/us.c14ebe925f1a26da.json",
+   "rows": 15747,
+   "sha256": "c14ebe925f1a26da0c58edce619344a9f3dc2ec26949150c4762fa54f92ff7c5"
+  },
+  {
+   "jurisdiction": "us",
+   "part": 1,
+   "path": "lists/attempts/us.1.f637a51d4ce60d9c.json",
+   "rows": 3410,
+   "sha256": "f637a51d4ce60d9c45abd0784bbc2b11a11040b9d23b445a945b232e67e56f02"
+  }
+ ]
 }
