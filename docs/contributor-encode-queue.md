@@ -182,7 +182,7 @@ uv run axiom-encode contributor run           # the one command
 runtime floor or newer than the signing version (the version on
 `origin/main`); its attestation is missing, names another version, or names a
 build commit that is not on main's first-parent line, that declares another
-version, or that does not contain the floor commit; your checkout is not the signing version; `rulespec-us` is not clean at
+version, or that does not contain the floor commit; your checkout is not the signing version, or does not contain the merge of that version's bump on `origin/main` (a checkout at a bump's own commit, a shallow clone, or a folder that git cannot read); `rulespec-us` is not clean at
 `origin/main`; an API key or provider variable is set (names are listed;
 `--allow-env-names` starts anyway and still removes them for the runner); the
 `gh` login is not `person`; the Codex login file is missing; another encode or
