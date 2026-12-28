@@ -3660,6 +3660,39 @@ def numeric_occurrences_without_us_bibliographic_locators(
     return inventory.kept if inventory.consistent else inventory.occurrences
 
 
+_NZ_ONE_OF_THE_FOLLOWING = re.compile(
+    r"(?<!\$)(?<!\d[.,])\b(1)\s+of\s+the\s+following\b", re.I
+)
+_NZ_COUNT_BEFORE_ONE = re.compile(
+    r"\b(?:at\s+(?:least|most)|only|exactly|any|(?:more|less|fewer)\s+than|up\s+to)\s+\Z",
+    re.I,
+)
+_NZ_LIST_INTRODUCTION = re.compile(r"[^.;]*?[:—–-][^\S\r\n]*[\r\n]\s*")
+
+
+@functools.lru_cache(maxsize=1)
+def _nz_one_of_the_following_spans(
+    marks: PublisherSpans | None,
+) -> frozenset[tuple[int, int]]:
+    """The digit that introduces a marked list of alternatives in the whole row."""
+    if not marks or not marks.citation_path.startswith("nz/") or not marks.labels:
+        return frozenset()
+    text = marks.body.strip()
+    places = set()
+    for match in _NZ_ONE_OF_THE_FOLLOWING.finditer(text):
+        # "More than" and "less than" also cover "no" and "not" before them.
+        if _NZ_COUNT_BEFORE_ONE.search(text, 0, match.start()):
+            continue
+        # A colon at the end of the first item cannot introduce the list.
+        index = bisect.bisect_left(marks.labels, (match.end(),))
+        if index == len(marks.labels):
+            continue
+        introduction = _NZ_LIST_INTRODUCTION.match(text, match.end())
+        if introduction and introduction.end() == marks.labels[index][0]:
+            places.add(match.span(1))
+    return frozenset(places)
+
+
 # How often `_publisher_recall_view` may read one body. A reading shows one more
 # place of a percentage, week or year value whose earlier places are excused.
 _PUBLISHER_RECALL_READINGS = 12
@@ -3688,6 +3721,7 @@ def _publisher_recall_view(
 
     - one mark other than a heading contains all of it;
     - it is a label joined to the next line's word "An";
+    - it is the 1 in "1 of the following" introducing a marked list;
     - it lies in a worked example;
     - it starts a temporal preface; or
     - it is, as a whole span, a reference that the New Zealand word lists or
@@ -3704,6 +3738,7 @@ def _publisher_recall_view(
     """
 
     corpus_citation_path = publisher_spans.citation_path
+    list_digits = _nz_one_of_the_following_spans(publisher_spans)
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
@@ -3723,6 +3758,7 @@ def _publisher_recall_view(
         return (
             publisher_spans.covers(*span)
             or publisher_spans.is_label_read_with_an(source_text, *span)
+            or span in list_digits
             or _in_example_span(span, example_spans)
             or _temporal_occurrence_is_recall_exempt_preface(occurrence, source_text)
             or span in reference_spans
@@ -39200,6 +39236,13 @@ def _formula_branch_computation_occurrences(
     interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> tuple[NumericOccurrenceLike, ...]:
+    # The first label of the list can lie beyond the end of the clause.
+    list_digits = (
+        (start - branch.start, end - branch.start)
+        for start, end in _nz_one_of_the_following_spans(branch.publisher_spans)
+        if branch.start <= start < end <= branch.end
+        and branch.text[start - branch.start : end - branch.start] == "1"
+    )
     represented_years = tuple(
         (e.start - branch.start, e.end - branch.start)
         for e in (*annual_evidence, *measurement_evidence)
@@ -39215,6 +39258,7 @@ def _formula_branch_computation_occurrences(
             (
                 *_method_sequence_adverb_spans(branch.text),
                 *_nonnumeric_ordinal_spans(branch.text),
+                *list_digits,
             ),
         )
     )
@@ -39314,6 +39358,7 @@ def _chapeau_computation_occurrences(
         cue_text,
         cue_start,
         cue_end,
+        publisher_spans=branch.publisher_spans,
     )
     cue_occurrences = _formula_branch_computation_occurrences(
         cue,

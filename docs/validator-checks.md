@@ -2203,8 +2203,11 @@ demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and
-its references to other provisions. The number recall already leaves marked
-numbers out. The checks below read the same marks. A row without marks, and
+its references to other provisions. Number recall leaves marked numbers out.
+Both recall and the check of a calculation also set aside the unqualified 1 in
+"1 of the following" when the sentence runs without a full stop or semicolon
+to a line ending in a colon or dash and a marked label comes next.
+The checks below read the same marks. A row without marks, and
 every other jurisdiction, is read as before. In a marked row a formula can
 satisfy more clauses than before and none fewer, but each result that a test case
 asserts still counts for one clause only. So a finding can disappear, and it can
@@ -2264,8 +2267,11 @@ four ways:
   other formulas, right or wrong. For the reduction, the forms are the rate
   times `max(0, income - X)`, the same with the rate inside the `max`, and one
   comparison of the income with X, with 0 in the other arm. The rate is 0.35, or
-  35 divided by 100, and a division by the printed $1 may stand beside it. For
-  the quarter, they are `min` of the quarter and Y, also inside `max(0, ...)`,
+  35 divided by 100, and a division by the printed $1 may stand beside it.
+  For a period the check also reads `rate * floor(max(0, income - X * weeks)) / weeks`,
+  with the same fact for both week counts. The floor counts whole dollars once
+  over the period, as in "for every $1".
+  For the quarter, the forms are `min` of the quarter and Y, also inside `max(0, ...)`,
   and one comparison of the quarter with Y. The quarter is a product with 0.25
   or a division by 4. A constant or another rule of the module may stand for any
   part. A constant counts with every digit of the formula that applies to the
