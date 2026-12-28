@@ -2233,6 +2233,44 @@ def _is_title_line(text: str, place: int) -> bool:
     )
 
 
+# The same stamps with the text of the page behind them on one line: the change notice
+# of North Carolina ("2 Section 210 Change #6-20XX July 12, 2021 D. Receives ..."; the
+# manual calls the day a revised date) and the page head of the Arkansas manual ("4420
+# Household and Personal Goods SNAP Manual 10/01/08 The following items ...").
+_CHANGE_NOTICE = re.compile(
+    r"\bchange\s+(?:no\.?\s*)?#?\s*[\dX]{1,3}(?:\s?-\s?|\s)[\dX]{4}[,;:]?\s+\Z",
+    re.IGNORECASE,
+)
+_DATE_WORDS_BEHIND = re.compile(
+    r"(?:\b(?:dates?|with|by|on|in|as|of|the)\b\W*)*\Z", re.I
+)
+_SECTION_OF_MANUAL = re.compile(
+    r"\s*(?:\d[\d.]*\s[^\n]{1,150}\b|[A-Z]{2,8}\s+)Manual\s+\Z", re.IGNORECASE
+)
+
+
+def _is_page_stamp(text: str, place: int) -> bool:
+    """Whether a change notice or the head of a manual page stands before ``place``."""
+
+    front = text[max(0, place - _TITLE_LINE_LENGTH) : place]
+    notice = _CHANGE_NOTICE.search(front)
+    if notice:
+        # Directly in front, not in a title ("Front End Referrals Change #1-2017").
+        words = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).split()
+        return not (words and _SAYS_WHAT_THE_DATE_IS.search(words[-1]))
+    start = text.rfind("\n", 0, place) + 1
+    head = text[start:place]
+    above = text[: max(0, start - 1)].rstrip().rsplit("\n", 1)[-1]
+    return (
+        len(head) <= _TITLE_LINE_LENGTH
+        and not _SAYS_WHAT_THE_DATE_IS.search(above[-_TITLE_LINE_LENGTH:])
+        and _SECTION_OF_MANUAL.fullmatch(head) is not None
+        and _is_title(head.split())
+        # Not a word of the section's own title ("Notices Issued at Recertification").
+        and not _SAYS_WHAT_THE_DATE_IS.search(" ".join(head.split()[-4:]))
+    )
+
+
 def _prints_last_days_only(text: str, value: date) -> bool:
     """Whether each place in ``text`` that prints ``value`` makes it a last day."""
 
@@ -2246,7 +2284,10 @@ def _prints_no_start(text: str, value: date) -> bool:
 
     places = list(_printed_date_starts(text, value))
     return bool(places) and all(
-        _is_last_day(text, p, value) or _is_title_line(text, p) for p in places
+        _is_last_day(text, p, value)
+        or _is_title_line(text, p)
+        or _is_page_stamp(text, p)
+        for p in places
     )
 
 

@@ -1166,9 +1166,12 @@ Known limits of the rule:
   "R.", "issue"). Such lines are the memo stamps of the Missouri manual ("IM-65 July
   12, 2023"), the page heads of the Michigan manual ("BEM 400 7 of 77 ASSETS BPB
   2026-002 1-1-2026") and of the Arkansas manuals ("SNAP MANUAL 07/01/02"), and the
-  change stamps of North Carolina ("Section 220 Change #02-2024 October 01, 2024"). The
-  day can be the day of a memo: IM-143 has December 5, 2022, and its rule starts on
-  January 1, 2023. A start on it needs a corpus field that says what the day is; a
+  change stamps of North Carolina ("Section 220 Change #02-2024 October 01, 2024").
+  The last two are also seen with the text of the page behind them on one line
+  (`_is_page_stamp`); other stamps in front of running text are not. The day can be the
+  day of a memo: IM-143 has December 5, 2022, and its rule starts on January 1, 2023.
+  In North Carolina it is the day of the last revision of the section, which is too
+  late for its older rules. A start on it needs a corpus field that says what the day is; a
   revision date of the corpus is proved by such a line. Not read as a bare title: a
   period ("October 1, 2023, to September 30, 2024"), a date alone on its line or in
   front of its title, a single word ("Washington, July 23, 2026"), a line with a full

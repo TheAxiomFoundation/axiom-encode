@@ -25,6 +25,26 @@ BARE = [
     ("1623.3.2 Good Cause for Failure to Cooperate SNAP Manual 02/01/20", "2020-02-01"),
     ("1 FNS 910 Change 19-2021 October 8, 2021", "2021-10-08"),
     ("Section 220 Change #02-2024 October 01, 2024", "2024-10-01"),
+    # An unfinished number of a change notice, and two days for one change.
+    ("3 Section 435 Change #XX-2021 November 15, 2021", "2021-11-15"),
+    ("2 Section 210 Change #6-20XX July 12, 2021 D. Receives benefits", "2021-07-12"),
+    (
+        "1 Change #6-2021 July 12, 2012 FNS 215 Change #6-2021 July 12, 2021",
+        "2012-07-12",
+    ),
+    (
+        "1 Change #6-2021 July 12, 2012 FNS 215 Change #6-2021 July 12, 2021",
+        "2021-07-12",
+    ),
+    # The text of the page behind the stamp, on one line.
+    ("2 Change #1-2021 May 1, 2021 assigned duties or who are approved", "2021-05-01"),
+    ("FS 840 Front End Referrals Change #1-2017 April 1, 2017", "2017-04-01"),
+    ("Discharged Through Bankruptcy Change #1-2007 January 1, 2007", "2007-01-01"),
+    ("6 Section 160 Change 03-2021 June 1, 2021 Review of these", "2021-06-01"),
+    ("4420 Household Goods SNAP Manual 10/01/08 The following items", "2008-10-01"),
+    ("4 Section 810 Change #3 2017 September 20, 2017 household", "2017-09-20"),
+    ("SNAP MANUAL 01/01/96 No person in the United States will", "1996-01-01"),
+    ("10820 Notices Issued at Recertification SNAP MANUAL 01/01/21 If", "2021-01-01"),
     ("SNAP MANUAL 07/01/02 Page 3 of 9", "2002-07-01"),
     ("Executive Order 14389 of February 20, 2026", "2026-02-20"),
     ("Memorandum of July 23, 2026", "2026-07-23"),
@@ -50,7 +70,17 @@ SAID = [
     ("Income Limits on October 1, 2025", "2025-10-01"),
     ("The amount is $5 October 1, 2025", "2025-10-01"),
     ("Household Size 1 October 1, 2025 $292", "2025-10-01"),
+    (
+        "2 Section 210 Effective with Change #6-2021 July 12, 2021 the unit",
+        "2021-07-12",
+    ),
+    ("Effective date: Change #6-2021 July 12, 2021 the unit", "2021-07-12"),
+    ("Change the 5-2016 October 1, 2016 rule", "2016-10-01"),
+    ("4420 Household Goods SNAP Manual Revised 10/01/08 The items", "2008-10-01"),
+    ("4420 Household Goods Revised SNAP Manual 10/01/08 The items", "2008-10-01"),
+    ("4420 The worker must use the SNAP Manual 10/01/08 The items", "2008-10-01"),
     # One other place says it.
+    ("2 Change #1-2021 May 1, 2021 The limit is $5 on May 1, 2021.", "2021-05-01"),
     (f"{MEMO}\nEffective July 12, 2023, count it.", "2023-07-12"),
 ]
 
@@ -70,6 +100,12 @@ def test_a_date_behind_a_bare_title_is_no_printed_start(line, start, bare, aroun
     assert sde._prints_start(text, day, prefixes=(), manual=True) is not bare
     # A corpus field that says what the day is needs the printed day only.
     assert sde._prints_start(text, day, prefixes=(), manual=True, explained=True)
+
+
+def test_a_change_number_without_a_day_prints_no_start():
+    text = "2 Section 860 Change #6-2021\n" + SILENT
+    for day in (date(2021, 6, 1), date(2021, 1, 1), date(2021, 6, 20)):
+        assert not sde._prints_start(text, day, prefixes=(), manual=True)
 
 
 def test_a_last_day_beside_a_bare_title_gives_no_start():
