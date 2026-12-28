@@ -38,8 +38,8 @@ _WHAT_TO_DO = (
 )
 _HOW_A_DAY = (
     "Write each first and last day as YYYY-MM-DD, as the source states it. The checks "
-    "read the years 0001 to 9999, and 0000-01-01 as a first day alone. If the source "
-    "needs another day, stop and say so."
+    "read the years 0001 to 9999. Of the year 0, only the first day 0000-01-01 is "
+    "allowed. If the source needs another day, stop and say so."
 )
 #: The one first day of the year 0 that a file may write. Python has no date for it.
 _FIRST_DAY = "0000-01-01"

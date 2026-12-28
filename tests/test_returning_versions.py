@@ -38,8 +38,9 @@ def _said(earlier, day, later, last_day, rule="fee"):
 def _writes(day):
     return (
         f"the file writes the day `{day}`. Write each first and last day as YYYY-MM-DD, "
-        "as the source states it. The checks read the years 0001 to 9999, and 0000-01-01 "
-        "as a first day alone. If the source needs another day, stop and say so."
+        "as the source states it. The checks read the years 0001 to 9999. Of the year 0, "
+        "only the first day 0000-01-01 is allowed. If the source needs another day, stop "
+        "and say so."
     )
 
 

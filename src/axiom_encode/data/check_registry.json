@@ -2456,7 +2456,7 @@
     {
       "category": "rulespec:version",
       "cause": "encoder_output",
-      "fix": "Write each first and last day as YYYY-MM-DD, as the source states it. The checks read the years 0001 to 9999, and 0000-01-01 as a first day alone. If the source needs another day, stop and say so.",
+      "fix": "Write each first and last day as YYYY-MM-DD, as the source states it. The checks read the years 0001 to 9999. Of the year 0, only the first day 0000-01-01 is allowed. If the source needs another day, stop and say so.",
       "gate": "ci",
       "id": "rulespec:version/other-day",
       "requires": "Each first and last day of a version is written as YYYY-MM-DD.",
