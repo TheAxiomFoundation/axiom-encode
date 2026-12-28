@@ -47,6 +47,7 @@ from axiom_encode.harness.encodebench_content_packets import (
     NOT_COUNTED,
     NUMBER_GROUPS,
     PACKET_CASES,
+    PACKET_FORM,
     PRODUCTION,
     QUEUE_RESULTS,
     READER_PROGRAMS,
@@ -109,15 +110,20 @@ MAX_PARALLEL = 4
 #: The reader command runs Claude models, so no maker may be one, by any name.
 _CLAUDE_NAME = re.compile(r"claude|anthropic|opus|sonnet|haiku|fable", re.IGNORECASE)
 VERDICTS = ("RIGHT", "FAULT", "UNSURE")
-START_ANSWERS = ("right", "wrong", "unsure")
+START_ANSWERS = ("right", "wrong", "no_basis", "basis_not_known", "unsure")
+#: The first five can show a start, the others can't.
 START_BASES = (
     "quoted",
     "row-field",
+    "revision-date",
+    "unchanged-since",
     "snapshot",
     "edition-line",
+    "unknown-date",
     "person-or-deadline-date",
     "none",
 )
+_SHOWS_NO_START = START_BASES[5:]
 FAULT_CLASSES = (
     "missing_condition",
     "extra_condition",
@@ -126,6 +132,7 @@ FAULT_CLASSES = (
     "wrong_comparison",
     "wrong_period",
     "missing_version",
+    "per_item",
     "outside_rule",
     "name_too_wide",
     "other",
@@ -148,10 +155,12 @@ RIGHT, FAULT, UNSETTLED, OPEN = "right", "fault", "unsettled", "open"
 
 
 def protocol_sha256() -> str:
-    """The brief and the launch of a reader. Another one is another protocol."""
+    """The brief, the form of a packet and the launch of a reader. Another one is
+    another protocol."""
     launch = {
         "version": PROTOCOL_VERSION,
         "brief_sha256": sha256(brief()),
+        "packet_form": PACKET_FORM,
         "command": list(READER_COMMAND),
         "settings": READER_SETTINGS,
     }
@@ -211,9 +220,9 @@ def load_key(folder: Path) -> dict[str, Any]:
     key = json.loads((Path(folder) / "key.json").read_text(encoding="utf-8"))
     if key.get("schema") != KEY_SCHEMA:
         raise ContentReadError(f"{folder}: not a content read")
-    if key["brief_sha256"] != sha256(brief()):
+    if (key["brief_sha256"], key.get("packet_form")) != (sha256(brief()), PACKET_FORM):
         raise ContentReadError(
-            "the brief changed since the packets were built; finish this read with "
+            "the brief or the form of a packet changed since the packets were built; finish this read with "
             "the code that built it"
         )
     return key
@@ -385,6 +394,16 @@ class CaseState:
     @property
     def start_wrong(self) -> bool:
         return sum(v["start"] == "wrong" for v in self.votes.values()) >= 2
+
+    @property
+    def start_no_basis(self) -> bool:
+        """Two readers find only a date of a kind that starts nothing."""
+        return sum(v["start"] == "no_basis" for v in self.votes.values()) >= 2
+
+    @property
+    def start_basis_not_known(self) -> bool:
+        """Two readers find only a date whose kind the packet does not show."""
+        return sum(v["start"] == "basis_not_known" for v in self.votes.values()) >= 2
 
     @property
     def start_not_shown(self) -> bool:
@@ -643,10 +662,12 @@ def _count(cases: Sequence[CaseState]) -> dict[str, Any]:
         "unsettled": sum(c.result == UNSETTLED for c in cases),
         "close": sum(c.close for c in cases),
         "start_wrong": sum(c.start_wrong for c in cases),
+        "start_no_basis": sum(c.start_no_basis for c in cases),
+        "start_basis_not_known": sum(c.start_basis_not_known for c in cases),
         "start_not_shown": sum(c.start_not_shown for c in cases),
         # Votes for a right start on a basis that shows no start.
         "start_contradicts": sum(
-            v["start"] == "right" and v["start_basis"] in START_BASES[3:]
+            v["start"] == "right" and v["start_basis"] in _SHOWS_NO_START
             for c in cases
             for v in c.votes.values()
         ),
@@ -789,6 +810,8 @@ def case_results(state: ReadState) -> list[dict[str, Any]]:
             "engine": c.engine,
             "close": c.close,
             "start_wrong": c.start_wrong,
+            "start_no_basis": c.start_no_basis,
+            "start_basis_not_known": c.start_basis_not_known,
             "start_not_shown": c.start_not_shown,
             "votes": c.votes,
         }
@@ -907,16 +930,22 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
                 fault = _rate_text(
                     weighted_rate([(w, c["read"], c["fault"]) for w, c in items])
                 )
+            # A read under an older brief did not ask for these answers.
+            no_basis, not_known = (
+                total[name] if all(name in cell for _, cell in items) else "-"
+                for name in ("start_no_basis", "start_basis_not_known")
+            )
             return (
                 f"| {name} | {passed} | {fault} | {total['fault']} of {total['read']} "
                 f"| {total['fault_run']} | {total['close']} | {total['unsettled']} "
-                f"| {total['start_wrong']} | {total['start_not_shown']} |"
+                f"| {total['start_wrong']} | {no_basis} | {not_known} "
+                f"| {total['start_not_shown']} |"
             )
 
         out += [
             "| Program and source | Pass rate of the queue | Fault rate behind a yes "
-            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start not shown |",
-            "|---|---|---|---:|---:|---:|---:|---:|---:|",
+            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start without basis | Start basis not known | Start not shown |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             table_row("**All, as run**" if mixed else "**All**", everything),
             *(
                 table_row(f"Demanded numbers: {name}", groups[name])

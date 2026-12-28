@@ -91,6 +91,12 @@ def _add_months(day: date, months: int) -> date:
     return date(index // 12, index % 12 + 1, 1)
 
 
+def first_month_from(day: date) -> str:
+    """The first month that begins on or after ``day``, as a case writes it."""
+
+    return _add_months(day, day.day > 1).isoformat()[:7]
+
+
 def _period_at_or_after(
     start: date, end: date, target: date
 ) -> tuple[date, date] | None:

@@ -188,13 +188,18 @@ def is_replacement_trial(args: Any) -> bool:
 
 
 def is_replacement_trial_run(run: Any) -> bool:
-    """Return whether a recorded encoding run is a replacement trial."""
+    """Return whether a recorded encoding run is a replacement trial.
+
+    An encode of one paragraph of a split (``encode --split-section-file``) is
+    one too: it stands for a part of a landed section, and nothing lands it.
+    """
 
     outcome = getattr(run, "outcome", None)
     if not isinstance(outcome, Mapping):
         return False
     return (
         "replacement_trial" in outcome
+        or "split_offer" in outcome
         or outcome.get("status") == REPLACEMENT_TRIAL_STATUS
     )
 

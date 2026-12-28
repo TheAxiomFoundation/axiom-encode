@@ -1,8 +1,11 @@
 """Narrow, editable prompt surfaces for eval-suite tuning experiments."""
 
+import contextlib
 import json
 from collections.abc import Sequence
 from datetime import date
+
+from axiom_encode.harness.companion_period_start import first_month_from
 
 
 def render_uk_legislation_guidance() -> str:
@@ -208,7 +211,9 @@ def render_start_basis_guidance(
     heading_start: date | None = None,
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
+    carried_starts: Sequence[tuple[str, str, date, date | None]] = (),
     refused_dates_note: str | None = None,
+    unchanged_since: date | None = None,
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
@@ -220,9 +225,15 @@ def render_start_basis_guidance(
     ``metadata_dates`` are ``(date, field names)`` pairs. ``heading_start``
     is named only when the heading states it in the effective-label shape.
     ``preferred_start`` is the metadata date to prefer, or the floor when the
-    snapshot is a basis, or ``None``. ``refused_dates_note`` names the
-    revision dates that are no basis
+    snapshot is a basis, or ``None``. ``carried_starts`` are the starts that a
+    replacement may keep, ``(rule name, field, start, end)``
+    (``start_date_evidence.offered_carried_starts``); without them the text is
+    that of every other encode.
+    ``refused_dates_note`` names the revision dates that are no basis
     (``start_date_evidence.refused_revision_dates_text``), if any.
+    ``unchanged_since`` is the date since which the corpus proves the text
+    unchanged, when it is a basis of this unit
+    (``StartDateEvidence.unchanged_since_start``); it takes the snapshot's place.
     """
 
     bases = [
@@ -263,10 +274,43 @@ def render_start_basis_guidance(
             "`source_as_of` itself, only because the unit text, its heading and "
             "its metadata state no date"
         )
+    if unchanged_since is not None:
+        bases.append(
+            f"`unchanged_since`: exactly `{unchanged_since.isoformat()}`, the first "
+            "day since which the corpus proves that the publisher printed this "
+            "text without a change. No earlier and no later day has this basis"
+        )
+    if carried_starts:
+        listed = ", ".join(
+            f"`{name}` at `{field}`: `{value.isoformat()}`"
+            + (f" with `effective_to: {end.isoformat()}`" if end else "")
+            for name, field, value, end in carried_starts
+        )
+        bases.append(
+            "`carried`: the start that the module this encode replaces already "
+            f"writes for a rule of the same name. Only these: {listed}. Keep the "
+            "exact rule name, write that date once, at that field, and give the "
+            "rule no `effective_period` proof atom that quotes a date. A rule that "
+            "is listed with several starts keeps each of them with the content of "
+            "that version: do not give today's content an earlier start. "
+            "Keep the end of each listed version as it is: write a listed "
+            "`effective_to` unchanged, and add none where none is listed"
+        )
     numbered = "\n".join(
         f"  {index}. {item};" for index, item in enumerate(bases, start=1)
     )
-    if snapshot_barriers:
+    last_basis = "snapshot floor"
+    if unchanged_since is not None:
+        last_basis = "`unchanged_since` date"
+        snapshot_note = (
+            "\n  The snapshot (`source_as_of` or the evidence floor) is not a "
+            "basis for this unit: the `unchanged_since` date takes its place. That "
+            "date says since when the text stood at least, not when it took "
+            "effect: do not call it an effective date or a commencement date. "
+            "Its metadata field is no amendment note: write no version for a day "
+            "before it."
+        )
+    elif snapshot_barriers:
         snapshot_note = (
             "\n  The snapshot (`source_as_of` or the evidence floor) is not a "
             "basis for this unit, because " + "; ".join(snapshot_barriers) + "."
@@ -287,11 +331,39 @@ def render_start_basis_guidance(
             "with an explicit unresolved-context blocker that names the missing "
             "start-date evidence."
         )
+    # A month's case runs on the version of the month's first day, so the month of
+    # a start inside it has none (#2940). The snapshot day is not named here: the
+    # evidence floor beside it is a first day.
+    offered = {day for day, _names in metadata_dates}
+    offered |= {day for day in (heading_start, unchanged_since) if day is not None}
+    months = []
+    for day in sorted(offered):
+        with contextlib.suppress(ValueError):  # the calendar's last month
+            if day.day > 1:
+                months.append(f"`{first_month_from(day)}` for `{day.isoformat()}`")
+    test_months = (
+        "\n  A case runs on the version in force on the first day of its period, "
+        "so the month in which a rule starts after the first day is too early. "
+        f"The first test period of a `period: Month` rule is {', '.join(months)}."
+        if months
+        else ""
+    )
+    copied_exception = carried_form = ""
+    if carried_starts:
+        preference = (
+            "For a rule listed under `carried`, write its carried start when no "
+            "printed or heading date states when it starts. Such a rule must not "
+            "depend on a rule of this module that starts later: if it needs one, "
+            "choose its start as for a rule that is not listed. For every other "
+            f"rule: {preference[0].lower()}{preference[1:]}"
+        )
+        carried_form = ", or a start listed under `carried`"
+        copied_exception = " The one exception is a start listed under `carried`."
     return f"""
-- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the snapshot floor when nothing else states a date. The bases for this unit are:
+- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the {last_basis} when nothing else states a date{carried_form}. The bases for this unit are:
 {numbered}{snapshot_note}
   {preference}
-- Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.
+- Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.{copied_exception}
 - The evidence floor is a calendar convention, not a claimed legal commencement date. Its calculation only rounds `source_as_of` to the start of a calendar month. Do not call it an effective date or a commencement date in names, summaries or tests.
-- Put every companion test period on or after the start date you choose.
+- Put every companion test period on or after the start date you choose.{test_months}
 """

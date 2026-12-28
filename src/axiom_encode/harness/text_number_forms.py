@@ -15,7 +15,7 @@ but the year reader takes no year with a hyphen behind it.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 
 _CONTENTS_KEY = re.compile(r"(?P<name>[a-z]+(?:_[a-z]+)+)_toc_url")
 
@@ -72,8 +72,8 @@ _BEFORE_SECTIONS = re.compile(
 )
 
 
-def prints_year_range(text: str) -> bool:
-    """Whether ``text`` prints a range of years.
+def year_ranges(text: str) -> Iterator[tuple[int, int]]:
+    """The place of each range of years that ``text`` prints.
 
     Either two full years, the later one last (``2006-2008``), or a year and
     the last two digits of the next one (``2026-27``, ``1999-00``). A number
@@ -89,5 +89,10 @@ def prints_year_range(text: str) -> bool:
             continue
         if _BEFORE_SECTIONS.search(text[max(0, found.start() - 20) : found.start()]):
             continue
-        return True
-    return False
+        yield found.span()
+
+
+def prints_year_range(text: str) -> bool:
+    """Whether ``text`` prints a range of years (:func:`year_ranges`)."""
+
+    return any(True for _place in year_ranges(text))

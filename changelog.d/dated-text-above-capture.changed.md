@@ -1,0 +1,1 @@
+The capture day of the corpus is no start of a statute or regulation unit when the text above the unit prints a start word with a date after that day ("Beginning October 1, 2026, the following apply:"), or when that text cannot be read. No unit of the pinned US release loses its start by this today (#3015).
