@@ -75,9 +75,8 @@ def test_every_answer_that_counts_people_has_a_stop(program: Program) -> None:
     _forms(program)
     assert program.check() == []
     text = (program.root / PROGRAM_FILE).read_text()
-    assert (
-        "nothing stops an answer about a household\n# of which nobody is stated" in text
-    )
+    assert "stops\n# an answer about a household of which nobody is stated" in text
+    assert "Leave the program's own\n# lists, stated_in_..., alone" in text
     spec = yaml.safe_load(text)
     assert spec["outputs"] == [f"answer_{name}" for name in FORMS]
     entries = {entry["name"]: entry for entry in spec["transformations"]}
@@ -85,14 +84,20 @@ def test_every_answer_that_counts_people_has_a_stop(program: Program) -> None:
         [
             "person_is_stated",
             "stated_in_member_of_home",
+            "stated_in_member_of_home_by_person",
+            "stated_in_member_of_home_once",
             STOP,
             "member_of_home_is_stated",
+            "this_program_answers_one_household_in_each_run"
+            "_so_ask_the_other_one_in_member_of_home_by_itself_with_its_own_answers",
+            "member_of_home_is_of_one_run",
             *spec["outputs"],
         ]
     )
     for name, rule in FORMS.items():
         formula = entries[f"answer_{name}"]["formula"]
         assert "member_of_home_is_stated == 1" in formula
+        assert "member_of_home_is_of_one_run == 1" in formula
         for key in ("entity", "dtype", "period"):
             assert entries[f"answer_{name}"][key] == rule[key]
     assert entries["answer_help"]["unit"] == "USD"
@@ -397,6 +402,27 @@ def test_the_scripts_own_rules_need_no_entry(program: Program) -> None:
     sources = entries.Sources(program.root, {}.__getitem__)
     assert entries.to_cover(asked, found, sources) == ({}, [])
     assert versions_missing(built, spec["outputs"], *days) == []
+
+
+def test_the_checks_of_a_list_that_may_be_empty_have_the_programs_days() -> None:
+    strikers = People("strikers", "Household", ("x:one#relation.a",), "nobody_strikes")
+    about = ("out", "x:one#out", "Household", "Judgment", "Month", None, "yes")
+    answer = Answer(*about, (strikers,), "2026-01-01", "2026-09-01", "2026-09-30")
+    days = {
+        entry["name"]: (entry["effective_from"], entry["effective_to"])
+        for entry in program_entries([answer])
+        if entry["pattern"] == "derived_formula" and entry["formula"] != "0"
+    }
+    program = "2026-01-01", "2026-09-30"
+    assert days == {
+        "person_is_stated": program,
+        "strikers_has_somebody": program,
+        "strikers_has_nobody": program,
+        "strikers_is_stated": program,
+        "stated_in_strikers_once": program,
+        "strikers_is_of_one_run": program,
+        "answer_out": ("2026-01-01", "2026-09-01"),
+    }
 
 
 def test_a_list_of_two_relations_has_one_stop_more() -> None:

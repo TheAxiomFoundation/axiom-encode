@@ -1,7 +1,7 @@
 """Which numbers the answers of a program read, and since when each one holds.
 
-A program answers for a year at most. A number that began before it may still hold, like
-an age limit, or it may be last year's, like an amount that is printed anew every year.
+A number that began before the first day that is asked may still hold, like an age limit,
+or it may be last year's, like an amount that is printed anew every year.
 This lists them all, so that somebody can look at each one. It decides nothing.
 
 The list has every number that an output reaches on some day of the time, in the version
@@ -92,34 +92,58 @@ class Reached:
         return f"{where} {since}: {numbers} <- {', '.join(self.read_by)}"
 
 
-def _on_the_way(
-    program: Program, output: str, day: str, first: str, last: str
-) -> dict[Item, int | None]:
+def program_days(program: Program, outputs: Sequence[str]) -> tuple[str, str] | None:
+    """The first and the last day of an assembled program; ``None``: it isn't one.
+
+    All its answers say them: each has one version, from the first day to the last one on
+    which its month or year can begin."""
+
+    said = {}
+    for item in map(program.output, outputs):
+        if _is_an_answer(program, item):
+            days = [(one.begins, one.ends) for one in program.versions(item)]
+            said[item[1]] = program.rule(item).get("period"), days
+    begins = next((days[0][0] for _, days in said.values()), None)
+    for until in _month_ends(begins) if begins else ():
+        if all(
+            days == [(begins, _last_start(period, (begins, until)) or "")]
+            for period, days in said.values()
+        ):
+            return begins, until
+    if said:
+        raise CompileError(f"no assembled program has answers for these days: {said}")
+    return None
+
+
+def _turns(
+    program: Program, outputs: Sequence[str], first: str, last: str
+) -> list[str]:
+    """``first`` and each later day up to ``last`` on which a version changes.
+
+    An assembled program is asked for its own days only, and with a yearly answer for all
+    of them."""
+
+    days = program_days(program, outputs) or (first, last)
+    yearly = any(
+        program.rule(program.output(one)).get("period") == "Year" for one in outputs
+    )
+    if (first, last) != days and (yearly or first < days[0] or days[1] < last):
+        why = f"the program has no answer from {first} to {last}"
+        raise CompileError(f"{why}, only from {days[0]} to {days[1]}")
+    return program.turns(first, last)
+
+
+def _on_the_way(program: Program, output: str, day: str) -> dict[Item, int | None]:
     """What an output rests on that day, each with the version that holds.
 
-    An answer of the assembler has one version, which ends when its last month or year
-    begins, and it counts until that is over. So it's asked for days of the program only,
-    and a yearly one for the whole year."""
+    An answer of the assembler counts after its last day too: the month or year that began
+    on that day goes on."""
 
     answer = program.output(output)
     if not _is_an_answer(program, answer):
         return program.reached(output, day)
-    versions, period = program.versions(answer), program.rule(answer).get("period")
-    days = [(one.begins, one.ends) for one in versions]
-    begins = days[0][0]
-    if (
-        None in (*days[0], _last_start(period, (first, last)))
-        or first < begins
-        or not any(
-            days == [(begins, _last_start(period, (begins, until)))] and last <= until
-            for until in _month_ends(begins)
-        )
-    ):
-        said = " and ".join(f"from {start} to {end}" for start, end in days)
-        why = f"{output} is for a {period} that begins {said}"
-        raise CompileError(f"{why}, not for {first} to {last}")
     found: dict[Item, int | None] = {answer: 0}
-    for _, name in versions[0].reads:
+    for _, name in program.versions(answer)[0].reads:
         found |= program.reached(name, day)
     return found
 
@@ -132,11 +156,11 @@ def numbers_reached(
 
     found: dict[tuple[Item, int], set[str]] = {}
     until: dict[tuple[Item, int], str] = {}
-    turns = program.turns(first, last)
+    turns = _turns(program, outputs, first, last)
     ends = [str(date.fromisoformat(day) - timedelta(days=1)) for day in turns[1:]]
     for day, end in zip(turns, [*ends, last], strict=True):
         for output in outputs:
-            for item, place in _on_the_way(program, output, day, first, last).items():
+            for item, place in _on_the_way(program, output, day).items():
                 if place is not None and program.versions(item)[place].numbers:
                     found.setdefault((item, place), set()).add(output)
                     until[item, place] = end
@@ -178,9 +202,9 @@ def versions_missing(
     for the numbers without a value by which the assembler stops a program."""
 
     found: dict[tuple[str, str], str] = {}
-    for day in program.turns(first, last):
+    for day in _turns(program, outputs, first, last):
         for output in outputs:
-            for item, place in _on_the_way(program, output, day, first, last).items():
+            for item, place in _on_the_way(program, output, day).items():
                 if place is not None or item[0] == RELATION:
                     continue
                 if not _is_a_stop(program, item):

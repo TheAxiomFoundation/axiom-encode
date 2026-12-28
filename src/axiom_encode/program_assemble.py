@@ -35,10 +35,11 @@ What the command derives:
   one page;
 * the **days** of each answer: a program covers whole months, from the first day of its
   ``period`` to ``until``, and twelve at most, because an amount of its first year may
-  be too old for the next one. An answer is for a month or for these twelve months. It
-  begins on the first day and ends with the last one on which its period can begin. On
-  the first day, every rule that it rests on has a version. What it rests on is asked
-  anew for each later day up to that one, because a later version can read what is new;
+  be too old for the next one. It begins in one of the years 1 to 9998. An answer is for
+  a month or for these twelve months. It begins on the first day and ends with the last
+  one on which its period can begin. On the first day, every rule that it rests on has a
+  version. What it rests on is asked anew for each later day of the program, because a
+  later version can read what is new;
 * the **years**: a program that loads one year of a declared series loads every
   later declared year, and the rules of one name are one rule with dated
   versions, joined as the build joins them. Two homes of one name that no series
@@ -70,9 +71,9 @@ relation that the reader's own file doesn't declare, where the engine may find
 nobody; of a person's household, unless that person was counted in it; of the
 people of somebody else than the answer is about.
 
-The command never writes into the checkout. ``--dry-run`` or ``--check`` is
-required. ``--dry-run`` prints the report (slots, fills, unfilled slots, landed modules that no
-output reads, refusals) and the difference against the hand-written program
+The command writes no program and no report into the checkout. ``--dry-run`` or
+``--check`` is required. ``--dry-run`` prints the report (slots, fills, unfilled slots,
+landed modules that no output reads, refusals) and the difference against the hand-written program
 file, with each removed hand-written transformation mapped to the unit the
 slot map names for it or to "unfilled". ``--emit PATH`` writes the generated
 program file outside the checkout, for a compile check. The output is the
@@ -105,9 +106,10 @@ passes only when all of these hold, and lists every reason otherwise:
 Each program is built once with the composer and the engine, so the command needs both
 (``program_build``). The composed file has to have each rule and each list that the
 assembler wrote as it wrote them. In the compiled program only the days of these rules
-are compared, that a stop is still the stop, and that an answer still reads its checks and
-a check its stops. The rest of a compiled formula rests on the engine's commit, which rulespec-us pins and this
-command doesn't check. If a program can't be built, nothing is written.
+are compared, that a stop is still the stop, and that the formula of an answer still
+names its checks and that of a check its stops. The rest of a compiled formula rests on
+the engine's commit, which rulespec-us pins and this command doesn't check. If a program
+can't be built, nothing is written.
 
 A program with an output that reads a number from before its first day is refused, unless
 a declared year states the number for that time or two readers have found that it stays
@@ -141,6 +143,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -1507,9 +1510,9 @@ def _dated_refusals(
     """What isn't in force although the outputs rest on it, each with why.
 
     On the program's first day every rule on the way needs a version. On the first
-    day of a later version, what that one reads must have begun, unless the output's last
-    period begins earlier. What has ended by then needs its next edition, and the engine
-    stops for whoever needs it.
+    day of a version that begins later in the program, what that one reads must have
+    begun. What has ended by then needs its next edition, and the engine stops for
+    whoever needs it.
     """
 
     way, day = _way(result), days[0]
@@ -1517,7 +1520,8 @@ def _dated_refusals(
     for rule in way.on(outputs, day):
         if gone := _not_in_force(rule, day):
             found[rule] = [f"{gone}, and the program begins on {day}"]
-    for rule in way.on(outputs, None):
+    everything = way.on(outputs, None)
+    for rule in everything:
         ends = [end for _, end in rule.days if end is not None]
         if rule.kind == "derived_relation" and ends:
             found.setdefault(rule, []).append(
@@ -1525,15 +1529,14 @@ def _dated_refusals(
                 "counting after it: the rule that counts has to name the last day"
             )
     later = {
-        (turn, output)
-        for output in outputs
-        for rule in way.on([output], None)
+        turn
+        for rule in everything
         for start, end in rule.days
         for turn in (start, _day_after(end))
-        if turn is not None and day < turn <= (_last_start(output.period, days) or day)
+        if turn is not None and day < turn <= days[1]
     }
-    for start, output in sorted(later, key=lambda one: (one[0], one[1].ref)):
-        for rule, reader in way.on([output], start).items():
+    for start in sorted(later):
+        for rule, reader in way.on(outputs, start).items():
             if rule in found or not rule.days or reader is None:
                 continue
             first = min(first for first, _ in rule.days)
@@ -2472,7 +2475,7 @@ def tool_pin_issue(root: Path) -> str | None:
     path = root.joinpath(*WORKFLOW_TOOLCHAIN)
     try:
         table = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, RecursionError, ValueError) as exc:
         return f"tool pin cannot be read from {label}: {exc}"
     section = table.get("workflow_toolchain")
     pinned = section.get(COMPOSER_PIN) if isinstance(section, dict) else None
@@ -2803,7 +2806,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="required: the command never writes into the checkout",
+        help="required: the command writes no program into the checkout",
     )
     parser.add_argument("--json", type=Path, help="write the report as JSON")
     parser.add_argument(
@@ -3048,23 +3051,28 @@ def check_one(
         inputs = _load_inputs(root, slot_map)
         modules = inputs[0]
         assembly = assemble_and_build(root, slot_map, inputs, means)
+    except Exception as exc:  # fail closed: any error is a failure
+        why = f"inputs do not load: {type(exc).__name__}: {exc}"
+        refusal = Refusal(slot_map_path.name, "inputs", why)
+        report = {"lists": [], "facts": {}, "notes": []}
+        return [why], {"refusals": [refusal.to_dict()], **report}
+    report = dict(assembly.report)
+    try:
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
             if target in modules
         }
         evidence = signing_evidence(root, wanted, verifier, base)
-        if _not_built(assembly):
-            failures = input_failures(modules, assembly, root, evidence)
-            return failures, dict(assembly.report)
-        return check_generated(slot_map, modules, assembly, root, evidence), dict(
-            assembly.report
-        )
-    except Exception as exc:  # fail closed: any error is a failure
-        why = f"inputs do not load: {type(exc).__name__}: {exc}"
-        refusal = Refusal(slot_map_path.name, "inputs", why)
-        report = {"lists": [], "facts": {}, "notes": []}
-        return [why], {"refusals": [refusal.to_dict()], **report}
+        if not _not_built(assembly):
+            return check_generated(slot_map, modules, assembly, root, evidence), report
+        failures = input_failures(modules, assembly, root, evidence)
+        if (location := _program_file_issue(root, slot_map)) is not None:
+            failures.append(location)
+        return failures, report
+    except Exception as exc:  # What the assembler has refused is said all the same.
+        why = f"the check stopped: {type(exc).__name__}: {exc}"
+        return [*_refused(assembly), why], report
 
 
 def _git(root: Path, *args: str, text: bytes | None = None) -> bytes | None:
@@ -3306,11 +3314,9 @@ def _run_check(options: argparse.Namespace) -> int:
     if options.check_all and options.slot_map is not None:
         print("programs assemble: --check-all takes no --slot-map", file=sys.stderr)
         return 2
-    if options.json is not None:
-        target = options.json.resolve()
-        if target == root or root in target.parents:
-            print("programs assemble: --json must be outside --root", file=sys.stderr)
-            return 2
+    if options.json is not None and is_inside(options.json, root):
+        print("programs assemble: --json must be outside --root", file=sys.stderr)
+        return 2
     try:
         verifier = _apply_verifier(options.apply_public_key)
     except AssembleError as exc:
@@ -3384,19 +3390,27 @@ def _encoder_version() -> str:
     return str(__version__)
 
 
+def is_inside(path: Path, folder: Path) -> bool:
+    """Whether a path is a folder or below it. The disk may know the folder by other
+    spellings too, so the files are compared and not the names."""
+
+    path = path.resolve()
+    there = (one for one in (path, *path.parents) if one.exists())
+    return folder.exists() and any(one.samefile(folder) for one in there)
+
+
 def _are_one_file(one: Path, other: Path) -> bool:
     """Whether both names are one file. Only the disk knows which names it takes for one,
-    so a file that isn't there yet is made for the question, and removed again."""
+    so it's asked in a new folder beside them. The named files aren't touched."""
 
     one, other = one.resolve(), other.resolve()
-    made = [path for path in (one, other) if not path.exists()]
-    try:
-        for path in made:
-            path.touch()
-        return one.samefile(other)
-    finally:
-        for path in made:
-            path.unlink(missing_ok=True)
+    if one.exists() or other.exists():
+        return one.exists() and other.exists() and one.samefile(other)
+    if not one.parent.samefile(other.parent):
+        return False
+    with tempfile.TemporaryDirectory(dir=one.parent) as folder:
+        (Path(folder) / one.name).touch()
+        return (Path(folder) / other.name).exists()
 
 
 def run_programs(argv: Iterable[str]) -> int:
@@ -3435,7 +3449,7 @@ def run_programs(argv: Iterable[str]) -> int:
     if not options.dry_run:
         print(
             "programs assemble: only --dry-run or --check is available; the command "
-            "never writes into the checkout",
+            "writes no program into the checkout",
             file=sys.stderr,
         )
         return 2
@@ -3443,10 +3457,7 @@ def run_programs(argv: Iterable[str]) -> int:
 
     root = options.root.resolve()
     for flag, path in (("--emit", options.emit), ("--json", options.json)):
-        if path is None:
-            continue
-        target = path.resolve()
-        if target == root or root in target.parents:
+        if path is not None and is_inside(path, root):
             print(f"programs assemble: {flag} must be outside --root", file=sys.stderr)
             return 2
     try:

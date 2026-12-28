@@ -441,7 +441,7 @@ def test_an_entry_covers_each_output_that_reads_the_number(limited: Program) -> 
 @pytest.mark.parametrize(
     ("formula", "numbers"),
     [
-        ("if status == 1: asked else: other", ["1 (condition, status == ?)"]),
+        ("if asked == 1: asked else: asked", ["1 (condition, asked == ?)"]),
         ("if asked > 5: asked else: 0", ["5 (condition, asked > ?)", "0 (else)"]),
         ("asked - 0", None),
     ],
