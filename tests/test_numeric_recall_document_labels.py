@@ -210,6 +210,36 @@ def test_a_label_behind_a_sentence_leaves():
         assert _demanded(second, pages=pages) == [2]
 
 
+@pytest.mark.parametrize(
+    "lead",
+    [
+        # The quantity or the key stands early in the sentence.
+        "The rules below apply by the number of children in the home.",
+        "These rules vary with the number of people who work outside the home.",
+        "The rules below depend on how many work outside.",
+        "The household size sets the benefit for the home.",
+        "Count the parents in the home.",
+        # The same, far in front of the label, and a sentence too long to be read.
+        "The number of children sets the rule, "
+        + "as the office says, " * 20
+        + "here.",
+        "The office reads the rules " + "as the office says, " * 60 + "here.",
+    ],
+)
+def test_a_sentence_with_a_quantity_opens_no_list(lead):
+    pair = f"1. {CLAUSE} 2. {NEXT}"
+    assert _demanded(f"{lead} {pair}") == [1, 2]
+    assert _demanded(f"The rules are in this part. {pair}") == []
+
+
+def test_an_amount_inside_an_item_does_not_refuse_the_next_label():
+    source = (
+        "The rules are in this part. 1. The office takes $20 from the grant and signs "
+        f"the form. 2. {NEXT}"
+    )
+    assert _demanded(source) == [20]
+
+
 LADDER = (
     "1. The member is warned in writing. 2. A member loses benefits until compliance is "
     "shown. 3. This member is barred until the hearing ends. 4. No benefits go to the "

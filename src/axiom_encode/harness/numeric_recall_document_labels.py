@@ -25,9 +25,10 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     it, in the unit (at most ``LONG_RUN_WINDOW`` characters away) or on the page before,
     has the number less one. A list from a page before is read back to its ``1.``, over
     at most twelve pages. A sentence in front that ends in a quantity or names a schedule
-    key proves nothing, and no label of a run is released when the lead of its first
-    label names a quantity or a key (``Number of violations: 1. ... 2. ...``) or when its
-    items look like steps of one schedule.
+    key proves nothing. In front of a ``1.`` any word for a quantity or a key refuses the
+    sentence (``apply by the number of children in the home. 1. ...``). No label of a run
+    is released when the lead of its first label names a quantity or a key (``Number of
+    violations: 1. ... 2. ...``) or when its items look like steps of one schedule.
 ``reference/lettered-table``
     ``Table 25.2.a, Treatment of Assets``: ``Table``, the number, and a letter directly
     behind the second full stop.
@@ -54,6 +55,7 @@ import yaml
 from .numeric_recall_closed_forms import _ONE_GAP, _is_free
 from .numeric_recall_page_references import _NEAREST_PAGES
 from .numeric_recall_structural_labels import (
+    _HOW_MANY,
     _ITEM_LETTER,
     _LIMIT_OPENS_ITEM,
     _LIST_FORMS,
@@ -92,6 +94,8 @@ _Found = tuple[str, _Span, _Span]
 ITEM_WORDS = 4
 #: How far before a label its heading is read.
 _HEADING_WINDOW = 200
+#: How much of the sentence before a label is read.
+_SENTENCE_WINDOW = 1000
 
 #: How many first words of a run are compared (each with each).
 _RUN_READ = 40
@@ -192,12 +196,22 @@ def _opens_a_clause(text: str, label: _Span) -> bool:
     return len(_WORD.findall(sentence)) >= ITEM_WORDS
 
 
-def _sets_a_schedule(sentence: str) -> bool:
-    """Whether a complete sentence ends in a quantity or names a schedule key.
+def _sets_a_schedule(sentence: str, *, opens_a_list: bool) -> bool:
+    """Whether a complete sentence can say what the number behind it counts.
 
-    An amount earlier in a complete sentence belongs to that sentence.
+    In front of the `1.` of a list, no word of the sentence may name a quantity or a
+    key: `The rules below apply by the number of children in the home. 1. ...`. In
+    front of a later label the sentence belongs to the item before, so an amount
+    counts only at its end, and a key anywhere. A sentence that is too long to be read
+    whole opens no list.
     """
 
+    if opens_a_list:
+        return bool(
+            len(sentence) >= _SENTENCE_WINDOW
+            or _names_a_quantity_or_key(sentence)
+            or _HOW_MANY.search(sentence)
+        )
     return bool(
         _lead_names_quantity(sentence.rstrip(".;"))
         or _NAMES_A_SCHEDULE_KEY.search(sentence)
@@ -208,8 +222,8 @@ def _sentence_before(text: str, label: _Span | None = None) -> str:
     """The sentence or lead that ends at the label, or at the end of the text."""
 
     end = label[0] if label else len(text)
-    before = text[max(0, end - _HEADING_WINDOW) : end]
-    return _SENTENCE_END.split(before.rstrip())[-1]
+    before = text[max(0, end - _SENTENCE_WINDOW - 100) : end].rstrip()
+    return _SENTENCE_END.split(before[-_SENTENCE_WINDOW:])[-1]
 
 
 def _first_labels_behind_a_heading(text: str) -> Iterator[_Found]:
@@ -262,12 +276,12 @@ def _runs_in_order(text: str, page_before: str = "") -> list[_Run]:
         lead = _sentence_before(text, match.span()) or (
             "" if text[: match.start()].strip() else _sentence_before(page_before)
         )
+        value = int(match["n"])
         keyed = (
-            _sets_a_schedule(lead)
+            _sets_a_schedule(lead, opens_a_list=value == 1)
             if position in ("stop", "semicolon")
             else position != "heading" and _names_a_quantity_or_key(lead)
         )
-        value = int(match["n"])
         if value == 1:
             one_seen, one_keyed = True, one_keyed or keyed
         if (
@@ -350,7 +364,9 @@ def _labels_behind_a_sentence(text: str, corpus_citation_path: str) -> Iterator[
             if (
                 proven
                 and _opens_a_clause(text, label.label)
-                and not _sets_a_schedule(_sentence_before(text, label.label))
+                and not _sets_a_schedule(
+                    _sentence_before(text, label.label), opens_a_list=label.value == 1
+                )
             ):
                 yield RULE_BEHIND_A_SENTENCE, label.digits, label.label
 
