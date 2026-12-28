@@ -1280,11 +1280,7 @@ class EncodeQueue:
             # is stored: leaving out a covered row is no loss, and it must
             # not hide one.
             per_source = {
-                label: {
-                    "before": before.get(label, 0),
-                    "after": named.get(label, 0),
-                    "stored": stored.get(label, 0),
-                }
+                label: {"before": before.get(label, 0), "after": named.get(label, 0)}
                 for label in sorted(set(before) | set(named))
             }
             shrunk = sorted(

@@ -589,9 +589,9 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
             f"queue: holds of {label}: {count['before']} before, "
             f"{count['after']} after"
             + (
-                f" ({count['stored']} stored, the rest below a held row of "
+                f" ({result['covered'][label]} left out below a held row of "
                 "the same source)"
-                if count["stored"] != count["after"]
+                if result.get("covered", {}).get(label)
                 else ""
             ),
             file=sys.stderr,
