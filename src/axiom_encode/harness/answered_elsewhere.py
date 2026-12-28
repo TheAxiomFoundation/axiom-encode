@@ -42,7 +42,7 @@ CHECK_ANSWERED_ELSEWHERE = declare_check(
     ),
     cause="validator",
     gate="ci",
-    site="axiom_encode/harness/answered_elsewhere.py:Places.notes",
+    site="axiom_encode/harness/answered_elsewhere.py:notes",
     enforcement="advisory",
 )
 

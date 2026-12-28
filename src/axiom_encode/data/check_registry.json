@@ -458,7 +458,7 @@
       "people_only": true,
       "requires": "The entry's questions have written answers for this version of the file.",
       "severity": "important",
-      "site": "axiom_encode/harness/answered_elsewhere.py:Places.notes",
+      "site": "axiom_encode/harness/answered_elsewhere.py:notes",
       "title": "A reviewed entry says that this place has its answer elsewhere",
       "why": "The check asks here for a pair of cases, or for a case at a printed number, that this file can't have. A reviewed entry names where the answer stands, and its questions are for a reviewer of this file."
     },
