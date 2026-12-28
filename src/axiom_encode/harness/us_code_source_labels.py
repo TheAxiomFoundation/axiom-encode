@@ -39,7 +39,8 @@ _ITEM = re.compile(
 _CHAPEAU = re.compile(r"\s*chapeau(?![A-Za-z0-9-])")
 _SEPARATOR = re.compile(r"\s*(?:[,;]\s*(?:and\s+|or\s+)?|\s(?:and|or)\s+|\n\s*)")
 # A remark on the citation in lower case: "proviso", "second sentence". It holds no
-# number, no label and no name of a part of the law, such as "section twelve".
+# number, no label and none of the usual words below for a part of the law ("section
+# twelve"). A bare word that names other law ("hipaa") still passes.
 _REMARK = re.compile(r"[a-z]+(?:[ -][a-z]+)*")
 _PART_OF_THE_LAW = re.compile(
     rf"(?:{'|'.join(_LEVEL_NAMES)}|section|part|subpart|chapter|subchapter|title"
