@@ -1,0 +1,15 @@
+{
+ "jurisdiction": "ca",
+ "list": "holds",
+ "part": 0,
+ "rows": [
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "ca/policy/cra/t1-2025/t89-alberta-stock-savings-plan-credit",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
