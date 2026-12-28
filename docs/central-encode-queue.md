@@ -703,12 +703,24 @@ axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
   blocks the tree, as before. The label is a plain `local-runner` source:
   code without this rule reads the list and blocks the tree for it (more,
   never less).
-- **The first split publish needs `--allow-shrink` once.** It moves entries
-  from `rulespec-main` to `rulespec-main-empty`. No entry is lost, but an
-  entry that moves from the tree rule to its own unit blocks less: the
-  publish counts it as a downgrade, as a weaker outcome. So a wrong split
-  (a citation with rules in the empty file) is refused the same way. On
-  `rulespec-us` main of 2026-12-27 (scope all): 710 of 18,897 citations.
+- **The first split publish needs `--allow-shrink` once, after a list
+  without the split.** It moves entries from `rulespec-main` to
+  `rulespec-main-empty`. No entry is lost, but an entry that moves from the
+  tree rule to its own unit blocks less: the publish counts it as a
+  downgrade, as a weaker outcome. So a wrong split (a citation with rules in
+  the empty file) is refused the same way. On `rulespec-us` main of
+  2026-12-27 (scope all): 710 of 18,897 citations.
+- **The guard sees only entries published before with the tree rule.** On
+  a first publish of the landed import (no `rulespec-main` source in the
+  list yet), and for a citation that lands for the first time, a wrong
+  split is not caught and no flag is needed. So publish the landed import
+  once without `--empty-output` first, then the split publish with
+  `--allow-shrink`.
+- **Keep the runner files the same for the split publish.** Make the first
+  split publish with the same runner files as the previous publish, so
+  that `--allow-shrink` excuses only the move from the tree rule to
+  unit-only. The refusal message lists everything the flag would excuse;
+  read it before you pass the flag.
 - **Known wording.** The `unblock` text of such a unit says "attempted on
   machine 1 at an unknown version (blocked, rulespec-main, ...)". A source
   kind of its own (for example `rulespec-main`) would fix the wording, but
