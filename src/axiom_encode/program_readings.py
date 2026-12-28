@@ -12,6 +12,7 @@ two readings are compared, for every rule of every file that it loads
   relation, or something that somebody has to answer), and it's read on the same record:
   the rule's own one, or that of each member of the same relation
 
+A rule that a page sets has the versions of the page's rule here, as the engine makes it.
 A relation has to be there under its address too, and a formula has to count the one with
 the address that the assembler took: that of the rule's own file, or else the only one that
 a loaded file has. The engine may count another one, or one that no file has. A list that
@@ -32,7 +33,7 @@ such a rule alone, no first day is no difference.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
 from axiom_encode.program_assemble import (
@@ -163,11 +164,15 @@ def _about(
 
     yield "entity", _entity(rule.entity), _entity(made.get("entity"))
     yield "unit", rule.unit or None, made.get("unit")
+    # No file of a program may state one.
+    yield "rounding", None, made.get("rounding")
     if item[0] == DERIVED:  # The engine keeps no period of a parameter.
         yield "period", rule.period or None, made.get("period")
 
 
-def _of_a_rule(program: Program, rule: Rule, names: _Names) -> Iterator[str]:
+def _of_a_rule(
+    program: Program, rule: Rule, reader: Rule, names: _Names
+) -> Iterator[str]:
     # The engine keeps a parameter with a formula among the derived rules.
     try:
         item = program.output(rule.name)
@@ -199,7 +204,7 @@ def _of_a_rule(program: Program, rule: Rule, names: _Names) -> Iterator[str]:
         return
     each = zip(own, formulas, rule.version_reads, engine, strict=True)
     for (first, _), formula, read, version in each:
-        if why := names.against(rule, formula, read, version):
+        if why := names.against(reader, formula, read, version):
             yield f"its version of {first} {why}"
 
 
@@ -275,6 +280,19 @@ def _rests_on(program: Program, start: Iterable[Item]) -> set[Item]:
     return found
 
 
+def _as_set(rules: list[Rule]) -> Iterator[tuple[Rule, Rule]]:
+    """Each rule, with that of a page in the place of the one that it sets, and the rule
+    that has the formulas: the names in them are those of its file."""
+
+    by_address = {rule.ref: rule for rule in rules}
+    setting = dict(rule.sets for rule in rules if rule.sets is not None)
+    for rule in rules:
+        if (new := by_address.get(setting.get(rule.ref, ""))) is None:
+            yield rule, rule
+        else:
+            yield replace(new, name=rule.name, module=rule.module), new
+
+
 def other_readings(
     program: Program, loaded: Loaded, own: Collection[Item]
 ) -> list[Refusal]:
@@ -291,7 +309,10 @@ def other_readings(
             relations.setdefault(rule.name, []).append(rule)
     names = _Names({rule.name for rule in rules}, relations)
     found = [
-        (rule.ref, why) for rule in rules for why in _of_a_rule(program, rule, names)
+        (rule.ref, why)
+        for rule, reader in _as_set(every)
+        if rule.kind in _RULES
+        for why in _of_a_rule(program, rule, reader, names)
     ]
     stated = {
         (RELATION, _address(one)): one for all_ in relations.values() for one in all_
