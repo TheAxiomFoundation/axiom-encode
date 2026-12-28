@@ -13,7 +13,13 @@ from tests import program_stand_in
 from tests.program_stand_in import without_the_tools  # noqa: F401
 from tests.test_program_assemble import _rule
 from tests.test_program_assemble_check import COMMIT
-from tests.test_program_assemble_joins import MANUAL, RELATION, Program, _usd
+from tests.test_program_assemble_joins import (
+    MANUAL,
+    RELATION,
+    Program,
+    _usd,
+    _yes,
+)
 
 HERE = f"reading {MANUAL}/root#out: "
 HOME = f"{MANUAL}/root#relation.member_of_home"
@@ -252,6 +258,24 @@ KIN = f"{MANUAL}/kin#relation.kin"
             "len(kin) + sum(kin.kin_pay)",
             "reads nothing for the assembler, and kin (a relation) for the engine",
         ),
+        # The engine keeps each of these as a parameter, and no member has one.
+        (
+            "sum(kin.half)",
+            f"reads half (a rule of each {KIN}), {KIN} (a relation) for the assembler, "
+            "and half (asked of each kin), kin (a relation) for the engine",
+        ),
+        (
+            "sum(kin.yes_of_all)",
+            f"reads {KIN} (a relation), yes_of_all (a rule of each {KIN}) for the "
+            "assembler, and kin (a relation), yes_of_all (asked of each kin) for the "
+            "engine",
+        ),
+        (
+            "sum(kin.text_of_all)",
+            f"reads text_of_all (a rule of each {KIN}), {KIN} (a relation) for the "
+            "assembler, and kin (a relation), text_of_all (asked of each kin) for the "
+            "engine",
+        ),
     ],
 )
 def test_a_list_of_an_imported_file_is_compared_by_its_address(
@@ -261,7 +285,12 @@ def test_a_list_of_an_imported_file_is_compared_by_its_address(
     counts a list that no file has."""
 
     kin_pay = _usd("kin_pay", "asked", entity="Person")
-    program.file("kin", {**RELATION, "name": "kin"}, kin_pay)
+    literals = {"half": "0.5", "yes_of_all": "true", "text_of_all": "'a'"}
+    plain = [
+        _rule(name, None, "Rate", made, kind="parameter")
+        for name, made in literals.items()
+    ]
+    program.file("kin", {**RELATION, "name": "kin"}, kin_pay, *plain)
     adds = _usd("adds", formula)
     program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
     assert program.reasons() == (
@@ -290,6 +319,41 @@ def test_the_engine_has_to_look_on_the_readers_side_of_a_list(
     assert program.reasons() == []
 
 
+def test_a_list_that_only_a_filters_rule_counts_is_looked_at_too(
+    program: Program,
+) -> None:
+    ok = _yes("ok", "count_where(member_of_home, adult) > 0", entity="Person")
+    grown = _filter_of("grown")
+    grown["versions"][0]["formula"] = "ok"
+    program.file("root", RELATION, grown, ok, _yes("out", "len(grown) > 0"))
+    side = (
+        f"reading {MANUAL}/root#ok: it's about a Person, and the engine looks for that "
+        f"among the Household entries of {HOME}"
+    )
+    assert side in program.reasons()
+
+
+def test_the_engine_has_to_take_both_entries_of_a_list(
+    program: Program, monkeypatch
+) -> None:
+    grown = _filter_of("grown")
+    grown["versions"][0]["formula"] = "grown_up"
+    grown_up = _yes("grown_up", "adult", entity="Person")
+    pay = _usd("pay", "sum(member_of_home.counted_pay)")
+    out = _usd("out", "pay * len(grown)")
+    program.file("root", RELATION, grown, grown_up, pay, out)
+
+    def turned(rules: dict) -> None:
+        rules["pay"]["versions"][-1]["expr"].update(related_slot=1)
+        rules["grown"]["derivation"].update(current_slot=0, related_slot=1)
+
+    assert _reads(program, monkeypatch, turned) == [
+        f"reading {MANUAL}/root#relation.grown: the engine doesn't take the members from "
+        "the first entry of its list",
+        f"reading {MANUAL}/root#pay: the engine takes the entries 1 and 1 of {HOME}",
+    ]
+
+
 OTHER = f"{MANUAL}/root#relation.other"
 
 
@@ -308,7 +372,7 @@ OTHER = f"{MANUAL}/root#relation.other"
         ),
         (
             lambda grown: grown.pop("derivation"),
-            "it's a filter for only one of the two",
+            "it's a filter for the assembler alone",
         ),
     ],
 )

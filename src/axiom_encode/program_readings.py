@@ -6,7 +6,8 @@ two readings are compared, for every rule of every file that it loads
 
 * the rule is there, under its own address, and the program has no other one
 * it is about the same entity, for the same period and in the same unit
-* it has the same versions, each with its first and its last day
+* it has the same versions, each with its first and its last day. The engine keeps no
+  days of a filter
 * each version reads the same names. Each name is the same kind of thing (a rule, a
   relation, or something that somebody has to answer), and it's read on the same record:
   the rule's own one, or that of each member of the same relation
@@ -18,7 +19,8 @@ filters another one has to filter that one, and to read the same names of each m
 
 The engine looks for a rule's own record in one of the two entries of a list, whatever
 the list's file says about them. For everything that the program's own rules rest on, that
-has to be the entry of the rule's entity.
+has to be the entry of the rule's entity, and the members have to be in the other one. A
+list that no answer rests on isn't looked at like that.
 
 A difference refuses the program, and says both sides. It doesn't say which one is right.
 
@@ -209,7 +211,8 @@ def _of_a_relation(program: Program, rule: Rule, names: _Names) -> Iterator[str]
     filters = program.rule(item).get("derivation")
     if rule.source is None or filters is None:
         if rule.source is not None or filters is not None:
-            yield "it's a filter for only one of the two"
+            one = "engine" if rule.source is None else "assembler"
+            yield f"it's a filter for the {one} alone"
         return
     ours, theirs = names.relation(rule, _short(rule.source)), filters["source_relation"]
     if ours != theirs:
@@ -243,14 +246,19 @@ def _from_the_other_side(
         for one in homes
     }
     slots = [slot for version in program.versions(item) for slot in version.slots]
-    for relation, place, _ in dict.fromkeys(slots):
-        pair = pairs.get(relation)
-        entry = dict(enumerate(pair or ())).get(place)
-        if pair is not None and entry != own:
+    for relation, place, members in dict.fromkeys(slots):
+        if (pair := pairs.get(relation)) is None:
+            continue
+        if {place, members} != {0, 1}:
+            yield f"the engine takes the entries {place} and {members} of {relation}"
+        elif pair[place] != own:
             yield (
-                f"it's about a {own}, and the engine looks for that among the {entry} "
-                f"entries of {relation}"
+                f"it's about a {own}, and the engine looks for that among the "
+                f"{pair[place]} entries of {relation}"
             )
+    filters = program.rule(item).get("derivation")
+    if filters and (filters["current_slot"], filters["related_slot"]) != (1, 0):
+        yield "the engine doesn't take the members from the first entry of its list"
 
 
 def _rests_on(program: Program, start: Iterable[Item]) -> set[Item]:

@@ -280,7 +280,9 @@ def test_a_count_on_somebody_elses_record_is_refused(program: Program) -> None:
         _yes("out", "count_where(member_of_home, parent) > 0"),
     )
     program.map()
-    [reason] = program.reasons()
+    reasons = program.reasons()
+    assert any("child_of relates two of one kind (Person)" in one for one in reasons)
+    [reason] = [one for one in reasons if one.startswith("people")]
     assert reason.startswith(f"people child_of: {MANUAL}/root#parent counts the people")
     assert reason.endswith(
         "so the program has no place for its stop: ask for parent in a program about a "

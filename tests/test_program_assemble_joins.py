@@ -837,6 +837,37 @@ def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program.file("root", counted, seen, out, imports=("home",))
     write_facts(program.root, {**FACTS, "hidden": ("Person", "yes or no")})
     assert program.reasons() == []
+    # It may be a rule of another loaded file that reads the fact.
+    program.file("home", RELATION, seen)
+    program.file("root", filtered("counted_people", "hidden"), out, imports=("home",))
+    write_facts(program.root, {**FACTS, "hidden": ("Person", "yes or no")})
+    assert program.reasons() == []
+
+
+def test_a_filter_asks_about_the_members(program: Program) -> None:
+    """The engine would ask the home for its own rule. No file does that, and the
+    assembler refuses it."""
+
+    here = {
+        "name": "people_here",
+        "kind": "derived_relation",
+        "derived_relation": {
+            "arity": 2,
+            "source_relation": f"{MANUAL}/root#relation.member_of_home",
+            "slot_entities": ["Person", "Household"],
+        },
+        "versions": [{"effective_from": "2026-01-01", "formula": "ok"}],
+    }
+    out = _usd("out", "len(people_here) * 10")
+    adult, lives_here = _yes("ok", "adult", entity="Person"), _yes("ok", "lives_here")
+    program.file("root", RELATION, here, adult, out)
+    program.map()
+    assert program.reasons() == []
+    program.file("root", RELATION, here, lives_here, out)
+    assert (
+        f"name ok: {MANUAL}/root#people_here reads {MANUAL}/root#ok on Person, and it's "
+        "about Household: a read across entities needs an encoded aggregation"
+    ) in program.reasons()
 
 
 def test_a_rule_of_the_same_file_is_about_its_readers_entity(program: Program) -> None:

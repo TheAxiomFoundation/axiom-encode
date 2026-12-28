@@ -307,7 +307,7 @@ def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
     refused = _assemble(program, real_assembled_composer, engine).refusals
     said = [one.reason for one in refused if one.op == "reading"]
     if ends is None:
-        assert said == []
+        assert refused == []
         return
     assert said == [
         f"its version of 2026-01-01 {ends}",

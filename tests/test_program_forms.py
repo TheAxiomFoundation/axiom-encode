@@ -79,7 +79,7 @@ def test_an_imported_file_counts_and_another_one_does_not(
     program.file("root", _usd("out", "asked"), imports=("part#cap",))
     _only_these(program, monkeypatch, f"{MANUAL}/part: {MERGE}")
     program.file("root", _usd("out", "asked"))
-    assert not [one for one in program.reasons() if one.startswith("form")]
+    assert program.reasons() == []
 
 
 @pytest.mark.parametrize(
@@ -97,8 +97,18 @@ def test_an_imported_file_counts_and_another_one_does_not(
         (_usd("aside", "1", entity=True), "an entity that isn't one word"),
         *(
             (
+                {**_usd("aside", "1"), body: {}},
+                f"a {body} on a rule of the kind derived",
+            )
+            for body in ("data_relation", "derived_relation", "source_relation")
+        ),
+        (
+            {**RELATION, "name": "aside", "source_relation": {"type": "cites"}},
+            "a source_relation on a rule of the kind data_relation",
+        ),
+        *(
+            (
                 {
-                    **RELATION,
                     "name": "grown",
                     "kind": "derived_relation",
                     "derived_relation": {"arity": 2, key: "member_of_home"},
@@ -127,6 +137,35 @@ def test_what_a_file_says_about_its_sources_is_no_reason(
     about = {"name": "says", "kind": "source_relation", "source_relation": says}
     program.file("root", _usd("out", "asked"), about)
     assert program.reasons() == []
+
+
+WORDS = ["on", "no", "TRUE", "12", "0.5", "~", "2026-01-01", "!!timestamp 2026-1-1"]
+
+
+@pytest.mark.parametrize("name", WORDS)
+def test_a_name_that_yaml_does_not_read_as_text_is_refused(
+    program: Program, monkeypatch, name: str
+) -> None:
+    path = program.file("root", _usd("out", "asked"), _usd("aside", "asked"))
+    path.write_text(path.read_text().replace("name: aside", f"name: {name}"))
+    form = f"{ROOT}#{name.split()[-1]}: a name that YAML doesn't read as text"
+    _only_these(program, monkeypatch, form)
+
+
+def test_such_a_name_still_counts(program: Program) -> None:
+    """For the engine, both files have a rule ``on``."""
+
+    page = "us-xx/manual/one-page"
+    program.file("one", _usd("on", "5"), page=page)
+    two = program.file("two", _usd("on", "9"), page=page)
+    program.file("root", _usd("out", "on + 1"), page=page)
+    two.write_text(two.read_text().replace("name: 'on'", "name: on"))
+    [reason] = program.reasons()
+    assert reason == (
+        f"open on: read by {ROOT}#out, and nothing answers it: {MANUAL}/one and "
+        f"{MANUAL}/two may work it out, and nobody can tell, because {MANUAL}/two has a "
+        "name that YAML doesn't read as text, which the assembler doesn't follow"
+    )
 
 
 @pytest.mark.parametrize("read", [True, False])
@@ -166,11 +205,30 @@ def test_a_day_in_another_form_is_refused(
 
 @pytest.mark.parametrize(
     ("day", "right"),
-    [("2026-01-01", True), ("2026-01-01 00:00:00", False), ("20260101", False)],
+    [
+        ("2026-01-01", True),
+        ("!!timestamp 2026-01-01", True),
+        ("2026-01-01 00:00:00", False),
+        ("20260101", False),
+        ("2026-02-30", False),
+        ("!!timestamp 2026-1-1", False),
+        ("!!timestamp +2027-01-01", False),
+    ],
 )
 def test_a_day_without_quotes_has_the_same_form(day: str, right: bool) -> None:
     text = f"rules: [{{name: a, versions: [{{effective_from: {day}}}]}}]"
     assert (load_law_file(text.encode())[1] == ()) is right
+
+
+@pytest.mark.parametrize("day", ["2026-02-30", "!!timestamp +2027-01-01"])
+def test_such_a_day_in_a_file_that_no_answer_needs_stops_nothing(
+    program: Program, day: str
+) -> None:
+    aside = program.file("aside", _usd("aside", "asked"))
+    aside.write_text(aside.read_text().replace("'2026-01-01'", day))
+    assert f"effective_from: {day}\n" in aside.read_text()
+    program.file("root", _usd("out", "asked"))
+    assert program.reasons() == []
 
 
 @pytest.mark.parametrize(
@@ -197,6 +255,30 @@ def test_a_file_with_such_a_form_may_be_the_one_that_a_reader_means(
         f"open pay: read by {ROOT}#out, and nothing answers it: {MANUAL}/one and "
         f"{MANUAL}/two may work it out, and nobody can tell, because {MANUAL}/two has "
     )
+
+
+def test_such_a_file_counts_also_if_a_later_one_has_the_name(program: Program) -> None:
+    """``bonus`` brings in a file that has the amount too."""
+
+    page = "us-xx/manual/one-page"
+    one = program.file("one", _usd("pay", "5"), page=page)
+    far = program.file("far", _usd("pay", "9"), page=page)
+    away = program.root / "us-xx/regulations/far.yaml"
+    away.parent.mkdir(parents=True)
+    far.rename(away)
+    bonus = program.file("two", _usd("bonus", "1"), page=page)
+    text = bonus.read_text()
+    bonus.write_text(f"imports: ['us-xx:regulations/far']\n{text}")
+    program.file("root", _usd("out", "pay + bonus"), page=page)
+    program.map(report_unread=["us-xx:regulations"])
+    [reason] = program.reasons()
+    assert reason.startswith("scope pay: defined by more than one scoped module: ")
+    one.write_text(f"{one.read_text()}<<: {{inputs: []}}\n")
+    assert program.reasons() == [
+        f"open pay: read by {ROOT}#out, and not only us-xx:regulations/far#pay answers "
+        f"it: {MANUAL}/one may work it out, and nobody can tell, because {MANUAL}/one "
+        f"has {MERGE}, which the assembler doesn't follow"
+    ]
 
 
 def test_an_import_that_nobody_has_read_is_refused(

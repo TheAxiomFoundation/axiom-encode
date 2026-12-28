@@ -19,6 +19,10 @@ NOT_FOLLOWED = "the assembler doesn't follow it, so no program loads the file"
 FORM = "form"
 
 _MERGE = "tag:yaml.org,2002:merge"
+_TEXT = "tag:yaml.org,2002:str"
+_WRITTEN = "tag:axiom-encode,2026:as-written"
+#: What only a rule of this kind has.
+_BODIES = ("data_relation", "derived_relation", "source_relation")
 _WORD = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 _DAYS = ("effective_from", "from", "effective_to", "to")
 #: What belongs to a version. A rule without ``versions`` may have it itself.
@@ -31,14 +35,33 @@ _FILTER = frozenset(
 )
 
 
+class _AsWritten(str):
+    """The text of a name or a day for which PyYAML has something else, or an error."""
+
+
 class _LawFile(yaml.SafeLoader):
-    """PyYAML puts what a merge key names in its place. The engine reads over the key."""
+    """PyYAML puts what a merge key names in its place. The engine reads over the key.
+    PyYAML takes the name ``on`` for a yes. For the engine it's a name."""
 
     merges = False
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
         self.merges |= any(key.tag == _MERGE for key, _ in node.value)
+        for key, value in node.value:
+            if key.value == "name" and isinstance(value, yaml.ScalarNode):
+                value.tag = value.tag if value.tag == _TEXT else _WRITTEN
         super().flatten_mapping(node)
+
+
+def _as_written(file: _LawFile, node: yaml.Node) -> date | _AsWritten:
+    text = file.construct_scalar(node)
+    if node.tag == _WRITTEN or not is_a_day(text):
+        return _AsWritten(text)
+    return date.fromisoformat(text)
+
+
+_LawFile.add_constructor(_WRITTEN, _as_written)
+_LawFile.add_constructor("tag:yaml.org,2002:timestamp", _as_written)
 
 
 def load_law_file(text: bytes) -> tuple[Any, tuple[tuple[str, str], ...]]:
@@ -64,6 +87,12 @@ def load_law_file(text: bytes) -> tuple[Any, tuple[tuple[str, str], ...]]:
 
 
 def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
+    if isinstance(rule.get("name"), _AsWritten):
+        yield "a name that YAML doesn't read as text"
+    kind = rule.get("kind") or "derived"
+    for body in _BODIES:
+        if body in rule and kind != body:
+            yield f"a {body} on a rule of the kind {kind}"
     if any(key in rule for key in _OF_A_VERSION):
         yield "a version that isn't under versions"
     entity = rule.get("entity")

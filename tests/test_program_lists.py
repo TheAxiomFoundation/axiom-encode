@@ -242,6 +242,30 @@ def test_a_filter_that_asks_another_relation_is_refused(program: Program) -> Non
     assert [one for one in program.reasons() if one.startswith(why)]
 
 
+def test_a_list_of_two_of_one_kind_is_refused(program: Program) -> None:
+    kin = _of("child_of_person", "Person", "Person")
+    program.file("root", RELATION, kin, _yes("out", "len(member_of_home) > 0"))
+    program.map()
+    assert program.reasons() == [
+        f"list child_of_person: {MANUAL}/root#child_of_person relates two of one kind "
+        "(Person): a filter can take the one for the other, and the program can't ask "
+        "for both"
+    ]
+
+
+@pytest.mark.parametrize("word", ["true", "7", "not", "no home"])
+def test_the_fact_that_nobody_is_there_has_a_name(program: Program, word: str) -> None:
+    guest = _of("guest_of_home", "Person", "Household")
+    program.file("root", guest, _yes("out", "len(guest_of_home) > 0"))
+    program.map()
+    assert program.reasons() == []
+    path = program.root.joinpath(*FACTS_FILE)
+    text = path.read_text()
+    assert text.count("no_guest_of_home") == 2
+    path.write_text(text.replace("no_guest_of_home", word))
+    assert [one for one in program.reasons() if "in a formula that is no name" in one]
+
+
 def test_people_under_another_word_have_no_stop(program: Program) -> None:
     other = _of("member_of_home", "Individual", "Household")
     program.file("root", other, _yes("out", "len(member_of_home) == 0"))

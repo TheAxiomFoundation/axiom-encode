@@ -100,7 +100,8 @@ class _Names:
         if rule["kind"] in _RELATIONS:
             return "relations"
         plain = all(
-            "values" in version or str(version["formula"]).replace("_", "").isdigit()
+            "values" in version
+            or isinstance(_tree(str(version["formula"])), (fn.Num, fn.Lit))
             for version in rule["versions"]
         )
         amount = rule["kind"] == "parameter" and plain

@@ -1122,6 +1122,8 @@ def walk(
     loaded = _load(start, files, years)
     by_name: dict[str, str] = {}
     pool_index: dict[str, list[Rule]] = {}
+    # A file that nobody can follow stays in doubt, also if a later one has the name.
+    untold: dict[str, list[str]] = {}
     if discover:
         for target in sorted(files):
             if _target_matches(target, pool):
@@ -1157,7 +1159,6 @@ def walk(
         read_on_entities: dict[str, list[str]] = {}
         mismatch: dict[str, list[str]] = {}
         name_alone: dict[str, list[str]] = {}
-        untold: dict[str, list[str]] = {}
         added: list[str] = []
         queue = sorted(set(outputs))
         consumers: dict[str, set[Rule]] = {name: set() for name in queue}
@@ -1629,6 +1630,9 @@ _UNITS = frozenset(
     }
 )
 _NO_THINGS = f": a program is only about {', '.join(sorted(_UNITS))}"
+_ONE_KIND = (
+    ": a filter can take the one for the other, and the program can't ask for both"
+)
 
 
 def _thing_refusals(
@@ -1654,6 +1658,10 @@ def _thing_refusals(
             )
         elif things := sorted(set(rule.members) - _UNITS):
             why = f"is a list with {' and '.join(things)}"
+        elif len(set(rule.members)) == 1:
+            why = f"relates two of one kind ({rule.members[0]})"
+            found.append(Refusal(rule.name, "list", f"{rule.ref} {why}{_ONE_KIND}"))
+            continue
         else:
             continue
         found.append(Refusal(rule.name, "list", f"{rule.ref} {why}{_NO_THINGS}"))
@@ -1814,6 +1822,11 @@ def _filled(
         ref, entry = _address(relation), lists.get(_address(relation))
         if entry is None:
             why = f"no list in {label} fills {ref}, so nobody would be asked for it"
+        elif entry.nobody and formula_reads(entry.nobody) != {entry.nobody}:
+            why = (
+                f"the list {entry.name} in {label} names {entry.nobody} as the fact that "
+                "nobody is on it, and in a formula that is no name"
+            )
         elif (entry.of, entry.about) != relation.members:
             pair = " and ".join(relation.members or ())
             why = (
@@ -1981,7 +1994,8 @@ def _of_somebody_else(
         return None
     return (
         f"{reader.ref} reads {rule.ref} on {' and '.join(sorted(need.entities))}, and "
-        f"it's about {rule.entity}: a read across entities needs an encoded aggregation"
+        f"it's about {rule.entity or 'nobody'}: a read across entities needs an encoded "
+        "aggregation"
     )
 
 
@@ -2011,17 +2025,16 @@ def _inputs_of(name: str, loaded: Iterable[Module]) -> dict[str, Rule]:
 
 
 def _only_a_filters(name: str, loaded: Iterable[Module]) -> str | None:
-    """Why nobody can answer a fact that only the filter of a file reads."""
+    """Why nobody can answer a fact that no rule reads, but only a filter."""
 
-    for module in loaded:
-        readers = [rule for rule in module.rules if name in rule.reads]
-        if readers and all(map(_is_relation, readers)):
-            return (
-                f"only the filter {readers[0].ref} reads it in its file, and the engine "
-                "for published programs takes no answer for that: the filter has to "
-                "name a rule, which reads the fact"
-            )
-    return None
+    readers = [one for module in loaded for one in module.rules if name in one.reads]
+    if not readers or not all(map(_is_relation, readers)):
+        return None
+    return (
+        f"only the filter {readers[0].ref} reads it, and the engine for published "
+        "programs takes no answer for that: the filter has to name a rule, which reads "
+        "the fact"
+    )
 
 
 def _not_filled(fact: Fact, inputs: Mapping[str, Rule]) -> str | None:
@@ -2060,7 +2073,7 @@ def _open_names(
     """Each name that nothing answers, unless a listed fact stands for it."""
 
     refusals = []
-    for name in sorted(result.slots):
+    for name in sorted({*result.slots, *result.untold}):
         readers = result.readers.get(name, ())
         if name in outputs and not readers:
             continue  # said about the output
@@ -2099,9 +2112,10 @@ def _open_names(
                 or _not_filled(facts[name], _inputs_of(name, loaded))
             )
         if why is not None:
-            refusals.append(
-                Refusal(name, "open", f"read by {asked}, and nothing answers it: {why}")
-            )
+            rule = result.known().get(name)
+            answers = "nothing" if rule is None else f"not only {rule.ref}"
+            why = f"read by {asked}, and {answers} answers it: {why}"
+            refusals.append(Refusal(name, "open", why))
     return refusals
 
 
