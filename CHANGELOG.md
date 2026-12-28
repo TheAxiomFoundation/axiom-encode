@@ -1,3 +1,9 @@
+## 0.2.2577
+
+- Refuse a start on a date behind a bare title or a notice number (#3432)
+- Check that the contributor checkout contains the merge of main's version bump (#3434)
+- Offer a replacement encode the starts it may carry (#3000)
+
 ## 0.2.2576
 
 - A printed last day is no start (#3425)
