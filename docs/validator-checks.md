@@ -2139,6 +2139,11 @@ one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
 `harness/publisher_spans.py` reads the parts. This check uses them, and
 `complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
 
+For a missing New Zealand branch, the finding shows the unit path with the
+paragraph marks for `reason` or `source:`, such as
+`nz/regulation/regulation/public/2018/0202/regulation/18(1)(a)`, when both
+fields accept that citation.
+
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
 and marked small roman numerals below a paragraph are its subparagraphs. Text

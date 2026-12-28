@@ -118,6 +118,7 @@ from axiom_encode.producer_review_guidance import (
 from axiom_encode.prompts.encoder import (
     INTERPRETATIONS_PROTOCOL,
     SOURCE_SCOPE_PROTOCOL,
+    nz_branch_citation_guidance,
     requirement_mark_guidance,
 )
 from axiom_encode.repair_candidate_contract import (
@@ -16690,6 +16691,7 @@ Complete-source-unit mode is enabled for this request:
             + _cfr_own_section_deferral_rule(corpus_citation_path)
             + """  Never guess a blocker target.
 """
+            + nz_branch_citation_guidance(corpus_citation_path or citation)
             + _format_branch_coverage_plan(
                 deferral_anchor,
                 manual_or_form_unit=_is_manual_or_form_unit(corpus_citation_path),
