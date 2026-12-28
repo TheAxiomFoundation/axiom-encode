@@ -71,7 +71,10 @@ _SECTION_OF = re.compile(
     re.I,
 )
 _ANOTHER_ACT = re.compile(
-    r"(?:,|\band)\s+(?:the|such|that|title|chapter|subchapter|part)\b", re.I
+    # At a comma directly in front of the match, the match names the other part itself
+    # ("in section 4 of this Act, chapter 51 is amended").
+    r"(?:,|\band)\s+(?:the|such|that)\b|,\s*$",
+    re.I,
 )
 
 

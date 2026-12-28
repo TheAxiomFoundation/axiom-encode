@@ -262,6 +262,8 @@ NAMED = [
         "2017",
     ),
     ("Notwithstanding section 3 of such Act, the Act of 1977 is amended", "2017"),
+    ("Except as provided in section 4 of this Act, chapter 51 is amended", "2017"),
+    ("Consistent with section 5 of title I, title IV is amended", "2017"),
     ("Section 4 of the Lunch Act and the Act of 2008 are amended", "2017"),
     ("Section 6 of such Act is amended, and the Act of 2008 is amended", "2017"),
     ("sections 1395w-101 through 1395w-154", "1395w-112"),
