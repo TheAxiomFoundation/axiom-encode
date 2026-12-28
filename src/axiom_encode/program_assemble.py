@@ -2281,7 +2281,8 @@ def assemble(
             for target in closure
             if target in modules
             for item in modules[target].imports
-            if not _target_matches(item, [*slot_map.pool, *slot_map.roots])
+            if item not in modules
+            or not _target_matches(item, [*slot_map.pool, *slot_map.roots])
         }
     )
     refusals.extend(
