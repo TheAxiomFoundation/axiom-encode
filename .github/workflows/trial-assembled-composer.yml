@@ -1,7 +1,7 @@
 name: Trial, assembled programs with their composer
 
 # A trial on a branch of its own, never merged. It runs the program tests of one commit of a
-# draft with the real composers and engines, because a draft skips that job. Round 3.
+# draft with the real composers and engines, because a draft skips that job. Round 4.
 
 on:
   push:
@@ -161,10 +161,10 @@ jobs:
         with:
           path: trial
           persist-credentials: false
-          sparse-checkout: overlay
+          sparse-checkout: overlay4
 
       - name: Put the new files in their places
-        run: cp -R trial/overlay/. .
+        run: cp -R trial/overlay4/. .
 
       - name: Run real-engine tests
         env:

@@ -1,0 +1,576 @@
+"""A program loads only files whose forms the assembler follows, each by a closed list."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import yaml
+
+from axiom_encode import program_assemble as pa
+from axiom_encode import program_build
+from axiom_encode import program_forms as forms
+from axiom_encode.program_compiled import CompileError
+from tests.program_stand_in import TOOLS, without_the_tools  # noqa: F401
+from tests.test_program_assemble import _rule
+from tests.test_program_assemble_check import COMMIT
+from tests.test_program_assemble_joins import (
+    MANUAL,
+    RELATION,
+    Program,
+    _since,
+    _usd,
+)
+
+ROOT = f"{MANUAL}/root"
+INDEX = "an index without a table"
+
+
+@pytest.fixture
+def program(tmp_path: Path, monkeypatch) -> Program:
+    monkeypatch.setattr(pa, "running_commit", lambda: COMMIT)
+    made = Program(tmp_path)
+    made.map()
+    return made
+
+
+def _says(type_: str, target: str = f"{MANUAL}/root#out", **more) -> dict:
+    said = {"type": type_, "target": target, "authority": "state", **more}
+    return {"name": "says", "kind": "source_relation", "source_relation": said}
+
+
+def _table(**change) -> dict:
+    rule = _rule("cap", None, "Money", "5", kind="parameter")
+    rule["versions"][0].pop("formula")
+    rule["versions"][0] |= {"values": {1: 5}, **change}
+    return {**rule, "indexed_by": "size"}
+
+
+def _more() -> dict:
+    return {"source": "a page", "metadata": {"proof": {}}}
+
+
+#: A file in which every form of the list stands once.
+FILE = [
+    {**_usd("out", "match asked:\n  0 => 1\n  _ => asked / 2  # a/b"), **_more()},
+    {**_table(effective_to="2026-12-31"), "unit": "USD", "period": "Year", **_more()},
+    {
+        **RELATION,
+        **_more(),
+        "data_relation": RELATION["data_relation"] | {"predicate": "member_of_home"},
+    },
+    {**_says("restates"), "source": "a page", "verification": {"status": "read"}},
+    {**_says("delegates"), "name": "gives"},
+]
+
+
+def test_a_file_with_a_value_that_yaml_cannot_make_is_named(program: Program) -> None:
+    path = program.file("root", _usd("out", "asked"))
+    path.write_text(f"{path.read_text()}note: 2026-02-30\n")
+    with pytest.raises(pa.AssembleError, match=r"root\.yaml: not YAML: "):
+        program.assemble()
+
+
+def _stated(rules: list[dict]) -> set[tuple[str, str]]:
+    """Every key of a rule, of its body and of its versions, with its place."""
+
+    found = {(rule["kind"], key) for rule in rules for key in rule}
+    for rule in rules:
+        found |= {(f"{rule['kind']}.", key) for key in rule.get(rule["kind"], ())}
+        found |= {("versions", key) for one in rule.get("versions", ()) for key in one}
+    return found
+
+
+def test_what_stands_on_the_list_is_no_reason(program: Program) -> None:
+    path: Path = program.file("root", *FILE)
+    payload = yaml.safe_load(path.read_text())
+    payload |= {"imports": [], "inputs": []}
+    said = forms.MODULE - {"kind", "source_verification"}
+    payload["module"] |= dict.fromkeys(said, "a word")
+    path.write_text(yaml.safe_dump(payload))
+    program.map()
+    assert program.reasons() == []
+
+    # Nothing of the list is missing here. A composition has a refusal of its own.
+    assert {*payload} == forms.FILE
+    assert {*payload["module"]} | {"kind"} == forms.MODULE
+    listed = {(kind, key) for kind, keys in forms.RULES.items() for key in keys}
+    listed |= {(f"{kind}.", key) for kind, keys in forms.BODIES.items() for key in keys}
+    listed |= {("versions", key) for key in forms.VERSION}
+    assert _stated(FILE) == listed
+
+
+def _version(**change) -> dict:
+    rule = _usd("odd", "1")
+    rule["versions"][0] |= change
+    return rule
+
+
+def _two_bodies() -> dict:
+    """An older version with a formula, and a newer one with a table."""
+
+    old = {"effective_from": "2025-01-01", "effective_to": "2025-12-31", "formula": "7"}
+    table = _table()
+    return {**table, "versions": [old, *table["versions"]]}
+
+
+@pytest.mark.parametrize(
+    ("rule", "form"),
+    [
+        ({**_usd("odd", "1"), "name": False}, "a name that isn't text"),
+        ({**_usd("odd", "1"), "name": "a/b"}, "a name that isn't one word"),
+        ({**_usd("odd", "1"), "kind": "amount"}, "the kind amount"),
+        ({"name": "odd", "dtype": "Money"}, "the kind None"),
+        ({**_usd("odd", "1"), "formula": "2"}, "the key formula"),
+        (
+            {**_usd("odd", "1"), "effective_from": "2027-01-01"},
+            "the key effective_from",
+        ),
+        ({**RELATION, "versions": []}, "the key versions"),
+        ({**_says("restates"), "indexed_by": "size"}, "the key indexed_by"),
+        ({**_says("restates"), "versions": _table()["versions"]}, "the key versions"),
+        ({**_usd("odd", "1"), "rounding": "up"}, "the key rounding"),
+        ({**_usd("odd", "1"), "derived": {"formula": "2"}}, "the key derived"),
+        (_says(["sets"]), "a source_relation of the type ['sets']"),
+        ({**RELATION, "derived_relation": {"arity": 2}}, "the key derived_relation"),
+        (
+            {**RELATION, "kind": "derived_relation", "derived_relation": {"arity": 2}},
+            "the kind derived_relation",
+        ),
+        (
+            {**RELATION, "data_relation": {"arity": 2, "source": "rows"}},
+            "the key data_relation.source",
+        ),
+        ({**_usd("odd", "1"), "versions": []}, "no version"),
+        ({"name": "odd", "kind": "parameter"}, "no version"),
+        ({"name": "odd", "kind": "data_relation"}, "no data_relation"),
+        ({"name": "odd", "kind": "source_relation"}, "no source_relation"),
+        ({**_table(), "versions": _usd("odd", "1")["versions"]}, INDEX),
+        (_says("cites"), "a source_relation of the type cites"),
+        (_says("restates", value="x"), "the key source_relation.value"),
+        (
+            {**_usd("odd", "1"), "entity": ["Household"]},
+            "a value of entity that isn't text",
+        ),
+        (
+            {**_usd("odd", "1"), "entity": "Household\n    unit: GBP"},
+            "an entity that isn't one word",
+        ),
+        *(
+            (_version(**{key: day}), f"a value of {key} that isn't a day in quotes")
+            for key in ("effective_from", "effective_to")
+            for day in (20260101, "+2026-01-01", "2026-1-1", "2026-02-30", "")
+        ),
+        (_version(to="2026-12-31"), "the key versions.to"),
+        (_version(formula=1.5), "a formula that isn't text"),
+        (_version(formula=["1"]), "a formula that isn't text"),
+        (_version(formula=""), "a version without a formula or a table"),
+        (_version(values={1: 5}), "a formula and a table in one rule"),
+        (_two_bodies(), "a formula and a table in one rule"),
+        (_table(values={}), "a version without a formula or a table"),
+        (_table(values=[5]), "values that aren't a table"),
+        (
+            {
+                **RELATION,
+                "data_relation": {"arity": 2, "arguments": ["Payment", False]},
+            },
+            "a value of data_relation.arguments that isn't a list of texts",
+        ),
+        (_version(until="2026-12-31"), "the key versions.until"),
+    ],
+)
+def test_another_form_is_refused_by_its_name(
+    program: Program,
+    rule: dict,
+    form: str,
+) -> None:
+    # Nothing reads the rule, and the file that has it is only imported.
+    program.file("other", rule)
+    program.file("root", _usd("out", "asked"), imports=("other",))
+    program.map()
+    refused = f"form {MANUAL}/other#{rule['name']}: {form}"
+    assert any(reason.startswith(refused) for reason in program.reasons())
+
+
+@pytest.mark.parametrize("key", ["extends", "sets", "module"])
+def test_another_key_of_the_file_is_refused(program: Program, key: str) -> None:
+    path: Path = program.file("root", _usd("out", "asked"))
+    program.map()
+    assert program.reasons() == []
+    payload = yaml.safe_load(path.read_text())
+    if key == "module":
+        payload["module"]["extends"], key = "other", "module.extends"
+    else:
+        payload[key] = f"{MANUAL}/other"
+    path.write_text(yaml.safe_dump(payload))
+    [reason] = program.reasons()
+    assert reason.startswith(f"form {MANUAL}/root: the key {key}: ")
+
+
+PAGE = """format: rulespec/v1
+module: {source_verification: {corpus_citation_path: us-xx/manual/other}}
+rules:
+- {name: pay, kind: derived, entity: Household, dtype: Money, period: Month,
+   unit: USD, versions: [{effective_from: '2026-01-01', formula: 5}]}
+- {name: rates, kind: parameter, dtype: Money, unit: USD, indexed_by: size,
+   metadata: {proof: {here: 1}},
+   versions: [{effective_from: '2026-01-01', values: {1: 5, 2: -7.25}}]}
+"""
+
+
+@pytest.mark.parametrize(
+    ("written", "instead", "sign"),
+    [
+        # PyYAML puts what a merge key names in its place, and the engine doesn't.
+        ("rules:", "<<: {inputs: []}\nrules:", "<< without quotes in line 3"),
+        ("entity: Household", "<<: {entity: Household}", "<< without quotes in line 4"),
+        ("formula: 5", "? !!merge other\n   : {formula: 5}", "the tag tag:yaml.org,2"),
+        ("name: pay", "name: !!str pay", "the tag tag:yaml.org,2002:str in line 4"),
+        ("name: pay", "name: on", "on without quotes in line 4"),
+        ("name: pay", "name: pay, name: other", "a key that is there twice, in the "),
+        ("{here: 1}", "{here: 1, 1: a, true: b}", "a key that is there twice, in the "),
+        # PyYAML reads 8 here, and the engine 10.
+        ("-7.25", "010", "010 without quotes in line 8"),
+        ("2: -7.25", "02: -7.25", "02 without quotes in line 8"),
+        # Text for PyYAML, and for the engine a number, which it rounds.
+        (
+            "formula: 5",
+            "formula: 9007199254740993e0",
+            "9007199254740993e0 without quot",
+        ),
+        ("formula: 5", "formula: 9007199254740993", "9007199254740993 without quotes "),
+        *(
+            (old, f"{old.partition(' ')[0]} {word}", f"{word} without quotes in line ")
+            for old in ("formula: 5", "2: -7.25")
+            for word in ("yes", "True", "1_000", "+5", "-.5", "0x1F", "0o17", "08")
+            + (
+                "1:30",
+                ".inf",
+                "-.INF",
+                ".nan",
+                "5e3",
+                "null",
+                "=",
+                "2026-01-01T00:00:00Z",
+            )
+        ),
+        ("{proof: {here: 1}}", "&all {proof: [*all]}", "the alias *all in line 7"),
+        ("{here: 1}", "{here: &all {one: {two: *all}}}", "the alias *all in line 7"),
+    ],
+)
+def test_a_file_that_two_readers_may_take_in_two_ways_is_not_read(
+    program: Program, capsys, written: str, instead: str, sign: str
+) -> None:
+    """It stops each program in whose pool it lies, also if none loads it."""
+
+    program.file("root", _usd("out", "asked"))
+    path = program.file("other", _usd("aside", "1"))
+    path.write_text(PAGE)
+    program.map()
+    assert program.reasons() == []
+    assert written in PAGE
+    path.write_text(PAGE.replace(written, instead, 1))
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    assert pa.run_programs(["assemble", *TOOLS, *options, "--dry-run"]) == 2
+    said = capsys.readouterr().err
+    assert f"other.yaml: {sign}" in said
+    assert said.endswith(": PyYAML and the engine may read it in two ways\n")
+    # Outside the pool it stops nothing.
+    program.map(pool=[f"{MANUAL}/root"])
+    assert program.reasons() == []
+
+
+@pytest.mark.parametrize(
+    ("written", "instead"),
+    [
+        ("{here: 1}", "{'<<': 1, 'yes': 010a, 1: a, '1': b, on it: 5 to 6, no: ~}"),
+        (
+            "{here: 1}",
+            "{one: &it {a: [1.50, -0]}, two: *it, three: *it, four: ~, five: }",
+        ),
+        ("formula: 5", "formula: -5 + 1e3x"),
+        ("-7.25", "123456789.012345"),
+        ("-7.25", "7."),
+        ("-7.25", ".5"),
+        ("{here: 1}", "{here: &one 1, there: *one}"),
+        ("unit: USD, versions", "unit: &it USD, source: *it, versions"),
+        ("-7.25", "'010'"),
+    ],
+)
+def test_what_both_readers_take_alike_is_read(written: str, instead: str) -> None:
+    assert written in PAGE
+    text = PAGE.replace(written, instead, 1).replace("no: ~", "'no': ~")
+    assert forms.load_law_file(text.encode()) == (yaml.safe_load(text), ())
+
+
+def test_without_the_reader_of_the_engine_no_file_is_read(
+    program: Program, monkeypatch
+) -> None:
+    """The locked PyYAML has it."""
+
+    assert yaml.__with_libyaml__
+    program.file("root", _usd("out", "asked"))
+    program.map()
+    monkeypatch.setattr(forms, "_LIBYAML", None)
+    with pytest.raises(
+        pa.AssembleError, match="root.yaml: this PyYAML is built without"
+    ):
+        program.assemble()
+
+
+_VERSIONS = "rules: [{name: odd, kind: derived, versions: "
+ODD = (
+    _VERSIONS + "[{effective_from: '2026-02-30', formula: '3'}]}]",
+    _VERSIONS + "[]}]",
+    _VERSIONS + "[{formula: {a: 1}}]}]",
+    "rules: [{name: odd, kind: source_relation, source_relation: {type: cites}}]",
+    "module: a word",
+)
+
+
+@pytest.mark.parametrize("text", ODD)
+def test_only_a_file_that_the_program_loads_can_refuse_it(
+    program: Program, text: str
+) -> None:
+    path = program.file("other", _usd("odd", "1"))
+    path.write_text(f"format: rulespec/v1\n{text}\n")
+    program.file("root", _usd("out", "asked"))
+    program.map()
+    assert program.reasons() == []
+    program.file("root", _usd("out", "asked"), imports=("other",))
+    assert any(reason.startswith("form ") for reason in program.reasons())
+
+
+@pytest.mark.parametrize(
+    "rules", [["a rule"], [{"name": "a", "kind": "derived", "versions": 1}]]
+)
+def test_a_file_of_another_shape_is_no_crash(rules: list) -> None:
+    assert len(forms.load_law_file(yaml.safe_dump({"rules": rules}).encode())[1]) == 1
+
+
+@pytest.mark.parametrize("read_too", [False, True])
+def test_an_import_is_in_the_pool_that_the_request_names(
+    program: Program, read_too: bool
+) -> None:
+    # What is read besides, for the report or for a declared year, is in nobody's pool.
+    program.file("other", _usd("aside", "1"))
+    program.file("root", _usd("out", "asked"), imports=("other",))
+    beside = {"report_unread": [f"{MANUAL}/other"]} if read_too else {}
+    program.map(pool=[f"{MANUAL}/root"], **beside)
+    assembly = program.assemble()
+    assert assembly.report["imports_outside_pool"] == [f"{MANUAL}/other"]
+    refused = [one.slot for one in assembly.refusals if one.op == "form"]
+    assert refused == [f"{MANUAL}/other"]
+
+
+def _only_these(program: Program, monkeypatch, *forms: str) -> None:
+    """These are refused, and no tool is started."""
+
+    starts = []
+
+    def started(*_: object) -> None:
+        starts.append("a tool")
+        raise CompileError("a tool was started")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(program_build, "compile_program", started)
+        refused = [one for one in program.assemble().refusals if one.op == "form"]
+    assert starts == []
+    assert [f"{one.slot}: {one.reason}" for one in refused] == [*forms]
+
+
+def test_an_import_that_isnt_there_is_refused_before_a_tool_starts(
+    program: Program, monkeypatch
+) -> None:
+    program.file("root", _usd("out", "asked"), imports=("gone",))
+    why = (
+        "a file imports it, and it isn't in the request's pool, so no program loads it"
+    )
+    _only_these(program, monkeypatch, f"{MANUAL}/gone: {why}")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda text: f"{text}extends: other\n",
+        lambda text: text.replace("  kind: derived\n", ""),
+        lambda text: text[: text.index("  versions:")] + "  versions: []\n",
+        lambda text: text.replace("entity: Household", "entity: 'Household # one'"),
+    ],
+)
+def test_a_file_with_such_a_form_may_be_the_one_that_a_reader_means(
+    program: Program, change: Callable[[str], str]
+) -> None:
+    """Without the form, two files have the amount, and nobody says which one is meant."""
+
+    page = "us-xx/manual/one-page"
+    program.file("one", _usd("pay", "5"), page=page)
+    two = program.file("two", _usd("pay", "9"), page=page)
+    program.file("root", _usd("out", "pay"), page=page)
+    [reason] = program.reasons()
+    assert f"{MANUAL}/one and {MANUAL}/two both work it out" in reason
+    text = two.read_text()
+    assert change(text) != text
+    two.write_text(change(text))
+    [reason] = program.reasons()
+    assert reason.startswith(
+        f"open pay: read by {ROOT}#out, and nothing answers it: {MANUAL}/one and "
+        f"{MANUAL}/two may work it out, and nobody can tell, because {MANUAL}/two has "
+    )
+
+
+def test_such_a_file_counts_also_if_a_later_one_has_the_name(program: Program) -> None:
+    """``bonus`` brings in a file that has the amount too."""
+
+    page = "us-xx/manual/one-page"
+    one = program.file("one", _usd("pay", "5"), page=page)
+    far = program.file("far", _usd("pay", "9"), page=page)
+    away = program.root / "us-xx/regulations/far.yaml"
+    away.parent.mkdir(parents=True)
+    far.rename(away)
+    bonus = program.file("two", _usd("bonus", "1"), page=page)
+    text = bonus.read_text()
+    bonus.write_text(f"imports: ['us-xx:regulations/far']\n{text}")
+    program.file("root", _usd("out", "pay + bonus"), page=page)
+    program.map(report_unread=["us-xx:regulations"])
+    twice = "scope pay: defined by more than one scoped module: "
+    assert [one for one in program.reasons() if one.startswith(twice)]
+    one.write_text(f"{one.read_text()}extends: other\n")
+    [reason] = [one for one in program.reasons() if one.startswith("open")]
+    assert reason.startswith(
+        f"open pay: read by {ROOT}#out, and not only us-xx:regulations/far#pay answers "
+        f"it: {MANUAL}/one may work it out, and nobody can tell, because {MANUAL}/one has "
+    )
+
+
+def test_a_word_of_the_formulas_is_no_output(program: Program) -> None:
+    program.file("root", _usd("period_start", "asked"))
+    program.map(outputs=("period_start",))
+    why = "is a word of the formula language, and the assembler takes no such name"
+    assert f"output period_start: {why}" in program.reasons()
+
+
+def test_a_refused_program_is_not_written(program: Program, tmp_path: Path) -> None:
+    out = tmp_path / "program.yaml"
+    slots = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    argv = ["assemble", *TOOLS, *slots, "--dry-run", "--emit", str(out)]
+    for formula, code in (("case", 1), ("open_name", 1), ("asked", 0)):
+        program.file("root", _usd("out", formula))
+        assert pa.run_programs(argv) == code
+        assert out.exists() is (code == 0)
+
+
+LAW = f"{MANUAL}/law#allowance"
+
+
+def _sets(value: str, target: str = LAW, name: str = "says") -> dict:
+    basis = {"delegation": f"{MANUAL}/law#gives"}
+    return {**_says("sets", target, value=value, basis=basis), "name": name}
+
+
+def _state(program: Program, *rules: dict) -> None:
+    """A law that says 0, and the State's page that sets its amount."""
+
+    program.file("law", _usd("allowance", "0"), _usd("out", "allowance + 1"))
+    program.file("page", *rules, imports=("law",))
+    program.map(roots=("law", "page"))
+
+
+def test_what_a_page_sets_is_read_in_the_place_of_the_law(program: Program) -> None:
+    _state(program, _sets(f"{MANUAL}/page#amount"), _usd("amount", "asked * 2"))
+    assert program.check() == []
+    assert program.slot("asked")["read_by"] == ["amount"]
+    [note] = program.assemble().report["notes"]
+    assert note.startswith(f"{LAW} is set by the page's amount, whose own days")
+    # Before it, the law's own 0 asked for nothing.
+    _state(program, _usd("amount", "asked * 2"))
+    assert program.assemble().report["unfilled_slots"] == []
+
+
+def test_the_pages_rule_counts_the_list_of_its_own_file(program: Program) -> None:
+    pay = _usd("amount", "sum(member_of_home.counted_pay)")
+    _state(program, RELATION, _sets(f"{MANUAL}/page#amount"), pay)
+    law = _usd("allowance", "0"), _usd("out", "allowance + len(member_of_home)")
+    program.file("law", RELATION, *law)
+    assert program.reasons() == []
+
+
+def test_a_rule_about_a_thing_behind_a_set_is_refused(program: Program) -> None:
+    late = _usd("late", "3", entity="Payment")
+    _state(program, _sets(f"{MANUAL}/page#other"), _usd("other", "late"), late)
+    assert any("Payment" in why and "late" in why for why in program.reasons())
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "day"),
+    [("2026-03-01", None, "2026-01-01"), ("2026-01-01", "2026-06-30", "2026-07-01")],
+)
+def test_a_gap_in_the_pages_days_is_refused_with_the_day(
+    program: Program,
+    first: str,
+    last: str | None,
+    day: str,
+) -> None:
+    amount = _since(_usd("amount", "5"), first, last)
+    _state(program, _sets(f"{MANUAL}/page#amount"), amount)
+    refused = f"set {LAW}: the page's amount has no amount on {day}"
+    assert refused in program.reasons()
+
+
+def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
+    amount = _usd("amount", "5")
+    first, second, third = (dict(*amount["versions"]) for _ in range(3))
+    first |= {"effective_from": "2020-01-01", "formula": "3"}
+    second |= {"effective_from": "2024-01-01", "formula": "4"}
+    third |= {"effective_from": "2026-01-01"}
+    amount["versions"] = [first, second, third]
+    _state(program, _sets(f"{MANUAL}/page#amount"), amount)
+    assert program.reasons() == []
+    # From July on, the engine would take the amount of 2024 again.
+    third["effective_to"] = "2026-06-30"
+    _state(program, _sets(f"{MANUAL}/page#amount"), amount)
+    refused = f"set {LAW}: the page's amount has no amount on 2026-07-01"
+    assert refused in program.reasons()
+
+
+@pytest.mark.parametrize(
+    ("rules", "why"),
+    [
+        (
+            [_sets(f"{MANUAL}/page#a"), _sets(f"{MANUAL}/page#a", name="again")],
+            f"{MANUAL}/page#again and {MANUAL}/page#says set it",
+        ),
+        ([_sets(f"{MANUAL}/page#gone")], "the second one has to stand in the file"),
+        ([_sets("a")], "the second one has to stand in the file"),
+        ([_sets(f"{MANUAL}/law#out")], "the second one has to stand in the file"),
+        ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/no#rule")], "has to load the first one"),
+        ([_sets(f"{MANUAL}/page#a", "allowance")], "has to load the first one"),
+        (
+            [
+                _sets(f"{MANUAL}/page#a"),
+                _sets(f"{MANUAL}/page#b", f"{MANUAL}/page#a", "b_"),
+            ],
+            "which is set itself",
+        ),
+        ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/page#a")], "which is set itself"),
+        ([_sets(f"{MANUAL}/page#person")], "another kind of value"),
+        ([_sets(f"{MANUAL}/page#year")], "another kind of value"),
+        ([_sets(f"{MANUAL}/page#count")], "another kind of value"),
+    ],
+)
+def test_no_other_set_is_carried_out(
+    program: Program,
+    rules: list[dict],
+    why: str,
+) -> None:
+    amounts = [
+        _usd("a", "5"),
+        _usd("b", "6"),
+        _usd("person", "5", entity="Person"),
+        _usd("year", "5", period="Year"),
+        _rule("count", "Household", "Integer", "5"),
+    ]
+    _state(program, *rules, *amounts)
+    refused = [reason for reason in program.reasons() if reason.startswith("set ")]
+    assert len(refused) == 1 and why in refused[0]
