@@ -396,7 +396,8 @@ The module goes to the path that the citation gives,
 - The page's own corpus row must state one first day in force, in `effective_date`
   or `effective_start`. No row of the document may say in `document_subtype`,
   `document_type`, `rule_status`, `status`, `type` or `action` that something is
-  proposed. One exact `document_subtype` is an exception:
+  proposed, or hold a list or another value that isn't text there. One exact
+  `document_subtype` is an exception:
   `state_register_emergency_and_proposed_rule_notice`, an emergency rule in force that
   the same notice proposes as a permanent rule. The switch reads no
   title and no text for this. Whether the document is in force remains a question for

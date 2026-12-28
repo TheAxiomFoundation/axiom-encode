@@ -18,6 +18,7 @@ from axiom_encode.new_rulemaking_module import (
     RULEMAKING_STATUS_FIELDS,
     proposed_status_fields,
     states_one_first_day,
+    unread_status_fields,
 )
 from axiom_encode.prepare_signed_backfill import citation_rulespec_path
 
@@ -109,7 +110,6 @@ PROPOSED = (
     {"status": "PROPOSED_RULE"},
     {"document_type": "Proposed Rule"},
     {"document_type": "ProposedRule"},
-    {"document_type": ["Notice", "Proposal"]},
     {"type": "PRORULE"},
     {"action": "ANPRM"},
     {"action": "Reproposed rule"},
@@ -139,11 +139,37 @@ def test_a_document_that_a_row_calls_proposed_is_refused(status, place):
 
 
 @pytest.mark.parametrize(
+    "value",
+    (
+        ["Notice", "Proposal"],
+        # As text, a list shows the soft hyphen as an escape.
+        ["Notice of pro\u00adposed rulemaking"],
+        [],
+        {"kind": "rule"},
+        3,
+        False,
+    ),
+)
+@pytest.mark.parametrize("place", ("own", "above", "below"))
+def test_a_status_value_that_is_not_text_is_refused(value, place):
+    status = {"document_type": value}
+    assert unread_status_fields(status) == ("document_type",)
+    path = {"own": PAGE, "above": NOTICE, "below": f"{PAGE}/block-1"}[place]
+    own = {**IN_FORCE, **(status if place == "own" else {})}
+    others = [] if place == "own" else [_row(path, **IN_FORCE, **status)]
+    with pytest.raises(ValueError, match="so its status can't be read") as refused:
+        _path(own=own, others=others)
+    message = f"the corpus row {path} holds something other than text in document_type"
+    assert message in str(refused.value)
+
+
+@pytest.mark.parametrize(
     "status",
     (
         {},
         {"document_subtype": EMERGENCY_AND_PROPOSED_SUBTYPE},
         {"document_subtype": "final_rule"},
+        {"document_type": None, "status": ""},
         {"rule_status": "temporary"},
         {"type": "Rule", "action": "Interim final rule with comment period."},
         # Whole words count, not their beginnings.

@@ -27,6 +27,7 @@ import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import NoneType
 from typing import Any
 
 import yaml
@@ -71,15 +72,25 @@ def proposed_status_fields(metadata: Mapping[str, Any] | None) -> tuple[str, ...
     found = []
     for name in RULEMAKING_STATUS_FIELDS:
         value = (metadata or {}).get(name)
-        if value is None:
+        if not isinstance(value, str):
             continue
         if name == "document_subtype" and value == EMERGENCY_AND_PROPOSED_SUBTYPE:
             continue
         # Without soft hyphens and other characters that nobody sees.
-        text = _typographic_excerpt_text(str(value)).casefold()
+        text = _typographic_excerpt_text(value).casefold()
         if any(word in text for word in _PROPOSED):
             found.append(name)
     return tuple(found)
+
+
+def unread_status_fields(metadata: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """The status fields of one row that hold a list, a number or another non-text."""
+
+    return tuple(
+        name
+        for name in RULEMAKING_STATUS_FIELDS
+        if not isinstance((metadata or {}).get(name), (str, NoneType))
+    )
 
 
 def states_one_first_day(metadata: Mapping[str, Any] | None) -> bool:
@@ -419,6 +430,13 @@ def new_rulemaking_module(
                 page,
                 f"the corpus row {item.row.citation_path} says in "
                 f"{', '.join(fields)} that something is proposed",
+            )
+        unread = unread_status_fields(item.metadata)
+        if unread:
+            raise _refused(
+                page,
+                f"the corpus row {item.row.citation_path} holds something other than "
+                f"text in {', '.join(unread)}, so its status can't be read",
             )
     if not states_one_first_day(row.metadata):
         raise _refused(
