@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 from datetime import date
 
 import pytest
@@ -821,6 +822,50 @@ def test_a_formula_can_stand_on_several_lines(listed, lines):
     assert stated(needs, edit=told, more=[beside])
 
 
+@pytest.mark.parametrize(
+    "join",
+    [
+        "(item_lost or item_borrowed or item_closed)",
+        "(item_lost or item_borrowed) or item_closed",
+        "(\n  item_lost\n  or (item_borrowed or item_closed)\n)\n",
+    ],
+)
+def test_brackets_round_the_join_change_nothing(listed, join):
+    finding, notes = listed(rules=changed(card_is_refused=join))
+    assert finding is None and len(notes) == 1
+    assert stated(changed(card_is_refused=join))
+    for word, other in (
+        ("or", "and"),
+        ("item_lost", "not item_lost"),
+        ("item_lost", "item_borrowed"),
+        ("item_closed", f"item_closed or {HOME}"),
+        ("item_closed", "item_closed()"),
+        ("item_closed", "item_closed # as printed"),
+    ):
+        wrong = join.replace(word, other, 1)
+        assert not stated(changed(card_is_refused=wrong)), wrong
+
+
+def test_a_name_can_have_capital_letters(listed):
+    def renamed(value, names):
+        text = json.dumps(value)
+        for name in names:
+            text = re.sub(rf"\b{name}\b", f"{name[0].upper()}{name[1:]}_7A", text)
+        return json.loads(text)
+
+    file = LIST_RULES, worked(LIST_RULES, CORNERS), [opening()]
+    names = (*LIST_RULES, *FACTS, HOME)
+    finding, notes = listed(*renamed(file, names))
+    assert finding is None and len(notes) == 1
+    # A name that differs only in a capital letter is another name.
+    rules, cases, entries = file
+    finding, notes = listed(rules, cases, renamed(entries, ["item_lost"]))
+    assert OPENS in finding and notes == []
+    # The words of the formula language are written in small letters.
+    for wrong in (f"{HOME} AND not card_is_refused", f"{HOME} and NOT card_is_refused"):
+        assert not stated(changed(card_is_given=wrong)), wrong
+
+
 def test_only_rules_that_hold_or_dont_stand_beside_the_list():
     def beside(answer="holds", needs="stays", formula=HOME, **kind):
         rule = {"name": "stays"} | JUDGMENT | {"versions": [{"formula": formula}]}
@@ -959,6 +1004,46 @@ def test_a_case_that_is_no_case_is_not_passed_over(listed, monkeypatch):
         assert OPENS in finding and notes == []
 
 
+def test_what_a_case_tells_an_outside_program_is_left_out(listed, monkeypatch):
+    told = {"policyengine": {"state_code": "CA", f"{OWN}#item_lost": True}}
+
+    def with_part(name, value=told):
+        def edit(cases):
+            cases[1][name] = value
+            return cases
+
+        return edit
+
+    assert stated(LIST_RULES, edit=with_part("oracle_inputs"))
+    for name in ("oracle_input", "oracles", "inputs", "expect", "notes"):
+        assert not stated(LIST_RULES, edit=with_part(name)), name
+
+    def and_another(cases):
+        # It doesn't give the result, though its part for the other program has the name.
+        more = {
+            "period": "2021-01",
+            "input": {},
+            "output": {f"{OWN}#item_lost": "holds"},
+        }
+        named = {"policyengine": {"card_is_given": True}}
+        return [*cases, more | {"oracle_inputs": named}]
+
+    assert stated(LIST_RULES, edit=and_another)
+    # What the file itself reads or gives stays where it is.
+    for name in ("input", "output", "period"):
+        assert not stated(LIST_RULES, edit=with_part(name)), name
+    replay = pairs.replay_case
+
+    def made(file):
+        cases = with_part("oracle_inputs")(yaml.safe_load(file.tests))
+        tests = yaml.safe_dump(cases, sort_keys=False)
+        return replay(dataclasses.replace(file, tests=tests))
+
+    monkeypatch.setattr(pairs, "replay_case", made)
+    finding, notes = listed()
+    assert finding is None and len(notes) == 1
+
+
 def test_the_advice_names_the_form_of_a_case(listed, monkeypatch):
     replay = pairs.replay_case
 
@@ -1095,8 +1180,16 @@ def stated(rules, cases=None, edit=None, kinds=None, **file):
     ]
     for rule in made:
         rule |= (kinds or {}).get(rule["name"], {})
-    cases = worked(LIST_RULES, CORNERS) if cases is None else cases
-    written = [
+    cases = written(worked(LIST_RULES, CORNERS) if cases is None else cases)
+    cases = edit(cases) if edit else cases
+    more = file.pop("more", [])
+    payload = {"inputs": facts(HOME, *FACTS), "rules": [*made, *more], **file}
+    return counts(opening(), LISTED, payload, cases)
+
+
+def written(cases):
+    """These cases as a file holds them. A key after ``=`` stays as it is."""
+    made = [
         {
             "period": "2021-01",
             "input": {
@@ -1110,12 +1203,9 @@ def stated(rules, cases=None, edit=None, kinds=None, **file):
         }
         for _day, facts, results in cases
     ]
-    for case in written:
+    for case in made:
         case["input"] = {k.removeprefix("="): v for k, v in case["input"].items()}
-    written = edit(written) if edit else written
-    more = file.pop("more", [])
-    payload = {"inputs": facts(HOME, *FACTS), "rules": [*made, *more], **file}
-    return counts(opening(), LISTED, payload, written)
+    return made
 
 
 def counts(row, law, file, cases):
@@ -1184,17 +1274,49 @@ def test_items_and_result_can_count_the_same_list():
         item_lost="count_where(people, reader_lost_books) > 0",
         card_is_given="many and not card_is_refused",
     )
-    cases = [
-        (day, facts, results | {"many": True})
-        for day, facts, results in worked(LIST_RULES, CORNERS)
+    imports = [f"{OTHER}#people"]
+
+    def household(module, lost=1):
+        """The five cases for four people, of whom ``lost`` lost books where one did."""
+
+        def edit(cases):
+            for case in cases:
+                given = case["input"]
+                met = given.pop(f"{OWN}#input.reader_lost_books")
+                del given[f"{OWN}#input.{HOME}"]
+                given[f"{module}#relation.people"] = [
+                    {f"{OWN}#input.reader_lost_books": met and 0 < person <= lost}
+                    for person in range(4)
+                ]
+                # As the two rules count these people.
+                rows = given[f"{module}#relation.people"]
+                item = sum(row[f"{OWN}#input.reader_lost_books"] for row in rows) > 0
+                refused = item or any(v is True for v in given.values())
+                for name, yes in (
+                    ("many", len(rows) > 0),
+                    ("item_lost", item),
+                    ("card_is_refused", refused),
+                    ("card_is_given", len(rows) > 0 and not refused),
+                ):
+                    case["output"][f"{OWN}#{name}"] = "holds" if yes else "not_holds"
+            return cases
+
+        return edit
+
+    (first, second, *_) = [
+        case["output"] for case in household(OWN)(written(worked(LIST_RULES, CORNERS)))
     ]
-    assert stated(rules, cases, more=[people])
-    assert stated(rules, cases, imports=[f"{OTHER}#people"])
+    assert first[f"{OWN}#card_is_given"] == second[f"{OWN}#item_lost"] == "holds"
+    assert second[f"{OWN}#card_is_given"] == "not_holds"
+    assert stated(rules, edit=household(OWN), more=[people])
+    assert stated(rules, edit=household(OTHER), imports=imports)
+    # Nobody in the list has lost a book, so the case for this item alone is missing.
+    assert not stated(rules, edit=household(OWN, lost=0), more=[people])
     # The list itself needs a rule of its own, whose answer the cases state.
     direct = rules | changed(card_is_given="len(people) > 0 and not card_is_refused")
     direct["item_lost"] = rules["item_lost"]
-    assert not stated(direct, cases, more=[people])
-    assert not stated(direct, cases, imports=[f"{OTHER}#people"])
+    assert not stated(direct, edit=household(OWN), more=[people])
+    assert not stated(direct, edit=household(OTHER), imports=imports)
 
 
 def test_an_and_list_has_its_own_corners(listed):
@@ -1292,6 +1414,13 @@ def test_the_reviewer_is_asked_for_what_the_file_leaves_out(row):
     assert not any("question before" in each for each in questions)
 
 
+def test_the_reviewer_is_told_that_the_file_may_state_the_number():
+    questions = entry(demand="case_at_number")["reviewer_must_verify"]
+    (asked,) = (each for each in questions if "(0.5, 50 / 100, income / 2)" in each)
+    assert asked.startswith("This file may state the number as a parameter. Does any")
+    assert "apply the limit by itself" in asked
+
+
 def test_a_refused_entry_for_a_list_keeps_the_others(listed):
     law = f"{LISTED}\n{SECOND}"
     rules = LIST_RULES | {KEEPS_2: [("2020-01-01", "town_has_picked", SECOND)]}
@@ -1308,6 +1437,38 @@ def test_a_refused_entry_for_a_list_keeps_the_others(listed):
     finding, (note,) = with_list(result=f"{OWN}#card_is_due")
     assert OPENS in finding and SECOND not in finding and "card_is_due" in finding
     assert answered_elsewhere.digest(other) in note
+
+
+def test_the_finding_and_each_note_name_their_own_place(listed):
+    law = f"{LISTED}\n{SECOND}"
+    rules = LIST_RULES | {KEEPS_2: [("2020-01-01", "town_has_picked", SECOND)]}
+    entries = [opening(law=law), entry(SECOND, law)]
+    places = [
+        f"{law.index(words)}:{law.index(words) + len(words)}"
+        for words in (OPENS, SECOND)
+    ]
+
+    def run(*used):
+        return listed(
+            rules,
+            worked(LIST_RULES, CORNERS),
+            [entries[n] for n in used],
+            law=law,
+            imports={KEEPS_2: [IMPORT]},
+        )
+
+    for used, place in (((), 0), ((1,), 0), ((0,), 1)):
+        finding, notes = run(*used)
+        assert finding.subject.span == places[place], used
+        assert finding.evidence.startswith((OPENS, SECOND)[place][:40])
+        assert [note.subject.span for note in notes] == [places[n] for n in used]
+    finding, notes = run(0, 1)
+    assert finding is None and [note.subject.span for note in notes] == places
+    prints = {
+        checks.issue_fingerprint(note.check, note.subject, note.expected)
+        for note in notes
+    }
+    assert len(prints) == 2
 
 
 def by_digest(row):
@@ -1405,6 +1566,32 @@ def test_a_wrong_entry_says_which_one_and_which_field(monkeypatch, caplog):
         # For another text the entry says nothing.
         caplog.clear()
         assert rr.applying(CITATION, LAW + " ") == () and not caplog.records
+
+
+@pytest.mark.parametrize("make", [entry, opening])
+@pytest.mark.parametrize("empty", [None, "", " ", 0, [], {}])
+def test_an_unfinished_entry_names_its_field(make, empty):
+    row = make()
+    for field in row.keys() - {"reading", "reviewed_at"}:
+        # A place can be 0.
+        if (field, empty) == ("physical_start", 0):
+            continue
+        with pytest.raises(ValueError, match=rf"reading: `?{field}\b"):
+            rr.parse(json.dumps(row | {field: empty}))
+    # The entry waits for its review as long as it has no day.
+    if empty is not None:
+        with pytest.raises(ValueError, match="reading: `?(reviewed_at|date)"):
+            rr.parse(json.dumps(row | {"reviewed_at": empty}))
+    for field in row["answered_by"].keys() - {"demand"}:
+        by = row["answered_by"] | {field: empty}
+        with pytest.raises(ValueError, match=f"`answered_by.*{field}"):
+            rr.parse(json.dumps(row | {"answered_by": by}))
+    for mark in row["answered_by"].get("items", ()):
+        items = row["answered_by"]["items"] | {mark: empty}
+        by = row["answered_by"] | {"items": items}
+        with pytest.raises(ValueError) as found:
+            rr.parse(json.dumps(row | {"answered_by": by}))
+        assert f"`answered_by.items {mark}`" in str(found.value)
 
 
 def test_an_end_beyond_the_text_is_no_place(monkeypatch):

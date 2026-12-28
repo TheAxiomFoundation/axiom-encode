@@ -35676,7 +35676,7 @@ def _companion_test_issues(
             answered_pairs = answered_elsewhere.Places(
                 readings, "pair", "opening", unmet=unmet_readings
             )
-            missing_exception_branches = tuple(
+            still_open = tuple(
                 branch
                 for branch in missing_exception_branches
                 if not answered_pairs.frees(
@@ -35685,6 +35685,10 @@ def _companion_test_issues(
                     fitted=branch not in unpaired_branches,
                 )
             )
+            if 0 < len(still_open) < len(missing_exception_branches):
+                # An entry took a place away, so the finding is about the ones that stay.
+                exception_subject = _branch_subject(corpus_citation_path, still_open[0])
+            missing_exception_branches = still_open
             issues.extend(answered_pairs.notes())
         if missing_exception_branches:
             unsupported_row_outputs = [

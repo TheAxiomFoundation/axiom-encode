@@ -107,8 +107,9 @@ _QUESTIONS = {
         _WRITTEN,
         _THERE,
         _DAYS,
-        "Does any rule use the number in any spelling (0.5, 50 / 100, income / 2), or give the"
-        " amount itself, or does the file ask for it? Then the entry doesn't fit the file.",
+        "This file may state the number as a parameter. Does any of its rules apply the limit"
+        " by itself, in any spelling (0.5, 50 / 100, income / 2), or give the amount itself, or"
+        " does the file ask for it? Then the entry doesn't fit the file.",
         "Does one named amount hold exactly this number, with its unit, on every day?",
         "Work out the other file's result just below, exactly at and just above the number."
         " Which case in its table stands exactly at it? Does it read the number from here, for"
@@ -172,8 +173,21 @@ class Contradiction(ValueError):
         )
 
 
+def _right(fits, field):
+    """It's an error with this field's name if the entry doesn't have it right."""
+    if not fits:
+        raise ValueError(f"`answered_by.{field}`")
+
+
+def _is_address(value):
+    return isinstance(value, str) and _ADDRESS.fullmatch(value) is not None
+
+
 def valid(row):
-    """One output of another module, or a rule of this one for each item and a result."""
+    """One output of another module, or a rule of this one for each item and a result.
+
+    An error names the first field that isn't right.
+    """
     by, cite = row["answered_by"], row["citation_path"]
     if not isinstance(by, dict) or not isinstance(cite, str):
         return False
@@ -183,27 +197,41 @@ def valid(row):
                 "`answered_by` for a list holds `items` by their marks and exactly"
                 f" {', '.join(sorted(_LIST))}, not {', '.join(sorted(map(str, by)))}"
             )
-        items = by["items"]
-        named = [*items.values(), by["result"]]
-        return (
-            by["join"] in _CASES
-            and by["effect"] in ("raises", "lowers")
-            and len(named) > 2
-            and len({*named}) == len(named)
-            and all(re.fullmatch(r"\(\w+\)", mark) for mark in items)
-            and all(_ADDRESS.fullmatch(rule) for rule in named)
-            and {rule.partition("#")[0] for rule in named} == {_module(cite)}
+        items, own = by["items"], f"{_module(cite)}#"
+        _right(str(by["join"]) in _CASES, "join")
+        _right(str(by["effect"]) in ("raises", "lowers"), "effect")
+        _right(len(items) > 1, "items")
+        for mark, rule in items.items():
+            _right(
+                re.fullmatch(r"\(\w+\)", mark) is not None
+                and _is_address(rule)
+                and rule.startswith(own)
+                and [*items.values()].count(rule) == 1,
+                f"items {mark}",
+            )
+        result = by["result"]
+        _right(
+            _is_address(result)
+            and result.startswith(own)
+            and result not in items.values(),
+            "result",
         )
-    return (
-        by.keys() == _KEYS
-        and all(
-            isinstance(value, str) and value.strip(" /")
-            for value in (cite, *by.values())
+        return True
+    if by.keys() != _KEYS:
+        raise ValueError(
+            f"`answered_by` holds exactly {', '.join(sorted(_KEYS))}, not"
+            f" {', '.join(sorted(map(str, by)))}"
         )
-        and by["demand"] in _QUESTIONS
-        and _ADDRESS.fullmatch(address(row)) is not None
-        and _module(by["citation_path"]).casefold() != _module(cite).casefold()
+    for field in sorted(_KEYS):
+        _right(isinstance(by[field], str) and by[field].strip(" /"), field)
+    _right(by["demand"] in _QUESTIONS, "demand")
+    _right(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", by["output"]) is not None, "output")
+    _right(
+        _is_address(address(row))
+        and _module(by["citation_path"]).casefold() != _module(cite).casefold(),
+        "citation_path",
     )
+    return True
 
 
 def bare(text):
@@ -256,20 +284,40 @@ def _tokens(rule):
     return found
 
 
-def _on_one_line(rule):
-    """The rule with each formula on one line.
+def _on_one_line(formula):
+    """A formula on one line.
 
     The formula language skips these characters. A remark stays one: it's no plain formula.
     """
-    return rule | {
-        "versions": [
-            version
-            | {"formula": " ".join(re.split(r"[ \t\n\r\v\f]+", formula)).strip(" ")}
-            if isinstance(formula := version.get("formula"), str)
-            else version
-            for version in rule.get("versions") or ()
-        ]
-    }
+    return " ".join(re.split(r"[ \t\n\r\v\f]+", formula)).strip(" ")
+
+
+def _is_plain(rule):
+    """Whether a rule is a plain yes or no: names, and, or, not and brackets.
+
+    ``_tree`` takes only names in small letters. Here it tells no more than the form, so it
+    may read the formula without its capitals.
+    """
+    versions = [
+        version | {"formula": _on_one_line(formula).lower()}
+        if isinstance(formula := version.get("formula"), str)
+        else version
+        for version in rule.get("versions") or ()
+    ]
+    return _tree(rule | {"versions": versions}) is not None
+
+
+def _joined(rule, join):
+    """The names that each formula of a rule joins by this one word.
+
+    Brackets change nothing where every name stands beside the same word.
+    """
+    return [
+        re.sub(r"[ ()]+", " ", _on_one_line(str(version.get("formula"))))
+        .strip(" ")
+        .split(f" {join} ")
+        for version in rule.get("versions") or ()
+    ]
 
 
 def _names(rule):
@@ -304,15 +352,15 @@ def _below(name, rules, stop):
 def _way(rules, items, result, joins):
     """The rules from the result down to the join, and what they read beside it, or ``None``.
 
-    Each of these rules is a plain yes or no: names, and, or, not and brackets. ``None`` means
-    that one isn't, that the result doesn't read the join, or is the join itself, or that it
-    reads the rule of an item beside the join too.
+    Each of these rules is a plain yes or no. ``None`` means that one isn't, that the result
+    doesn't read the join, or is the join itself, or that it reads the rule of an item beside
+    the join too.
     """
     way, beside, todo, reached = set(), set(), {result} - joins, False
     while todo:
         name = todo.pop()
         way.add(name)
-        if _tree(_on_one_line(rules[name])) is None:
+        if not _is_plain(rules[name]):
             return None
         for word in _names(rules[name]):
             below = _below(word, rules, joins)
@@ -413,15 +461,14 @@ def _worked_out(row, payload, cases):
     joins = {
         name
         for name, rule in rules.items()
-        for version in _on_one_line(rule)["versions"]
-        if sorted(str(version.get("formula")).split(f" {by['join']} ")) == sorted(items)
+        if sorted(items) in map(sorted, _joined(rule, by["join"]))
     }
     if any(
         (rule.get("kind"), rule.get("dtype")) != ("derived", "Judgment")
         or len(rule.get("versions") or ()) != 1
         or rule.keys() - _FIELDS
         for rule in (rules.get(name, {}) for name in (*names, *joins))
-    ):
+    ) or not all(_is_plain(rules[name]) for name in joins):
         return False
     found = _way(rules, items, result, joins)
     if found is None:
@@ -451,6 +498,8 @@ def _worked_out(row, payload, cases):
     shown_at, answers = {}, {}
     for number, case in enumerate(cases, 1):
         try:
+            # What a case tells an outside program is nothing that this file reads.
+            case = {key: part for key, part in case.items() if key != "oracle_inputs"}
             if not _gives(case, result):
                 continue
             title = case.get("name") or number
@@ -615,9 +664,11 @@ class Places:
                 " what the file does there: the entry's questions need written answers for"
                 " this version of the file.",
                 check=CHECK_ANSWERED_ELSEWHERE,
-                subject=IssueSubject(citation=row["citation_path"]),
+                subject=IssueSubject(
+                    citation=row["citation_path"], span=f"{start}:{end}"
+                ),
             )
-            for (start, _end), row in sorted(self._used.items())
+            for (start, end), row in sorted(self._used.items())
         ]
 
 

@@ -503,9 +503,9 @@ def _parse(raw, seen):
                 path = row["citation_path"]
                 require(isinstance(path, str) and path.strip(), "citation_path")
                 require(ASKS[extra].valid(row), extra)
-                questions = ASKS[extra].questions(row)
+                asked, answers = ASKS[extra].questions(row), row["reviewer_must_verify"]
                 require(
-                    set(questions) <= set(row["reviewer_must_verify"]),
+                    isinstance(answers, list) and all(one in answers for one in asked),
                     "reviewer_must_verify",
                 )
             else:

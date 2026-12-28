@@ -375,13 +375,19 @@ At three kinds of places the check asks a file for something that it can't have:
 
 An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else.
 `text` is the whole condition as the check cut it out, or the printed number as the check reads
-it, such as `40 percent`. An entry on a part of these words, or on more, changes nothing. In
+it, such as `40 percent`. An entry on a part of these words, or on more, changes nothing. An
+entry on a whole percentage changes nothing either if the page breaks it over two lines. In
 place of `operand_words`, `answered_by` holds the demand and where the answer stands.
 
 An entry can also leave out the words. In place of `text` it then holds `physical_end`, the
 offset behind the last character, and `text_sha256`, the SHA-256 of exactly these characters in
-UTF-8. The end lies within the text. If other words stand there, the entry isn't used and the
-log says so. The check and the module's reviewer take the words from the stored text.
+UTF-8. The end lies within the text. The check and the module's reviewer take the words from
+the stored text.
+
+An entry belongs to one exact text, by its `source_text_sha256`. Once the page has changed in
+any way, the entry isn't used, and no notice says so. The log has a notice only if the text is
+the right one, but its words at this place don't fit `text_sha256` or end before
+`physical_end`.
 
 If an entry of this kind makes the list unreadable, the log names its place and the field.
 
@@ -430,7 +436,8 @@ list does to it when it is met.
   module. Each formula stands in a version, with its days under `effective_from` and
   `effective_to`.
 * One rule joins the items' rules by "and" or "or" and holds no more, no remark either, such as
-  `applicant_has_left or applicant_is_exempt`. The result is another rule and reads this one.
+  `applicant_has_left or applicant_is_exempt`. It can have brackets. The result is another rule
+  and reads this one.
 * The result, and each rule between it and the list, is made of names, `and`, `or`, `not` and
   brackets. These rules and the items' rules are derived Judgments with one version and no field
   that changes what the formula gives, such as `rounding`. Each formula can stand on several
@@ -446,9 +453,9 @@ list does to it when it is met.
   all of them.
 * Every case of the file that gives the result also gives the rules of all items and all that
   stands beside the list: a rule as `holds` or `not_holds`, a fact as `true` or `false`. It
-  gives no result of another entity. It is a plain case or has one row in one table. If a case
-  is different, the entry doesn't count. Only a case before the start of these rules can stay as
-  it is.
+  gives no result of another entity. It is a plain case or has one row in one table. Its
+  `oracle_inputs` are left out, since the file doesn't read them. If a case is different, the
+  entry doesn't count. Only a case before the start of these rules can stay as it is.
 * No two of these cases agree on whether the list is met and in all that stands beside it, but
   not in the result. Their periods can be different. The finding names two that do.
 * No rule of the file has an earlier version that is still in force when its last one ends.
