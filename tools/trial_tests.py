@@ -19,7 +19,7 @@ def files(piece):
     texts = {path: path.read_text("utf-8") for path in Path("before/tests").glob("test_*.py")}
     named = [p for p, text in texts.items() if any(word in text for word in WORDS)]
     table = json.loads(Path("before/tests/ci_shard_seconds.json").read_text("utf-8"))
-    takes = {p: float(table["ordinary"].get(f"tests/{p.name}", 5)) for p in named}
+    takes = {p: float(table.get("ordinary", table).get(f"tests/{p.name}", 5)) for p in named}
     loads: list[list] = [[0, n, []] for n in range(parts)]
     for path in sorted(named, key=lambda p: (-takes[p], p.name)):
         least = min(loads)
