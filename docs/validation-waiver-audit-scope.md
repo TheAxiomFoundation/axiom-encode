@@ -360,12 +360,12 @@ Evidence:
   every waiver with another result is inside the selection, with and without
   the base revision. Four edits change a federal module that only the index
   reads: other rules, the same names with another formula, an exact copy of a
-  waived module's rules, and the removal of such a copy. Nine more edits
-  write a far module that is not plain (one for each member of the class;
-  the 472-level module really changes every waived module's result with the
-  real validator), and none gives a narrowed selection. The audit result of
-  the waived module changes in the last two only, and the scope selects it in
-  those two only.
+  waived module's rules, and the removal of such a copy. Ten more edits
+  write a far module that is not plain (at least one for each member of the
+  class; a 472-level module with a waived module's rules really changes that
+  module's result with the real validator), and none gives a narrowed
+  selection. The audit result of the waived module changes in the last two
+  only, and the scope selects it in those two only.
 
 ### What a new tree entry does to the four scans
 
