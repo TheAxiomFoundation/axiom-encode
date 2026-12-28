@@ -10,7 +10,6 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 
 from axiom_encode import program_assemble as pa
 from axiom_encode import program_entries as entries
