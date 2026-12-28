@@ -541,6 +541,14 @@ def test_control(cite, word, count):
             [12],
         ),
         (
+            # New York, 18 NYCRR 387.12(f)(3)(v).
+            "Households will be permitted to switch between actual costs and the "
+            "standard allowance for heating/cooling at the time of recertification and "
+            "one additional time thereafter during each 12-month period.",
+            PAIR,
+            [12],
+        ),
+        (
             "Colorado Works/Temporary Assistance to Needy Families (TANF)/Title IV-A "
             "is available.",
             "Works/Temporary",
@@ -576,3 +584,34 @@ def test_unreviewable_joined_clause(text):
     pair = next(word for word in text.split() if "/" in word)
     with pytest.raises(ValueError):
         rr.parse(json.dumps(entry(text, pairs=[pair])))
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "allowance is the total of the bills divided by the months",
+        "allowance is one-twelfth of the costs paid",
+        "allowance is reduced by one half",
+        "allowance is multiplied by the number of months",
+        "costs are added and divided by the number of months",
+        "costs are averaged",
+        "allowance is prorated",
+        "allowance increases by the change in prices",
+        "allowance equals the sum of the costs",
+        "allowance is twice the cost",
+        "allowance is $600; it is paid",
+    ],
+)
+def test_an_entry_with_other_words_is_not_accepted(words):
+    text = f"The heating/cooling {words} thereafter during each 12-month period."
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(text)))
+
+
+def test_an_entry_with_another_number_of_months_is_not_accepted():
+    text = (
+        "The heating/cooling allowance may change one additional time thereafter "
+        "during each 24-month period."
+    )
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(text)))

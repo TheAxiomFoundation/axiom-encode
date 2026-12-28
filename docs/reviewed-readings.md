@@ -374,7 +374,8 @@ An item below a heading that ends in “computed as follows:” gets no entry.
 
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026, the exact phrase
-“thereafter during each 12-month period” and one stated amount such as “is [$1,062] $1,100;”.
+“one additional time thereafter during each 12-month period” and one stated amount such as
+“is [$1,062] $1,100;”.
 
 One clause with a table qualifies too, New York's notice of its SNAP utility allowances
 (`_ALLOWANCE_NOTICE` in `reviewed_readings.py`). Its title, its column headings, its three
