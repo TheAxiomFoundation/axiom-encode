@@ -25,10 +25,12 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     it, in the unit (at most ``LONG_RUN_WINDOW`` characters away) or on the page before,
     has the number less one. A list from a page before is read back to its ``1.``, over
     at most twelve pages. A sentence in front that ends in a quantity or names a schedule
-    key proves nothing. In front of a ``1.`` any word for a quantity or a key refuses the
-    sentence (``apply by the number of children in the home. 1. ...``). No label of a run
-    is released when the lead of its first label names a quantity or a key (``Number of
-    violations: 1. ... 2. ...``) or when its items look like steps of one schedule.
+    key proves nothing. In front of a ``1.`` a word of the lists for quantities and keys
+    refuses at any place of the sentence (``apply by the number of children in the home.
+    1. ...``). Limit: a full sentence between that one and the label hides it. No label of
+    a run is released when the lead of its first label names a quantity or a key
+    (``Number of violations: 1. ... 2. ...``) or when its items look like steps of one
+    schedule.
 ``reference/lettered-table``
     ``Table 25.2.a, Treatment of Assets``: ``Table``, the number, and a letter directly
     behind the second full stop.
@@ -55,8 +57,8 @@ import yaml
 from .numeric_recall_closed_forms import _ONE_GAP, _is_free
 from .numeric_recall_page_references import _NEAREST_PAGES
 from .numeric_recall_structural_labels import (
-    _HOW_MANY,
     _ITEM_LETTER,
+    _KEYS_TWO_ITEMS,
     _LIMIT_OPENS_ITEM,
     _LIST_FORMS,
     _NAMES_A_SCHEDULE_KEY,
@@ -94,7 +96,7 @@ _Found = tuple[str, _Span, _Span]
 ITEM_WORDS = 4
 #: How far before a label its heading is read.
 _HEADING_WINDOW = 200
-#: How much of the sentence before a label is read.
+#: How far before a label its sentence is read.
 _SENTENCE_WINDOW = 1000
 
 #: How many first words of a run are compared (each with each).
@@ -110,6 +112,14 @@ _LETTERED_HEADING = re.compile(
     rf"(?P<heading>(?<![\w.])[A-Z]\.[ \t]+(?P<title>{_TITLE}))[ \t]*\Z"
 )
 _SENTENCE_END = re.compile(r"[.!?;][)\]\"”’]?\s+")
+# `; and 2.`: the item in front ends before the conjunction.
+_ITEM_CONJUNCTION = re.compile(r"[;,]\s+(?:and|or)\Z")
+# The end of the sentence in front of a `1.`. A semicolon ends none, nor does a full stop
+# before a small letter (`the U.S. home`) or behind a short capital word (`St. Louis`).
+_LEAD_END = re.compile(
+    r"(?<![^A-Za-z][A-Z]\.)(?<![^A-Za-z][A-Z][A-Za-z]\.)"
+    r"(?<![^A-Za-z][A-Z][A-Za-z]{2}\.)(?<=[.!?])[)\]\"”’]?\s+(?![a-z])"
+)
 _ITEM = re.compile(r"[ \t]+[\"“‘'(]?[A-Z][^\n]*")
 _WORD = re.compile(r"[^\W\d_]+(?:[’'/-][^\W\d_]+)*")
 _LETTERED_TABLE = re.compile(
@@ -196,25 +206,43 @@ def _opens_a_clause(text: str, label: _Span) -> bool:
     return len(_WORD.findall(sentence)) >= ITEM_WORDS
 
 
-def _sets_a_schedule(sentence: str, *, opens_a_list: bool) -> bool:
-    """Whether a complete sentence can say what the number behind it counts.
+def _sets_a_schedule(sentence: str) -> bool:
+    """Whether the sentence in front of a label above 1 can say what the number counts.
 
-    In front of the `1.` of a list, no word of the sentence may name a quantity or a
-    key: `The rules below apply by the number of children in the home. 1. ...`. In
-    front of a later label the sentence belongs to the item before, so an amount
-    counts only at its end, and a key anywhere. A sentence that is too long to be read
-    whole opens no list.
+    The sentence belongs to the item before, so an amount counts only at its end
+    (`1. The office takes $20 from the grant and signs the form. 2. ...`). A key counts
+    anywhere.
     """
 
-    if opens_a_list:
-        return bool(
-            len(sentence) >= _SENTENCE_WINDOW
-            or _names_a_quantity_or_key(sentence)
-            or _HOW_MANY.search(sentence)
-        )
     return bool(
         _lead_names_quantity(sentence.rstrip(".;"))
         or _NAMES_A_SCHEDULE_KEY.search(sentence)
+    )
+
+
+def _opens_a_schedule(text: str, label: _Span, page_before: str) -> bool:
+    """Whether the words in front of a `1.` can say what the numbers of its list count.
+
+    No word of the sentence may name a quantity or a key, wherever it stands: `The rules
+    below apply by the number of children in the home. 1. ...`. A piece of fewer than
+    ``ITEM_WORDS`` words (`See below.`) is read with the sentence before it, and a page
+    that has no sentence end in front of the label (a header) with the end of the page
+    before. A lead that is too long to be read whole opens a schedule.
+    """
+
+    before = text[max(0, label[0] - _SENTENCE_WINDOW - 1) : label[0]]
+    header = label[0] < _SENTENCE_WINDOW and not _LEAD_END.search(f"{before.rstrip()} ")
+    if header:
+        before = f"{page_before}\n{before}"
+    cut = len(before) > _SENTENCE_WINDOW
+    parts = _LEAD_END.split(" ".join(before[-_SENTENCE_WINDOW:].split()))
+    lead = parts.pop()
+    while parts and (header or len(_WORD.findall(lead)) < ITEM_WORDS):
+        lead, header = f"{parts.pop()} {lead}", False
+    return bool(
+        (cut and not parts)
+        or _names_a_quantity_or_key(lead)
+        or _KEYS_TWO_ITEMS.search(lead)
     )
 
 
@@ -222,8 +250,8 @@ def _sentence_before(text: str, label: _Span | None = None) -> str:
     """The sentence or lead that ends at the label, or at the end of the text."""
 
     end = label[0] if label else len(text)
-    before = text[max(0, end - _SENTENCE_WINDOW - 100) : end].rstrip()
-    return _SENTENCE_END.split(before[-_SENTENCE_WINDOW:])[-1]
+    before = text[max(0, end - _SENTENCE_WINDOW) : end].rstrip()
+    return _SENTENCE_END.split(_ITEM_CONJUNCTION.sub(";", before))[-1]
 
 
 def _first_labels_behind_a_heading(text: str) -> Iterator[_Found]:
@@ -277,11 +305,14 @@ def _runs_in_order(text: str, page_before: str = "") -> list[_Run]:
             "" if text[: match.start()].strip() else _sentence_before(page_before)
         )
         value = int(match["n"])
-        keyed = (
-            _sets_a_schedule(lead, opens_a_list=value == 1)
-            if position in ("stop", "semicolon")
-            else position != "heading" and _names_a_quantity_or_key(lead)
-        )
+        if position == "heading":
+            keyed = False
+        elif value == 1:
+            keyed = _opens_a_schedule(text, match.span(), page_before)
+        elif position in ("stop", "semicolon"):
+            keyed = _sets_a_schedule(lead)
+        else:
+            keyed = _names_a_quantity_or_key(lead)
         if value == 1:
             one_seen, one_keyed = True, one_keyed or keyed
         if (
@@ -364,8 +395,10 @@ def _labels_behind_a_sentence(text: str, corpus_citation_path: str) -> Iterator[
             if (
                 proven
                 and _opens_a_clause(text, label.label)
-                and not _sets_a_schedule(
-                    _sentence_before(text, label.label), opens_a_list=label.value == 1
+                # The run is keyed when the words in front of its `1.` set a schedule.
+                and (
+                    label.value == 1
+                    or not _sets_a_schedule(_sentence_before(text, label.label))
                 )
             ):
                 yield RULE_BEHIND_A_SENTENCE, label.digits, label.label

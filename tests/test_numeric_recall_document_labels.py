@@ -219,6 +219,14 @@ def test_a_label_behind_a_sentence_leaves():
         "The rules below depend on how many work outside.",
         "The household size sets the benefit for the home.",
         "Count the parents in the home.",
+        "The rules below depend on how\nmany work outside.",
+        "These rules apply to a couple who live in the home.",
+        # A conjunction, an abbreviation or a short piece ends no sentence.
+        "The benefit varies by the number of children in the home; and",
+        "The rules depend on how many work; or",
+        "The number of children in the U.S. home sets the rule.",
+        "The number of children in St. Louis sets the rule for all.",
+        "The rules apply by the number of children in the home. See below.",
         # The same, far in front of the label, and a sentence too long to be read.
         "The number of children sets the rule, "
         + "as the office says, " * 20
@@ -230,6 +238,19 @@ def test_a_sentence_with_a_quantity_opens_no_list(lead):
     pair = f"1. {CLAUSE} 2. {NEXT}"
     assert _demanded(f"{lead} {pair}") == [1, 2]
     assert _demanded(f"The rules are in this part. {pair}") == []
+
+
+@pytest.mark.parametrize("header", ["", "Agency Handbook\n"])
+def test_a_list_at_the_top_of_a_page_is_read_with_the_page_before(header):
+    page = f"{header}1. {CLAUSE} 2. {NEXT}"
+    keyed = "It ends. The rules apply by the number of children in the home.{}"
+    for foot in ("", "\n39"):
+        assert 2 in _demanded(page, pages={39: keyed.format(foot)})
+    assert 2 not in _demanded(page, pages={39: "The rules are in this part."})
+    after = f"It ends. 3. {CLAUSE}"
+    pages = {39: page, 38: keyed.format("")}
+    assert _demanded(after, pages=pages) == [3]
+    assert _demanded(after, pages={**pages, 38: "The rules are in this part."}) == []
 
 
 def test_an_amount_inside_an_item_does_not_refuse_the_next_label():
