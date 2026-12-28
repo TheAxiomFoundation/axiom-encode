@@ -245,7 +245,8 @@ def test_the_proof_and_the_formula_name_the_reviewed_output(check):
     assert not imported(reads(IMPORT, formula="reader_moves"), again=unproved)
     said = 'town_has_picked and status == "studies"  # as printed'
     assert imported(reads(IMPORT, formula=said))
-    assert not imported(imports=[PICKED, "us:statutes/7/9997/c"])
+    for more in ("", "#", "#x#town_has_picked"):
+        assert not imported(imports=[PICKED, f"us:statutes/7/9997/c{more}"]), more
     assert not imported(inputs=["town_has_picked"])
     assert not imported(again={"name": "town_has_picked"})
 
@@ -497,7 +498,8 @@ def worked(rules, corners, day="2021-01", home=lambda met: True, **more):
         facts |= {HOME: home(met)} | more
         known = dict(facts)
         for name, versions in rules.items():
-            known[name] = bool(eval(versions[-1][1], {"__builtins__": {}}, known))
+            formula = " ".join(versions[-1][1].split())
+            known[name] = bool(eval(formula, {"__builtins__": {}}, known))
         cases.append((day, facts, {name: known[name] for name in rules}))
     return cases
 
@@ -745,6 +747,9 @@ def test_no_name_of_the_file_is_a_word_of_the_language(word):
     assert stated(LIST_RULES, inputs=[*declared, *facts("holds")])
     assert not stated(LIST_RULES, inputs=[*declared, *facts(word)])
     assert not stated(LIST_RULES, imports=[f"{OTHER}#{word}"])
+    # And it's the whole name for it.
+    for more in ("#x", " x", " ", "/x"):
+        assert not stated(LIST_RULES, inputs=[*declared, *facts(f"holds{more}")]), more
 
 
 def test_only_yes_or_no_stands_beside_the_list():
@@ -774,6 +779,46 @@ def test_only_yes_or_no_stands_beside_the_list():
         assert not beside(True, needs=needs), needs
     noted = changed(card_is_given="not card_is_refused # and extra")
     assert not stated(noted, inputs=facts("extra", HOME, *FACTS))
+
+
+@pytest.mark.parametrize(
+    "lines", [" or\n", "\nor ", "\n  or\n\t", "  or  ", "\r\nor\f"]
+)
+def test_a_formula_can_stand_on_several_lines(listed, lines):
+    join = LIST_RULES["card_is_refused"][0][1].replace(" or ", lines)
+    rules = changed(card_is_refused=f"{join}\n", card_is_given="(\n  not stops\n)\n")
+    rules["stops"] = [("", f"\ncard_is_refused{lines}not {HOME}\n", OPENS)]
+    assert stated(rules)
+    finding, notes = listed(rules=changed(card_is_refused=join))
+    assert finding is None and len(notes) == 1
+    # A line that starts with another word, a remark, or another blank is no plain one.
+    for wrong in (
+        join.replace("or", "and", 1),
+        join.replace("or", "# or", 1),
+        join + "# as printed",
+        join.replace("or", "or\N{NO-BREAK SPACE}", 1),
+        join + f"\nor {HOME}",
+    ):
+        assert not stated(changed(card_is_refused=wrong)), wrong
+    for wrong in (
+        "not card_is_refused\n# and x",
+        "not card_is_refused\n== true",
+        "not\N{NO-BREAK SPACE}card_is_refused",
+    ):
+        assert not stated(changed(card_is_given=wrong)), wrong
+    # In a rule beside the list a remark ends with its line, and what follows is read.
+    beside = {"name": "stays"} | JUDGMENT
+    beside["versions"] = [{"formula": f"{HOME} # remark\nor item_lost"}]
+    needs = changed(card_is_given="stays and not card_is_refused")
+
+    def told(cases):
+        for case in cases:
+            case["output"] |= {f"{OWN}#stays": "holds"}
+        return cases
+
+    assert not stated(needs, edit=told, more=[beside])
+    beside["versions"] = [{"formula": f"{HOME} # remark\nor {HOME}"}]
+    assert stated(needs, edit=told, more=[beside])
 
 
 def test_only_rules_that_hold_or_dont_stand_beside_the_list():

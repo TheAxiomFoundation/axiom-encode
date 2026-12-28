@@ -429,11 +429,12 @@ list does to it when it is met.
   other use for it. The file has no `source_relation` of the type `sets` and imports no whole
   module. Each formula stands in a version, with its days under `effective_from` and
   `effective_to`.
-* One rule joins the items' rules by "and" or "or" and holds no more, such as
+* One rule joins the items' rules by "and" or "or" and holds no more, no remark either, such as
   `applicant_has_left or applicant_is_exempt`. The result is another rule and reads this one.
 * The result, and each rule between it and the list, is made of names, `and`, `or`, `not` and
-  brackets. These rules and the items' rules are derived Judgments of one entity, with one
-  version and no field that changes what the formula gives, such as `rounding`.
+  brackets. These rules and the items' rules are derived Judgments with one version and no field
+  that changes what the formula gives, such as `rounding`. Each formula can stand on several
+  lines.
 * Beside the list stand only rules that hold or don't hold, and yes-or-no facts: derived
   Judgments of this file, and facts that `inputs` declares as `Boolean` or `Judgment`. None of
   these rules reads the rule of an item again. Whether one of them reads the same facts as an

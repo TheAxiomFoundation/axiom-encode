@@ -233,8 +233,8 @@ def _is_name(word):
     """Whether the formula language reads this word as one name."""
     from . import source_completeness as sc
 
-    kinds = [kind for kind, *_ in sc._rulespec_formula_tokens(word) or ()]
-    return kinds == ["IDENT", "EOF"]
+    tokens = [token[:2] for token in sc._rulespec_formula_tokens(word) or ()]
+    return tokens == [("IDENT", word), ("EOF", "")]
 
 
 def _tokens(rule):
@@ -254,6 +254,22 @@ def _tokens(rule):
             raise ValueError("a formula that can't be read")
         found.append([(kind, word) for kind, word, *_ in tokens])
     return found
+
+
+def _on_one_line(rule):
+    """The rule with each formula on one line.
+
+    The formula language skips these characters. A remark stays one: it's no plain formula.
+    """
+    return rule | {
+        "versions": [
+            version
+            | {"formula": " ".join(re.split(r"[ \t\n\r\v\f]+", formula)).strip(" ")}
+            if isinstance(formula := version.get("formula"), str)
+            else version
+            for version in rule.get("versions") or ()
+        ]
+    }
 
 
 def _names(rule):
@@ -296,7 +312,7 @@ def _way(rules, items, result, joins):
     while todo:
         name = todo.pop()
         way.add(name)
-        if _tree(rules[name]) is None:
+        if _tree(_on_one_line(rules[name])) is None:
             return None
         for word in _names(rules[name]):
             below = _below(word, rules, joins)
@@ -397,7 +413,7 @@ def _worked_out(row, payload, cases):
     joins = {
         name
         for name, rule in rules.items()
-        for version in rule.get("versions") or ()
+        for version in _on_one_line(rule)["versions"]
         if sorted(str(version.get("formula")).split(f" {by['join']} ")) == sorted(items)
     }
     if any(
@@ -488,7 +504,8 @@ def _imports(row, payload):
     agreed = set().union(*proofs)
     return (
         # The name means this output alone.
-        [a for a in {*imports} if a.partition("#")[2] in (name, "")] == [target]
+        [a for a in {*imports} if "#" not in a or a.rpartition("#")[2] in (name, "")]
+        == [target]
         and _is_name(name)
         and name not in named
         and len(agreed) == 1
