@@ -173,7 +173,8 @@ def test_an_import_that_isnt_there_gives_no_program(
     program.file("root", out, imports=("gone",))
     program.map()
     tools = real_assembled_composer, real_program_tools.program_engine
-    [refusal] = _assemble(program, *tools).refusals
+    own, refusal = _assemble(program, *tools).refusals
+    assert (own.op, own.slot) == ("form", f"{MANUAL}/gone")
     assert refusal.op == pa.NOT_BUILT
     assert "gone" in refusal.reason
 

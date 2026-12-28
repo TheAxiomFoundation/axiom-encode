@@ -135,6 +135,28 @@ def test_another_key_of_the_file_is_refused(program: Program, key: str) -> None:
     assert reason.startswith(f"form {MANUAL}/root: the key {key}: ")
 
 
+@pytest.mark.parametrize(
+    ("text", "sign"),
+    [
+        ("rules: &all []\nimports: *all", "the alias all"),
+        ("rules: !!seq []", "the tag tag:yaml.org,2002:seq"),
+        ("rules: []\nimports: []\nimports: []", "the key imports twice"),
+        ("rules: []\nmodule: {<<: {status: a}}", "the merge key <<"),
+    ],
+)
+def test_a_sign_that_the_engine_reads_in_another_way_is_refused(
+    program: Program, text: str, sign: str
+) -> None:
+    path = program.file("other", _usd("odd", "1"))
+    program.file("root", _usd("out", "asked"), imports=("other",))
+    program.map()
+    assert program.reasons() == []
+    path.write_text(f"format: rulespec/v1\n{text}\n")
+    assert [reason.rpartition(": ")[0] for reason in program.reasons()] == [
+        f"form {MANUAL}/other: {sign}"
+    ]
+
+
 def test_a_file_that_no_program_loads_may_have_any_form(program: Program) -> None:
     program.file("other", _says("cites"))
     program.file("root", _usd("out", "asked"))
@@ -191,6 +213,12 @@ def test_what_a_page_sets_is_read_in_the_place_of_the_law(program: Program) -> N
     assert program.assemble().report["unfilled_slots"] == []
 
 
+def test_a_rule_about_a_thing_behind_a_set_is_refused(program: Program) -> None:
+    late = _usd("late", "3", entity="Payment")
+    _state(program, _sets(f"{MANUAL}/page#other"), _usd("other", "late"), late)
+    assert any("Payment" in why and "late" in why for why in program.reasons())
+
+
 @pytest.mark.parametrize(
     ("first", "last", "day"),
     [("2026-03-01", None, "2026-01-01"), ("2026-01-01", "2026-06-30", "2026-07-01")],
@@ -235,6 +263,14 @@ def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
         ([_sets(f"{MANUAL}/law#out")], "the second one has to stand in the file"),
         ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/no#rule")], "has to load the first one"),
         ([_sets(f"{MANUAL}/page#a", "allowance")], "has to load the first one"),
+        (
+            [
+                _sets(f"{MANUAL}/page#a"),
+                _sets(f"{MANUAL}/page#b", f"{MANUAL}/page#a", "b_"),
+            ],
+            "which is set itself",
+        ),
+        ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/page#a")], "which is set itself"),
         ([_sets(f"{MANUAL}/page#person")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#year")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#count")], "another kind of value"),
@@ -247,6 +283,7 @@ def test_no_other_set_is_carried_out(
 ) -> None:
     amounts = [
         _usd("a", "5"),
+        _usd("b", "6"),
         _usd("person", "5", entity="Person"),
         _usd("year", "5", period="Year"),
         _rule("count", "Household", "Integer", "5"),

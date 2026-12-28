@@ -303,14 +303,125 @@ def test_an_answer_without_a_stop_for_its_kind_is_refused(program: Program) -> N
     ]
 
 
-def test_a_count_of_payments_needs_no_stop(program: Program) -> None:
-    bills = _of("bill_of_home", "Payment", "Household")
-    program.file("root", bills, _usd("out", "sum(bill_of_home.price)"))
+ONLY = ": a program is only about AssistanceUnit, Family, Household, Person, SnapUnit, "
+ONLY += "TanfUnit, TaxUnit"
+
+
+@pytest.mark.parametrize(
+    ("pair", "things"),
+    [
+        (("Payment", "Household"), "Payment"),
+        (("Household", "Asset"), "Asset"),
+        (("Person", "CoverageMonth"), "CoverageMonth"),
+        (("QualityYear", "StateAgency"), "QualityYear and StateAgency"),
+    ],
+)
+@pytest.mark.parametrize("read", [True, False])
+def test_a_list_of_things_is_refused_wherever_it_is_loaded(
+    program: Program, pair: tuple[str, str], things: str, read: bool
+) -> None:
+    program.file("bills", _of("bills", *pair))
+    formula = "len(bills)" if read else "asked"
+    program.file("home", _usd("home", formula), imports=("bills",))
+    program.file("root", _usd("out", "home"), imports=("home",))
     program.map()
-    write_facts(program.root, {"price": ("Payment", "amount")})
-    result = program.assemble()
-    assert result.refusals == []
-    assert result.report["lists"] == []
+    assert (
+        f"list bills: {MANUAL}/bills#bills is a list with {things}{ONLY}"
+        in program.reasons()
+    )
+
+
+SAYS_NOTHING = "is a list, and its file doesn't say which two it relates"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"arity": 2},
+        {"arity": 2, "arguments": ["Household"]},
+        {"arity": 3, "arguments": ["Household", "Person", "Person"]},
+        {"arity": 2, "arguments": ["Person", "Household"], "predicate": "other"},
+    ],
+)
+def test_a_list_that_does_not_say_whom_it_relates_is_refused(
+    program: Program, body: dict
+) -> None:
+    silent = {"name": "silent", "kind": "data_relation", "data_relation": body}
+    program.file("root", silent, _usd("out", "asked"))
+    program.map()
+    [reason] = program.reasons()
+    assert reason.startswith(f"list silent: {MANUAL}/root#silent {SAYS_NOTHING}")
+    assert reason.endswith(ONLY)
+
+    grown = {"name": "grown", "kind": "derived_relation", "derived_relation": body}
+    grown["versions"] = [{"effective_from": "2026-01-01", "formula": "adult"}]
+    program.file("root", grown, _usd("out", "asked"))
+    [reason] = program.reasons()
+    assert reason.startswith(f"list grown: {MANUAL}/root#grown {SAYS_NOTHING}")
+
+
+@pytest.mark.parametrize("entity", ["Asset", "Payment", "StateAgency"])
+@pytest.mark.parametrize("formula", ["7", "price * 2"])
+def test_no_output_rests_on_a_rule_about_a_thing(
+    program: Program, entity: str, formula: str
+) -> None:
+    worth = _usd("worth", formula, entity=entity)
+    program.file("root", worth, _usd("half", "worth / 2"), _usd("out", "half + 1"))
+    program.map()
+    write_facts(program.root, {**FACTS, "price": (entity, "amount")})
+    why = (
+        f"rule worth: {MANUAL}/root#worth is about {entity}, and an output rests on it"
+    )
+    assert program.reasons() == [f"{why}{ONLY}"]
+
+    # Asked for itself, it is refused too. Loaded only, it changes nothing.
+    program.map(outputs=("worth",))
+    assert program.reasons() == [f"{why}{ONLY}"]
+    program.file("root", worth, _usd("half", "worth / 2"), _usd("out", "asked + 1"))
+    program.map()
+    assert program.reasons() == []
+
+
+def test_each_list_and_each_rule_about_a_thing_is_named(program: Program) -> None:
+    # Three lists of one name, and two rules on the way to one output.
+    pairs = {"one": "Payment", "two": "Asset", "root": "CoverageMonth"}
+    for name in ("one", "two"):
+        program.file(name, _of("bills", pairs[name], "Household"))
+    program.file(
+        "root",
+        _of("bills", pairs["root"], "Household"),
+        _usd("fee", "3", entity="Payment"),
+        _usd("worth", "7", entity="Asset"),
+        _usd("out", "fee + worth"),
+        imports=("one", "two"),
+    )
+    program.map()
+    reasons = program.reasons()
+    lists = [
+        f"list bills: {MANUAL}/{name}#bills is a list with {thing}{ONLY}"
+        for name, thing in pairs.items()
+    ]
+    rules = [
+        f"rule {name}: {MANUAL}/root#{name} is about {entity}, "
+        f"and an output rests on it{ONLY}"
+        for name, entity in (("fee", "Payment"), ("worth", "Asset"))
+    ]
+    assert set(reasons) >= {*lists, *rules}
+
+
+def test_a_field_inside_len_is_no_read(program: Program) -> None:
+    # The engine only counts the members there.
+    worth = _usd("worth", "100", entity="Asset")
+    count = _rule("out", "Household", "Integer", "len(member_of_home.worth)")
+    program.file("root", RELATION, worth, count)
+    program.map()
+    assert program.reasons() == []
+    [answer] = [
+        entry
+        for entry in program.assemble().spec["transformations"]
+        if entry["name"] == "answer_out"
+    ]
+    assert "member_of_home_is_stated == 1" in answer["formula"]
 
 
 def test_the_stop_stands_on_the_relation_that_somebody_states(

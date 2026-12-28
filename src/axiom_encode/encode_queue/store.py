@@ -37,7 +37,13 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
-from axiom_encode.encode_queue.model import QueueError, utc_now
+from axiom_encode.encode_queue.model import QueueError, document_text, utc_now
+from axiom_encode.encode_queue.shards import (
+    MAX_COMMIT_BYTES,
+    MAX_FILE_BYTES,
+    SHARD_RULE,
+    text_bytes,
+)
 
 Document = dict[str, Any]
 
@@ -87,7 +93,47 @@ def _check_path(path: str) -> str:
 
 
 def _dump(document: Document) -> str:
-    return json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    return document_text(document)
+
+
+def _texts(changes: dict[str, Document | None]) -> dict[str, str | None]:
+    """The text of each change, after the size checks of every backend.
+
+    GitHub refuses a commit with a file of about 8 MB (4.1 MB is stored), so
+    no file may pass :data:`MAX_FILE_BYTES` and no commit may carry more than
+    :data:`MAX_COMMIT_BYTES` of additions.
+    """
+
+    texts: dict[str, str | None] = {}
+    total = 0
+    lists = False
+    for path, document in changes.items():
+        _check_path(path)
+        if document is None:
+            texts[path] = None
+            continue
+        text = _dump(document)
+        size = text_bytes(text)
+        lists = lists or path.startswith("lists/")
+        if size > MAX_FILE_BYTES:
+            rule = f"; {SHARD_RULE}" if path.startswith("lists/") else ""
+            raise QueueError(
+                f"queue document {path} is {size:,} bytes, over the file limit "
+                f"of {MAX_FILE_BYTES:,}{rule}"
+            )
+        total += size
+        texts[path] = text
+    if total > MAX_COMMIT_BYTES:
+        rule = (
+            f"; {SHARD_RULE}, and the shards go in their own commits before the index"
+            if lists
+            else ""
+        )
+        raise QueueError(
+            f"one queue commit would carry {total:,} bytes, over the limit of "
+            f"{MAX_COMMIT_BYTES:,} per commit{rule}"
+        )
+    return texts
 
 
 def _load(text: str, path: str) -> Document:
@@ -113,6 +159,13 @@ class _LocalSnapshot:
 
     def paths(self) -> list[str]:
         return sorted(self._texts)
+
+    def text(self, path: str) -> str | None:
+        return self._texts.get(path)
+
+    def blob(self, path: str) -> str | None:
+        text = self._texts.get(path)
+        return None if text is None else git_blob_sha(text.encode())
 
     def read(self, path: str) -> Document | None:
         text = self._texts.get(path)
@@ -158,21 +211,20 @@ class LocalFileStore:
         message: str,
     ) -> str:
         del message  # a directory keeps no history
-        for path in changes:
-            _check_path(path)
+        texts = _texts(changes)
         with self._locked():
             current = self._revision()
             if current != base_revision:
                 raise RevisionConflict(
                     f"store is at revision {current}, not {base_revision}"
                 )
-            for path, document in changes.items():
+            for path, text in texts.items():
                 target = self.root / path
-                if document is None:
+                if text is None:
                     target.unlink(missing_ok=True)
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
-                self._write_atomic(target, _dump(document))
+                self._write_atomic(target, text)
             new_revision = str(int(current) + 1)
             self._write_atomic(self.root / ".revision", new_revision + "\n")
             return new_revision
@@ -304,10 +356,19 @@ class _GitHubSnapshot:
     def paths(self) -> list[str]:
         return sorted(self._blobs)
 
-    def read(self, path: str) -> Document | None:
+    def text(self, path: str) -> str | None:
         if path not in self._blobs:
             return None
-        return _load(self._store._blob_text(self._blobs[path]), path)
+        return self._store._blob_text(self._blobs[path])
+
+    def blob(self, path: str) -> str | None:
+        """The git blob sha of ``path``, without its bytes."""
+
+        return self._blobs.get(path)
+
+    def read(self, path: str) -> Document | None:
+        text = self.text(path)
+        return None if text is None else _load(text, path)
 
 
 class GitHubBranchStore:
@@ -478,13 +539,12 @@ class GitHubBranchStore:
     ) -> str:
         additions = []
         deletions = []
-        for path, document in changes.items():
-            _check_path(path)
+        for path, text in _texts(changes).items():
             full = f"{self._prefix}/{path}"
-            if document is None:
+            if text is None:
                 deletions.append({"path": full})
             else:
-                content = base64.b64encode(_dump(document).encode()).decode()
+                content = base64.b64encode(text.encode()).decode()
                 additions.append({"path": full, "contents": content})
         request_id = uuid.uuid4().hex
         payload = {
@@ -588,10 +648,19 @@ class _GitSnapshot:
     def paths(self) -> list[str]:
         return sorted(self._blobs)
 
-    def read(self, path: str) -> Document | None:
+    def text(self, path: str) -> str | None:
         if path not in self._blobs:
             return None
-        return _load(self._store._blob_text(self._blobs[path]), path)
+        return self._store._blob_text(self._blobs[path])
+
+    def blob(self, path: str) -> str | None:
+        """The git blob sha of ``path``, without its bytes."""
+
+        return self._blobs.get(path)
+
+    def read(self, path: str) -> Document | None:
+        text = self.text(path)
+        return None if text is None else _load(text, path)
 
 
 # Transports a fetch may use. Every other one is off (``protocol.allow=never``),
