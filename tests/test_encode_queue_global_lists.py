@@ -354,7 +354,7 @@ def test_the_cli_publishes_with_scope_all_and_checks_a_citation(tmp_path, capsys
     code, result = base.run(capsys, store_dir, *argv)
     assert code == 0 and result["holds"] == 2 and result["scope"] == "all"
     code, text = base.run(capsys, store_dir, "holds", "show")
-    assert "2 holds of every row (scope all)" in text
+    assert "2 holds for every citation (scope all;" in text
     code, answer = base.run(capsys, store_dir, "check", "--citation", f"{OUTSIDE}/a")
     assert code == 3 and answer["free"] is False  # printed, then exit 3
     assert answer["holds"][0]["class"] == "corpus-text-loss:page-line"
