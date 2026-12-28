@@ -49,12 +49,21 @@ LEDGER_SCHEMA = "axiom-encode/central-queue/ledger/v2"
 HOLDS_SCHEMA = "axiom-encode/central-queue/holds/v1"
 ATTEMPTS_SCHEMA = "axiom-encode/central-queue/attempts/v1"
 CLAIMS_SCHEMA = "axiom-encode/central-queue/direct-claims/v1"
+HOLDS_GUARD_SCHEMA = "axiom-encode/central-queue/holds-guard/v1"
 
 PACKAGES_DOC = "packages.json"
 HOLDS_LIST = "holds"
 ATTEMPTS_LIST = "attempts"
 # The direct claims of parties outside the packages (``claim --citation``).
 CLAIMS_LIST = "direct_claims"
+# The input of the hold list's shrink guard: per source, the holds that its
+# files named at the last publish, before a ``scope: all`` publish left out
+# the rows below a held row of the same source. Not part of the list: no
+# reader of the list opens it (readers go through ``lists/holds.json`` and
+# the shards it names), so code that does not know it is not affected. It
+# is written in the commit of the hold index and names the list it counts
+# (``list_sha256``); a guard file of another list is not used.
+HOLDS_GUARD_DOC = "lists/holds-guard.json"
 
 READY = "ready"
 RESERVED = "reserved"
@@ -874,18 +883,11 @@ def validate_holds(document: Any) -> dict[str, Any]:
     check_person(document["published_by"])
     for label, source in document["sources"].items():
         check_hold_source(label)
-        _keys(
-            source,
-            f"{where}.sources.{label}",
-            {"kind": str, "match": str},
-            {"named": int},
-        )
+        _keys(source, f"{where}.sources.{label}", {"kind": str, "match": str})
         if source["kind"] not in HOLD_KINDS:
             raise QueueError(f"{where}.sources.{label}.kind is unknown")
         if source["match"] not in HOLD_MATCHES:
             raise QueueError(f"{where}.sources.{label}.match is unknown")
-        if source.get("named", 0) < 0:
-            raise QueueError(f"{where}.sources.{label}.named is negative")
     for package, digest in document["checked"].items():
         check_package_id(package)
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
@@ -917,6 +919,29 @@ def validate_holds(document: Any) -> dict[str, Any]:
         if key in seen:
             raise QueueError(f"{item} repeats a citation of its source")
         seen.add(key)
+    return document
+
+
+def holds_list_digest(document: dict[str, Any]) -> str:
+    """SHA-256 of a hold list as the stores write it (the whole list, header
+    and rows together, in the order of its shards)."""
+
+    return hashlib.sha256(document_text(document).encode("utf-8")).hexdigest()
+
+
+def validate_holds_guard(document: Any) -> dict[str, Any]:
+    """``lists/holds-guard.json``: the shrink guard's counts of one hold list."""
+
+    where = HOLDS_GUARD_DOC
+    _keys(document, where, {"schema": str, "list_sha256": str, "named": dict})
+    if document["schema"] != HOLDS_GUARD_SCHEMA:
+        raise QueueError(f"{where} does not have schema {HOLDS_GUARD_SCHEMA}")
+    if not _SHA256_RE.fullmatch(document["list_sha256"]):
+        raise QueueError(f"{where}.list_sha256 is not a SHA-256")
+    for label, count in document["named"].items():
+        check_hold_source(label)
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise QueueError(f"{where}.named.{label} is not a count")
     return document
 
 

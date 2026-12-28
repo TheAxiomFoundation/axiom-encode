@@ -370,6 +370,29 @@ def _covered_holds(
     }
 
 
+def _read_holds_guard(work: _Work, *, repair: bool) -> dict[str, Any] | None:
+    """The stored guard file of the hold list, or ``None`` when there is none.
+
+    A guard file that is not valid refuses the publish (unless ``repair``):
+    a damaged file must not weaken the shrink guard without a word. With
+    ``repair`` it counts as absent and the publish writes a new one.
+    """
+
+    try:
+        document = work.snapshot.read(model.HOLDS_GUARD_DOC)
+        if document is not None:
+            model.validate_holds_guard(document)
+    except QueueError as error:
+        if repair:
+            return None
+        raise QueueError(
+            f"{model.HOLDS_GUARD_DOC}, the shrink guard's counts of the hold "
+            f"list, is damaged: {error}. Check the hold files, then publish "
+            "with repair; the guard then counts the stored holds"
+        ) from None
+    return document
+
+
 def _additions(changes: dict[str, Document | None]) -> int:
     return sum(
         shards.text_bytes(model.document_text(d))
@@ -1104,8 +1127,8 @@ class EncodeQueue:
         a row of the same source (:func:`_covered_holds`): the row above
         holds all that it holds. That is derived from ``rows`` at each
         publish, never from the list before, so the row is back when the row
-        above it goes. Such a source records ``named``, the holds it named
-        before the rows below were left out.
+        above it goes. The list itself keeps its format, so code that does
+        not know this rule reads it as before.
 
         Guards, because a publish replaces the whole list:
 
@@ -1114,8 +1137,11 @@ class EncodeQueue:
         - a source whose holds shrink by more than 20 percent is refused
           unless ``allow_shrink``. The guard counts the holds that the files
           name (``named``, before the rows below a held row are left out),
-          against the ``named`` of the last publish, or its stored holds
-          when it has none;
+          against the ``named`` of the last publish in its guard file
+          (:data:`model.HOLDS_GUARD_DOC`, written in the commit of the
+          index). Without a guard file of that list (the first publish, or a
+          list that older code wrote) it counts the stored holds of the last
+          list. A damaged guard file refuses the publish unless ``repair``;
         - only ``clear`` (with no source) publishes an empty list;
         - when the stored list fails its check, or is missing although
           ``packages.json`` says the queue has one, every publish (``clear``
@@ -1194,15 +1220,22 @@ class EncodeQueue:
                 )
             previous = None if lost else work.readable_list(model.HOLDS_LIST)
             # Per source: the holds it named at its last publish, before rows
-            # below a row of the same source were left out (``named``; the
-            # stored count for a source written without it, which left out
-            # nothing).
+            # below a row of the same source were left out. They are in the
+            # guard file of that list; without one (the first publish, or a
+            # list that older code wrote, which left out nothing) the stored
+            # holds count.
             before: dict[str, int] = {}
             for hold in (previous or {}).get("holds", []):
                 before[hold["source"]] = before.get(hold["source"], 0) + 1
-            for label, source in ((previous or {}).get("sources") or {}).items():
-                if "named" in source:
-                    before[label] = source["named"]
+            guard = _read_holds_guard(work, repair=repair)
+            if (
+                guard is not None
+                and previous is not None
+                and guard["list_sha256"] == model.holds_list_digest(previous)
+            ):
+                for label, count in guard["named"].items():
+                    if label in previous["sources"]:
+                        before[label] = count
             if previous is not None and not clear:
                 missing = sorted(set(previous["sources"]) - set(sources) - drops)
                 if missing:
@@ -1302,10 +1335,7 @@ class EncodeQueue:
                 "schema": model.HOLDS_SCHEMA,
                 "published_at": model.format_time(now),
                 "published_by": person,
-                "sources": {
-                    k: {**v, "named": named[k]} if named[k] != stored[k] else dict(v)
-                    for k, v in sorted(sources.items())
-                },
+                "sources": {k: dict(v) for k, v in sorted(sources.items())},
                 "checked": {} if scope_all else checked,
                 "holds": kept,
             }
@@ -1314,6 +1344,21 @@ class EncodeQueue:
             changed = work.replace_list(
                 model.HOLDS_LIST, document, volatile=("published_at", "published_by")
             )
+            # The guard file of the list now stored (this one, or the one
+            # before when only the time and person differ). It goes in the
+            # commit of the index (``_plan`` writes the index and the other
+            # documents last).
+            new_guard = {
+                "schema": model.HOLDS_GUARD_SCHEMA,
+                "list_sha256": model.holds_list_digest(
+                    work.docs[model.list_doc(model.HOLDS_LIST)]
+                ),
+                "named": {label: named[label] for label in sorted(sources)},
+            }
+            guard_changed = guard != new_guard
+            if guard_changed:
+                work.docs[model.HOLDS_GUARD_DOC] = new_guard
+                work.touch(model.HOLDS_GUARD_DOC)
             index = work.hold_index()
             blocked, freed, refreshed, encoding = [], [], [], []
             for package in packages:
@@ -1366,6 +1411,7 @@ class EncodeQueue:
             result = {
                 "changed": changed
                 or marker_changed
+                or guard_changed
                 or bool(blocked or freed or refreshed),
                 "holds_required": model.PACKAGES_HOLDS_FIELD in packages_doc,
                 "repair_freed": freed if lost else [],
