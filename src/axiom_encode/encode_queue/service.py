@@ -347,6 +347,29 @@ def _plan(
     return [*batches, files]
 
 
+def _covered_holds(
+    classes: dict[tuple[str, str], list[str]], sources: dict[str, dict[str, str]]
+) -> set[tuple[str, str]]:
+    """The holds (citation, source) on a citation below a hold of the same
+    source, when that source's match closes the units below
+    (:data:`model.HOLD_MATCHES_CLOSING_BELOW`). The hold above holds all
+    that they hold (:class:`model.HoldIndex`), so a ``scope: all`` list
+    leaves them out. Derived from the rows of this publish only: when the
+    row above goes, the rows below it are in the next list again. A row
+    below a hold of another source is kept (its own source and class are
+    shown by ``queue check``)."""
+
+    held: dict[str, set[str]] = {}
+    for citation, label in classes:
+        held.setdefault(label, set()).add(citation)
+    return {
+        (citation, label)
+        for citation, label in classes
+        if sources[label]["match"] in model.HOLD_MATCHES_CLOSING_BELOW
+        and any(a in held[label] for a in model.citation_ancestors(citation))
+    }
+
+
 def _additions(changes: dict[str, Document | None]) -> int:
     return sum(
         shards.text_bytes(model.document_text(d))
@@ -1077,14 +1100,22 @@ class EncodeQueue:
         (:class:`model.HoldIndex`). The filtered list also names each member
         below a held member as a hold of its own, so that code which reads a
         unit hold as one unit holds them too; a list with ``scope: all``
-        keeps the row as the file names it.
+        keeps the row as the file names it, except a row on a citation below
+        a row of the same source (:func:`_covered_holds`): the row above
+        holds all that it holds. That is derived from ``rows`` at each
+        publish, never from the list before, so the row is back when the row
+        above it goes. Such a source records ``named``, the holds it named
+        before the rows below were left out.
 
         Guards, because a publish replaces the whole list:
 
         - a source of the published list that is not in ``sources`` is
           refused unless ``drop_sources`` names it;
         - a source whose holds shrink by more than 20 percent is refused
-          unless ``allow_shrink``;
+          unless ``allow_shrink``. The guard counts the holds that the files
+          name (``named``, before the rows below a held row are left out),
+          against the ``named`` of the last publish, or its stored holds
+          when it has none;
         - only ``clear`` (with no source) publishes an empty list;
         - when the stored list fails its check, or is missing although
           ``packages.json`` says the queue has one, every publish (``clear``
@@ -1162,9 +1193,16 @@ class EncodeQueue:
                     "with repair"
                 )
             previous = None if lost else work.readable_list(model.HOLDS_LIST)
+            # Per source: the holds it named at its last publish, before rows
+            # below a row of the same source were left out (``named``; the
+            # stored count for a source written without it, which left out
+            # nothing).
             before: dict[str, int] = {}
             for hold in (previous or {}).get("holds", []):
                 before[hold["source"]] = before.get(hold["source"], 0) + 1
+            for label, source in ((previous or {}).get("sources") or {}).items():
+                if "named" in source:
+                    before[label] = source["named"]
             if previous is not None and not clear:
                 missing = sorted(set(previous["sources"]) - set(sources) - drops)
                 if missing:
@@ -1208,6 +1246,12 @@ class EncodeQueue:
                     outside[label] += 1
                 for target in targets:
                     classes.setdefault((target, label), []).extend(row_classes)
+            named: dict[str, int] = dict.fromkeys(sources, 0)
+            for _citation, label in classes:
+                named[label] += 1
+            covered = _covered_holds(classes, sources) if scope_all else set()
+            for key in covered:
+                del classes[key]
             kept: list[dict[str, Any]] = []
             for (citation, label), row_classes in sorted(classes.items()):
                 hold_class = model.join_hold_classes(row_classes)
@@ -1229,17 +1273,24 @@ class EncodeQueue:
                     + ("in the files" if scope_all else "apply to units of the queue")
                     + f"; at most {model.MAX_HOLDS}"
                 )
-            after: dict[str, int] = dict.fromkeys(sources, 0)
+            stored: dict[str, int] = dict.fromkeys(sources, 0)
             for hold in kept:
-                after[hold["source"]] += 1
+                stored[hold["source"]] += 1
+            # The guard compares what the files name (``named``), never what
+            # is stored: leaving out a covered row is no loss, and it must
+            # not hide one.
             per_source = {
-                label: {"before": before.get(label, 0), "after": after.get(label, 0)}
-                for label in sorted(set(before) | set(after))
+                label: {
+                    "before": before.get(label, 0),
+                    "after": named.get(label, 0),
+                    "stored": stored.get(label, 0),
+                }
+                for label in sorted(set(before) | set(named))
             }
             shrunk = sorted(
                 label
                 for label in sources
-                if before.get(label, 0) and after[label] < 0.8 * before[label]
+                if before.get(label, 0) and named[label] < 0.8 * before[label]
             )
             if shrunk and not allow_shrink:
                 counts = ", ".join(
@@ -1255,7 +1306,10 @@ class EncodeQueue:
                 "schema": model.HOLDS_SCHEMA,
                 "published_at": model.format_time(now),
                 "published_by": person,
-                "sources": {k: dict(v) for k, v in sorted(sources.items())},
+                "sources": {
+                    k: {**v, "named": named[k]} if named[k] != stored[k] else dict(v)
+                    for k, v in sorted(sources.items())
+                },
                 "checked": {} if scope_all else checked,
                 "holds": kept,
             }
@@ -1324,6 +1378,9 @@ class EncodeQueue:
                 "per_source": per_source,
                 "outside_queue": outside,
                 "held_below": held_below,
+                "covered": {
+                    label: named[label] - stored[label] for label in sorted(sources)
+                },
                 "blocked": blocked,
                 "freed": freed,
                 "refreshed": refreshed,

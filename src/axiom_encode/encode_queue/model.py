@@ -128,6 +128,13 @@ HOLD_KINDS = (HOLD_QUEUE, HOLD_SIGNING)
 HOLD_MATCH_UNIT = "unit"
 HOLD_MATCH_TREE = "tree"
 HOLD_MATCHES = (HOLD_MATCH_UNIT, HOLD_MATCH_TREE)
+# The matches whose row holds everything that a row of the same match on a
+# citation below it holds (:class:`HoldIndex`): a ``unit`` row holds every
+# unit below it, and a ``tree`` row also holds the units above it. A
+# ``scope: all`` publish leaves out a row below a row of its own source
+# with such a match (``publish_holds``). A new match that is not listed
+# here drops nothing.
+HOLD_MATCHES_CLOSING_BELOW = (HOLD_MATCH_UNIT, HOLD_MATCH_TREE)
 # The category of a unit that a hold blocked after its claim. Not an attempt:
 # the unit is ready again when the hold is removed (``publish_holds``).
 HOLD_CATEGORY = "queue-hold"
@@ -144,7 +151,8 @@ LIST_SCOPE_ALL = "all"
 LIST_SCOPES = (LIST_SCOPE_ALL,)
 # A published list, all its rows together, serialized as one document. The
 # store keeps it in shards of at most 3 MB (``shards.py``); over this total a
-# publish is refused, since every claim reads the whole list.
+# publish is refused, since every claim reads the whole list. A guard: a
+# list over it is refused whole, never cut.
 MAX_LIST_BYTES = 25_000_000
 # An attempt of machine 1 (the owner's own encode chain), as the attempt
 # list publishes it. ``candidate``: the unit is encoded there. ``refused``:
@@ -784,12 +792,27 @@ def check_list_size(document: dict[str, Any], label: str) -> int:
 
     size = document_bytes(document)
     if size > MAX_LIST_BYTES:
-        raise QueueError(
+        over = (
             f"the {label} is {size:,} bytes serialized, over the limit of "
             f"{MAX_LIST_BYTES:,} for a whole list (stored in shards of at most "
-            "3,000,000 bytes, one jurisdiction each); publish it filtered to "
-            "the queue (no --scope)"
+            "3,000,000 bytes, one jurisdiction each)"
         )
+        if document.get("scope") == LIST_SCOPE_ALL:
+            holds = (
+                " (a row on a unit above them, or on the same citation in "
+                "another file); a row below a row of its own file is already "
+                "left out"
+                if "holds" in document
+                else ""
+            )
+            raise QueueError(
+                f"{over}. Nothing was written and the list is never cut. A "
+                "scope all list keeps every row of its files, so make the "
+                "files smaller: remove the rows that no longer apply, and the "
+                f"rows that another row already holds{holds}. A higher limit "
+                "is a guard change"
+            )
+        raise QueueError(f"{over}; publish it filtered to the queue (no --scope)")
     return size
 
 
@@ -851,11 +874,18 @@ def validate_holds(document: Any) -> dict[str, Any]:
     check_person(document["published_by"])
     for label, source in document["sources"].items():
         check_hold_source(label)
-        _keys(source, f"{where}.sources.{label}", {"kind": str, "match": str})
+        _keys(
+            source,
+            f"{where}.sources.{label}",
+            {"kind": str, "match": str},
+            {"named": int},
+        )
         if source["kind"] not in HOLD_KINDS:
             raise QueueError(f"{where}.sources.{label}.kind is unknown")
         if source["match"] not in HOLD_MATCHES:
             raise QueueError(f"{where}.sources.{label}.match is unknown")
+        if source.get("named", 0) < 0:
+            raise QueueError(f"{where}.sources.{label}.named is negative")
     for package, digest in document["checked"].items():
         check_package_id(package)
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
