@@ -1,0 +1,93 @@
+# EncodeBench reference set v1: start expectations of the 40 units.
+#
+# The v1 file is frozen, so its start expectations stand here. This file names
+# the digest of the v1 file and lists every unit in its order
+# (docs/encodebench-reference-v2.md, "Schema change").
+#
+# `basis: required`: every stated start has a basis by the validator's rule.
+# `0001-01-01` is forbidden for every unit, so it is not repeated here.
+# `only` stands on the four table units whose v1 entry names each effective date:
+# every amount on those pages has one of these dates, so no other start is right.
+schema: axiom-encode/encodebench-starts/v1
+reference_sha256: 473f4dcb6545fba63b89497045e9eac71458a11273de41f76279a6802cbcb435
+units:
+  - citation: us/regulation/7/273/9/a/1
+    starts: {basis: required}
+  - citation: us/regulation/7/273/9/a/2
+    starts: {basis: required}
+  - citation: us/regulation/7/273/9/a/3/i
+    starts: {basis: required}
+  - citation: us/regulation/7/273/9/a/3/ii
+    starts: {basis: required}
+  - citation: us/regulation/7/273/24/a/1
+    starts: {basis: required}
+  - citation: us/regulation/7/273/24/a/1/i
+    starts: {basis: required}
+  - citation: us/regulation/7/273/24/c/1
+    starts: {basis: required}
+  - citation: us/regulation/7/273/24/d
+    starts: {basis: required}
+  - citation: us/regulation/7/273/10/e/2/ii
+    starts: {basis: required}
+  - citation: us/regulation/7/273/11/c/2/ii
+    starts: {basis: required}
+  - citation: us/regulation/7/273/11/c/2/iii
+    starts: {basis: required}
+  - citation: us/regulation/7/273/5/b/8
+    starts: {basis: required}
+  - citation: us/regulation/7/273/7/b/1/iv
+    starts: {basis: required}
+  - citation: us/regulation/7/273/7/a/1
+    starts: {basis: required}
+  - citation: us/regulation/7/273/11/a/2/ii
+    starts: {basis: required}
+  - citation: us/regulation/7/273/2/f/1/iv
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-18
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa6/na-gross-monthly-income-standard/block-1
+    starts: {basis: required, only: ["2025-10-01", "2026-10-01"]}
+  - citation: us-az/manual/des/faa6/na-net-monthly-income-standard/block-1
+    starts: {basis: required, only: ["2025-10-01", "2026-10-01"]}
+  - citation: us-az/manual/des/faa6/na-elderly-disability-standard/block-1
+    starts: {basis: required, only: ["2025-10-01", "2026-10-01"]}
+  - citation: us-az/manual/des/faa6/maximum-na-resource-limit/block-1
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1
+    starts: {basis: required, only: ["2025-10-01", "2026-10-01"]}
+  - citation: us-az/manual/des/faa6/self-employment-expense-deduction-current/block-1
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa4/income-eligibility-requirements/block-3
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21
+    starts: {basis: required}
+  - citation: us/statute/42/1382b/a/11
+    starts: {basis: required}
+  - citation: us/statute/42/1382b/a/13
+    starts: {basis: required}
+  - citation: us/statute/42/1382b/a/12
+    starts: {basis: required}
+  - citation: us-az/manual/des/faa5/ca-benefit-determination/block-16
+    starts: {basis: required}
+  - citation: us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17
+    starts: {basis: required}
+  - citation: us-ga/manual/dfcs/tanf/1615/block-7
+    starts: {basis: required}
+  - citation: us-ga/manual/dfcs/tanf/1525/block-12
+    starts: {basis: required}
+  - citation: us-ga/manual/dfcs/tanf/1525/block-13
+    starts: {basis: required}
+  - citation: us/guidance/cms/mac-learning-collaborative/magi-household-composition-and-income-training/page-83
+    starts: {basis: required}
+  - citation: us/guidance/cms/mac-learning-collaborative/magi-household-composition-and-income-training/page-118
+    starts: {basis: required}

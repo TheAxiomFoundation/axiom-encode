@@ -40,7 +40,9 @@ class CorpusUnits:
         start = bisect.bisect_left(self.paths, document)
         found: list[str] = []
         prefix = document + "/"
-        for path in self.paths[start:]:
+        # by index: a slice here copies the rest of the corpus on every call
+        for index in range(start, len(self.paths)):
+            path = self.paths[index]
             if path == document or path.startswith(prefix):
                 found.append(path)
             elif path > prefix:

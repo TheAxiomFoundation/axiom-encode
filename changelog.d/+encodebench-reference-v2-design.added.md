@@ -1,0 +1,1 @@
+Design of EncodeBench reference v2: a blind content read beside the pass rate, check cases without a model, a record for reviewer replays, start-basis expectations and larger cells (`docs/encodebench-reference-v2.md`).

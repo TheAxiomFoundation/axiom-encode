@@ -715,7 +715,8 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "Prepare retired source metadata measurement arguments",
         "The migration measurement arguments could not be written",
         "The runner temp directory takes the NUL-separated engine checkout "
-        "path, and the verified composer path when one is provisioned.",
+        "path, the verified composer path when one is provisioned, and the "
+        "measurement worker count.",
         "This step only writes the arguments that the migration step reads. "
         "No model ran, so the encoder output is not at fault.",
         "Read the step's log; this is a runner fault, so dispatch again.",
@@ -737,8 +738,9 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "this encoder commit, bound to the pinned corpus and the base ref.",
         _GUARD_WHY,
         "Read the guard's JSON diagnostics in the step's log; they name each "
-        "file and the reason. Without guard JSON, the last command "
-        "(`git diff --check`) found a whitespace error.",
+        "file and the reason. Without guard JSON, either the last command "
+        "(`git diff --check`) found a whitespace error, or the reviewed base of "
+        "a replacement could not be read; the last line of the log says which.",
     ),
     (
         "Verify existing signed import integrity",

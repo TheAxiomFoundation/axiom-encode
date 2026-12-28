@@ -132,19 +132,22 @@ LOCKED_GIT_LINE = (
 STAGING = ("bulk-encode.yml", "golden-regeneration.yml", "targeted-signed-reencode.yml")
 # Non-vacuity: every --target install the discovery must see. Each staging
 # workflow has three (locked set, git requirement, project); targeted also
-# stages the axiom-compose runtime, and the provisioner selftest its pyyaml.
+# stages the axiom-compose runtime, as the whole-tree timing trial does, and
+# the provisioner selftest its pyyaml.
 EXPECTED_TARGET_INSTALLS = {
     "bulk-encode.yml": 3,
     "golden-regeneration.yml": 3,
     "provision-selftest.yml": 1,
     "targeted-signed-reencode.yml": 4,
+    "whole-tree-validation-timing.yml": 1,
 }
 # Non-vacuity: the commands outside staging that name each protected tree. The
 # verification tree's are the provisions of the three staging workflows; the
-# compose runtime's are its install and its provision.
+# compose runtime's are its install and its provision, in the signing workflow
+# and in the whole-tree timing trial.
 EXPECTED_TREE_CONSUMERS = {
     "axiom-verification-site-packages": 3,
-    "axiom-compose-site-packages": 2,
+    "axiom-compose-site-packages": 4,
 }
 # Provisions whose --site-packages is the purelib of a locked project
 # environment, keyed by workflow -> that environment's interpreter.
@@ -340,12 +343,18 @@ def _commands(name: str, job: str, script: str) -> list[Command]:
     commands = _program_engine_commands(
         script, list(_script_commands(script, name, job))
     )
-    # This one reviewed array has two bounded values, not arbitrary shell
+    # This one reviewed array has three bounded values (empty, the new-module
+    # selector or the reviewed replacement selector), not arbitrary shell
     # arguments. Recognize its complete definition and every textual use;
     # unknown/reassigned arrays stay literal and fail the provisioner's parser.
     definition = [
         "reviewed_pr_args=()",
-        'if [ "$LIVE_PR_ADMISSION" = "true" ]; then',
+        'if [ "${LIVE_REPLACEMENT_ADMISSION:-false}" = "true" ]; then',
+        'test "$LIVE_PR_ADMISSION" = "true"',
+        'test "$PROGRAM_ENGINE_ENABLED" = "true"',
+        "reviewed_pr_args+=(--reviewed-replacement-selector "
+        '"$RUNNER_TEMP/reviewed-replacement-selector.json")',
+        'elif [ "$LIVE_PR_ADMISSION" = "true" ]; then',
         'reviewed_pr_args+=(--reviewed-pr-selector "$RUNNER_TEMP/reviewed-pr-selector.json")',
         "fi",
     ]
@@ -355,7 +364,7 @@ def _commands(name: str, job: str, script: str) -> list[Command]:
         for index in range(len(lines))
         if lines[index : index + len(definition)] == definition
     ]
-    if len(definitions) != 1 or script.count("reviewed_pr_args") != 3:
+    if len(definitions) != 1 or script.count("reviewed_pr_args") != 4:
         return commands
     expansion = '"${reviewed_pr_args[@]}"'
     if script.count(expansion) != 1:
@@ -375,19 +384,44 @@ def _commands(name: str, job: str, script: str) -> list[Command]:
                 "$RUNNER_TEMP/reviewed-pr-selector.json",
             ),
         )
+        replacement = replace(
+            command,
+            words=(
+                *command.words[:-1],
+                "--reviewed-replacement-selector",
+                "$RUNNER_TEMP/reviewed-replacement-selector.json",
+            ),
+        )
         off, on = _provision(disabled), _provision(enabled)
-        if off is None or on is None or off[1] is None or on[1] is None:
+        swapped = _provision(replacement)
+        if any(item is None or item[1] is None for item in (off, on, swapped)):
             continue
-        if off[0] != VERIFICATION_PROVISIONER or on[0] != off[0]:
+        if (
+            off[0] != VERIFICATION_PROVISIONER
+            or off[0] != on[0]
+            or off[0] != swapped[0]
+        ):
             continue
         off_values, on_values = vars(off[1]).copy(), vars(on[1]).copy()
+        swapped_values = vars(swapped[1]).copy()
         off_selector = off_values.pop("reviewed_pr_selector", None)
         on_selector = on_values.pop("reviewed_pr_selector", None)
+        off_replacement = off_values.pop("reviewed_replacement_selector", None)
+        on_replacement = on_values.pop("reviewed_replacement_selector", None)
+        swapped_selector = swapped_values.pop("reviewed_pr_selector", None)
+        swapped_replacement = swapped_values.pop("reviewed_replacement_selector", None)
         if (
             off_selector is None
+            and off_replacement is None
             and on_selector == Path("$RUNNER_TEMP/reviewed-pr-selector.json")
-            and off_values == on_values
+            and on_replacement is None
+            and swapped_selector is None
+            and swapped_replacement
+            == Path("$RUNNER_TEMP/reviewed-replacement-selector.json")
+            and off_values == on_values == swapped_values
         ):
+            # The replacement variant differs only in its selector field, so
+            # the new-module variant stands for both in the later checks.
             commands[index] = enabled
     return commands
 

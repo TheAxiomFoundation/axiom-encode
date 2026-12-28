@@ -352,6 +352,7 @@ rules:
             local_corpus_release=corpus_release,
             source_citation_path=MANUAL,
             require_complete_source_unit=True,
+            skip_reviewers=True,
         )
 
 

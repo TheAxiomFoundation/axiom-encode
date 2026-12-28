@@ -1,9 +1,13 @@
 # Model constants — single source of truth for all model references.
 # Change the model in ONE place, it changes everywhere.
 
-# Full model ID for Agent SDK (API) backend
-DEFAULT_MODEL = "claude-opus-5-5"
-# Opus 5.5 defaults to medium effort; encoding is intelligence-sensitive, so the
+# The encoder backends that run a Claude model: the Claude CLI and the Messages
+# API. Both get the whole prompt inline and take Claude model defaults.
+CLAUDE_BACKENDS = frozenset({"claude", "claude-api"})
+
+# Full model ID that `encode` uses for both Claude backends when none is named
+DEFAULT_MODEL = "claude-opus-5-6"
+# Opus 5.6 defaults to medium effort; encoding is intelligence-sensitive, so the
 # API backend asks for high explicitly (override with AXIOM_API_ENCODER_EFFORT).
 DEFAULT_API_ENCODER_EFFORT = "high"
 
@@ -48,18 +52,15 @@ JUDGE_SCREEN_MODE_CASCADE = "cascade"
 JUDGE_SCREEN_MODES = frozenset({JUDGE_SCREEN_MODE_ADVISORY, JUDGE_SCREEN_MODE_CASCADE})
 DEFAULT_JUDGE_SCREEN_MODE = JUDGE_SCREEN_MODE_ADVISORY
 
-# PLACEHOLDER THRESHOLD. The 2026-09-17 planted-defect pilot (30 pairs per
-# kind, synthetic single-edit defects in known-good artifacts) is the only
-# evidence behind this value: at 0.25 the cascade rule (amount or boundary
-# probability at or above the threshold) sent every planted amount change and
-# every flipped boundary to the referee while 32 of 90 clean originals crossed
-# it, so a cascade would still send about a third of clean artifacts on. It is
-# deliberately low because a skipped referee on a real defect costs far more
-# than a referee call. The calibration harness's apply/blocked labels cannot
-# validate a fidelity judge, so the verifier track (axiom-encode#1657, landing
-# under ``benchmarks/verifier/``) is the authority for setting the real
-# threshold; override with ``AXIOM_JUDGE_SCREEN_THRESHOLD`` (or per kind with
-# ``AXIOM_JUDGE_SCREEN_THRESHOLD_<KIND>``) until it does.
+# PLACEHOLDER THRESHOLD. It was chosen on a small internal pilot whose scores
+# were not published, and no published result supports it. It is deliberately
+# low because a skipped referee on a real defect costs far more than a referee
+# call. The calibration harness's apply/blocked labels cannot validate a
+# fidelity judge. The verifier benchmark (``benchmarks/verifier/``) is the
+# authority for the real value, but its published board gives no result at this
+# or any other fixed cutoff. Override the placeholder with
+# ``AXIOM_JUDGE_SCREEN_THRESHOLD`` (or per kind with
+# ``AXIOM_JUDGE_SCREEN_THRESHOLD_<KIND>``). See ``docs/judge-stages.md``.
 DEFAULT_JUDGE_SCREEN_THRESHOLD = 0.25
 
 # Canonical RuleSpec filesystem contract. ``programs`` is canonical content,

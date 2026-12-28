@@ -1,0 +1,1 @@
+The generalist reviewer of a module reads the reviewed readings of its unit: the place, the words, the reading, `reviewer_must_verify` and `not_examined`, in each call of the review. The review is incomplete if a prompt with them is above 120,000 bytes or if the source excerpt is another text than theirs. A unit without an entry keeps its prompt.

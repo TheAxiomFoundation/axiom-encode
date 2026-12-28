@@ -425,7 +425,13 @@ def _replay_fixtures():
     "fixture", list(_replay_fixtures()), ids=lambda path: path.name
 )
 def test_view_contains_every_number_numeric_recall_demands(fixture):
-    """Property over the replay fixtures: view ⊇ numeric recall's source view."""
+    """Property over the replay fixtures: view ⊇ numeric recall's source view.
+
+    The view leaves the numbers of a reviewed or proven reading, such as the 28 of
+    "28-percent rate gain", to the complete-source check on purpose
+    (`reviewed_readings.inventory_positions`). They are put back here, so that no
+    other number can be missing.
+    """
 
     citation = json.loads((fixture / "fixture.json").read_text())["citation"]
     source_text = (fixture / "source.txt").read_text()
@@ -445,7 +451,8 @@ def test_view_contains_every_number_numeric_recall_demands(fixture):
         extract_named_scalars=extract_named_scalar_occurrences,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
-    view = _recall_values(source_text, citation)
+    with patch.object(sc.reviewed_readings, "inventory_positions", return_value=set()):
+        view = _recall_values(source_text, citation)
 
     if analysis.source_numeric_occurrence_count == 0 and any(
         str(issue).startswith(_EARLY_REFUSALS) for issue in analysis.issues
@@ -845,11 +852,37 @@ def test_us_locator_numbers_leave_the_view(window):
     (
         # The source reading drops the title number of a U.S.C./C.F.R.
         # citation that the recall reading demands; the same value elsewhere
-        # (an age, a period, an amount) does not cover it.
+        # (an age, a period, an amount) does not cover it. The recall reading
+        # demands a title that a listed number before it binds.
         (
             "us-co/statute/39/39-37-103",
-            "A person under age 18 who is licensed pursuant to 18 U.S.C. sec. 921 "
-            "et seq. is exempt.",
+            "A person under age 18 who is licensed pursuant to 5 or 18 U.S.C. § "
+            "921 et seq. is exempt.",
+            18.0,
+        ),
+        (
+            "us-nc/manual/dhhs/fns/fns-260-able-bodied-adults-without-dependents/page-7",
+            "Verify within 7 days as required by 5 and 7 U.S.C. § 2015(o).",
+            7.0,
+        ),
+        (
+            "us-nc/statute/105/105-153.5",
+            "Subtract 10 dollars; the term has the same meaning as in 5 or 10 "
+            "U.S.C. § 101(a)(5).",
+            10.0,
+        ),
+    ),
+)
+def test_a_same_value_elsewhere_does_not_cover_a_recall_demand(citation, window, value):
+    assert _recall_values(window, citation).count(value) == 2
+
+
+@pytest.mark.parametrize(
+    ("citation", "window", "value"),
+    (
+        (
+            "us-co/statute/39/39-37-103",
+            "A person under age 18 who is licensed pursuant to 18 U.S.C. § 921.",
             18.0,
         ),
         (
@@ -865,8 +898,20 @@ def test_us_locator_numbers_leave_the_view(window):
         ),
     ),
 )
-def test_a_same_value_elsewhere_does_not_cover_a_recall_demand(citation, window, value):
-    assert _recall_values(window, citation).count(value) == 2
+def test_us_code_section_sign_title_is_not_a_recall_demand(citation, window, value):
+    # These windows were cases of the test above with a count of 2. The title
+    # number of a whole citation names a law and states no value, as with
+    # `sec.` and as in `7 C.F.R. §` below. The real value stays demanded once.
+    assert _recall_values(window, citation) == [value]
+
+
+def test_us_code_sec_title_is_not_a_recall_demand():
+    # The first window of the first test printed `18 U.S.C. sec. 921`. That title is
+    # no longer a demand; the age is demanded once.
+    citation = "us-co/statute/39/39-37-103"
+    window = "A person under age 18 who is licensed pursuant to 18 U.S.C. sec. 921."
+    assert _recall_values(window, citation) == [18.0]
+    assert _recall_values("Licensed pursuant to 18 U.S.C. sec. 921.", citation) == []
 
 
 def test_cfr_section_sign_title_is_not_a_recall_demand():

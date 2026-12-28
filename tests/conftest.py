@@ -2,12 +2,15 @@
 Pytest fixtures for axiom_encode tests.
 """
 
+import json
 import os
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import pytest
+import yaml
 
 # Add src to path for imports - make src accessible as 'axiom_encode'
 src_path = str(Path(__file__).parent.parent / "src")
@@ -23,7 +26,7 @@ from axiom_encode import (
     __version__,
 )
 from axiom_encode import signing_broker as _signing_broker
-from tests import ci_shards
+from tests import ci_shards, model_program_guard
 from tests import real_engine as _real_engine_plugin
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
 from tests.signing_broker_fixtures import SigningBrokerFixture
@@ -42,6 +45,27 @@ def pytest_configure(config):
 _SHARD_RUN = pytest.StashKey[dict]()
 # Every test this session collected, as the split sees it, before a shard keeps its own.
 COLLECTED_TESTS = pytest.StashKey[list]()
+
+
+def pytest_collection_finish(session):
+    """Use pytest's final markers, including those inferred from engine fixtures."""
+    path = os.environ.pop(ci_shards.PLAN_ENV, None)
+    if path is None:
+        return
+    options = session.config.option
+    if (
+        not options.collectonly
+        or options.markexpr
+        or options.keyword
+        or options.deselect
+        or _SHARD_RUN in session.config.stash
+    ):
+        raise pytest.UsageError("the CI plan requires an unfiltered --collect-only run")
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    plan = ci_shards.collection_plan(session.items, jobs)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"plan={json.dumps(plan)}\n")
 
 
 @pytest.hookimpl(trylast=True)
@@ -63,7 +87,9 @@ def pytest_collection_modifyitems(config, items):
         shard, shards = ci_shards.parse_shard(spec)
     except ValueError as error:
         raise pytest.UsageError(str(error)) from error
-    keep, report = ci_shards.select(tests, shard, shards, ci_shards.load_seconds())
+    group = "real_engine" if config.option.markexpr == "real_engine" else "ordinary"
+    seconds = ci_shards.load_seconds(group=group)
+    keep, report = ci_shards.select(tests, shard, shards, seconds)
     deselected = [item for item, kept in zip(items, keep, strict=True) if not kept]
     items[:] = [item for item, kept in zip(items, keep, strict=True) if kept]
     if deselected:
@@ -72,20 +98,20 @@ def pytest_collection_modifyitems(config, items):
         "shard": shard,
         "report": report,
         "report_path": report_path,
-        "kept": len(items),
-        "ran": 0,
+        "kept": Counter(item.nodeid for item in items),
+        "ran": Counter(),
     }
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(item, nextitem):
-    # Counts every test whose run completes, whatever its outcome. A test that
+    # Record the id so a repeat can't make up for a missing test. A test that
     # stops the session (pytest.exit, KeyboardInterrupt) raises through here
     # uncounted, so its shard publishes nothing.
     result = yield
     run = item.config.stash.get(_SHARD_RUN, None)
     if run is not None:
-        run["ran"] += 1
+        run["ran"][item.nodeid] += 1
     return result
 
 
@@ -102,14 +128,33 @@ def pytest_sessionfinish(session, exitstatus):
         return
     if run["ran"] != run["kept"]:
         print(
-            f"shard {run['shard']} kept {run['kept']} tests but ran {run['ran']}; "
+            f"shard {run['shard']} ran different tests than it kept; "
             "not publishing its report",
             file=sys.stderr,
         )
         return
     if run["report_path"]:
         with open(run["report_path"], "a", encoding="utf-8") as handle:
-            handle.write(f"shard_{run['shard']}={run['report']}\n")
+            ran = ci_shards.node_digest(run["ran"].elements())
+            files = ci_shards.files_mask(run["ran"])
+            handle.write(f"shard_{run['shard']}={run['report']}:{ran}:{files}\n")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_model_program():
+    """Fail a test that tried to start `codex` or `claude` without a stand-in."""
+
+    model_program_guard.install()
+    model_program_guard.take_refused()
+    yield
+    refused = model_program_guard.take_refused()
+    if refused:
+        pytest.fail(
+            "this test tried to start a real model program: "
+            f"{', '.join(sorted(set(refused)))}. Replace the call, or put a "
+            "stand-in program in tmp_path (see tests/model_program_guard.py).",
+            pytrace=False,
+        )
 
 
 @pytest.fixture(autouse=True)

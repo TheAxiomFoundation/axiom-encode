@@ -17,6 +17,7 @@ from axiom_encode.generalist_review_record import (
 )
 from axiom_encode.replacement_check import check_replacement
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.surrounding_context_fixtures import no_surrounding_context
 from tests.test_replacement_check import (  # noqa: F401 - the fixture is used by name
     OLD,
     candidate,
@@ -278,17 +279,19 @@ def test_a_missing_or_swapped_generator_refuses(case, generator):
 
 # --- No live prompt changes (F6 measured at activation) ---------------------
 #
-# The reviewer prompt of every existing mode is byte-identical to main at the
-# merge base of slice 4 (ec99a2a6b): the new-module promotion review
+# Slice 4 left the reviewer prompt of every existing mode byte-identical to main
+# at its merge base (ec99a2a6b): the new-module promotion review
 # (``promote-reviewed-candidate --require-review``) and ``review-record
-# create`` without ``--replacement-base``. The replacement-mode prompt is
-# measured on EncodeBench at activation (decision F6).
+# create`` without ``--replacement-base``. Question 13 of the generalist
+# reviewer (axiom-encode#3203) and question 14 came since; both digests are of
+# the prompts with them. The replacement-mode prompt is measured on EncodeBench at
+# activation (decision F6).
 
 PROMOTION_PROMPT_SHA256 = (
-    "c08321c657a38a697fcbae9b79eec3de07d611af82ca1b8d125cb33152d32e94"
+    "5dca7ba08e772934045e1b8874699620cc34430bc059b0f24024be954fd7f070"
 )
 CREATE_PROMPT_SHA256 = (
-    "2f1061fb9f77767f8ae16ea1e98a39796a7d348efa8323d1139aca7579a420eb"
+    "9f61f83faf3977c35fa45c024246aeeae7b9cfd1ebb14eee0d81c038db129bb5"
 )
 
 
@@ -333,6 +336,7 @@ def _create_prompt(tmp_path, monkeypatch) -> str:
         return reviewer
 
     monkeypatch.setattr(calls, "scripted", capturing)
+    monkeypatch.setattr(calls, "stub_surrounding_context", no_surrounding_context)
     promotion = calls._Promotion(tmp_path / "p")
     code = calls.run_create(
         tmp_path,
@@ -365,8 +369,10 @@ def test_replacement_text_leaking_into_the_new_module_path_is_caught(
 
     real = evals.generalist_review_source
 
-    def leaking(source_text, *, advisory_context=""):
-        return real(source_text, advisory_context=advisory_context + "old module")
+    def leaking(source_text, *, advisory_context="", **kwargs):
+        return real(
+            source_text, advisory_context=advisory_context + "old module", **kwargs
+        )
 
     monkeypatch.setattr(evals, "generalist_review_source", leaking)
     (tmp_path / "a").mkdir()

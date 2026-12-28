@@ -112,6 +112,9 @@ CHECK_IMPORT_NAME_FILL = declare_check(
 MAX_ENGINE_DETAIL_CHARS = 600
 #: Bound of the imported names listed in one issue.
 MAX_LISTED_NAMES = 12
+#: Bound of the rule names listed for one module in the excluded-imports note.
+#: The model can only declare a same-name input for a name that it sees.
+MAX_NOTE_NAMES = 100
 
 #: Bound of the modules probed for one candidate or one context.
 MAX_PROBES = 16
@@ -122,10 +125,36 @@ _MACHINE_PATH_RE = re.compile(
 )
 
 
-def sanitize_engine_detail(detail: str, *, limit: int = MAX_ENGINE_DETAIL_CHARS) -> str:
-    """One bounded line of engine output with machine paths replaced."""
+#: The words that a compile issue puts before the engine's output.
+_COMPILE_FAILED_PREFIX = "Axiom rules engine compile failed: "
+#: One warning of the engine: a line that starts with ``warning[``.
+_ENGINE_WARNING_LINE_RE = re.compile(
+    rf"^({_COMPILE_FAILED_PREFIX})?warning\[[^\n]*(?:\n|\Z)", re.MULTILINE
+)
 
-    text = " ".join(str(detail or "").split())
+
+def without_engine_warnings(output: str) -> str:
+    """Engine output, or a compile issue, without the engine's warning lines.
+
+    The engine prints its warnings before the error that refuses a module, so
+    the first line of what is left is the error. Output that has no warning, or
+    nothing but warnings, comes back unchanged.
+    """
+
+    text, warnings = _ENGINE_WARNING_LINE_RE.subn(r"\1", output)
+    text = text.strip()
+    if not warnings or text in ("", _COMPILE_FAILED_PREFIX.strip()):
+        return output
+    return text
+
+
+def sanitize_engine_detail(detail: str, *, limit: int = MAX_ENGINE_DETAIL_CHARS) -> str:
+    """One bounded line of engine output with machine paths replaced.
+
+    Warnings are left out when an error follows: they could fill the bound.
+    """
+
+    text = " ".join(without_engine_warnings(str(detail or "")).split())
     text = _MACHINE_PATH_RE.sub("<path>", text)
     if len(text) > limit:
         text = text[: limit - 3].rstrip() + "..."
@@ -693,7 +722,8 @@ def parse_module(text: str) -> Any:
 
     try:
         payload = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError, RecursionError):
+        # PyYAML raises ValueError for an integer past Python's digit limit.
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -732,14 +762,21 @@ def format_excluded_import_note(exclusions: Mapping[str, tuple[str, list[str]]])
         return ""
     lines = [
         "These modules exist in the policy repository but are not import "
-        "targets for this module. Do not import them. When this source needs "
-        "a quantity that one of them names, declare it as an input whose name "
-        "equals that name, so that the module that states it fills it by name.",
+        "targets for this module. Do not import them. A value that this source "
+        "states, encode as a rule under its own name, also when one of them "
+        "names it. When this source needs, but does not state, exactly the "
+        "quantity that one of them names, declare it as an input whose name "
+        "equals that name, so that the module that states it fills it by name. "
+        "Use that name also where another rule of this prompt builds an input "
+        "name from a paragraph, subsection or section pointer; build one only "
+        "for a quantity that no listed name states. A listed name that also "
+        "covers a result that this source states does not name that quantity "
+        "exactly: do not use it as the input name.",
         "",
     ]
     for base, (reason, names) in sorted(exclusions.items()):
         lines.append(f"- `{base}`: {reason}.")
-        shown = list(names[:MAX_LISTED_NAMES])
+        shown = list(names[:MAX_NOTE_NAMES])
         if shown:
             more = len(names) - len(shown)
             lines.append(

@@ -27,6 +27,7 @@ from axiom_encode import cli
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode.cli import main
 from tests.environment_assertions import unset_variable
+from tests.surrounding_context_fixtures import stub_surrounding_context
 from tests.test_candidate_review_record import CLEAN, FAIL, PASS, make_record
 from tests.test_generalist_review_promotion import RULE_PATH, _Promotion
 from tests.test_multi_unit_promotion_cli import (
@@ -384,9 +385,13 @@ def run_cli(*arguments) -> int:
 
 
 def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
-    source = SimpleNamespace(body="authoritative source text\r\n")
+    source = SimpleNamespace(
+        body="authoritative source text\r\n",
+        source_attestation={"requested_corpus_citation_path": CITATION},
+    )
     (tmp_path / "corpus").mkdir(exist_ok=True)
     with (
+        stub_surrounding_context(),
         patch("axiom_encode.cli.load_rulespec_local_corpus_release"),
         patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
         patch(
@@ -408,6 +413,35 @@ def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
             "local:run-9",
             *extra,
         )
+
+
+@pytest.mark.parametrize(
+    "raw,problem",
+    [
+        (b"a: &v []\nb: *v", "line 2, column 4: YAML alias"),
+        (b"a: 1\nb: [", "line 2, column 5: while parsing a flow node"),
+    ],
+)
+@pytest.mark.parametrize("bad", ["demo.yaml", "demo.test.yaml", "both"])
+def test_create_requires_digests_before_review(tmp_path, capsys, bad, raw, problem):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    out = tmp_path / "record.json"
+    names = ("demo.yaml", "demo.test.yaml")
+    files = [raw if bad in (name, "both") else b"{}" for name in names]
+    unit = CITATION, Path(names[0]), *files, "a" * 40
+    with (
+        patch.object(cli, "_review_record_unit_bytes", return_value=unit),
+        patch.object(
+            cli, "_promotion_generalist_review", side_effect=lambda **kw: pytest.fail()
+        ),
+    ):
+        assert create(tmp_path, repo, out) == 2
+    printed = capsys.readouterr().out
+    for name in names:
+        assert (f"{name} {problem}" in printed) == (bad in (name, "both"))
+    assert not out.exists()
+    assert not out.with_suffix(".json.raw.txt").exists()
 
 
 def test_create_render_and_verify_round_trip(tmp_path, capsys):

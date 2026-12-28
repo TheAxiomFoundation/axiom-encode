@@ -1,0 +1,1 @@
+`contributor preflight` accepts an installed runtime from the contributor runtime floor (`CONTRIBUTOR_RUNTIME_FLOOR`) up to the signing version, so a version bump on main no longer forces a new install before each run. A runtime below the floor or above the signing version is refused. Claims record the version of the runtime that runs the encode.

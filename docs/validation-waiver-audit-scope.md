@@ -85,7 +85,8 @@ The scope names their classes in `validation_waiver_scope.py`:
 
 - the root files `LICENSE`, `oracle-coverage-pending.yaml`,
   `known-source-conflicts.yaml` and `known-missing-money-atoms.yaml`;
-- every path under the top-level trees `tests/` and `bulk/`.
+- every path under the top-level trees `tests/`, `bulk/` and
+  `unit-classification/` (the reviewed unit rows).
 
 A changed path of such a class does not force the full audit when the audit
 is given the base revision (`--protected-base-tree`) and the path existed
@@ -265,11 +266,13 @@ scope computes the pairs with the function the index itself runs
 
 ### A changed module must be plain
 
-The placement index parses every module of a search root at its own call
-stack, deeper than the scope's. A module nested 472 levels parsed in the
-scope ("no rules") and raised `RecursionError` in the index, which changed
-the result of every waiver that searches the module: a miss. The rule is for
-the class, not for that depth. Nothing is concluded from a changed module
+The placement check reads every module of a search root and parses each one
+whose text can hold the name of a rule of the waived module, at its own call
+stack, deeper than the scope's. (With the scan memos off it parses every
+module.) A module nested 472 levels parsed in the scope ("no rules") and
+raised `RecursionError` in the check, which changed the result of the waivers
+that it was parsed for: a miss. The rule is for the class, not for that
+depth. Nothing is concluded from a changed module
 unless its parse cannot depend on the call depth, the memory, the reader or
 the loader. A changed module (its head bytes, and its base bytes) that is not
 plain forces the **full audit**, before the scope parses it at all:
@@ -357,12 +360,12 @@ Evidence:
   every waiver with another result is inside the selection, with and without
   the base revision. Four edits change a federal module that only the index
   reads: other rules, the same names with another formula, an exact copy of a
-  waived module's rules, and the removal of such a copy. Nine more edits
-  write a far module that is not plain (one for each member of the class;
-  the 472-level module really changes every waived module's result with the
-  real validator), and none gives a narrowed selection. The audit result of
-  the waived module changes in the last two only, and the scope selects it in
-  those two only.
+  waived module's rules, and the removal of such a copy. Ten more edits
+  write a far module that is not plain (at least one for each member of the
+  class; a 472-level module with a waived module's rules really changes that
+  module's result with the real validator), and none gives a narrowed
+  selection. The audit result of the waived module changes in the last two
+  only, and the scope selects it in those two only.
 
 ### What a new tree entry does to the four scans
 
@@ -715,7 +718,8 @@ does not pass `--scope incremental` yet. These later changes turn it on.
    `pull_request`, the verifier's `validation-waivers audit --help` lists
    `--scope` and both partition flags, the changed-path file is not empty, the
    comparison base equals the event base, and the run is not a verifier
-   restate (`--verifier-restate` requires the full scope). Keep the present command,
+   restate (`--verifier-restate` and `--verifier-hold-restate` require the full
+   scope). Keep the present command,
    which is the full audit, for `push`, `schedule`, `workflow_dispatch` and
    `merge_group`, and for a verifier without the flag. The audit already
    receives the changed paths and the protected base ledger; nothing else
@@ -789,7 +793,7 @@ shows as a difference in the record, not as a second run. The record (schema
 | `agree` | Every waiver the full audit flags is selected | false |
 | `incremental_missed` | The full audit flags a waiver that the incremental audit would not: the incremental gate would pass what the full gate fails. `missed` lists them | true |
 | `incremental_extra` | The incremental audit flags a waiver that the full audit does not (only possible with a separate incremental report) | false |
-| `inconclusive` | No comparison: the selection raised, the full audit did not finish or failed before its results (ledger transition, systemic discrepancy), the run used `--scope incremental` or `--verifier-restate`, or an input was malformed | true |
+| `inconclusive` | No comparison: the selection raised, the full audit did not finish or failed before its results (ledger transition, systemic discrepancy), the run used `--scope incremental`, `--verifier-restate` or `--verifier-hold-restate`, or an input was malformed | true |
 
 The record also holds the full audit's checked and flagged counts, and the
 selection's scope, size, fallback reason and time in seconds. Every record,

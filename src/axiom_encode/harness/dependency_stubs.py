@@ -88,6 +88,7 @@ _REGISTERED_STUBS_BY_KEY = {
     for _, term in _REGISTERED_DEFINED_TERM_PATTERNS
 }
 _EMBEDDED_SOURCE_PATTERN = re.compile(r'\s*"""(.*?)"""\s*', re.DOTALL)
+_MEANS_PATTERN = re.compile("means", re.IGNORECASE)
 _QUOTED_DEFINITION_PATTERN = re.compile(
     r"[\"“]([^\"”]+)[\"”](?:\s+or\s+[\"“]([^\"”]+)[\"”])?\s+means\b",
     re.IGNORECASE,
@@ -841,6 +842,8 @@ def _build_canonical_concept_candidate_memoized(
     """
 
     content = candidate_file.read_text()
+    if "\\" not in content and not _MEANS_PATTERN.search(content):
+        return None
     facts = _concept_file_facts(content)
     if facts is None:
         return _UNMEMOIZED

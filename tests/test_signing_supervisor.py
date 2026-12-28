@@ -3696,7 +3696,14 @@ def test_targeted_signed_reencode_workflow_is_main_dispatch_only() -> None:
     )
     assert guard_step["id"] == "verify_generated_provenance"
     assert "guard-generated" in guard_step["run"]
-    assert '--base-ref "$RULESPEC_REF"' in guard_step["run"]
+    # The dispatched ref, except for a reviewed replacement: that run takes its
+    # attested base (tests/test_reviewed_replacement_provenance_step.py).
+    assert guard_step["run"].count('guard_base_ref="') == 2
+    assert (
+        'guard_base_ref="$RULESPEC_REF"\nif [ "${REVIEWED_REPLACEMENT:-'
+        in (guard_step["run"])
+    )
+    assert '--base-ref "$guard_base_ref"' in guard_step["run"]
     assert "guard_ref_args" not in guard_step["run"]
     assert 'guard_status="$?"' in guard_step["run"]
     assert 'jq . "$RUNNER_TEMP/guard-generated.json" >&2' in guard_step["run"]

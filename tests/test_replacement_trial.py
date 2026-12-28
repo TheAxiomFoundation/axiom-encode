@@ -565,6 +565,10 @@ def test_trial_identity_is_read_from_the_outcome():
     assert trial.is_replacement_trial_run(
         _trial_run(status="pre_encode_blocked", replacement_trial={"applies": False})
     )
+    # An encode of one paragraph of a split keeps the status of its own result.
+    assert trial.is_replacement_trial_run(
+        _trial_run(status="standalone_failed", split_offer={"offered": []})
+    )
     assert not trial.is_replacement_trial_run(_trial_run(status="standalone_failed"))
     assert not trial.is_replacement_trial_run(SimpleNamespace(outcome=None))
 

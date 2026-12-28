@@ -298,6 +298,8 @@ def test_migration_step_passes_the_measurement_engine(
     # inputs.rules_engine_ref and "Build Axiom rules engine" builds.
     assert args.axiom_rules_path == workspace / "axiom-rules-engine"
     assert args.axiom_compose_path == (local_compose if composer else None)
+    # The measurement runs in the runner's four vCPUs (one worker per vCPU).
+    assert args.waiver_measurement_workers == 4
     assert Path(args.plan) == runner_temp / "retired-source-metadata-plan.json"
     assert Path(args.policy_repo_path) == workspace / "rulespec-us"
     assert Path(args.corpus_path) == workspace / "axiom-corpus"

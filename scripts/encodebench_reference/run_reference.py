@@ -25,13 +25,14 @@ Rules:
 * every input is compared with the pins of the reference file and with the
   run's ``freeze.json`` before every attempt; any difference refuses;
 * one attempt per unit; a finished unit is never rerun (resume skips it); an
-  attempt with a rate or auth signal is moved to ``attempts-infra/`` and
-  retried on resume, at most ``--max-infra-retries`` times per unit;
+  attempt with a rate or auth signal, or one that stopped because the encoder
+  could not use the Codex login, is moved to ``attempts-infra/`` and retried
+  on resume, at most ``--max-infra-retries`` times per unit;
 * attempts start only in an idle queue or a held PAUSE window (a plain
   ``PAUSE`` in the queue folder and only the chain driver alive), concurrency
   up to 4; ``--share-login`` runs beside live queue encodes at concurrency 1
   or 2 and is not recommended (token-refresh risk; see the runbook). The
-  first rate or auth signal stops new attempts.
+  first such signal stops new attempts.
 
 Fold the run with ``python -m axiom_encode.harness.encodebench_cli reference
 --run-dir <dir> ...`` from an encoder checkout that has the reference module.
@@ -94,6 +95,8 @@ RATE_AUTH_SIGNALS = (
     "token expired",
     "refresh token",
     "insufficient_quota",
+    # evals.CodexLoginLinkError: this machine is at fault, not the unit.
+    "codex was not started",
 )
 PIN_AUTHOR = "EncodeBench reference <encodebench-reference@localhost>"
 PIN_DATE = "2026-12-19T00:00:00+00:00"
@@ -449,7 +452,9 @@ def rate_auth_signals(out: Path) -> list[str]:
         errors += [
             line
             for line in console.read_text(errors="replace").splitlines()
-            if line.strip().lower().startswith(("error", "traceback"))
+            if line.strip()
+            .lower()
+            .startswith(("error", "traceback", "codex was not started:"))
             or "error=" in line.lower()
         ]
     text = "\n".join(errors).lower()

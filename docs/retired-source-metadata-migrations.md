@@ -10,6 +10,9 @@ explicit `modules` array. The hosted workflow accepts this plan through
 `source_bundle_json`; generation and dependent-repair inputs cannot be mixed
 with it. The dispatched RuleSpec reference must equal the plan's base commit.
 
+The command `migrate-rule-end-date` uses the same receipt, owner states and replay
+for another edit: [an end date for rules](rule-end-date-migrations.md).
+
 ## Versioned transformations
 
 - Plan/receipt v1 retain their original replay behavior: remove retired
@@ -215,7 +218,9 @@ and in the signed manifest (`prior_manifest.kind`):
 - `absent`: no manifest at any owner position names the module.
 - `migrated`: the owner is the verified manifest of an earlier migration that
   itself has one of these kinds (an importer that two plans rewrite, for
-  example). The lineage continues and stays outside generator ownership.
+  example), or the verified manifest of a pin refresh (the owner of a module
+  whose `hash:` pins a reviewed replacement refreshed). The lineage continues
+  and stays outside generator ownership.
 
 Old-layout owner records (`<jurisdiction>/.axiom/encoding-manifests/...` and
 the historical-root position `.axiom/encoding-manifests/<path without
@@ -244,9 +249,10 @@ of such a file needs a generator owner like any other file.
 
 Still refused: two canonical-directory manifests that name one file, a v1
 owner whose hashes differ from the base, a verified v5 owner that is neither a
-generator owner nor an earlier migration with a kind (a pin refresh or a
-manual v5 manifest, for example), a verified v5 owner beside an old-layout
-record, and every non-generator state under plans v1 and v2.
+generator owner nor an earlier migration with a kind nor a pin refresh (a
+manual v5 manifest, for example), a pin refresh whose own proof fails at the
+base, a verified v5 owner beside an old-layout record, and every non-generator
+state under plans v1 and v2.
 
 ### What may change a migrated module (owner decision of 2026-12-16)
 
@@ -276,6 +282,11 @@ record) and stays admitted after it. A chain of migrations (kind `migrated`)
 takes the answer of its first owner state. The choice is one constant,
 `RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS` in `cli.py`; tests cover
 this value and the value that locks all three states.
+
+A pin refresh changes no rule either, so the same holds for it
+(`_base_owner_lock_issue`): the canonical owner that it superseded is read at
+its recorded base, and a module that was locked there stays locked, also after
+a migration of the refreshed module.
 
 The legacy replacement lane finds the owner of a migrated module: after the
 migration exactly one owner record exists, at the canonical position. That
@@ -502,7 +513,51 @@ A later tree can therefore pass `--all` with any protected base at or after the
 landing commit. Editing or removing a historical receipt is still refused, and
 so is a changed replacement manifest that does not introduce a new receipt. A
 second migration planned on a landed one is admitted as its own exact
-transaction against its own pre-migration base.
+transaction against its own pre-migration base. It cannot rewrite a module that
+the first one owns once the pin or the waiver ledger has moved: the lane then
+cannot verify that owner.
+
+A receipt binds the toolchain and the waiver ledger of its own transaction, and
+a later change may move either file: a corpus re-pin, or a waiver landing. The
+guard then verifies the settled receipt in the tree in which it landed, instead
+of against the live files. It finds that tree itself, and refuses the receipt
+unless all of these hold:
+
+- The first-parent history of the protected base changes the receipt path in
+  exactly one commit, and that commit holds the receipt's present bytes. The
+  receipt and the change under review do not name the commit.
+- The first parent of that commit is the receipt's `base_commit`, and its diff
+  is exactly the transaction's change set.
+- The migrated files, `.axiom/toolchain.toml` and `known-validation-gaps.yaml`
+  in that commit are the replayed bytes: the plan's postimage, or the base bytes
+  when the plan has no waiver transition.
+- The change under review touches no file, companion, manifest or deleted owner
+  record of the migration.
+
+A new receipt, a receipt in a change that touches the migration's own files, and
+every use outside `guard-generated` keep the comparison with the live files. The
+checkout needs the history back to the landing commit; a shallow clone is
+refused. The migration must land as one first-parent commit (a merge commit or a
+squash): a landing spread over several commits never settles after a later pin or
+ledger change.
+
+The landing tree says nothing about a corpus release that the pin names later. So
+after a re-pin the guard also asks the new release, for each migration manifest:
+
+- A receipt binds the corpus row of each primary that it promoted from a plural
+  list. The new release must hold that exact row with the same body. This also
+  holds for a module that a later migration rewrote. If the text changed, the
+  module needs a new encoding before the re-pin. A module whose first owner state
+  is `legacy` is locked (see "What may change a migrated module"), so it blocks
+  the re-pin until a lane that replaces a v1 owner can take it.
+- A prior generator owner attests the text that it was encoded from. The
+  attestation carry does not decide on a nested manifest, so the guard refuses the
+  re-pin. Encode the module again on the present release and land that before the
+  re-pin: the module then has an ordinary attestation, which the carry can decide
+  on. A re-pin that also changes the module is refused.
+
+An owner without an attestation (a legacy, old-layout or absent one) made no such
+statement.
 
 This rests on the `--base-ref` contract above. The guard settles every receipt
 already in the base the caller names, so the base must be the protected

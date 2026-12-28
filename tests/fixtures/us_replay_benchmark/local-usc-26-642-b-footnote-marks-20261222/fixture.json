@@ -1,0 +1,48 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usc-26-642-b-footnote-marks-20261222",
+  "citation": "us/statute/26/642/b",
+  "module_path": "statutes/26/642/b.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "207f6e062de8adb719448f1ec40c90ed5f10d897",
+  "encoder_tree": "353b5a748b31ebad80ec3433e9256ec2835ecefb",
+  "encoder_version": "0.2.2500",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "capture_entrypoint": "scripts.replay_us_failure_bundles.replay_case, run on the text of the analyzer's definitions at encoder_commit, outside the package",
+  "candidate_origin": {
+    "encoder_version": "0.2.2492",
+    "kind": "refused local encode, unsigned",
+    "metadata_change": "source-metadata.json: rulespec_root replaced by <local-run-root>/rulespec-us/us"
+  },
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/usc-26-642-b-footnote-marks/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/usc-26-642-b-footnote-marks/candidate.test.yaml",
+    "source.txt": "tests/fixtures/usc-26-642-b-footnote-marks/source.txt"
+  },
+  "context_imports": {
+    "us:statutes/26/151": "context/statutes/26/151.yaml",
+    "us:statutes/26/67/e": "context/statutes/26/67/e.yaml"
+  },
+  "context_origins": {
+    "us:statutes/26/151": "workspace",
+    "us:statutes/26/67/e": "workspace"
+  },
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:deferral",
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.yaml": "5b448b799d4a4988d4ebfbcd432eb0513d173ede16d9fc2345dcec440ad708fb",
+    "candidate.test.yaml": "d908a3e2cf85dcb3a68799a4d3e1811da26d87db94075a51f4e75786a0872336",
+    "context/statutes/26/151.yaml": "28fb0e7c50d48ad764ff1ddee8b654a18006fc3dde026034b4dfb6efb90a0fb2",
+    "context/statutes/26/67/e.yaml": "1d2f326aff41b4a3b2accb8f6965f60a2de063c96efbb11351dd6cf7d8bafbbd",
+    "issues.json": "8fc005fbd4f1424ade0a51f8304d1636d4c4dfe2a418ad3a8198dc31117be6d8",
+    "source-metadata.json": "cca974bb2e647a34403baacdff5d184fa6c005f02e66bed09bc33eb75ad8b8bb",
+    "source.txt": "a22d5c9ca86d6126b9c4e69fe2128bc8013415c7a3b50becee4187b5ec32281a"
+  }
+}

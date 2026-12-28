@@ -6,19 +6,24 @@ import copy
 import hashlib
 import importlib.util
 import json
+import sqlite3
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from axiom_encode.harness import encodebench_cli
+from axiom_encode import cli
+from axiom_encode.harness import encodebench_cli, evals
+from axiom_encode.harness.encodebench_facts import QUEUE_OUTCOME_CLASSES
 from axiom_encode.harness.encodebench_local_ab import read_local_run
 from axiom_encode.harness.encodebench_reference import (
     ReferenceError,
     UnitOutcome,
     _version_key,
     append_ledger,
+    attempt_record,
     audit_module,
     build_run,
     check_manifest,
@@ -33,6 +38,8 @@ from axiom_encode.harness.encodebench_reference import (
     stored_outcomes,
     write_records,
 )
+from axiom_encode.harness.pre_encode_gate import GateSource, evaluate_pre_encode_gate
+from axiom_encode.harness.surrounding_context import IncompleteContext
 from tests.environment_assertions import hides_environment
 
 REPO = Path(__file__).resolve().parent.parent
@@ -345,14 +352,14 @@ def _outcomes(reference, passing: set[str], *, measured=None, findings=None):
     return out
 
 
-def _row(reference, outcomes, version, origin="run"):
+def _row(reference, outcomes, version, origin="run", *, commit="c" * 40, rep=""):
     return fold_row(
         reference,
         outcomes,
         origin=origin,
-        encoder={"version": version, "commit": "c" * 40},
+        encoder={"version": version, "commit": commit},
         run_date="2026-12-19",
-        run_id=f"r-{version}",
+        run_id=f"{origin}-{version}{rep}",
         manifest_sha256="m" * 64,
     )
 
@@ -455,6 +462,68 @@ def test_ledger_previous_row_and_duplicates(tmp_path, reference):
     assert previous_row(read_ledger(ledger), stored) is None
 
 
+def test_ledger_key_is_the_encoder_commit_and_the_run_id(tmp_path, reference):
+    ledger = tmp_path / "ledger.jsonl"
+    empty = _outcomes(reference, set())
+    for rep in ("-r1", "-r2"):  # two runs of one encoder are two rows
+        append_ledger(ledger, _row(reference, empty, "0.2.2479", rep=rep))
+    with pytest.raises(ReferenceError, match="already has run"):
+        append_ledger(ledger, _row(reference, empty, "0.2.2479", rep="-r2"))
+    with pytest.raises(ReferenceError, match="one run is one encoder"):
+        append_ledger(
+            ledger, _row(reference, empty, "0.2.2479", rep="-r2", commit="d" * 40)
+        )
+    assert len(read_ledger(ledger)) == 2
+
+
+def test_the_previous_row_is_the_most_complete_run(reference):
+    empty = _outcomes(reference, set())
+    few = _outcomes(reference, set(), measured=set(reference.citations[:3]))
+    rows = [
+        _row(reference, empty, "0.2.2461", rep="-r1"),
+        _row(reference, empty, "0.2.2461", rep="-r2"),
+        _row(reference, few, "0.2.2461", rep="-r3"),
+    ]
+    new = _row(reference, empty, "0.2.2479")
+    assert previous_row(rows, new)["run_id"] == "run-0.2.2461-r2"
+    new["comparison"] = compare_rows(rows[1], new)
+    site = site_run_record(new, published="2026-12-24", publish_local_unsigned=True)
+    assert site["reference"]["comparison"]["previous"] == {
+        "version": "0.2.2461",
+        "origin": "run",
+    }
+
+
+def test_a_kit_row_is_a_previous_row_only_by_name(tmp_path, reference):
+    ledger = tmp_path / "ledger.jsonl"
+    empty = _outcomes(reference, set())
+    append_ledger(ledger, _row(reference, empty, "0.2.2461"))
+    append_ledger(ledger, _row(reference, empty, "0.2.2479", origin="kit"))
+    rows = read_ledger(ledger)
+    new = _row(reference, empty, "0.2.2490")
+    assert previous_row(rows, new)["run_id"] == "run-0.2.2461"
+    named = previous_row(rows, new, run_id="kit-0.2.2479")
+    compared = compare_rows(named, new)
+    assert compared["cross_origin"] is True
+    assert compared["previous"]["run_id"] == "kit-0.2.2479"
+    with pytest.raises(ReferenceError, match="no run"):
+        previous_row(rows, new, run_id="kit-0.2.2480")
+    with pytest.raises(ReferenceError, match="no installed runtime"):
+        site_run_record(named, published="2026-12-24", publish_local_unsigned=True)
+    new["comparison"] = compared
+    with pytest.raises(ReferenceError, match="compared with a kit arm"):
+        site_run_record(new, published="2026-12-24", publish_local_unsigned=True)
+
+
+def test_records_that_the_reader_refuses_are_not_written(tmp_path):
+    path = tmp_path / "records.jsonl"
+    path.write_text("kept\n")
+    with pytest.raises(ValueError):
+        write_records(path, [{"kind": "attempt"}])
+    assert path.read_text() == "kept\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["records.jsonl"]
+
+
 # -- stored queue attempts -------------------------------------------------------------
 
 
@@ -528,6 +597,12 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
             infra_kind="rate_limit",
         ),
         _queue_row(reference, cits[9], tmp_path, attempt=2, run_id="enc-x"),
+        # Records without an encoder call are notes, also on the pins.
+        *(
+            _queue_row(reference, cits[9], tmp_path, outcome=outcome, run_name=outcome)
+            for outcome, kind in QUEUE_OUTCOME_CLASSES.items()
+            if kind == "note"
+        ),
         # A row of an old schema with an unknown outcome is left out.
         {"schema": "old/v0", "citation": cits[0], "outcome": "legacy_name"},
     ]
@@ -552,6 +627,7 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
         "pin:corpus": 1,
         "pin:attempt": 3,
         "infra": 2,
+        "note": 3,
     }
     none, _ = stored_outcomes(
         rows, reference, encoder_version="0.2.2446", policy_tree_of=lambda _c: "0" * 40
@@ -694,6 +770,151 @@ def test_build_run_infra_attempt_is_not_a_measurement(tmp_path, reference):
     assert row["infra_attempts"] == 1 and row["units_measured"] == 0
 
 
+def _stop(run_dir, citation, *, mode="enforce", source=True, sql=None, **timing):
+    """The folder of an attempt that the encoder's own gate recorder ended."""
+    attempt = run_dir / "attempts" / citation.replace("/", "-")
+    (attempt / "generated").mkdir(parents=True)
+    gate = evaluate_pre_encode_gate(
+        GateSource(citation, citation, "A household must apply.") if source else None,
+        mode=mode,
+        repealed_reason=None if source else "repealed",
+        incomplete_context=IncompleteContext("us/a/page", 99_999),
+    )
+    args = SimpleNamespace(
+        citation=citation, backend="codex", db=attempt / "encodings.db", sync=False
+    )
+    with pytest.raises(SystemExit) as ended:
+        cli._record_pre_encode_gate_block(
+            args, gate, model="m", live_run=SimpleNamespace(finish=lambda *_a, **_k: 0)
+        )
+    if sql:
+        with sqlite3.connect(attempt / "encodings.db") as connection:
+            connection.execute(sql)
+    (attempt / "eval-results.json").write_text("[]")
+    values = {
+        "start_local": "2026-12-19T02:00:00-0500",
+        "wall_s": 6.0,
+        "exit_code": ended.value.code,
+        "timed_out_outer": False,
+        "model_calls": 0,
+        "rate_auth_signals": [],
+    }
+    (attempt / "timing.json").write_text(json.dumps({**values, **timing}))
+    return attempt
+
+
+@pytest.fixture
+def no_run_log(monkeypatch):
+    monkeypatch.setenv("AXIOM_ENCODE_DISABLE_RUN_LOG", "1")
+
+
+def test_a_stop_before_a_model_call_is_no_attempt(tmp_path, reference, no_run_log):
+    passing = "us/statute/42/1382b/a/12"
+    stopped = next(c for c in reference.citations if c != passing)
+    run_dir = _make_run(tmp_path, reference, passing)
+    _stop(run_dir, stopped)
+    texts = {c: f"text of {c}" for c in reference.citations}
+    run = build_run(run_dir, reference, MANIFEST, texts)
+    write_records(run_dir / "records.jsonl", run.records)
+    outcome = {o.citation: o for o in run.outcomes}[stopped]
+    assert outcome.status == "context_incomplete" and outcome.correct is None
+    assert outcome.attempts == outcome.infra_attempts == 0
+    assert outcome.note.startswith("context_incomplete: the other blocks of this")
+    row = _row(reference, run.outcomes, "0.2.2461")
+    assert row["context_incomplete"] == 1
+    assert row["units_measured"] == row["attempts"] == row["gate_passes"] == 1
+    # The unit is out of the pair whichever of the two rows has the stop.
+    other = _row(reference, _outcomes(reference, {passing}), "0.2.2470")
+    for pair in (compare_rows(row, other), compare_rows(other, row)):
+        assert pair["gate_pass"]["paired_units"] == pair["correct"]["paired_units"] == 1
+
+
+@pytest.mark.parametrize(
+    "options, status",
+    [
+        ({"exit_code": 0}, "error"),
+        ({"exit_code": -9, "timed_out_outer": True}, "timeout"),
+        ({"model_calls": 1}, "error"),
+        ({"mode": "report"}, "error"),  # the finding is not enforced
+        ({"source": False}, "error"),  # stopped by another check
+        ({"sql": "update encoding_runs set generation_attempt_count = 1"}, "error"),
+        ({"sql": "update encoding_runs set generation_attempt_count = null"}, "error"),
+        ({"sql": "update encoding_runs set citation = 'us/other'"}, "error"),
+        ({"sql": "update encoding_runs set outcome_json = '{'"}, "error"),
+        ({"sql": "update encoding_runs set outcome_json = null"}, "error"),
+        ({"sql": "insert into encoding_runs (id) values ('second')"}, "error"),
+        ({"sql": "delete from encoding_runs"}, "error"),
+        ({"sql": "drop table encoding_runs"}, "error"),
+        (
+            {
+                "sql": "update encoding_runs set outcome_json = replace(outcome_json, "
+                "'pre_encode_blocked', 'standalone_failed')"
+            },
+            "error",
+        ),
+        ({"rate_auth_signals": ["status 429"]}, "infra"),
+    ],
+)
+def test_a_stop_without_the_full_proof_stays_an_error(
+    tmp_path, reference, no_run_log, options, status
+):
+    citation = "us/statute/42/1382b/a/12"
+    attempt = _stop(tmp_path, citation, **options)
+    record, _ = attempt_record(
+        attempt, unit_obj={"citation": citation}, common={}, attempt=1
+    )
+    assert record["kind"] == "attempt" and record["exit"]["status"] == status
+
+
+def test_a_failed_encode_with_an_attempt_stays_an_error(
+    tmp_path, reference, no_run_log
+):
+    citation = "us/statute/42/1382b/a/12"
+    attempt = _stop(tmp_path, citation)
+    build = {"unit_obj": {"citation": citation}, "common": {}, "attempt": 1}
+    assert attempt_record(attempt, **build)[0]["kind"] == "note"
+    # An EvalResult means that a model was called, whatever the database says.
+    results = attempt / "eval-results.json"
+    results.write_text(json.dumps([{"metrics": None, "error": "no artifact"}]))
+    assert attempt_record(attempt, **build)[0]["exit"]["status"] == "error"
+    results.write_text("[]")
+    (attempt / "encodings.db").unlink()
+    assert attempt_record(attempt, **build)[0]["exit"]["status"] == "error"
+    assert not (attempt / "encodings.db").exists()
+
+
+def test_cli_reference_folds_a_run_with_stops(
+    tmp_path, reference, monkeypatch, no_run_log, capsys
+):
+    """A stop is final: only a unit that never ran makes the row partial."""
+    passing, never_run, *stopped = reference.citations
+    run_dir = _make_run(tmp_path, reference, passing)
+    for citation in stopped:
+        _stop(run_dir, citation)
+    monkeypatch.setattr(
+        encodebench_cli,
+        "load_corpus_texts",
+        lambda _p, wanted: {c: f"text of {c}" for c in wanted},
+    )
+    ledger = tmp_path / "ledger.jsonl"
+    argv = ["reference", "--reference", str(REFERENCE), "--ledger", str(ledger)]
+    argv += ["--suite-manifest", str(MANIFEST), "--corpus", str(tmp_path)]
+    argv += ["--run-dir", str(run_dir)]
+    assert encodebench_cli.main(argv) != 0
+    assert "1 units are not measured yet" in capsys.readouterr().err
+    _stop(run_dir, never_run)
+    capsys.readouterr()
+    # only the starts are open now: this test has no corpus release
+    assert encodebench_cli.main(argv) != 0
+    assert "the starts are not measured" in capsys.readouterr().err
+    assert encodebench_cli.main([*argv, "--allow-partial"]) == 0
+    assert json.loads(capsys.readouterr().out)["context_incomplete"] == 39
+    (row,) = read_ledger(ledger)
+    assert row["units_measured"] == 1
+    with pytest.raises(ReferenceError, match="39 units were not measured"):
+        site_run_record(row, published="2026-12-19", publish_local_unsigned=True)
+
+
 def test_cli_reference_folds_a_run(tmp_path, reference, monkeypatch):
     citation = "us/statute/42/1382b/a/12"
     run_dir = _make_run(tmp_path, reference, citation)
@@ -779,6 +1000,92 @@ def test_runner_rate_signals_read_error_channels_only(runner, tmp_path):
     )
     (tmp_path / "console.log").write_text("finding: the rate limit of 20 hours\n")
     assert runner.rate_auth_signals(tmp_path) == ["http 429", "too many requests"]
+
+
+@pytest.fixture(params=["auth.json", "auth.lock"])
+def codex_stop(request, tmp_path, monkeypatch):
+    """The encoder's own line for a Codex login it could not use."""
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "auth.json").write_text('{"tokens": {"refresh_token": "made-up"}}')
+    if request.param == "auth.lock":
+        (home / "auth.lock").mkdir()
+    target = tmp_path / "eval-home"
+    if request.param == "auth.json":
+        target.mkdir()
+        (target / "auth.json").touch()
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    with pytest.raises(evals.CodexLoginLinkError, match=request.param) as stopped:
+        evals._prepare_codex_eval_home(target)
+    return str(stopped.value)
+
+
+def test_runner_reads_a_codex_stop_at_the_start_of_a_line_only(
+    runner, tmp_path, codex_stop
+):
+    console = tmp_path / "console.log"
+    console.write_text(f"finding: {codex_stop}\n")
+    assert runner.rate_auth_signals(tmp_path) == []
+    console.write_text(f"Runner: codex\n{codex_stop}\n")
+    assert runner.rate_auth_signals(tmp_path) == ["codex was not started"]
+
+
+def test_a_codex_stop_is_not_a_measurement(
+    runner, reference, tmp_path, monkeypatch, codex_stop
+):
+    """The run stops, keeps no measured attempt, and a resume runs the unit again."""
+    args, _ = _attempt_args(runner, tmp_path, None)
+    run_dir = Path(args.run_dir)
+    run_dir.mkdir()
+    state = {
+        "encoder_version": "0.2.2495",
+        "encoder_commit": "a" * 40,
+        "codex_bin_sha256": reference.pins["runner"]["cli_sha256"],
+        "engine_commit": reference.pins["rules_engine"]["commit"],
+        "policy_commit": reference.pins["policy"]["commit"],
+        "reference_sha256": reference.sha256,
+        "suite_manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+    }
+    (run_dir / "freeze.json").write_text(
+        json.dumps({"run_id": "reference-test", "state": state})
+    )
+    monkeypatch.setattr(runner, "current_state", lambda _args, _pins: state)
+    monkeypatch.setattr(runner, "subscription_check", lambda _args: None)
+    monkeypatch.setattr(
+        runner, "queue_check", lambda _a: {"queue_processes": 0, "queue_mode": "idle"}
+    )
+    monkeypatch.setattr(runner.signal, "signal", lambda *_args: None)
+    started = []
+    real = subprocess.Popen
+
+    @hides_environment
+    def fake(cmd, *a, **kw):
+        if any(str(part).endswith("wrapper.py") for part in cmd):
+            started.append(cmd[cmd.index("encode") + 1])
+            # The wrapper dumps its empty result list when the encode stops.
+            script = 'echo "[]" > eval-results.json; echo "$1" >&2; exit 1'
+            cmd = ["/bin/sh", "-c", script, "sh", codex_stop]
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", fake)
+    first, second = reference.citations[:2]
+    argv = ["run", "--runtime", args.runtime, "--run-dir", args.run_dir]
+    argv += ["--corpus", "c", "--engine", "e", "--policy-repo", "p"]
+    argv += ["--tmp-root", args.tmp_root, "--only", f"{first},{second}"]
+
+    assert runner.main(argv) == 3
+    assert started == [first]
+    assert list((run_dir / "attempts").iterdir()) == []
+    assert runner.main(argv) == 3
+    assert started == [first, first]
+
+    texts = {c: f"text of {c}" for c in reference.citations}
+    run = build_run(run_dir, reference, MANIFEST, texts)
+    outcome = {o.citation: o for o in run.outcomes}[first]
+    assert outcome.status == "infra" and outcome.correct is None
+    assert outcome.infra_attempts == 2
+    exits = [r["exit"] for r in run.records if r["kind"] == "attempt"]
+    assert [e["infra_kind"] for e in exits] == ["setup", "setup"]
 
 
 def test_runner_prepare_policy_is_deterministic(runner, tmp_path):
