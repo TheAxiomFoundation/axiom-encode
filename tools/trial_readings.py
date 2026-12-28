@@ -12,7 +12,14 @@ from pathlib import Path
 import yaml
 
 from axiom_encode import program_assemble as pa
-from axiom_encode.program_compiled import CompileError, Tools, compile_program
+from axiom_encode.program_compiled import (
+    DERIVED,
+    PARAMETER,
+    RELATION,
+    CompileError,
+    Tools,
+    compile_program,
+)
 from axiom_encode.program_readings import other_readings
 from axiom_encode.program_years import Years, load_years
 
@@ -67,7 +74,7 @@ def kind_of(slot: str, reason: str, every: pa.Loaded) -> str:
     """The form of a difference, without a name and without a day."""
 
     form = re.sub(r"\d{4}-\d{2}-\d{2}", "DAY", reason)
-    form = re.sub(r"[\w/:.#-]+ \((asked|a rule|a relation)( of each \w+)?\)", r"NAME (\1)", form)
+    form = re.sub(r"[\w/:.#-]+ \((asked|a rule|a relation)( of each [\w/:.#-]+)?\)", r"NAME (\1)", form)
     form = re.sub(r"(NAME \([a-z ]+\))(, \1)+", r"\1, more", form)
     form = re.sub(r"address \S+", "address NAME", form)
     names = {rule.ref: rule for file in every.modules.values() for rule in file.rules}
@@ -77,6 +84,7 @@ def kind_of(slot: str, reason: str, every: pa.Loaded) -> str:
 
 
 kinds: Counter = Counter()
+forms: Counter = Counter()
 total = dict.fromkeys(("programs", "rules", "stated", "added", "set", "other", "refused"), 0)
 piece, pieces = map(int, (sys.argv[4] if len(sys.argv) > 4 else "0/1").split("/"))
 given = [one for one in sorted((root / "programs").rglob("*.yaml")) if "tariff" not in str(one)]
@@ -116,7 +124,11 @@ for file in given[piece::pieces]:
             if one in every.modules
             for rule in every.modules[one].rules
         )
-        for one in other_readings(program, every, own):
+        for file_ in every.scoped:
+            for _, form in modules[file_].other_forms if file_ in modules else ():
+                forms[form] += 1
+        items = {(table, name) for table in (PARAMETER, DERIVED, RELATION) for name in own}
+        for one in other_readings(program, every, items):
             if stated_by_the_program(one.reason, own):
                 count["stated"] += 1
             elif one.reason.endswith("no file states it") and "#" not in one.slot:
@@ -132,3 +144,5 @@ for file in given[piece::pieces]:
 print("ALL", *(f"{key} {n}" for key, n in total.items()))
 for form, n in kinds.most_common():
     print("KIND", n, form)
+for form, n in forms.most_common():
+    print("FORM", n, form)
