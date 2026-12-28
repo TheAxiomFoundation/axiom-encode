@@ -1068,3 +1068,205 @@ def test_the_git_reader_refuses_a_host_or_user_that_starts_with_a_dash(
 
     with pytest.raises(QueueError, match="invalid git remote"):
         GitFetchStore(remote, cache_dir=tmp_path / "cache")
+
+
+# ------------------------------------------- members of an assigned package
+
+DOC = base.cite("doc")
+
+
+def export_rows(queue, **kwargs) -> list[dict[str, str]]:
+    """The rows of the export's TSV, read by the header like machine 1's
+    filter, after a check that ``# rows: N`` is the number of rows."""
+
+    from axiom_encode.encode_queue.cli import export_tsv
+
+    # No person: the call that main has too, so a known-bad test fails on
+    # main by its assertion, not by the new argument.
+    kwargs = {k: v for k, v in kwargs.items() if v is not None}
+    lines = export_tsv(queue.central_attempts(**kwargs)).splitlines()
+    [count] = [x for x in lines if x.startswith("# rows: ")]
+    body = [x for x in lines if not x.startswith("#")]
+    header = body[0].split("\t")
+    rows = [dict(zip(header, x.split("\t"), strict=True)) for x in body[1:]]
+    assert int(count.removeprefix("# rows: ")) == len(rows)
+    return rows
+
+
+def classes(rows: list[dict[str, str]]) -> dict[str, str]:
+    by = {r["unit"]: r["class"] for r in rows}
+    assert len(by) == len(rows)  # one row per unit: no duplicate
+    return by
+
+
+def test_the_export_names_a_ready_member_of_an_assigned_package(store):
+    """Known-bad: main's export left out a ready member of a package assigned
+    to another person, so a filter that reads the export let it through while
+    ``queue check`` and a direct claim refuse it."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A], "tanf-us-az": [f"{DOC}/p1", f"{DOC}/p2"]})
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    rows = export_rows(queue)
+    assert classes(rows) == {
+        f"{DOC}/p1": "central-assigned",
+        f"{DOC}/p2": "central-assigned",
+    }
+    row = rows[0]
+    assert row["match"] == "tree"
+    assert "package tanf-us-az" in row["reason"]
+    assert "assigned to carol" in row["reason"]
+    assert queue.check(f"{DOC}/p1")["free"] is False
+    # A ready member of a package with no assignee is no row.
+    assert queue.check(A)["free"] is True
+    queue.set_package_policy("tanf-us-az", person="alice", unassign=True)
+    assert export_rows(queue) == []
+
+
+def test_the_readers_own_assignment_is_no_row(store):
+    """As ``check --person``: a member of a package assigned to the reader is
+    no row for its assignment; one assigned to another person is."""
+
+    queue = make_queue(store)
+    seed(queue, {"tanf-us-az": [f"{DOC}/p1"], "wic-us-az": [B]})
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    queue.set_package_policy("wic-us-az", person="alice", assigned_to="bob")
+    assert classes(export_rows(queue)) == {
+        f"{DOC}/p1": "central-assigned",
+        B: "central-assigned",
+    }
+    assert classes(export_rows(queue, person="carol")) == {B: "central-assigned"}
+    assert classes(export_rows(queue, person="bob")) == {
+        f"{DOC}/p1": "central-assigned"
+    }
+    assert len(export_rows(queue, person="dave")) == 2
+    with pytest.raises(QueueError):
+        queue.central_attempts(person="a b")
+
+
+def test_an_attempted_member_of_an_assigned_package_keeps_its_row(store):
+    """A member with a row already keeps its row and class, also for the
+    assignee; only a plain ready member gets the assigned row."""
+
+    queue = make_queue(store)
+    members = [f"{DOC}/{n}" for n in ("encoding", "refused", "released", "new")]
+    seed(queue, {"tanf-us-az": members})
+    encoding, refused, released, new = members
+    leases = {x["citation"]: x["lease_id"] for x in claim(queue, count=3)}
+    queue.heartbeat({encoding: leases[encoding]}, encoding=True, **base.ME)
+    queue.report(
+        refused, "refused", lease_id=leases[refused], category="x/y", **base.ME
+    )
+    queue.release(released, leases[released], **base.ME)
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    assert classes(export_rows(queue)) == {
+        encoding: "central-encoding",
+        refused: "central-refused",
+        released: "central-assigned",
+        new: "central-assigned",
+    }
+    assert classes(export_rows(queue, person="carol")) == {
+        encoding: "central-encoding",
+        refused: "central-refused",
+    }
+
+
+def test_the_cli_export_takes_the_readers_person(tmp_path, capsys, clock):
+    store_dir = tmp_path / "q"
+    queue = make_queue(base.LocalFileStore(store_dir, clock=clock))
+    seed(queue, {"tanf-us-az": [f"{DOC}/p1"]})
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    argv = ["--store-dir", str(store_dir), "attempts", "export", "--format", "tsv"]
+    assert base.run_queue(argv) == 0
+    text = capsys.readouterr().out
+    assert "# rows: 1" in text.splitlines()
+    assert f"{DOC}/p1\tcentral-assigned\t" in text
+    assert base.run_queue([*argv, "--person", "carol"]) == 0
+    text = capsys.readouterr().out
+    assert "# rows: 0" in text.splitlines() and "central-assigned" not in text
+
+
+def related(row: str, citation: str) -> bool:
+    """A ``tree`` row blocks its unit, every unit above it and below it."""
+
+    return (
+        row == citation
+        or citation.startswith(row + "/")
+        or row.startswith(citation + "/")
+    )
+
+
+def test_the_export_blocks_exactly_what_check_calls_not_free(store, clock):
+    """Known-bad on main (a ready member of an assigned package): for every
+    unit of a synthetic queue, its parents, a child and units outside, and
+    for every reader, a tree row of the export applies to the unit exactly
+    when ``queue check`` with that person says it is not free.
+
+    The queue has an unassigned package in every lease state, assigned
+    packages (one paused, one ``one_attempt``, one with an expired
+    ``reserved`` lease), units nested across packages (``e``, ``e/sec``,
+    ``e/sec/p``) and a live direct claim outside the queue."""
+
+    queue = make_queue(store)
+    snap = [f"{DOC}/{n}" for n in ("ready", "leased", "refused", "encoding")]
+    tanf = [f"{B}/p1", f"{B}/p2"]
+    wic = [f"{C}/x/once", f"{C}/y"]
+    nested = base.cite("e")
+    seed(
+        queue,
+        {
+            "snap-us-az": snap,
+            "tanf-us-az": tanf,
+            "wic-us-az": wic,
+            "medicaid-us-az": [nested],
+            "ccdf-us-az": [f"{nested}/sec", f"{base.cite('f')}/once"],
+            "liheap-us-az": [f"{nested}/sec/p", base.cite("g")],
+        },
+    )
+    ready, _leased, refused, encoding = snap
+    leases = {
+        x["citation"]: x["lease_id"]
+        for x in claim(queue, package="snap-us-az", count=4)
+    }
+    queue.release(ready, leases[ready], **base.ME)  # plain ready again
+    queue.report(
+        refused, "refused", lease_id=leases[refused], category="x/y", **base.ME
+    )
+    queue.heartbeat({encoding: leases[encoding]}, encoding=True, **base.ME)
+    # A reserved lease in a package assigned later, which then expires.
+    [short] = claim(queue, package="tanf-us-az", count=1, lease_seconds=60)
+    assert short["citation"] == tanf[0]
+    clock.advance(600)
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    queue.set_package_policy("wic-us-az", person="alice", assigned_to="bob")
+    queue.set_package_policy(
+        "ccdf-us-az", person="alice", assigned_to="erin", one_attempt=True
+    )
+    queue.set_package_policy("liheap-us-az", person="alice", assigned_to="frank")
+    queue.set_package_status("liheap-us-az", "paused", person="alice")
+    [lease] = queue.claim(
+        machine="m2", person="bob", encoder_version=V1, package="wic-us-az"
+    )
+    assert lease["citation"] in wic
+    outside = "us-nh/manual/dhhs/fam/600/601"
+    queue.init_claims(person="alice")
+    queue.claim_citation(
+        outside, machine="direct-line", person="bob", encoder_version=V1, hold_hours=6
+    )
+    units = {*snap, *tanf, *wic, nested, f"{nested}/sec", f"{nested}/sec/p"}
+    units.update([f"{base.cite('f')}/once", base.cite("g")])
+    for unit in list(units):
+        # Every parent that is a citation (``us-az/manual`` is not one).
+        units.update(x for x in model.citation_ancestors(unit) if x.count("/") >= 2)
+        units.add(f"{unit}/child")
+    units.update(
+        [outside, f"{outside}/a", "us-nh/manual/dhhs/fam/600", "us-nh/manual/x/y"]
+    )
+    for person in (None, "alice", "bob", "carol", "dave", "erin", "frank"):
+        rows = [r["unit"] for r in export_rows(queue, person=person)]
+        for unit in sorted(units):
+            blocked = any(related(row, unit) for row in rows)
+            free = queue.check(unit, person=person)["free"]
+            assert blocked is not free, (person, unit, rows)
+    # The reader's own packages leave rows out: the exemption is exercised.
+    assert len(export_rows(queue, person="erin")) < len(export_rows(queue))

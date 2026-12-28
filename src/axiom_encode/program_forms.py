@@ -10,15 +10,22 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
+from datetime import date
 from typing import Any
 
 import yaml
+
+#: Why another form is refused.
+NOT_FOLLOWED = "the assembler doesn't follow it, so no program loads the file"
+#: The kind of these refusals. A program with one isn't built.
+FORM = "form"
 
 FILE = frozenset("format module imports inputs rules".split())
 #: ``kind`` says that a file is a composition, which has a refusal of its own.
 MODULE = frozenset(
     "source_verification summary proof_validation status deferred_outputs "
-    "deferred_reason source_claims unsupported_reason status_reason kind".split()
+    "deferred_reason source_claims unsupported_reason interpretations "
+    "status_reason kind".split()
 )
 #: The keys of a rule of each kind.
 RULES = {
@@ -65,19 +72,27 @@ class _RuleFile(yaml.SafeLoader):
 
     def compose_node(self, parent: Any, index: Any) -> Any:  # type: ignore[override]
         event = self.peek_event()
-        if isinstance(event, yaml.AliasEvent):
-            self.signs.append(f"the alias {event.anchor}")
-        elif event.tag is not None:
-            self.signs.append(f"the tag {event.tag}")
         node = super().compose_node(parent, index)
-        if isinstance(node, yaml.MappingNode) and not isinstance(
-            event, yaml.AliasEvent
-        ):
+        if isinstance(event, yaml.AliasEvent):
+            return node  # Both put the same thing there, and it has been looked at.
+        if event.tag is not None:
+            self.signs.append(f"the tag {event.tag}")
+        if isinstance(node, yaml.MappingNode):
             keys = [str(key.value) for key, _ in node.value]
             twice = sorted({key for key in keys if keys.count(key) > 1})
             self.signs += [f"the key {key} twice" for key in twice]
             self.signs += ["the merge key <<"] * ("<<" in keys)
         return node
+
+
+def _day_as_written(file: _RuleFile, node: yaml.Node) -> date | str:
+    """PyYAML would make a date of other spellings, and stop at a day that isn't one."""
+
+    text = file.construct_scalar(node)
+    return date.fromisoformat(text) if _DAY.fullmatch(text) and is_a_day(text) else text
+
+
+_RuleFile.add_constructor("tag:yaml.org,2002:timestamp", _day_as_written)
 
 
 def _under(node: Any, key: str) -> list[Any]:
@@ -104,23 +119,37 @@ def _bare_formulas(file: Any) -> Iterator[tuple[str, str]]:
                     yield name, f"a formula that isn't text ({said})"
 
 
-def load_rule_file(text: bytes) -> tuple[Any, list[tuple[str, str]]]:
-    """What a file says, and what only its text shows: (rule, form) as in the other list."""
+def load_law_file(
+    text: bytes,
+) -> tuple[Any, tuple[tuple[str, str], ...], frozenset[str]]:
+    """What a file says for PyYAML, and (rule, form) of each form that isn't on the list.
+    A form of the file itself has no rule. Then every name that a rule of the file may
+    have: no program loads a file with such a form, but a reader may mean it.
+    """
 
     file = _RuleFile(text)
     try:
         if (node := file.get_single_node()) is None:
-            return None, []
+            return None, (), frozenset()
+        named = [
+            name for rule in _items(node, "rules") for name in _under(rule, "name")
+        ]
         # Before PyYAML makes values of the nodes: it follows a merge key there.
         shown = [*(("", sign) for sign in file.signs), *_bare_formulas(node)]
-        return file.construct_document(node), shown
+        data = file.construct_document(node)
     finally:
         file.dispose()
+    names = {str(name.value) for name in named}
+    if isinstance(data, Mapping):
+        shown += _other_forms(data)
+        rules = data.get("rules")
+        for rule in rules if isinstance(rules, list) else ():
+            # A merge key gives a rule its name for PyYAML alone.
+            names |= {str(rule.get("name"))} if isinstance(rule, Mapping) else set()
+    return data, tuple(dict.fromkeys(shown)), frozenset(names)
 
 
-def other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
-    """(rule, form) of each form of a file that isn't on the list; the file: no rule."""
-
+def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
     module, rules = data.get("module") or {}, data.get("rules") or []
     yield from (("", f"the key {key}") for key in data if key not in FILE)
     if isinstance(module, Mapping):
@@ -149,6 +178,9 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
     for key in _TEXTS:
         if key in rule and not isinstance(rule[key], str):
             yield f"a value of {key} that isn't text"
+        elif key == "entity" and not _NAME.fullmatch(rule.get(key, "none")):
+            # The engine copies it into a text of its own, where a line break counts.
+            yield "an entity that isn't one word"
     body, versions = rule.get(kind, {}), rule.get("versions", [])
     if not isinstance(body, Mapping) or not isinstance(versions, list):
         yield f"a {kind} or versions of another shape"
@@ -178,10 +210,24 @@ def _of_a_version(version: Mapping[Any, Any]) -> Iterator[str]:
     yield from (f"the key versions.{key}" for key in version if key not in VERSION)
     for key in ("effective_from", "effective_to"):
         day = version.get(key, "0001-01-01")
-        if not isinstance(day, str) or not _DAY.fullmatch(day):
+        if not isinstance(day, str) or not is_a_day(day):
             yield f"a value of {key} that isn't a day in quotes"
     if not isinstance(version.get("values", {}), Mapping):
         yield "values that aren't a table"
     # False and 0 are formulas.
     if all(version.get(key) in (None, "", {}) for key in _BODY):
         yield "a version without a formula or a table"
+
+
+def is_a_day(value: Any) -> bool:
+    """Whether it's written like 2026-01-31, and a day of the calendar."""
+
+    if value is None or type(value) is date:
+        return True
+    if not isinstance(value, str) or not _DAY.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
