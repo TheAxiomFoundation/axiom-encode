@@ -705,6 +705,9 @@ class ReplacedModule:
     # The checkout-relative path, with the jurisdiction directory.
     path: str
     content: str
+    # The rules that may carry a start; ``None``: every rule. An encode of one
+    # paragraph of a split names the rules of that paragraph (``split_offer``).
+    carried_names: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -743,7 +746,8 @@ class StartDateEvidence:
 
     ``replaced_module`` is the module of main that a reviewed replacement
     replaces (the replacement promotion, only while the signed manifest can
-    label the start, and a local replacement trial, which signs nothing;
+    label the start, a local replacement trial, and an encode of one paragraph
+    of a split, which gives the landed section; the last two sign nothing;
     ``None`` everywhere else). A start with no
     basis of its own may then have the basis ``carried``
     (:func:`replacement_carry_refusal`).
@@ -3778,6 +3782,8 @@ def replacement_carry_refusal(
     replaced = evidence.replaced_module
     if replaced is None:
         return "no replaced module was given"
+    if replaced.carried_names is not None and rule_name not in replaced.carried_names:
+        return f"the replaced section does not place `{rule_name}` in this unit"
     if not isinstance(start, date):
         return "it is not a readable date"
     if start == SCAFFOLD_START:
