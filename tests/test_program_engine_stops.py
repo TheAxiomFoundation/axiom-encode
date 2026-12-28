@@ -252,5 +252,21 @@ def test_what_the_engine_reads_in_another_way_is_refused(
     program.map()
     engine = real_program_tools.program_engine
     refused = _assemble(program, real_assembled_composer, engine).refusals
-    said = [one.reason for one in refused if one.op == "reading"]
-    assert any(reason.endswith(why) for reason in said), refused
+    [said] = [one.reason for one in refused if one.op == "reading"]
+    assert said.endswith(why)
+
+
+def test_an_open_version_is_read_alike(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    """This engine drops the first day of each of these, but not that of ``cap``."""
+
+    double = _rule("double", None, "Money", "cap * 2", kind="parameter", unit="USD")
+    grown = _yes("grown", "adult", entity="Person")
+    pay = _usd("pay", "sum(member_of_home.counted_pay)")
+    out = _usd("out", "if count_where(member_of_home, grown) > 0: double else: pay")
+    program.file("root", RELATION, _CAP, double, grown, pay, out)
+    program.map()
+    engine = real_program_tools.program_engine
+    refused = _assemble(program, real_assembled_composer, engine).refusals
+    assert [one for one in refused if one.op in ("reading", pa.NOT_BUILT)] == []
