@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        piece: ["5/8"]
+        piece: ["the two files with generated inputs"]
     timeout-minutes: 120
 
     steps:
@@ -75,7 +75,8 @@ jobs:
           PIECE: ${{ matrix.piece }}
         run: |
           set -euo pipefail
-          python3 -I trial/tools/trial_tests.py files "$PIECE" > files.txt
+          printf '%s\n' tests/test_source_completeness_manual_mask_fail_safe.py \
+            tests/test_source_completeness_fail_closed.py > files.txt
           wc -l < files.txt
           one() {
             out="$RUNNER_TEMP/$1$3"

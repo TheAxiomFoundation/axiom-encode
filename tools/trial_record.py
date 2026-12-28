@@ -11,6 +11,8 @@ import json
 import os
 from collections import Counter
 
+from hypothesis.internal.conjecture import providers
+
 from axiom_encode import checks
 from axiom_encode.harness import source_completeness
 
@@ -56,3 +58,6 @@ def recorded(*args, **more):
 
 
 source_completeness.analyze_complete_source_unit = recorded
+# Hypothesis also draws values from the project's own code, so more code gives other files.
+NONE = providers.Constants()
+providers._get_local_constants = lambda: NONE
