@@ -79,6 +79,7 @@ class Rates:
     output_per_million: float
     cache_read_per_million: float
     cache_create_per_million: float
+    max_input_tokens: int | None = None
 
 
 def load_rates(path: Path) -> tuple[dict[str, Rates], dict]:
@@ -95,6 +96,7 @@ def load_rates(path: Path) -> tuple[dict[str, Rates], dict]:
             output_per_million=float(raw.get("output_per_million", 0.0)),
             cache_read_per_million=float(raw.get("cache_read_per_million", 0.0)),
             cache_create_per_million=float(raw.get("cache_create_per_million", 0.0)),
+            max_input_tokens=raw.get("max_input_tokens"),
         )
     meta = {
         "version": data.get("version"),
@@ -174,18 +176,24 @@ def _parse_call(
     error = None
     if isinstance(json_result, dict) and isinstance(json_result.get("error"), dict):
         error = str(json_result["error"].get("message") or "error")
+    input_tokens = _int(usage.get("input_tokens"))
+    cache_read = _int(
+        input_details.get("cached_tokens") or usage.get("cache_read_input_tokens")
+    )
+    cache_creation = _int(
+        usage.get("cache_creation_input_tokens")
+        or usage.get("cache_write_tokens")
+        or input_details.get("cache_write_tokens")
+    )
+    if payload.get("provider") == "anthropic":
+        # Claude reports uncached input separately from cache reads and writes.
+        input_tokens += cache_read + cache_creation
     return Attempt(
         trace_path=str(trace_path),
         model=model,
-        input_tokens=_int(usage.get("input_tokens")),
-        cache_read_tokens=_int(
-            input_details.get("cached_tokens") or usage.get("cache_read_input_tokens")
-        ),
-        cache_creation_tokens=_int(
-            usage.get("cache_creation_input_tokens")
-            or usage.get("cache_write_tokens")
-            or input_details.get("cache_write_tokens")
-        ),
+        input_tokens=input_tokens,
+        cache_read_tokens=cache_read,
+        cache_creation_tokens=cache_creation,
         output_tokens=_int(usage.get("output_tokens")),
         reasoning_tokens=_int(output_details.get("reasoning_tokens")),
         error=error,
@@ -196,6 +204,11 @@ def _parse_call(
 def attempt_cost_usd(attempt: Attempt, rates: Rates | None) -> float | None:
     """Total cost mirroring ``estimate_usage_cost_breakdown``'s total."""
     if rates is None or not attempt.has_usage:
+        return None
+    if (
+        rates.max_input_tokens is not None
+        and attempt.input_tokens > rates.max_input_tokens
+    ):
         return None
     non_cached_input = max(
         attempt.input_tokens
@@ -239,11 +252,16 @@ def render_markdown(
     total = 0.0
     unpriced: set[str] = set()
     missing_usage = 0
+    over_range = 0
     for attempt in attempts:
-        cost = attempt_cost_usd(attempt, rates_for_model(models, attempt.model))
+        rates = rates_for_model(models, attempt.model)
+        cost = attempt_cost_usd(attempt, rates)
         if not attempt.has_usage and (attempt.model or attempt.call_number):
             missing_usage += 1
             cost_cell = "no usage read"
+        elif cost is None and rates is not None and attempt.has_usage:
+            over_range += 1
+            cost_cell = "over priced range"
         elif cost is None:
             if attempt.has_usage:
                 unpriced.add(attempt.model or "?")
@@ -263,6 +281,10 @@ def render_markdown(
         )
     lines.append("")
     lines.append(f"**Priced total: ${total:.4f}**")
+    if over_range:
+        lines.append(
+            f"Calls over priced range: {over_range}. Their cost isn't in the total."
+        )
     if missing_usage:
         lines.append(
             f"Rows without readable usage: {missing_usage}. "
