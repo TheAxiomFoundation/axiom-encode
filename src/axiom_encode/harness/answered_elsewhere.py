@@ -138,11 +138,13 @@ def questions(row):
         words = {"items": _items(by), "join": by["join"], "result": by["result"]}
         words |= {"cases": _CASES[by["join"]], "other": "", "this": "the list met"}
         words |= {"met": "holds" if by["effect"] == "raises" else "doesn't hold"}
-        words["these"] = "the list, or on one of its items,"
+        words["these"] = (
+            "the list, on one of its items, or on the result of the question before this one,"
+        )
     else:
         words = {"address": address(row), "citation_path": by["citation_path"]}
         words |= {"other": ", the other file", "this": "the output"}
-        words["these"] = "this sentence, or on the list under it,"
+        words["these"] = "any result of the question before this one"
     return [question.format(**words) for question in _QUESTIONS[by["demand"]]]
 
 

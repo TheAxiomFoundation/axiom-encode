@@ -835,6 +835,7 @@ def test_the_reviewer_is_asked_for_the_direction_of_the_list(listed):
 def test_the_reviewer_is_asked_for_what_the_file_leaves_out(row):
     asked = " ".join(row["reviewer_must_verify"])
     assert "that the file leaves out?" in asked
+    assert "of the question before this one" in asked
     assert "beside each the file's own fact or rule for it" in asked
     assert "a day that a formula compares with" in asked
 
