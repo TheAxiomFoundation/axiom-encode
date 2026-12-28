@@ -18,6 +18,9 @@ from axiom_encode import program_assemble as pa
 from axiom_encode.program_year_join import CHECKOUT_RULE_PATH, stage_joined_checkout
 from axiom_encode.program_years import Years, load_years
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.program_stand_in import (
+    without_the_tools,  # noqa: F401
+)
 from tests.test_program_assemble import _rule, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
