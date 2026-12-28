@@ -119,6 +119,8 @@ def test_the_measure_of_a_declared_type() -> None:
         ('part == "more"', {"part"}),
         ("max(0, part) + max", {"part", "max"}),
         ("sum(members.pay) + len(others)", {"members", "pay", "others"}),
+        ("len(members.pay) + part", {"members", "part"}),
+        ("len(members.pay) + sum(members.pay)", {"members", "pay"}),
         ("count_where(members, passes) > least", {"members", "passes", "least"}),
         ("if yes: one else: table[two]", {"yes", "one", "table", "two"}),
         ("((", None),
