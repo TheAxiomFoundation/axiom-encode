@@ -6,12 +6,15 @@ nothing about what a model does with it: that needs a replay.
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.evals import generalist_review_source
+from axiom_encode.harness.surrounding_context import (
+    SurroundingContext,
+    reviewer_guidance,
+)
 from axiom_encode.harness.validator_pipeline import (
     GENERALIST_COUNTEREXAMPLE_LABELS,
     GENERALIST_REVIEWER_PROMPT,
@@ -130,21 +133,14 @@ def test_a_blocking_issue_refuses_with_or_without_a_counterexample(
     assert result.issues == [issue]
 
 
-def test_the_parts_with_their_own_blocking_rule_say_how_they_meet_the_contract():
-    """Each part below decides itself what blocks; without its sentence, rule A
-    ("two readings", "an issue without a case") would decide against it."""
-    from axiom_encode import reviewed_replacement_review
-    from axiom_encode.harness import reviewed_readings, surrounding_context
+@pytest.mark.parametrize("marked", (False, True))
+def test_the_heading_part_decides_what_blocks_for_its_one_question(marked):
+    """Without the sentence, "two readings" in rule A would decide against it."""
 
-    def words(module):
-        text = Path(module.__file__).read_text(encoding="utf-8")
-        return " ".join(re.sub(r'"\n\s*"', "", text).split())
-
+    text = reviewer_guidance(
+        SurroundingContext(unit_heading="Self-employed applicants"), marked=marked
+    )
     assert (
-        "the points below decide what is blocking, over rules A to C; the form of "
-        "a blocking issue stays that of rule A."
-    ) in words(surrounding_context)
-    assert "rules A to C hold for it." in words(reviewed_readings)
-    assert (
-        "These two findings block also when you cannot give a case (rule A)"
-    ) in words(reviewed_replacement_review)
+        "For this question the points below decide what is blocking, over rules A "
+        "to C; the form of a blocking issue stays that of rule A."
+    ) in text

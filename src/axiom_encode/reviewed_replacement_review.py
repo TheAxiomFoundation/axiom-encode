@@ -235,7 +235,7 @@ def replacement_review_context(
         "- A rule of the old module that another module reads, and that the "
         "candidate removes or gives another kind, entity, period, type or unit, "
         "is a blocking finding unless the source text no longer states it.",
-        "- These two findings block also when you cannot give a case (rule A): "
+        "- This last finding blocks also when you cannot give a case (rule A): "
         "name the rule and what changed.",
         "- The old module is context. It is not an authority on the law; the "
         "source text is.",

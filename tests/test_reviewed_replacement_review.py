@@ -104,6 +104,12 @@ def test_the_context_carries_the_whole_old_module_and_the_difference(case):
         old_companion=case["old_companion"],
         check_report=case["check_report"],
     )
+    # A changed rule that another module reads often has no wrong result to show.
+    assert (
+        "is a blocking finding unless the source text no longer states it.\n"
+        "- This last finding blocks also when you cannot give a case (rule A): "
+        "name the rule and what changed.\n"
+    ) in context
     assert case["old_rulespec"].decode().rstrip("\n") in context
     assert OLD_TEST.decode().rstrip("\n") in context
     assert '"name": "limit_rate"' in context  # the behaviour change
