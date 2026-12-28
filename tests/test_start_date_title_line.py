@@ -49,7 +49,47 @@ BARE = [
     ("Executive Order 14389 of February 20, 2026", "2026-02-20"),
     ("Memorandum of July 23, 2026", "2026-07-23"),
 ]
+BARE += [
+    # A long list of memos on one line, and other forms of the number of a notice.
+    (
+        " ; ".join(f"IM-{n} September 21, {n + 1990}" for n in range(9, 34)),
+        "2005-09-21",
+    ),
+    ("BEM 402 1 of 9 WIDOW(ER)S BPB 2024- wrk001BPB 2024-001 1-1-2024", "2024-01-01"),
+    ("the item (BPB 2026-002 1-1-2026) and then", "2026-01-01"),
+    ("Change Notice #02-2024 October 01, 2024 A. The unit", "2024-10-01"),
+    ("Change No. 02-24, October 01, 2024 A. The unit", "2024-10-01"),
+    ("Change #02\u20132024 October 01, 2024 the unit", "2024-10-01"),
+    ("IM\u201165 (July 12, 2023) says", "2023-07-12"),
+    ("DES/AF3 (7/1/2006)", "2006-07-01"),
+    ("RFT 260 6 of 85 ISSUANCE TABLE RFB 2026-007 10-1-2026 the rest", "2026-10-01"),
+    ("A-116 When It Will Not Apply MSManual 08/29/22 A participant", "2022-08-29"),
+    ("G-170 Disability MS Manual 01/01/14 Verification of it", "2014-01-01"),
+    ("It ends. 5412 Third Party SNAP Manual 07/01/03 A beneficiary", "2003-07-01"),
+    ("4420 The worker must use the SNAP Manual 10/01/08 The items", "2008-10-01"),
+    # Other titles: every form of a date, a long title, and a line above.
+    ("Definition of a Resource 1 July 1997", "1997-07-01"),
+    ("Section 5 January 1, 2024", "2024-01-01"),
+    ("Family Automated Tool And Plan " * 4 + "July 1, 1997", "1997-07-01"),
+    ("Assets | Definition 07/01/97", "1997-07-01"),
+    ("Definition of a Resource 07/01/97 Page 3 of 9", "1997-07-01"),
+    ("The worker must act before the case ends\nDefinition 2 07/01/97", "1997-07-01"),
+    ("The unit has an effective date.\nDefinition 2 07/01/97", "1997-07-01"),
+    ("Effective Date\n\nDefinition 2 07/01/97", "1997-07-01"),
+]
+WORDS = (
+    "Effective,Eff.,In Effect,Takes Effect,Operative,In Force,Entry Into Force:,"
+    "Valid From:,Applicable,Revised,Rev.,Reissued,Issued,Issue,Amended,"
+    "Amendment,Adopted,Updated,Date:,Dated,Published,Approved,Enacted,Beginning,"
+    "Starting,Commencing,As Of,Since,After"
+).split(",")
 SAID = [
+    *((f"Benefit Rates {word} July 1, 1997", "1997-07-01") for word in WORDS),
+    *(
+        (f"Limits and {word} Date\nDefinition 2 07/01/97", "1997-07-01")
+        for word in ("Effective", "Issue", "Revision", "Beginning")
+    ),
+    ("Revised SNAP MANUAL 07/01/02 The unit", "2002-07-01"),
     ("OMTL-574 Supplemental Nutrition Assistance Program R. 4/1/2021", "2021-04-01"),
     ("OMTL-633 Supplemental Nutrition Assistance Program R.10/1/23", "2023-10-01"),
     ("Effective Date: May 19, 2022", "2022-05-19"),
@@ -78,7 +118,16 @@ SAID = [
     ("Change the 5-2016 October 1, 2016 rule", "2016-10-01"),
     ("4420 Household Goods SNAP Manual Revised 10/01/08 The items", "2008-10-01"),
     ("4420 Household Goods Revised SNAP Manual 10/01/08 The items", "2008-10-01"),
-    ("4420 The worker must use the SNAP Manual 10/01/08 The items", "2008-10-01"),
+    ("SNAP Income Limits October 1, 2025\nthrough September 30, 2026", "2025-10-01"),
+    ("SNAP Income Limits October 1, 2025 \u2013\nSeptember 30, 2026", "2025-10-01"),
+    ("SNAP Manual October 1, 2025, to September 30, 2026", "2025-10-01"),
+    ("| Household Size | October 1, 2025 |\n| 1 | $298 |", "2025-10-01"),
+    ("on the later of\u2014\n(1) July 1, 2029;", "2029-07-01"),
+    ("beginning on\n2. July 1, 2029", "2029-07-01"),
+    ("for a Resource July 1, 1997", "1997-07-01"),
+    ("Payment Standards of October 1, 2025", "2025-10-01"),
+    ("Title " * 25 + "October 1, 2025", "2025-10-01"),
+    ("Resource Limits And The Rest Of It " * 5 + "October 1, 2025", "2025-10-01"),
     # One other place says it.
     ("2 Change #1-2021 May 1, 2021 The limit is $5 on May 1, 2021.", "2021-05-01"),
     (f"{MEMO}\nEffective July 12, 2023, count it.", "2023-07-12"),

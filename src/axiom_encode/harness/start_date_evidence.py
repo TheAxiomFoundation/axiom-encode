@@ -2168,22 +2168,25 @@ def _is_last_day(text: str, place: int, value: date) -> bool:
 _DATE_ON_LINE = re.compile(
     r"(?<![\w/\-])(?:[A-Z][A-Za-z]{2,8}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
     r"|\d{1,2}(?:st|nd|rd|th)?\s+[A-Z][A-Za-z]{2,8}\.?,?\s+\d{4}"
-    r"|\d{1,4}[/-]\d{1,2}[/-]\d{1,4}|[A-Z][A-Za-z]{2,8}\.?\s+\d{4}|\d{1,2}/\d{2,4})"
+    r"|\d{1,4}[/-]\d{1,2}[/-]\d{1,4})"
     r"(?![\w/\-])"
 )
-_TITLE_WORD = re.compile(r"[(\"'#]?(?:[A-Z][\w&.'/\-]*|\d[\w.\-]*)[)\"',:]?|[&|:;,\-]")
+_TITLE_WORD = re.compile(
+    r"[(\"'#]?(?:[A-Z][\w&.'/\-:()]*|\d[\w.\-]*)[)\"',:]?|[&|:;,\-]"
+)
 _SMALL_WORDS = frozenset(
     "a an the and or of in for to with by on at from under".split()
 )
+_TITLE_WORDS = 24
 _PAGE_OF_LINE = re.compile(r"\s*Page \d+(?: of \d+)?\W*\Z")
 
 
 def _is_title(words: Sequence[str]) -> bool:
     """Whether the words in front of a date are a title or the number of a document."""
 
-    words = [word for word in words if word not in {";", ",", "|", "-", ":"}]
+    words = [word for word in words if word not in {";", ",", "|", "-", ":", "("}]
     small = [word.lower() in _SMALL_WORDS for word in words]
-    if not 0 < len(words) <= 14 or small[0]:
+    if not 0 < len(words) <= _TITLE_WORDS or small[0]:
         return False
     # "Order 14389 of February 20, 2026", but not "Payment Standards for October 1".
     if words[-1] == "of" and (words[-2][0].isdigit() or words[-2] == "Memorandum"):
@@ -2191,11 +2194,12 @@ def _is_title(words: Sequence[str]) -> bool:
         small = small[:-1]
     return (
         not small[-1]
-        # "Paid July 1, 2024" is a sentence without its verb.
+        # "Paid July 1, 2024" is a sentence without its verb, "(1) July 1, 2029;" an
+        # item of a list whose words stand above it.
         and (
             len(words) > 1
             or words == ["Memorandum"]
-            or bool(re.search(r"\d", words[0]))
+            or bool(re.search(r"[A-Z].*\d", words[0]))
         )
         and all(
             is_small or _TITLE_WORD.fullmatch(w) for w, is_small in zip(words, small)
@@ -2203,12 +2207,39 @@ def _is_title(words: Sequence[str]) -> bool:
     )
 
 
-# A word of the line, or of the line above it, that says what a date is.
+# A word of the line that says what a date is.
 _SAYS_WHAT_THE_DATE_IS = re.compile(
-    r"\b(?:r\.|(?:effective|eff|revis\w+|rev|reissued?|issued?|issue|amended|amendments?"
+    r"\b(?:r\.|(?:effective|eff|effect|operative|force|valid|applicable"
+    r"|revis\w+|rev|reissued?|issued?|issue|amended|amendments?"
     r"|adopted|updated?|dated?|published|approved|enacted|begin\w*|start\w*|commenc\w+"
     r"|as of|since|after|until|through|thru|before|expires?|ends?|ending)(?=\W|\Z))",
     re.IGNORECASE,
+)
+# The head of a table column that says it for the line below ("Form and Effective
+# Date"). Not "before" or "after", which a sentence above the stamp can hold.
+_HEAD_SAYS_WHAT_THE_DATE_IS = re.compile(
+    r"\b(?:effective|eff|operative|revis\w+|rev|reissued?|issued?|issue|dates?"
+    r"|begin\w*|start\w*)(?=\W|\Z)",
+    re.IGNORECASE,
+)
+# "October 1, 2025, to September 30, 2026", also over a line break: a period.
+_PERIOD_GOES_ON = re.compile(
+    rf"\s*,?\s*(?:(?i:to|through|thru|until)\s+|[-\u2013\u2014]\s*){_DATE_ON_LINE.pattern}"
+)
+# The number of a notice directly in front of its day, wherever it stands: the memos of
+# Missouri ("IM-50 September 23, 2024 ; IM-81 September 21, 2023"), the bulletins of
+# Michigan ("BPB 2026-002 1-1-2026"), the change notices of North Carolina ("Change
+# #6-20XX July 12, 2021 D. Receives ..."; the manual calls the day a revised date), and
+# the page heads of the Arkansas manuals ("4420 Household Goods SNAP Manual 10/01/08
+# The following items ..."). A mention of such a notice in a sentence gives its day too.
+_NOTICE_NUMBER = re.compile(
+    r"(?:\b(?i:change)\s+(?i:notice\s+|no\.?\s+)?#?\s*[\dX]{1,3}(?:\s?[-\u2010-\u2013]\s?|\s)"
+    r"(?:[\dX]{4}|\d\d)"
+    r"|\bIM\s?[-\u2010-\u2013]\s?\d+|(?:BPB|RFB)\s+\d{4}\s?-\s?\w+"
+    r"|\b[A-Z]{2,8}\s*M(?:anual|ANUAL))[,;:]?\s+\(?\Z"
+)
+_DATE_WORDS_BEHIND = re.compile(
+    r"(?:\b(?:dates?|with|by|on|in|as|of|the)\b\W*)*\Z", re.IGNORECASE
 )
 
 
@@ -2217,10 +2248,12 @@ def _is_title_line(text: str, place: int) -> bool:
 
     start = text.rfind("\n", 0, place) + 1
     end = text.find("\n", place)
-    line = text[start : end if end >= 0 else len(text)].strip()
-    if len(line) > _TITLE_LINE_LENGTH:
+    end = end if end >= 0 else len(text)
+    line = text[start:end].strip()
+    if len(line) > _TITLE_LINE_LENGTH or text[start:place].rstrip().endswith("|"):
         return False
-    above = text[: max(0, start - 1)].rstrip().rsplit("\n", 1)[-1]
+    # A line above that ends a sentence, or behind a blank line, is no column head.
+    above = text[: max(0, start - 1)].rsplit("\n", 1)[-1].rstrip()
     # Titles and dates in turn: "IM-65 July 12, 2023 ; IM-142 December 2, 2005".
     *titles, tail = _DATE_ON_LINE.split(_PAGE_OF_LINE.sub("", line))
     return (
@@ -2229,46 +2262,33 @@ def _is_title_line(text: str, place: int) -> bool:
         and not re.search(r"\w|\.", tail)
         and all(_is_title(title.split()) for title in titles)
         and not _SAYS_WHAT_THE_DATE_IS.search(line)
-        and not _SAYS_WHAT_THE_DATE_IS.search(above[-_TITLE_LINE_LENGTH:])
+        and (
+            above.endswith(".")
+            or not _HEAD_SAYS_WHAT_THE_DATE_IS.search(above[-_TITLE_LINE_LENGTH:])
+        )
     )
 
 
-# The same stamps with the text of the page behind them on one line: the change notice
-# of North Carolina ("2 Section 210 Change #6-20XX July 12, 2021 D. Receives ..."; the
-# manual calls the day a revised date) and the page head of the Arkansas manual ("4420
-# Household and Personal Goods SNAP Manual 10/01/08 The following items ...").
-_CHANGE_NOTICE = re.compile(
-    r"\bchange\s+(?:no\.?\s*)?#?\s*[\dX]{1,3}(?:\s?-\s?|\s)[\dX]{4}[,;:]?\s+\Z",
-    re.IGNORECASE,
-)
-_DATE_WORDS_BEHIND = re.compile(
-    r"(?:\b(?:dates?|with|by|on|in|as|of|the)\b\W*)*\Z", re.I
-)
-_SECTION_OF_MANUAL = re.compile(
-    r"\s*(?:\d[\d.]*\s[^\n]{1,150}\b|[A-Z]{2,8}\s+)Manual\s+\Z", re.IGNORECASE
-)
-
-
-def _is_page_stamp(text: str, place: int) -> bool:
-    """Whether a change notice or the head of a manual page stands before ``place``."""
+def _is_notice_day(text: str, place: int) -> bool:
+    """Whether the number of a notice or the head of a manual page stands directly in
+    front of ``place``."""
 
     front = text[max(0, place - _TITLE_LINE_LENGTH) : place]
-    notice = _CHANGE_NOTICE.search(front)
-    if notice:
-        # Directly in front, not in a title ("Front End Referrals Change #1-2017").
-        words = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).split()
-        return not (words and _SAYS_WHAT_THE_DATE_IS.search(words[-1]))
-    start = text.rfind("\n", 0, place) + 1
-    head = text[start:place]
-    above = text[: max(0, start - 1)].rstrip().rsplit("\n", 1)[-1]
-    return (
-        len(head) <= _TITLE_LINE_LENGTH
-        and not _SAYS_WHAT_THE_DATE_IS.search(above[-_TITLE_LINE_LENGTH:])
-        and _SECTION_OF_MANUAL.fullmatch(head) is not None
-        and _is_title(head.split())
-        # Not a word of the section's own title ("Notices Issued at Recertification").
-        and not _SAYS_WHAT_THE_DATE_IS.search(" ".join(head.split()[-4:]))
-    )
+    notice = _NOTICE_NUMBER.search(front)
+    if notice is None:
+        return False
+    # Directly in front, not in a title ("Front End Referrals Change #1-2017").
+    words = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).split()
+    return not (words and _SAYS_WHAT_THE_DATE_IS.search(words[-1]))
+
+
+def _says_nothing_of_the_date(text: str, place: int) -> bool:
+    """Whether the date at ``place`` stands behind a bare title or a notice number."""
+
+    date_there = _DATE_ON_LINE.match(text, place)
+    if date_there and _PERIOD_GOES_ON.match(text, date_there.end()):
+        return False
+    return _is_notice_day(text, place) or _is_title_line(text, place)
 
 
 def _prints_last_days_only(text: str, value: date) -> bool:
@@ -2284,9 +2304,7 @@ def _prints_no_start(text: str, value: date) -> bool:
 
     places = list(_printed_date_starts(text, value))
     return bool(places) and all(
-        _is_last_day(text, p, value)
-        or _is_title_line(text, p)
-        or _is_page_stamp(text, p)
+        _is_last_day(text, p, value) or _says_nothing_of_the_date(text, p)
         for p in places
     )
 
