@@ -384,10 +384,10 @@ offset behind the last character, and `text_sha256`, the SHA-256 of exactly thes
 UTF-8. The end lies within the text. The check and the module's reviewer take the words from
 the stored text.
 
-An entry belongs to one exact text, by its `source_text_sha256`. Once the page has changed in
-any way, the entry isn't used, and no notice says so. The log has a notice only if the text is
-the right one, but its words at this place don't fit `text_sha256` or end before
-`physical_end`.
+An entry belongs to one exact text, by its `source_text_sha256`. After a change to the text,
+apart from spaces and line ends around it, the entry isn't used, and no notice says so. The log
+has a notice only if the text is the right one, but its words at this place don't fit
+`text_sha256` or end before `physical_end`.
 
 If an entry of this kind makes the list unreadable, the log names its place and the field.
 
@@ -438,10 +438,10 @@ list does to it when it is met.
 * One rule joins the items' rules by "and" or "or" and holds no more, no remark either, such as
   `applicant_has_left or applicant_is_exempt`. It can have brackets. The result is another rule
   and reads this one.
-* The result, and each rule between it and the list, is made of names, `and`, `or`, `not` and
-  brackets. These rules and the items' rules are derived Judgments with one version and no field
-  that changes what the formula gives, such as `rounding`. Each formula can stand on several
-  lines.
+* The result, and each rule between it and the list, is made of names in small letters, `and`,
+  `or`, `not` and brackets. The items' names stand in small letters too. These rules and the
+  items' rules are derived Judgments with one version and no field that changes what the
+  formula gives, such as `rounding`. Each formula can stand on several lines.
 * Beside the list stand only rules that hold or don't hold, and yes-or-no facts: derived
   Judgments of this file, and facts that `inputs` declares as `Boolean` or `Judgment`. None of
   these rules reads the rule of an item again. Whether one of them reads the same facts as an

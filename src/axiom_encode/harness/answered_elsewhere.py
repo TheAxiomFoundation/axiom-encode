@@ -183,6 +183,14 @@ def _is_address(value):
     return isinstance(value, str) and _ADDRESS.fullmatch(value) is not None
 
 
+def _module_at(path, field):
+    """The module for a path. It's an error with the field's name if there is none."""
+    try:
+        return _module(path)
+    except ValueError as error:
+        raise ValueError(f"`{field}`") from error
+
+
 def valid(row):
     """One output of another module, or a rule of this one for each item and a result.
 
@@ -191,24 +199,27 @@ def valid(row):
     by, cite = row["answered_by"], row["citation_path"]
     if not isinstance(by, dict) or not isinstance(cite, str):
         return False
-    if by.get("demand") == "opening":
-        if by.keys() != _LIST or not isinstance(by["items"], dict):
+    own, demand = f"{_module_at(cite, 'citation_path')}#", by.get("demand")
+    _right(isinstance(demand, str) and demand in _QUESTIONS, "demand")
+    if demand == "opening":
+        if by.keys() != _LIST:
             raise ValueError(
                 "`answered_by` for a list holds `items` by their marks and exactly"
                 f" {', '.join(sorted(_LIST))}, not {', '.join(sorted(map(str, by)))}"
             )
-        items, own = by["items"], f"{_module(cite)}#"
+        items = by["items"]
+        _right(isinstance(items, dict) and len(items) > 1, "items")
         _right(str(by["join"]) in _CASES, "join")
         _right(str(by["effect"]) in ("raises", "lowers"), "effect")
-        _right(len(items) > 1, "items")
         for mark, rule in items.items():
             _right(
                 re.fullmatch(r"\(\w+\)", mark) is not None
                 and _is_address(rule)
-                and rule.startswith(own)
-                and [*items.values()].count(rule) == 1,
+                and rule.startswith(own),
                 f"items {mark}",
             )
+            same = " and ".join(m for m, other in items.items() if other == rule)
+            _right(same == mark, f"items {same}")
         result = by["result"]
         _right(
             _is_address(result)
@@ -224,11 +235,10 @@ def valid(row):
         )
     for field in sorted(_KEYS):
         _right(isinstance(by[field], str) and by[field].strip(" /"), field)
-    _right(by["demand"] in _QUESTIONS, "demand")
+    other = f"{_module_at(by['citation_path'], 'answered_by.citation_path')}#"
     _right(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", by["output"]) is not None, "output")
     _right(
-        _is_address(address(row))
-        and _module(by["citation_path"]).casefold() != _module(cite).casefold(),
+        _is_address(address(row)) and other.casefold() != own.casefold(),
         "citation_path",
     )
     return True
@@ -293,13 +303,9 @@ def _on_one_line(formula):
 
 
 def _is_plain(rule):
-    """Whether a rule is a plain yes or no: names, and, or, not and brackets.
-
-    ``_tree`` takes only names in small letters. Here it tells no more than the form, so it
-    may read the formula without its capitals.
-    """
+    """Whether a rule is a plain yes or no: names, and, or, not and brackets."""
     versions = [
-        version | {"formula": _on_one_line(formula).lower()}
+        version | {"formula": _on_one_line(formula)}
         if isinstance(formula := version.get("formula"), str)
         else version
         for version in rule.get("versions") or ()

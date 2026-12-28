@@ -846,26 +846,6 @@ def test_brackets_round_the_join_change_nothing(listed, join):
         assert not stated(changed(card_is_refused=wrong)), wrong
 
 
-def test_a_name_can_have_capital_letters(listed):
-    def renamed(value, names):
-        text = json.dumps(value)
-        for name in names:
-            text = re.sub(rf"\b{name}\b", f"{name[0].upper()}{name[1:]}_7A", text)
-        return json.loads(text)
-
-    file = LIST_RULES, worked(LIST_RULES, CORNERS), [opening()]
-    names = (*LIST_RULES, *FACTS, HOME)
-    finding, notes = listed(*renamed(file, names))
-    assert finding is None and len(notes) == 1
-    # A name that differs only in a capital letter is another name.
-    rules, cases, entries = file
-    finding, notes = listed(rules, cases, renamed(entries, ["item_lost"]))
-    assert OPENS in finding and notes == []
-    # The words of the formula language are written in small letters.
-    for wrong in (f"{HOME} AND not card_is_refused", f"{HOME} and NOT card_is_refused"):
-        assert not stated(changed(card_is_given=wrong)), wrong
-
-
 def test_only_rules_that_hold_or_dont_stand_beside_the_list():
     def beside(answer="holds", needs="stays", formula=HOME, **kind):
         rule = {"name": "stays"} | JUDGMENT | {"versions": [{"formula": formula}]}
@@ -1568,30 +1548,67 @@ def test_a_wrong_entry_says_which_one_and_which_field(monkeypatch, caplog):
         assert rr.applying(CITATION, LAW + " ") == () and not caplog.records
 
 
+def named(row):
+    """The field that the refusal of this entry names."""
+    with pytest.raises(ValueError) as found:
+        rr.parse(json.dumps(row))
+    said = re.match(
+        r"invalid reviewed reading: (?:`([^`]+)`, in the |(\w+) must be )",
+        str(found.value),
+    )
+    assert said, str(found.value)
+    return said[1] or said[2]
+
+
 @pytest.mark.parametrize("make", [entry, opening])
 @pytest.mark.parametrize("empty", [None, "", " ", 0, [], {}])
 def test_an_unfinished_entry_names_its_field(make, empty):
     row = make()
-    for field in row.keys() - {"reading", "reviewed_at"}:
+    for field in row.keys() - {"reading"}:
         # A place can be 0.
         if (field, empty) == ("physical_start", 0):
             continue
-        with pytest.raises(ValueError, match=rf"reading: `?{field}\b"):
-            rr.parse(json.dumps(row | {field: empty}))
-    # The entry waits for its review as long as it has no day.
-    if empty is not None:
-        with pytest.raises(ValueError, match="reading: `?(reviewed_at|date)"):
-            rr.parse(json.dumps(row | {"reviewed_at": empty}))
-    for field in row["answered_by"].keys() - {"demand"}:
+        # Without any field it lacks the first one that the check reads.
+        lacks = "answered_by.demand" if (field, empty) == ("answered_by", {}) else field
+        assert named(row | {field: empty}) == lacks
+    for field in row["answered_by"]:
         by = row["answered_by"] | {field: empty}
-        with pytest.raises(ValueError, match=f"`answered_by.*{field}"):
-            rr.parse(json.dumps(row | {"answered_by": by}))
+        assert named(row | {"answered_by": by}) == f"answered_by.{field}"
     for mark in row["answered_by"].get("items", ()):
-        items = row["answered_by"]["items"] | {mark: empty}
-        by = row["answered_by"] | {"items": items}
-        with pytest.raises(ValueError) as found:
-            rr.parse(json.dumps(row | {"answered_by": by}))
-        assert f"`answered_by.items {mark}`" in str(found.value)
+        by = {"items": row["answered_by"]["items"] | {mark: empty}}
+        by = row["answered_by"] | by
+        assert named(row | {"answered_by": by}) == f"answered_by.items {mark}"
+
+
+@pytest.mark.parametrize(
+    ("make", "by", "field"),
+    [
+        (entry, {"demand": "typo"}, "demand"),
+        (entry, {"demand": "openings"}, "demand"),
+        (entry, {"output": "a b"}, "output"),
+        (entry, {"citation_path": "somewhere"}, "citation_path"),
+        (entry, {"citation_path": "us/somewhere"}, "citation_path"),
+        (entry, {"citation_path": CITATION}, "citation_path"),
+        (opening, {"demand": "typo"}, "demand"),
+        (opening, {"items": [f"{OWN}#item_lost", f"{OWN}#item_closed"]}, "items"),
+        (opening, {"join": "nor"}, "join"),
+        (opening, {"effect": "changes"}, "effect"),
+        (opening, {"result": f"{OWN}#item_lost"}, "result"),
+    ],
+)
+def test_a_wrong_field_is_named(make, by, field):
+    row = make()
+    row["answered_by"] |= by
+    assert named(row) == f"answered_by.{field}"
+    for path in ("somewhere", "us/somewhere"):
+        assert named(make() | {"citation_path": path}) == "citation_path"
+
+
+def test_two_items_with_one_rule_are_both_named():
+    row = opening()
+    first, second, third = row["answered_by"]["items"]
+    row["answered_by"]["items"][third] = row["answered_by"]["items"][first]
+    assert named(row) == f"answered_by.items {first} and {third}"
 
 
 def test_an_end_beyond_the_text_is_no_place(monkeypatch):

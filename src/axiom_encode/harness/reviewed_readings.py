@@ -114,7 +114,7 @@ def check_review(row):
         require(waits, "reviewed_at")
     else:
         require(
-            registry._review_date(registry._one_line(row["reviewed_at"], "date"))
+            registry._review_date(registry._one_line(row["reviewed_at"], "reviewed_at"))
             <= registry.utc_today(),
             "reviewed_at",
         )
