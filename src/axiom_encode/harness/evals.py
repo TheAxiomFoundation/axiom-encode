@@ -15690,8 +15690,9 @@ Repair candidate that passes the checks:
   the findings do not name stays word for word: leave it out and the encoder
   restores it exactly, or repeat it exactly. That holds for named items and for
   other keys, such as `module.summary`.
-- One exception: an input without a `description` gets one, also when no finding
-  names it. Nothing else in its entry changes, and this alone answers no finding.
+- One exception: an input that `inputs` leaves out gets an entry, and one without a
+  `description` gets that, also when no finding names it. Nothing else in an entry
+  changes, and this alone answers no finding.
 - Leaving something out never removes it. A named item goes only with its
   `repair_remove: true` marker, also a deferred output for which you add a rule
   of the same name. Another key, such as `module.status`, goes only when you

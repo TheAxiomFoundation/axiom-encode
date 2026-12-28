@@ -120,26 +120,80 @@ def test_a_fact_that_both_files_read_belongs_to_this_one_too():
 @pytest.mark.parametrize("imported", [False, True])
 def test_a_table_key_that_is_a_rule_is_no_fact(imported):
     table = {"name": "amounts", "kind": "parameter", "indexed_by": "size_used"}
-    rules = [table] if imported else [table, {"name": "size_used", "kind": "derived"}]
+    reader = {"name": "grant", "versions": [{"formula": "amounts[size_used]"}]}
+    rules = [table, reader]
+    if not imported:
+        rules.append({"name": "size_used", "kind": "derived"})
     content = _file(_fact(description=WORDS), rules=rules)
-    names = ["amounts", "size_used"] if imported else []
+    names = ["amounts", "grant", "size_used"] if imported else []
     assert _find(content, _read("child_counts", "size_used"), rule_names=names) == []
 
 
-def test_an_import_of_something_else_does_not_excuse_a_table_key():
-    table = {"name": "amounts", "kind": "parameter", "indexed_by": "size"}
-    imports = ["us-zz:policies/heating/income#supplement"]
-    content = _file(_fact(description=WORDS), imports=imports, rules=[table])
-    catalog = _read("child_counts", "size")
-    [issue] = _find(content, catalog, rule_names=["amounts", "supplement"])
+def _table(*formulas, imports=None, label="size"):
+    """A table, a listed fact, one rule."""
+    table = {"name": "amounts", "kind": "parameter", "indexed_by": label}
+    versions = [{"formula": formula} for formula in formulas]
+    rules = [table, {"name": "grant", "kind": "derived", "versions": versions}]
+    return _file(_fact("people", description=WORDS), imports=imports, rules=rules)
+
+
+@pytest.mark.parametrize(
+    "formulas",
+    [
+        (),
+        (40,),
+        ("amounts[people]",),
+        ("amounts[min(people, 8)]", "people + 1"),
+        ("# by size\namounts[people]",),
+        ('if people == "size": 1 else: 2',),
+        # Not parsed: no read.
+        ("amounts[size",),
+    ],
+)
+@pytest.mark.parametrize("label", ["size", ["size"]])
+def test_the_label_of_a_table_alone_is_no_fact(formulas, label):
+    """The compiled file lists it anyway."""
+    assert _find(_table(*formulas, label=label), _read("people", "size")) == []
+
+
+@pytest.mark.parametrize(
+    "formulas",
+    [
+        ("amounts[size]",),
+        ("if people > 2: amounts[min(size, 8)] else: 0",),
+        ("amounts[people]", "size * 2"),
+        ("amounts[size", "amounts[size]"),
+    ],
+)
+def test_a_label_that_a_formula_reads_is_a_fact(formulas):
+    [issue] = _find(_table(*formulas), _read("people", "size"))
     assert issue.check == CHECK_MISSING.id and "list them: `size`." in issue
 
 
-def test_a_table_key_that_can_only_be_a_fact_is_one():
+def test_an_import_of_something_else_does_not_excuse_a_label_that_is_read():
+    content = _table(
+        "amounts[size]", imports=["us-zz:policies/heating/income#supplement"]
+    )
+    names = ["amounts", "grant", "supplement"]
+    [issue] = _find(content, _read("people", "size"), rule_names=names)
+    assert issue.check == CHECK_MISSING.id and "list them: `size`." in issue
+
+
+@pytest.mark.parametrize("versions", [None, 3, [3], [{}], {"formula": "size"}])
+def test_a_damaged_rule_shows_no_read(versions):
     table = {"name": "amounts", "kind": "parameter", "indexed_by": "size"}
-    content = _file(_fact(description=WORDS), rules=[table])
-    [issue] = _find(content, _read("child_counts", "size"))
-    assert "`size`" in issue and issue.check == CHECK_MISSING.id
+    content = _file(_fact(description=WORDS), rules=[{**table, "versions": versions}])
+    assert _find(content, _read("child_counts", "size")) == []
+
+
+def test_a_listed_label_needs_its_words_and_is_no_unused_fact():
+    table = {"name": "amounts", "kind": "parameter", "indexed_by": "size"}
+    [issue] = _find(_file(_fact("size"), rules=[table]), _read("size"))
+    assert issue.check == CHECK_MISSING.id and "no description: `size`." in issue
+    assert (
+        _find(_file(_fact("size", description=WORDS), rules=[table]), _read("size"))
+        == []
+    )
 
 
 def test_words_that_only_repeat_the_name_are_reported():
@@ -474,7 +528,10 @@ def test_a_repair_is_told_to_add_what_no_finding_names(role):
         stays = flat.find("the findings do not name stays word for word")
         assert (stays >= 0) == (role == "passing")
         if stays >= 0:
-            exception = "One exception: an input without a `description` gets one"
+            exception = (
+                "One exception: an input that `inputs` leaves out gets an entry, and "
+                "one without a `description` gets that"
+            )
             assert 0 < flat.index(exception) - stays < 300
         return "Every input of the result needs its `description`" in flat
 

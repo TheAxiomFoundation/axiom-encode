@@ -3074,7 +3074,9 @@ Both prompts of the encoder ask for descriptions. `rulespec:input-description/mi
 ([`input_descriptions.py`](../src/axiom_encode/harness/input_descriptions.py)) refuses a
 draft with a fact that has no description or a blank one. That goes for the entries of
 the list and for each input that a rule of the file reads and the list leaves out. A
-fact that only an imported file reads is that file's fact and isn't asked for.
+fact that only an imported file reads is that file's fact and isn't asked for. The
+label of a table (`indexed_by`) is asked for where a formula of the file reads it, as in
+`amount_table[household_size]`. Where every lookup uses another name, it is only a label.
 
 **When it counts:** where `encode` judges what it is about to hand over for a path at
 which the RuleSpec checkout has no file, from the first version of the encoder that holds

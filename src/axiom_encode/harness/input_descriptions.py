@@ -11,7 +11,8 @@ file that stands in the checkout already gets the same findings as a report.
 
 Facts of the file are the entries of its list and the inputs that the compiled
 file reads under the file's own name. An input that only an imported file reads is
-that file's fact. Whether a description is right is for a reader to say.
+that file's fact. The label of a table (``indexed_by``) is a fact where a formula of
+the file reads it. Whether a description is right is for a reader to say.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from axiom_encode.checks import (
     declare_check,
     partition_by_enforcement,
 )
+from axiom_encode.program_formula_use import formula_names
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +160,28 @@ def _read_facts(
     return own, others
 
 
+def _labels_alone(payload: Mapping[Any, Any]) -> set[str]:
+    """The labels of tables (``indexed_by``) that no formula of the file reads.
+
+    The compiled file lists each label as an input, also where every lookup uses
+    another name (``amount_table[people_who_count]``). A formula that doesn't parse
+    shows no read.
+    """
+    labels: set[str] = set()
+    read: set[str] = set()
+    for rule in _rules(payload):
+        keys = rule.get("indexed_by")
+        for key in keys if isinstance(keys, list) else [keys]:
+            if isinstance(key, str):
+                labels.add(key.strip())
+        versions = rule.get("versions")
+        for version in versions if isinstance(versions, list) else []:
+            formula = version.get("formula") if isinstance(version, dict) else None
+            if isinstance(formula, str):
+                read |= formula_names(formula) or set()
+    return labels - read
+
+
 _SMALL_WORDS = frozenset(
     "a an and any are as at by does each for has have if in is it its no not of on "
     "one or that the their there these this to was whether which who whose with "
@@ -214,7 +238,8 @@ def find_input_description_issues(
             if name not in foreign and not _description(entry)
         )
     )
-    unlisted = sorted(own - {name for name, _entry in entries})
+    listed = {name for name, _entry in entries}
+    unlisted = sorted(own - listed - _labels_alone(payload))
     issues = []
     if missing or unlisted:
         parts = []
