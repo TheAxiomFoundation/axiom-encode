@@ -82,7 +82,40 @@ class _Names:
             return {"kind": "parameter_lookup", "parameter": name, "index": index}
         return {"kind": "derived" if table else "input", "name": name}
 
+    def members(self, listed, value=None, where=None) -> dict:
+        """A count, or a sum of ``value``, over the members of a relation."""
+
+        def of_each(name: str) -> dict:
+            # On a member, a parameter is no parameter for the engine.
+            kind = "derived" if self.table(name) == "derived" else "input"
+            return {"kind": kind, "name": name}
+
+        rule = self.rules.get(listed.id) or {"address": listed.id}
+        made = {"kind": "count_related", "relation": rule["address"], **_SLOTS}
+        if value is not None:
+            made |= {"kind": "sum_related", "value": of_each(value)}
+        return made | ({"where": of_each(where)} if where is not None else {})
+
+    def over_members(self, node) -> dict | None:
+        """The calls that the engine knows about a relation."""
+
+        if not isinstance(node, fn.Call):
+            return None
+        match node.func, node.args:
+            # The engine counts the members, and drops a field that stands there.
+            case "len", (fn.Name() as listed,) | (fn.Attribute(fn.Name() as listed),):
+                return self.members(listed)
+            case "sum", (fn.Attribute(fn.Name() as listed, field),):
+                return self.members(listed, field)
+            case "count_where", (fn.Name() as listed, fn.Name(where)):
+                return self.members(listed, None, where)
+            case "sum_where", (fn.Name() as listed, fn.Name(field), fn.Name(where)):
+                return self.members(listed, field, where)
+        return None
+
     def tree(self, node) -> dict:
+        if (made := self.over_members(node)) is not None:
+            return made
         if isinstance(node, fn.Num):
             return _is(node.lexeme or node.value)
         if isinstance(node, fn.Lit):

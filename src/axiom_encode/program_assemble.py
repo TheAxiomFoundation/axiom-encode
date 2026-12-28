@@ -164,7 +164,7 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
-from axiom_encode.program_forms import FORMULA_WORDS, load_rule_file, other_forms
+from axiom_encode.program_forms import load_rule_file, other_forms
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -220,6 +220,33 @@ _DECLARED = ("entity", "dtype", "period")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _SCALAR_ENTITIES = frozenset({None, "", "Scalar"})
 
+#: Words of the formula language that are not rule names.
+_FORMULA_WORDS = frozenset(
+    {
+        "and",
+        "or",
+        "not",
+        "if",
+        "elif",
+        "else",
+        "in",
+        "is",
+        "true",
+        "false",
+        "True",
+        "False",
+        "None",
+        "null",
+        "match",
+        "case",
+        "entity",
+        "amend",
+        "from",
+        "to",
+        "period_start",
+        "period_end",
+    }
+)
 _CALL = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 
 _SLOT_MAP_KEYS = frozenset(
@@ -447,12 +474,12 @@ def formula_reads(text: str) -> set[str]:
 
     parsed = formula_names(text or "")
     if parsed is not None:
-        return {name for name in parsed if name not in FORMULA_WORDS}
+        return {name for name in parsed if name not in _FORMULA_WORDS}
     names = formula_identifiers(text or "")
     called = set(_CALL.findall(text or ""))
     reads: set[str] = set()
     for name in names:
-        if "/" in name or name in FORMULA_WORDS or name in called:
+        if "/" in name or name in _FORMULA_WORDS or name in called:
             continue
         reads.add(name)
     return reads
@@ -619,7 +646,7 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data, signs = load_rule_file(data_bytes)
+        data, shown = load_rule_file(data_bytes)
     except yaml.YAMLError as exc:
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
     data = data or {}
@@ -649,11 +676,7 @@ def _read_module(
         signed=digest in hashes.get(rel_path, set()),
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
-        other_forms=tuple(
-            dict.fromkeys(
-                [*(("", sign) for sign in signs), *other_forms(data, data_bytes)]
-            )
-        ),
+        other_forms=tuple(dict.fromkeys([*shown, *other_forms(data)])),
     )
 
 
@@ -2246,10 +2269,19 @@ def assemble(
         if target in modules
         for rule, form in modules[target].other_forms
     )
+    # Not everything that was read is in the request's pool: a declared year isn't.
+    outside = sorted(
+        {
+            item
+            for target in closure
+            if target in modules
+            for item in modules[target].imports
+            if not _target_matches(item, [*slot_map.pool, *slot_map.roots])
+        }
+    )
     refusals.extend(
         Refusal(target, "form", f"an import outside the request's pool: {_FORMS}")
-        for target in closure
-        if target not in modules
+        for target in outside
     )
     refusals.extend(_name_bindings(modules, final))
     facts = facts or {}
@@ -2370,13 +2402,8 @@ def assemble(
         "unfilled_slots": unfilled,
         "unread_landed_modules": unread,
         "reach": reach_summary(final, modules),
-        # Imports the program pulls in that are not indexed under the pool: the
-        # walk and the duplicate check cannot see their names.
-        "imports_outside_pool": sorted(
-            target
-            for target in _import_closure(scope_targets, modules)
-            if target not in modules
-        ),
+        # Each is refused above.
+        "imports_outside_pool": outside,
     }
     return Assembly(spec=spec, text=text, report=report, refusals=refusals)
 
