@@ -12008,6 +12008,7 @@ def _analyze_rulespec_payload(
                 example_spans=example_spans,
                 application_heading=application_heading,
                 readings=readings,
+                unmet_readings=tuple(row for _cite, row in reading_failures),
                 deferred_paths=deferred_paths,
                 deferred_clauses=deferred_clauses,
                 test_cases=test_cases,
@@ -34165,6 +34166,7 @@ def _companion_test_issues(
     example_spans: Sequence[tuple[int, int]] = (),
     application_heading: tuple[int, int] | None = None,
     readings: tuple[dict, ...] = (),
+    unmet_readings: tuple[dict, ...] = (),
     deferred_paths: set[tuple[str, ...]],
     test_cases: Sequence[object] | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
@@ -34705,7 +34707,9 @@ def _companion_test_issues(
             source_text=source_text,
         )
     )
-    answered_numbers = answered_elsewhere.Places(readings, "case_at_number")
+    answered_numbers = answered_elsewhere.Places(
+        readings, "case_at_number", unmet=unmet_readings
+    )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
         narrative_formula_branches=formula_branches,
@@ -34954,6 +34958,9 @@ def _companion_test_issues(
                     ),
                     principal_rules=principal_rules,
                     principal_rule_paths=principal_rule_paths,
+                )
+                + answered_numbers.advice(
+                    value for _branch, value in missing_boundaries
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
                 subject=_branch_subject(corpus_citation_path, subject_branch),
@@ -35635,13 +35642,16 @@ def _companion_test_issues(
                 )
             # A condition has its answer elsewhere only if no pair of this file fits it.
             # It stays on the list until here, so that no other one gets its pair.
-            answered_pairs = answered_elsewhere.Places(readings, "pair", "opening")
+            answered_pairs = answered_elsewhere.Places(
+                readings, "pair", "opening", unmet=unmet_readings
+            )
             missing_exception_branches = tuple(
                 branch
                 for branch in missing_exception_branches
-                if branch not in unpaired_branches
-                or not answered_pairs.frees(
-                    (branch.start, branch.start + len(branch.text))
+                if not answered_pairs.frees(
+                    (branch.start, branch.start + len(branch.text)),
+                    branch,
+                    fitted=branch not in unpaired_branches,
                 )
             )
             issues.extend(answered_pairs.notes())
@@ -35718,7 +35728,8 @@ def _companion_test_issues(
                             *declared_input_names,
                             *formula_environment,
                         },
-                    ),
+                    )
+                    + answered_pairs.advice(missing_exception_branches),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
                     expected="same-period positive/blocking case pair",
@@ -61191,7 +61202,7 @@ def _source_boundary_obligations(
             ): (branch, occurrence)
             for index, (branch, occurrence, raw_span) in enumerate(obligations)
             if not _in_example_span(raw_span, example_spans)
-            and not (answered and answered.frees(raw_span))
+            and not (answered and answered.frees(raw_span, occurrence))
         }.values()
     )
 
@@ -61469,7 +61480,7 @@ def _source_conjoined_threshold_obligations(
                             branch.start + span[1],
                         )
                         if _in_example_span(place, example_spans) or (
-                            answered and answered.frees(place)
+                            answered and answered.frees(place, occurrence)
                         ):
                             continue
                     branch_claims = claimed.setdefault(branch.path, [])

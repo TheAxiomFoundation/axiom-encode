@@ -17,6 +17,7 @@ What the file does beyond that is for the reviewer of each version of the file. 
 check's output names each entry that was used.
 """
 
+import calendar
 import hashlib
 import json
 import re
@@ -24,7 +25,7 @@ import re
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 
 from . import entry_evidence as evidence
-from .decided_elsewhere import _ADDRESS, _answers, _module, in_definitions
+from .decided_elsewhere import _ADDRESS, _FIELDS, _answers, _module, in_definitions
 
 CHECK_ANSWERED_ELSEWHERE = declare_check(
     "complete-source-unit:tests/answered-elsewhere",
@@ -48,6 +49,8 @@ CHECK_ANSWERED_ELSEWHERE = declare_check(
 
 _KEYS = {"citation_path", "output", "demand"}
 _LIST = {"items", "join", "result", "effect", "demand"}
+# The engine also takes the short names, and all four beside the name of a rule.
+_DAYS_OF_A_VERSION = {"effective_from", "effective_to", "from", "to"}
 _CASES = {
     "or": "with none of them met, with each one alone, and with all",
     "and": "with all of them met, with each one alone missing, and with none",
@@ -68,6 +71,10 @@ _LEFT_OUT = (
     " Does the page put a condition on {these} that the file leaves out? Write the page's"
     " words for every condition there, and beside each the file's own fact or rule for it."
 )
+_RESULTS = (
+    "Take each result that the sentence and the list under it govern and that no other rule"
+    " of this file reads."
+)
 _THERE = (
     "Open {citation_path}. Quote its sentence and the other file's rule for {address}, and"
     " say when that rule holds. Is it the output that these words mean, of the same person or"
@@ -80,11 +87,9 @@ _QUESTIONS = {
         _DAYS,
         "Does this output alone decide the condition? If a second one does too, directly or"
         " through another rule, the entry is wrong.",
-        "Take each result that the sentence and the list under it govern and that no other"
-        " rule of this file reads. Work it out for every combination of this output with the"
-        " other conditions on the page, also those in which they aren't met. Is each one"
-        " right?",
-        "Does a result turn on anything that the page doesn't name?" + _LEFT_OUT,
+        _RESULTS + " Work it out for every combination of this output with the other"
+        " conditions on the page, also those in which they aren't met. Is each one right?",
+        _RESULTS + " Does one turn on anything that the page doesn't name?" + _LEFT_OUT,
         "Which rules read the output, also through a rule that hands it on, and what does"
         " each do with it? Does one that should read it not do so?",
     ),
@@ -97,7 +102,8 @@ _QUESTIONS = {
         "Does one named amount hold exactly this number, with its unit, on every day?",
         "Work out the other file's result just below, exactly at and just above the number."
         " Which case in its table stands exactly at it? Does it read the number from here, for"
-        " the same quantity? If that file doesn't exist yet, the entry is wrong.",
+        " the same quantity? If nobody has written and read that file yet, the entry is wrong."
+        " It needn't be on main.",
     ),
     "opening": (
         _WRITTEN,
@@ -138,13 +144,11 @@ def questions(row):
         words = {"items": _items(by), "join": by["join"], "result": by["result"]}
         words |= {"cases": _CASES[by["join"]], "other": "", "this": "the list met"}
         words |= {"met": "holds" if by["effect"] == "raises" else "doesn't hold"}
-        words["these"] = (
-            "the list, on one of its items, or on the result of the question before this one,"
-        )
+        words["these"] = f"the list, on one of its items, or on {by['result']},"
     else:
         words = {"address": address(row), "citation_path": by["citation_path"]}
         words |= {"other": ", the other file", "this": "the output"}
-        words["these"] = "any result of the question before this one"
+        words["these"] = "one of them"
     return [question.format(**words) for question in _QUESTIONS[by["demand"]]]
 
 
@@ -198,10 +202,17 @@ def bare(text):
 
 def _is_printed(rule):
     """Whether a rule is a printed number or a printed table, which no case can change."""
+
+    def given(version):
+        table, formula = version.get("values") or {}, version.get("formula")
+        cells = table.values() if isinstance(table, dict) else table
+        return [*cells, *([] if formula is None else [formula])]
+
     return rule.get("kind") == "parameter" and all(
-        version.get("values")
-        if version.get("formula") is None
-        else re.fullmatch(r"\s*-?[\d_]*\.?\d+\s*", str(version["formula"]))
+        given(version)
+        and all(
+            re.fullmatch(r"\s*-?[\d_]*\.?\d+\s*", str(part)) for part in given(version)
+        )
         for version in rule["versions"]
     )
 
@@ -215,20 +226,27 @@ def _comes_back(rule):
     return any(end > spans[-1][1] for _start, end in spans[:-1])
 
 
-def _beside(rules, items, result, joins):
-    """What the rules from the result down to the join read beside it, or ``None``.
+def _names(rule):
+    """The names that a rule's formulas read, without the functions that they call."""
+    from . import source_completeness as sc
+
+    return {
+        word
+        for version in rule.get("versions") or ()
+        for word, called in re.findall(
+            r"([^\W\d]\w*)(\s*\()?", str(version.get("formula") or "")
+        )
+        if not (called and word in sc._ROW_LOCAL_SCALAR_FUNCTIONS)
+    }
+
+
+def _way(rules, items, result, joins):
+    """The rules from the result down to the join, and what they read beside it, or ``None``.
 
     ``None`` means that the result doesn't read the join, or is the join itself, or that it
     reads the rule of an item beside the join too.
     """
-    read = {
-        name: {
-            word
-            for part in (rule, *(rule.get("versions") or ()))
-            for word in re.findall(r"[A-Za-z_]\w*", str(part.get("formula") or ""))
-        }
-        for name, rule in rules.items()
-    }
+    read = {name: _names(rule) for name, rule in rules.items()}
 
     def leading_to(names):
         """These rules, and all that read one of them, also through other rules."""
@@ -246,15 +264,73 @@ def _beside(rules, items, result, joins):
         way |= todo
         todo = {word for name in todo - joins for word in read[name] & leading} - way
     beside = set().union(*(read[name] for name in way - joins)) - way
-    return None if beside & leading_to(items) else beside
+    return None if beside & leading_to(items) else (way, beside)
+
+
+def _is_dated(rule):
+    """Whether a rule has its formulas and their days only where this check reads them."""
+    return not rule.keys() & {"formula", *_DAYS_OF_A_VERSION} and all(
+        version.keys() <= {"effective_from", "effective_to", "formula", "values"}
+        for version in rule.get("versions") or ()
+    )
+
+
+def _start(rules):
+    """The last day on which one of these rules changes."""
+    versions = [version for rule in rules for version in rule.get("versions") or ()]
+    return max(str(version.get("effective_from") or "") for version in versions)
+
+
+def _period(case):
+    """The first and the last day of a case, however it writes its period."""
+    from . import source_completeness as sc
+
+    first = sc._case_runtime_period_start(case)
+    if first is sc._UNRESOLVED_CONDITION_VALUE:
+        raise ValueError("no period that the runner takes, or one that ends first")
+    period = case["period"]
+    if isinstance(period, dict):
+        return first.isoformat(), str(period["end"])
+    day = calendar.monthrange(first.year, first.month)[1]
+    last = first.replace(day=day) if isinstance(period, str) else first
+    return first.isoformat(), last.isoformat()
+
+
+def _amount(value):
+    """A yes or no, or a number, however a case writes it."""
+    from . import source_completeness as sc
+
+    if (known := sc._boolean_value(value)) is None:
+        known = sc._rulespec_runtime_decimal(value)
+    return str(value if known is None else known)
+
+
+def _fact(case, name, module):
+    """What a case gives for a fact of this file. It's an error if it isn't there once."""
+    from . import source_completeness as sc
+
+    (key,) = (k for k in case["input"] if name in sc._input_key_names(k))
+    owner, _, said = str(key).rpartition("#")
+    if owner not in ("", module) or said.removeprefix("input.") != name:
+        raise ValueError("a fact of another module")
+    return _amount(case["input"][key])
+
+
+def _states(case, name):
+    """Whether a name stands anywhere in a case but in its title."""
+    said = case
+    if isinstance(case, dict):
+        said = [part for part in case.items() if part[0] != "name"]
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", repr(said)) is not None
 
 
 def _worked_out(row, payload, cases):
     """Whether cases that agree in all else show the result as the page joins the items.
 
     Only stated answers count, and no quote is read. One rule joins the rules of the items
-    and holds no more. What the result reads beside it is stated in each case, or a fact of
-    this file, and stays the same.
+    and holds no more. What the result reads beside it is stated in each case that gives the
+    result, and stays the same in those that show the list. If one of the cases that give the
+    result can't be read, or contradicts these, the entry doesn't count.
     """
     from . import source_completeness as sc
 
@@ -266,11 +342,17 @@ def _worked_out(row, payload, cases):
     imports = [address.partition("#")[2] for address in addresses]
     facts = [fact["name"] for fact in payload.get("inputs") or ()]
     # Each name belongs to one rule, fact or import, and no rule sets a value elsewhere.
-    count = len(payload["rules"]) + len(facts) + len(imports)
-    if count != len({*rules, *facts, *imports}) or evidence.sets_something(payload):
+    # None is a word of the language, which would hide it in a formula.
+    language = sc._PARAMETER_ALIAS_FORMULA_KEYWORDS | {"elif"}
+    count, own = len(payload["rules"]) + len(facts) + len(imports), {*rules, *facts}
+    if (
+        count != len(own | {*imports})
+        or (own | {*imports}) & language
+        or evidence.sets_something(payload)
+    ):
         return False
     # The cases stand after the last start, so no version may count again after it.
-    if any(map(_comes_back, rules.values())):
+    if any(_comes_back(rule) or not _is_dated(rule) for rule in rules.values()):
         return False
     joins = {
         name
@@ -282,71 +364,99 @@ def _worked_out(row, payload, cases):
         == sorted(items)
     }
     if any(
-        len(rules.get(name, {}).get("versions") or ()) != 1 for name in (*names, *joins)
+        (rule.get("kind"), rule.get("dtype")) != ("derived", "Judgment")
+        or len(rule.get("versions") or ()) != 1
+        for rule in (rules.get(name, {}) for name in (*names, *joins))
     ):
         return False
-    beside = _beside(rules, items, result, joins)
-    if beside is None:
+    found = _way(rules, items, result, joins)
+    if found is None:
         return False
     # Each word is a rule or a fact of this file, or belongs to the language. A list, or
     # what another file gives, needs a rule of its own. A printed number needs no answer.
-    language = sc._PARAMETER_ALIAS_FORMULA_KEYWORDS | sc._ROW_LOCAL_SCALAR_FUNCTIONS
-    beside -= language | {"elif"}
+    way, beside = found[0], found[1] - language
     read = {name: rules[name] for name in beside & {*rules}}
-    if beside - {*rules, *facts} or any(
-        rule.get("kind") == "data_relation" for rule in read.values()
+    printed = {name for name, rule in read.items() if _is_printed(rule)}
+    if (
+        beside - own
+        or any(rule.get("kind") == "data_relation" for rule in read.values())
+        or any(rules[name].keys() - _FIELDS - {"unit"} for name in {*names, *way})
     ):
         return False
-    told = [f"{module}#{name}" for name, rule in read.items() if not _is_printed(rule)]
-    versions = [v for rule in rules.values() for v in rule.get("versions") or ()]
-    newest = max(str(version.get("effective_from") or "") for version in versions)
+    told, given = sorted({*read} - printed), sorted(beside & {*facts})
+    newest = _start(rules.values())
+    settled = _start(rules[name] for name in {*names, *way, *printed})
     every, size = by["join"] == "and", len(items)
     alone = {tuple((i == n) != every for i in range(size)) for n in range(size)}
     wanted = alone | {(False,) * size, (True,) * size}
     shown_at, wrong = {}, set()
     for case in cases:
+        if not _states(case, result):
+            continue
         try:
+            # A row alone in its table is read as the check for pairs reads it.
+            flat = sc._sole_row_witness_case(case, rules[result], rules)
+            if flat is not None:
+                case = {key: part for key, part in flat.items() if key != "tables"}
+            period = _period(case)
+            if period[0] < settled:
+                continue
             # The rows of an imported list stand under its name.
             lists = {str(key).partition("#relation.")[2] for key in case["input"]}
             taken = {*rules, *({*imports} - lists)}
             *met, answer = _answers(case, names, rules, taken, module)
-            if sc._normalized_case_period(case) < newest:
-                continue
             same = (
-                [case["output"][name] for name in told],
-                [
-                    (key, value)
-                    for key, value in sorted(case["input"].items())
-                    if re.split(r"[#.]", key)[-1] in beside
-                ],
+                *(_amount(case["output"][f"{module}#{name}"]) for name in told),
+                *(_fact(case, name, module) for name in given),
             )
-            place = str(case["period"]), json.dumps(same, default=str)
         except (AttributeError, KeyError, TypeError, ValueError):
-            continue
-        if answer == ((all if every else any)(met) == (by["effect"] == "raises")):
-            shown_at.setdefault(place, set()).add(tuple(met))
-        else:
-            wrong.add(place)
-    return any(wanted <= seen for place, seen in shown_at.items() if place not in wrong)
+            return False
+        if answer != ((all if every else any)(met) == (by["effect"] == "raises")):
+            wrong.add(same)
+        elif period[0] >= newest:
+            shown_at.setdefault((period, same), set()).add(tuple(met))
+    return any(
+        wanted <= seen and same not in wrong
+        for (_period_, same), seen in shown_at.items()
+    )
+
+
+def _imports(row, payload):
+    """Whether a rule reads the entry's output, with exactly this import in its proof."""
+    from . import source_completeness as sc
+
+    target, name = address(row), row["answered_by"]["output"]
+    named = [rule["name"] for rule in payload["rules"]]
+    named += [fact["name"] for fact in payload.get("inputs") or ()]
+    given = [a for a in payload.get("imports") or () if a.rpartition("#")[2] == name]
+    proofs = {
+        proof
+        for rule in payload["rules"]
+        if name in _names(rule)
+        # By the output that the proof itself names.
+        for proof in sc._rule_external_imports(rule).get(name) or ()
+    }
+    # The name means this output alone, and every proof for it is the same.
+    return (
+        {*given} == {target}
+        and name not in named
+        and len(proofs) == 1
+        and all(
+            found == target and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is not None
+            for found, _output, digest in proofs
+        )
+    )
 
 
 def shown(row, text, payload, cases):
     """Whether the file imports or names the output, or its cases show the list."""
-    from . import source_completeness as sc
-
     if in_definitions(row, text):
         return False
     rules, demand = payload["rules"], row["answered_by"]["demand"]
     if demand == "opening":
         return bare(row["text"]) and _worked_out(row, payload, cases)
     if demand == "pair":
-        proofs = [sc._rule_external_imports(rule) for rule in rules]
-        return address(row) in (payload.get("imports") or ()) and any(
-            target == address(row)
-            for proof in proofs
-            for found in proof.values()
-            for target, _output, _digest in found
-        )
+        return _imports(row, payload)
     return any(address(row) in str(rule.get("description")).split() for rule in rules)
 
 
@@ -358,17 +468,19 @@ def steps(row):
         return (
             f" For `{row['text']}`, join these rules by `{by['join']}` in one rule that holds"
             f" no more: {_items(by)}. {by['result']} is another rule and reads that one. Give"
-            f" cases {_CASES[by['join']]}. Each states the items' rules, the result, which the"
-            f" list {by['effect']} when it is met, and every rule that the result reads beside"
-            " the list. These rules read no item's rule again. Their answers, and the facts that"
-            " the result reads there, declared under `inputs`, stay the same. A list or another"
-            " file's result stands in a rule of its own. The cases have one period, on or after"
-            f" the last change in this file.{fits}"
+            f" cases {_CASES[by['join']]}, in one period, on or after the last change in this"
+            f" file. When the list is met, it {by['effect']} the result. Every case of the file"
+            " that gives the result also gives the items' rules, and each rule and fact that the"
+            " result reads beside the list, but no result of another entity. These stay the same"
+            " in the cases above. No other case contradicts them. These rules read no item's"
+            " rule again, and these facts are"
+            " declared under `inputs`. A list or another file's result stands in a rule of its"
+            f" own. The items' rules, their join and the result are derived Judgments.{fits}"
         )
     if by["demand"] == "pair":
         return (
             f" For `{row['text']}`, import {address(row)} into the proof of the rule that"
-            f" reads it.{fits}"
+            f" reads it, with this target and this output.{fits}"
         )
     return (
         f" For `{row['text']}`, name {address(row)} in a description, between blanks."
@@ -376,34 +488,56 @@ def steps(row):
 
 
 class Places:
-    """The places that the entries for these demands name, and the entries that were used."""
+    """The places that the entries for these demands name, and the entries that were used.
 
-    def __init__(self, rows, *demands):
-        self._named = {
-            (row["physical_start"], row["physical_start"] + len(row["text"])): row
-            for row in rows
-            if row.get("answered_by", {}).get("demand") in demands
-        }
-        self._used = {}
+    ``unmet`` holds the entries that the file doesn't meet. They free no place.
+    """
+
+    def __init__(self, rows, *demands, unmet=()):
+        def named(rows):
+            return {
+                (row["physical_start"], row["physical_start"] + len(row["text"])): row
+                for row in rows
+                if row.get("answered_by", {}).get("demand") in demands
+            }
+
+        self._named, self._unmet = named(rows), named(unmet)
+        self._used, self._asked = {}, []
 
     def __bool__(self):
-        return bool(self._named)
+        return bool(self._named or self._unmet)
 
-    def frees(self, place):
-        """Whether an entry names exactly this place. The check asked about it."""
-        if place in self._named:
-            self._used[place] = self._named[place]
-        return place in self._named
+    def frees(self, place, demand, *, fitted=False):
+        """Whether an entry takes away this demand, which stands at exactly this place.
+
+        None does for a condition that a pair of cases already fits.
+        """
+        if place in self._unmet:
+            self._asked.append((demand, self._unmet[place]))
+        if fitted or place not in self._named:
+            return False
+        self._used[place] = self._named[place]
+        return True
+
+    def advice(self, demands):
+        """What would meet the entries at the places of these demands."""
+        open_ones = {*map(id, demands)}
+        return "".join(
+            dict.fromkeys(
+                steps(row) for demand, row in self._asked if id(demand) in open_ones
+            )
+        )
 
     def notes(self):
         """A note for each entry that took a demand away."""
         return [
             ValidationIssue(
-                "[complete-source-unit:tests] The file passes this place under a reviewed"
-                f" entry: `{row['text']}` at {start} of {row['citation_path']}, answered by"
-                f" {_where(row)} (`answered_elsewhere`, {row['answered_by']['demand']},"
-                f" entry {digest(row)}). A reviewer looks at what the file does there: the"
-                " entry's questions need written answers for this version of the file.",
+                "[complete-source-unit:tests] The file passes a place under the reviewed"
+                f" entry {digest(row)} (`answered_elsewhere`,"
+                f" {row['answered_by']['demand']}): `{row['text']}` at {start} of"
+                f" {row['citation_path']}, answered by {_where(row)}. A reviewer looks at"
+                " what the file does there: the entry's questions need written answers for"
+                " this version of the file.",
                 check=CHECK_ANSWERED_ELSEWHERE,
                 subject=IssueSubject(citation=row["citation_path"]),
             )

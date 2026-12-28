@@ -380,7 +380,8 @@ place of `operand_words`, `answered_by` holds the demand and where the answer st
 
 An entry can also leave out the words. In place of `text` it then holds `physical_end`, the
 offset behind the last character, and `text_sha256`, the SHA-256 of exactly these characters in
-UTF-8. The check and the module's reviewer take the words from the stored text.
+UTF-8. The end lies within the text. The check and the module's reviewer take the words from the
+stored text.
 
 **Another module answers.** `demand` is `pair` for a condition and `case_at_number` for a
 number. `citation_path` is the text that the other module encodes.
@@ -393,8 +394,9 @@ number. `citation_path` is the text that the other module encodes.
 }
 ```
 
-* For a condition, the file imports the output for one of its rules, with the import in that
-  rule's proof. If two or more outputs decide, use `decided_elsewhere`.
+* For a condition, the file imports the output for a rule that reads it, and that rule's proof
+  holds the import with the same target, the same output and a digest. Nothing else in the file
+  has this name. If two or more outputs decide, use `decided_elsewhere`.
 * For a number, a rule's description names the output, such as
   `us:statutes/7/9998/b#excess_housing_expense`, between blanks.
 
@@ -417,22 +419,27 @@ list does to it when it is met.
 
 * The words of the condition are only "if", "unless" or "when" with a colon or a dash. "Shall
   not apply" right before them counts as the result.
-* Each name stands for one rule, fact or import of the file, and the file has no
-  `source_relation` of the type `sets`.
-* The items' rules and the result are Judgments of one entity, each with one version. One rule
-  joins the items' rules by "and" or "or" and holds no more, such as `applicant_has_left or
-  applicant_is_exempt`. The result is another rule and reads this one.
+* Each name stands for one rule, fact or import of the file and is no word of the formula
+  language. The file has no `source_relation` of the type `sets`. Each formula stands in a
+  version, with its days under `effective_from` and `effective_to`.
+* One rule joins the items' rules by "and" or "or" and holds no more, such as
+  `applicant_has_left or applicant_is_exempt`. The result is another rule and reads this one.
+  All of them are derived Judgments with one version, the items' rules and the result of one
+  entity. None has a field that changes what its formula gives, such as `rounding`.
 * Cases show the result with none of the items met, with each one alone, and with all. For
   `and`: with all, with each one alone missing, and with none. Each states the rules of all
   items and the result, as in a case for `decided_elsewhere`. They have one period, on or after
   the last start date of any version in the file.
 * Each case also states every rule that the result reads beside the list, but for a printed
-  number or table. The answers of these rules, and the facts that the result reads there
-  itself, are the same in all of them. None of these rules reads the rule of an item again.
-  Whether one of them reads the same facts as an item is for the reviewer. The file declares
-  the facts that the result reads there under `inputs`. A list or an import that the result
-  needs there stands in a rule of its own.
-* No other case of this period with these same answers and facts contradicts them.
+  number or table, and every fact that the result reads there itself. All of these are the same
+  in these cases. None of these rules reads the rule of an item again. Whether one of them reads
+  the same facts as an item is for the reviewer. The file declares the facts under `inputs`. A
+  list or an import that the result needs there stands in a rule of its own.
+* No other case with these same answers and facts contradicts them. Its period can be another.
+* Every case of the file that gives the result states all of this, and no result of another
+  entity, in a form that the check reads: plain, or as the only row of a table. If one doesn't,
+  the entry doesn't count. Only a case before the last change in the rules between the items and
+  the result can stay as it is.
 * No rule of the file has an earlier version that is still in force when its last one ends.
 
 An entry for a condition counts only if no pair of cases of this file fits the words. If one
@@ -446,13 +453,24 @@ the same conditions. `reviewer_must_verify` holds these questions, word for word
 `answered_elsewhere.questions(row)` gives them. Each new version of the file or of its cases
 needs new answers, from a reviewer who wrote neither the file nor the entry. They stand in a
 comment on the pull request that brings the file, with the SHA-256 of the file, its cases, the
-entry and the other file if there is one. Without them the file isn't merged. Whoever changes
-the other file asks these questions again for each file that relies on it.
+entry and the other file if there is one. Without them the file isn't merged.
 
 Where the entry took a demand away, the result holds the advisory finding
 `complete-source-unit:tests/answered-elsewhere`. It names the place, where the answer stands
 and the first 16 letters of the entry's SHA-256. It refuses nothing, and no change to the
 module clears it.
+
+**Whoever merges a file checks:**
+
+1. Does the log of `validate` hold an `ADVISORY` line of this check for the file? There is one
+   for each entry that the file used, with those 16 letters. Without one, go on to point 6.
+2. Does a comment on the pull request answer every question of each of these entries?
+3. Do its hashes fit the file and its cases at the head to be merged, the entry, and the other
+   file if there is one?
+4. Did the comment's author write neither the file nor the entry?
+5. Does an answer call something wrong or leave it open? Then the file isn't merged.
+6. Does this pull request bring or change a file that an entry names under `answered_by`? Then
+   the questions are asked again for each file that relies on it.
 
 ## Slashes that join words
 

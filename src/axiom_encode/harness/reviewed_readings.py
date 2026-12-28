@@ -549,9 +549,10 @@ def _worded(row, text):
     start = row["physical_start"]
     if "text" in row:
         return row if text.startswith(row["text"], start) else None
-    words = text[start : row["physical_end"]]
+    end = row["physical_end"]
+    words = text[start:end]
     known = hashlib.sha256(words.encode()).hexdigest() == row["text_sha256"]
-    return row | {"text": words} if known else None
+    return row | {"text": words} if end <= len(text) and known else None
 
 
 def applying(cite, text):
@@ -1125,8 +1126,7 @@ def evaluate(
         }
         try:
             if "answered_by" in row:
-                listed = [c for c in cases or [] if isinstance(c, dict)]
-                require(answered_elsewhere.shown(row, text, payload, listed))
+                require(answered_elsewhere.shown(row, text, payload, cases or []))
                 accepted.append(row)
                 continue
             if "decided_by" in row:
@@ -1185,10 +1185,11 @@ def explain(issues, failures):
     from . import source_completeness as sc
 
     for _cite, row in failures:
-        words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
         if "answered_by" in row:
-            hint = answered_elsewhere.steps(row)
-        elif "decided_by" in row:
+            # The finding itself says it, for the entry's own place.
+            continue
+        words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
+        if "decided_by" in row:
             hint = decided_elsewhere.steps(row)
         elif "fixed_by" in row:
             law = row["fixed_by"]
@@ -1235,8 +1236,6 @@ def explain(issues, failures):
                 sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id,
             )
             if numeric([row])
-            else (sc.CHECK_TESTS_BOUNDARY_UNEXERCISED.id,)
-            if answered_elsewhere.Places([row], "case_at_number")
             else (sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id,)
         )
         found = [
@@ -1244,12 +1243,10 @@ def explain(issues, failures):
             for i, issue in enumerate(issues)
             if getattr(issue, "check", None) in checks
         ]
-        if "fixed_by" in row or "decided_by" in row or "answered_by" in row:
-            # Only for this clause, or on the finding that prints this number.
+        if "fixed_by" in row or "decided_by" in row:
+            # Only for this clause.
             listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
-            if not answered_elsewhere.Places([row], "case_at_number"):
-                listed = f"]: `{listed}`"
-            found = [i for i in found if listed in issues[i]]
+            found = [i for i in found if f"]: `{listed}`" in issues[i]]
         # Nobody chose the place of a proven reading, so it speaks only on a
         # finding about its own words.
         found = [i for i in found if row["text"] in issues[i]] or (
