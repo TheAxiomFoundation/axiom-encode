@@ -85,7 +85,8 @@ def kind_of(slot: str, reason: str, every: pa.Loaded) -> str:
 
 kinds: Counter = Counter()
 forms: Counter = Counter()
-total = dict.fromkeys(("programs", "rules", "stated", "added", "set", "other", "refused"), 0)
+sides: Counter = Counter()
+total = dict.fromkeys(("programs", "rules", "stated", "added", "set", "side", "other", "refused"), 0)
 piece, pieces = map(int, (sys.argv[4] if len(sys.argv) > 4 else "0/1").split("/"))
 given = [one for one in sorted((root / "programs").rglob("*.yaml")) if "tariff" not in str(one)]
 for file in given[piece::pieces]:
@@ -133,6 +134,9 @@ for file in given[piece::pieces]:
                 count["stated"] += 1
             elif one.reason.endswith("no file states it") and "#" not in one.slot:
                 count["added"] += 1
+            elif "and the engine looks for that among the" in one.reason:
+                count["side"] += 1
+                sides[one.slot] += 1
             elif one.slot in sets:
                 count["set"] += 1
             else:
@@ -144,5 +148,7 @@ for file in given[piece::pieces]:
 print("ALL", *(f"{key} {n}" for key, n in total.items()))
 for form, n in kinds.most_common():
     print("KIND", n, form)
+for rule, n in sorted(sides.items()):
+    print("SIDE", n, rule)
 for form, n in forms.most_common():
     print("FORM", n, form)
