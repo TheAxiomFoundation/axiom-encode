@@ -35665,6 +35665,10 @@ def _companion_test_issues(
                     "and distinct-condition witness allocation before adding cases. "
                     "Recognized test pairs alone do not establish source coverage."
                 )
+            pair_effect = functools.partial(
+                _pair_effect_requirement,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)} "
                 + (
@@ -35672,7 +35676,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
+                + f"[{pair_effect(branch.text)}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -54085,7 +54089,9 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-    requirement = _source_exception_effect_requirement(branch.text)
+    requirement = _pair_effect_requirement(
+        branch.text, extract_numeric_occurrences=extract_numeric_occurrences
+    )
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -55915,6 +55921,51 @@ def _source_exception_effect_requirement(text: str) -> str:
         # A citation alone cannot select a direction. Keep both toggles valid.
         return "change"
     return requirement
+
+
+# "Equal to or greater than zero" can be a floor, so a comparison after "or" isn't here.
+# Behind it stands a full stop, a comma or the like, "and" or "but". Before another word or
+# sign the zero can belong to what follows: "zero-rated", or "charge on each limit that the
+# price is greater than zero per cent".
+_COMPARISON_WITH_ZERO = re.compile(
+    r"(?<!\bor )\b((?:greater|more) than) zero(?: \(0\))?(?=$|[,.;:?)]| (?:and|but)\b)",
+    flags=re.IGNORECASE,
+)
+# An extra on the safe side, not a complete list: beside one of these words the pair still
+# has to show a zero, whatever the word means there.
+_NOTHING_OR_ENDING = re.compile(
+    r"\b(?:nil|none|nothing|ceas(?:e|es|ed|ing)|cessations?|end(?:s|ed|ing)?|"
+    r"terminations?|loss(?:es)?|disallowances?|forfeitures?)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _pair_effect_requirement(
+    text: str, *, extract_numeric_occurrences: NumericOccurrenceExtractor
+) -> str:
+    """Return the effect that a pair of cases has to show for one clause.
+
+    "If the claim is more than zero, the credit is $10" states no zero. A comparison in one
+    of the forms above is read like "more than five". With another zero, a negative effect
+    or a word for nothing or an ending beside it, the pair still has to show a zero.
+    """
+
+    requirement = _source_exception_effect_requirement(text)
+    if requirement != "zero":
+        return requirement
+    clause = _collapse_text(text)
+    rest = _COMPARISON_WITH_ZERO.sub(" ", clause)
+    if (
+        any(number.value == 0 for number in extract_numeric_occurrences(rest))
+        or any(_english_cardinal_value(word) == 0 for word in re.findall(r"\w+", rest))
+        or _states_negative_effect(rest)
+        or _NOTHING_OR_ENDING.search(rest)
+    ):
+        return requirement
+    other = _source_exception_effect_requirement(
+        _COMPARISON_WITH_ZERO.sub(r"\1 five", clause)
+    )
+    return requirement if other == "exclude" else other
 
 
 def _clause_effect_requirement(collapsed: str) -> str:
