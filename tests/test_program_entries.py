@@ -21,7 +21,7 @@ from axiom_encode.corpus_materialize import remote_fetch_is_disabled
 from axiom_encode.corpus_resolver import CorpusSourceNotFoundError
 from axiom_encode.program_amounts import numbers_reached
 from axiom_encode.program_compiled import Number
-from axiom_encode.program_stops import Answer, People, program_entries
+from axiom_encode.program_stops import AN_ANSWER, Answer, People, program_entries
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
 from tests.test_corpus_resolver import _release, _scope, _write_rows, _write_selector
 from tests.test_program_amounts import (
@@ -86,6 +86,7 @@ class Case:
         self.options: list = ["--root", self.root, "--corpus", folder]
         self.options += ["--composer", "/bin/sh", "--engine", "/bin/sh"]
         self.file, self.name = folder / "program.yaml", "us-xx/relief"
+        self.outputs = ["out"]
         self.limit = _parameter("limit", (19, "1990-01-01"))
         self.out = _derived("out", (_all("max", _row("limit"), _asked("a")), YEAR[0]))
         self.more: list[dict] = []
@@ -114,7 +115,7 @@ class Case:
     def run(self, command: str, days=YEAR, *options) -> int:
         """One of the commands, for a program from ``days[0]`` to ``days[1]``."""
 
-        spec = {"program": self.name, "period": days[0], "outputs": ["out"]}
+        spec = {"program": self.name, "period": days[0], "outputs": self.outputs}
         if self.laws is not None:
             self.file.write_text(yaml.safe_dump(spec))
         options = [*self.options, "--program", self.file, days[1], *options]
@@ -182,11 +183,11 @@ class Case:
     def check(self, days=YEAR) -> int:
         return self.run("check", days)
 
-    def open(self, days=YEAR) -> dict[str, str]:
+    def open(self, days=YEAR, output="out") -> dict[str, str]:
         """The older numbers without an entry that holds, and why."""
 
         program = self.compiled()
-        found = numbers_reached(program, ["out"], *days)
+        found = numbers_reached(program, [output], *days)
         listed = entries.load_entries(self.root)
         asked = entries.Asked(program, self.name, *days)
         sources = entries.Sources(self.root, self.laws)
@@ -611,6 +612,29 @@ def test_an_amount_until_a_day(case: Case, capsys) -> None:
     assert why in capsys.readouterr().out
 
 
+def test_an_entry_has_to_hold_until_the_answered_year_ends(case: Case) -> None:
+    case.out = _derived("out", (_row("limit"), YEAR[0]), (_asked("a"), "2027-07-01"))
+    case.enter(change=UNTIL)
+    # The assembler's yearly answer has only January 1, and its year goes on.
+    case.out = _derived("out", (_row("limit"), YEAR[0]))
+    answer = _derived("answer_out", (_rule("out"), YEAR[0], YEAR[0]), id=None)
+    source = f"{AN_ANSWER}{PAGES}/page#out"
+    case.more = [answer | {"source": source, "period": "Year"}]
+    why = f"its entry ends on 2027-06-30, and it's read until {YEAR[1]}"
+    assert case.open(output="answer_out") == {"limit": why}
+
+
+def test_an_assembled_program_is_named_with_its_own_days(case: Case, capsys) -> None:
+    answer = _derived("answer_out", (_rule("out"), YEAR[0], "2027-12-01"), id=None)
+    case.more = [answer | {"source": f"{AN_ANSWER}{PAGES}/page#out", "period": "Month"}]
+    case.outputs = ["answer_out"]
+    assert len(case.propose()) == 1
+    for days in ((YEAR[0], "2027-11-30"), ("2027-02-01", YEAR[1])):
+        assert case.run("propose", days, "--out", case.folder / "none") == 2
+        said = f"has answers for other days than {days[0]} to {days[1]}"
+        assert said in capsys.readouterr().err
+
+
 def test_an_entry_has_to_hold_for_each_named_program(
     case: Case, capsys, monkeypatch
 ) -> None:
@@ -985,7 +1009,7 @@ def _stops() -> list[dict]:
         People("members", "Household", ("three",)),
     ]
     about = ("out", "a#out", "TaxUnit", "Money", "Year", "USD", "number")
-    made = program_entries([Answer(*about, tuple(lists))])
+    made = program_entries([Answer(*about, tuple(lists), *YEAR, YEAR[1])])
     return [one for one in made if one["effective_from"] > "9999"]
 
 
@@ -993,9 +1017,9 @@ def _stop(case: Case, stop: dict, **change) -> None:
     """The program reads a rule like ``stop``, as the engine writes it."""
 
     said = {"source": stop["source"], "id": None, "dtype": "integer"} | change
-    day = said.pop("day", stop["effective_from"])
+    days = said.pop("days", (stop["effective_from"], stop["effective_to"]))
     formula = said.pop("formula", _is(int(stop["formula"])))
-    case.limit = _derived(said.pop("name", stop["name"]), (formula, day), **said)
+    case.limit = _derived(said.pop("name", stop["name"]), (formula, *days), **said)
     reads = _all("max", _rule(case.limit["name"]), _asked("a"))
     case.out = _derived("out", (reads, YEAR[0]))
 
@@ -1010,7 +1034,8 @@ def test_a_stop_of_the_assembler_may_have_no_value(case: Case, place: int) -> No
 @pytest.mark.parametrize(
     "change",
     [
-        *({"name": "state_the_income"}, {"day": "2028-12-31"}),
+        *({"name": "state_the_income"}, {"days": ("2028-12-31", "9999-12-31")}),
+        {"days": ("9999-12-31",)},
         *({"source": "a manual"}, {"source": None}),
         *({"formula": _is(41)}, {"formula": _is("no")}, {"formula": _is(0.0)}),
         {"id": f"{PAGES}/page#{STOP}"},

@@ -7,6 +7,7 @@ the program answers through a stop of the script's own.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -71,9 +72,8 @@ def test_every_answer_that_counts_people_has_a_stop(program: Program) -> None:
     _forms(program)
     assert program.check() == []
     text = (program.root / PROGRAM_FILE).read_text()
-    assert (
-        "nothing stops an answer about a household\n# of which nobody is stated" in text
-    )
+    assert "stops\n# an answer about a household of which nobody is stated" in text
+    assert "Leave the program's own\n# lists, stated_in_..., alone" in text
     spec = yaml.safe_load(text)
     assert spec["outputs"] == [f"answer_{name}" for name in FORMS]
     entries = {entry["name"]: entry for entry in spec["transformations"]}
@@ -110,7 +110,8 @@ def test_an_entry_that_is_no_stop_is_refused(program: Program) -> None:
     assert program.check() == []
     path = program.root / PROGRAM_FILE
     text = path.read_text()
-    path.write_text(text.replace("1900-01-01", "1901-01-01", 1))
+    changed = re.sub("(effective_from: .?)2026", r"\g<1>2025", text, count=1)
+    path.write_text(changed)
     failures = program.checked()
     assert any("a rule of its own, 'person_is_stated'" in f for f in failures)
 
@@ -475,11 +476,29 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
     ]
 
 
+def test_the_checks_of_a_list_that_may_be_empty_have_the_programs_days() -> None:
+    strikers = People("strikers", "Household", ("x:one#relation.a",), "nobody_strikes")
+    about = ("out", "x:one#out", "Household", "Judgment", "Month", None, "yes")
+    answer = Answer(*about, (strikers,), "2026-01-01", "2026-09-01", "2026-09-30")
+    days = {
+        entry["name"]: (entry["effective_from"], entry["effective_to"])
+        for entry in program_entries([answer])
+        if entry["pattern"] == "derived_formula" and entry["formula"] != "0"
+    }
+    program = "2026-01-01", "2026-09-30"
+    assert days == {
+        "person_is_stated": program,
+        "strikers_has_somebody": program,
+        "strikers_has_nobody": program,
+        "strikers_is_stated": program,
+        "answer_out": ("2026-01-01", "2026-09-01"),
+    }
+
+
 def test_a_list_of_two_relations_has_one_stop_more() -> None:
     people = People("people", "TaxUnit", ("x:one#relation.a", "x:two#relation.b"))
-    answer = Answer(
-        "out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes", (people,)
-    )
+    about = ("out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes")
+    answer = Answer(*about, (people,), "2026-01-01", "2026-01-01", "2026-12-31")
     entries = {entry["name"]: entry for entry in program_entries([answer])}
     assert entries["stated_in_people_1"]["source_relation"] == "x:one#relation.a"
     assert entries["stated_in_people_2"]["source_relation"] == "x:two#relation.b"
@@ -490,4 +509,23 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
     assert entries["answer_out"]["formula"] == (
         "people_is_stated == 1 and people_is_one_list == 1 and out"
     )
-    assert "state_the_people_of_this_tax_unit_also_if_there_are_no_children" in entries
+    stop = "state_the_people_of_this_tax_unit_also_if_there_are_no_children"
+    days = {
+        name: (entry["effective_from"], entry["effective_to"])
+        for name, entry in entries.items()
+        if entry["pattern"] == "derived_formula"
+    }
+    # A list has no days in the engine. The question who is on it has the program's.
+    lists = [one for one in entries.values() if one["pattern"] == "derived_relation"]
+    assert [one["predicate"] for one in lists] == ["person_is_stated"] * 2
+    assert not any("effective_to" in one for one in lists)
+    # Each rule has two days, so that no engine reads it at any time.
+    year, never = ("2026-01-01", "2026-12-31"), ("9999-12-31", "9999-12-31")
+    assert days == {
+        "person_is_stated": year,
+        "people_is_stated": year,
+        "people_is_one_list": year,
+        "answer_out": ("2026-01-01", "2026-01-01"),
+        stop: never,
+        "state_the_same_people_in_every_relation_of_people": never,
+    }
