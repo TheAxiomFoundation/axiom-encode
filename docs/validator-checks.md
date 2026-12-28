@@ -1932,15 +1932,18 @@ of this is true:
   words "standard", "excess", "medical" and "shelter" only; "if", "when" or "that has";
   "at least one member"; and an age, a disability or the receipt of a named benefit,
   joined by "or".
-- Each other excerpt is a piece of that sentence, or it names a person with a state
-  ("participants who have medical expenses") and no unit, income, resources, limit or
-  other word that can be a test of the unit (`_CAN_TEST_THE_UNIT`).
+- Each other excerpt is a piece of that sentence, or it is one sentence that names a
+  person with a state ("participants who have medical expenses") and holds no unit and no
+  word of a fixed list, such as income, resources or limit (`_CAN_TEST_THE_UNIT`).
 
 Every other rule and excerpt is read as before. Limits, still refused: a true judgment
 about the member in a file without a rule that counts it, a member test in other words
 ("is a fleeing felon"), and a result in other words ("is disqualified"). Not seen, as
 before: the check reads the excerpts and not the formula, so a formula of such a
-judgment that also reads an income of the unit gives no finding here.
+judgment that also reads an income of the unit gives no finding here. Another excerpt can
+test the unit in words that the list does not hold ("Medical expenses of persons who are
+elderly must exceed $35 a month"). The words around the count are not read either, so
+`not (count_where(relation, rule) >= 1)` is a count.
 
 ## Roman numerals in U.S. Code units
 

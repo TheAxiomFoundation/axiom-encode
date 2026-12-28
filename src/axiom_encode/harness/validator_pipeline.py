@@ -26110,7 +26110,7 @@ _ONE_MEMBER_CONDITION = re.compile(
     r"\s*(?:\.\s*)?",
     re.IGNORECASE,
 )
-# Another excerpt beside such a sentence has a person with a state as its subject or
+# Another excerpt beside such a sentence is one sentence and has a person with a state as its subject or
 # object: "participants who have medical expenses", "a person with a disability has".
 _STATES_A_PERSON_TEST = re.compile(
     r"\b(?:persons?|individuals?|participants?|members?)\s+"
@@ -26128,7 +26128,7 @@ _CAN_TEST_THE_UNIT = re.compile(
 # the judgment, and nothing between the count and the comparison.
 _COUNTS_AT_LEAST_ONE = re.compile(
     r"\bcount_where\(\s*\w+\s*,\s*(?P<judgment>[A-Za-z_]\w*)\s*\)\s*"
-    r"(?:>\s*0\b(?!\.)|>=\s*(?P<least>\w+)\b(?!\.))"
+    r"(?:>\s*0\b|>=\s*(?P<least>\w+)\b)(?!\s*[.+\-*/=<>!])"
 )
 
 
@@ -26146,6 +26146,7 @@ def _rests_on_one_member_conditions(texts: Sequence[str]) -> bool:
         any(text.strip() in sentence for sentence in sentences)
         or (
             _STATES_A_PERSON_TEST.search(text)
+            and not re.search(r"[.;!?]\s+\S", text)
             and not _ANY_UNIT_NOUN_PATTERN.search(text)
             and not _CAN_TEST_THE_UNIT.search(text)
         )

@@ -92,7 +92,7 @@ COUNT = "count_where(member_of_household, qualifying_member) >= 1"
 
 
 def refused(texts, *, entity="Person", dtype="Judgment", count=COUNT, others=()):
-    def rule(name, entity, dtype, formula, texts=()):
+    def rule(name, entity, dtype, formula, texts=(), later=None):
         atoms = [
             {
                 "path": "versions[0].formula",
@@ -107,7 +107,8 @@ def refused(texts, *, entity="Person", dtype="Judgment", count=COUNT, others=())
             **({"entity": entity} if entity else {}),
             "dtype": dtype,
             "period": "Month",
-            "versions": [{"effective_from": "2025-01-01", "formula": formula}],
+            "versions": [{"effective_from": "2025-01-01", "formula": formula}]
+            + ([{"effective_from": "2026-01-01", "formula": later}] if later else []),
             "metadata": {"proof": {"atoms": atoms}},
         }
 
@@ -154,6 +155,10 @@ def test_the_count_asks_for_at_least_one(count):
     [
         "count_where(member_of_household, qualifying_member) >= 2",
         "count_where(member_of_household, qualifying_member) >= 1.5",
+        "count_where(member_of_household, qualifying_member) > 0.5",
+        "count_where(member_of_household, qualifying_member) >= 1 + 1",
+        "count_where(member_of_household, qualifying_member) > 0 + 1",
+        "count_where(member_of_household, qualifying_member) >= 1 == false",
         "count_where(member_of_household, qualifying_member) >= least",
         "count_where(member_of_household, qualifying_member) >= unknown",
         "count_where(member_of_household, qualifying_member) > 1",
@@ -173,6 +178,15 @@ def test_another_use_of_the_judgment_keeps_the_refusal(count):
     assert refused([ARIZONA], count=count, others=others)
 
 
+def test_a_least_count_of_two_versions_keeps_the_refusal():
+    count = "count_where(member_of_household, qualifying_member) >= least"
+    least = [("least", None, "Integer", "1", (), "2")]
+    assert refused([ARIZONA], count=count, others=least)
+    # A derived rule is no fixed number.
+    least = [("least", "Household", "Integer", "1")]
+    assert refused([ARIZONA], count=count, others=least)
+
+
 def test_a_count_by_a_rule_about_a_person_keeps_the_refusal():
     others = [("own_count", "Person", "Judgment", COUNT)]
     assert refused([ARIZONA], count=None, others=others)
@@ -181,7 +195,9 @@ def test_a_count_by_a_rule_about_a_person_keeps_the_refusal():
 @pytest.mark.parametrize(
     "other",
     [
-        "at least one member is 60 years or older",
+        "has a verified disability",
+        "Individuals receive it.",
+        "The members who are 60 years or older",
         "The deduction is allowable for participants who have medical expenses.",
         "When an elderly person or a person with a disability has medical expenses",
     ],
@@ -202,6 +218,7 @@ def test_another_excerpt_about_a_person_changes_nothing(other):
         "Cash on hand is less than $100.",
         "Everyone must buy food in common.",
         "It must pay for shelter.",
+        "Persons who are elderly apply. Gross wages must be less than $500 a month.",
         # With a person, and a test of the unit.
         "The household has members who pay for shelter.",
         "Income of persons who live there is counted.",
