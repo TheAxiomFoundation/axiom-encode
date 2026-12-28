@@ -823,5 +823,10 @@ def test_treasury_section_end(suffix):
 
 
 def test_treasury_list_continues_across_plain_sections():
-    source = "Sections 1.661(c)-1 or 1.162-1 to § 1.1402(a)-1, or 1.1402(h)-1"
+    source = "Sections 1.661(c)-1 or § 1.162-1 to § 1.1402(a)-1, or 1.1402(h)-1"
     assert _demanded(source, CFR_26) == set()
+
+
+def test_bare_plain_section_keeps_its_demands_in_list():
+    source = "Sections 1.661(c)-1 or 1.162-1 to § 1.1402(a)-1, or 1.1402(h)-1"
+    assert _demanded(source, CFR_26) == {1.162, 1}
