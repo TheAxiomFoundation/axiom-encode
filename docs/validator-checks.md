@@ -1917,6 +1917,24 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## A unit's result that rests on a test of one member
+
+"A budgetary unit gets the deduction if at least one member is 60 years or older or has
+a verified disability" gives a unit the result and tests a member. "At least one" says
+that the test is done for each member, so a judgment about a person can state it. The
+source scope check accepts such an excerpt for a rule on `Person` with the dtype
+`Judgment`, when all of this is true:
+
+- The excerpt is one sentence: the unit and its result, then "if at least one member",
+  "when at least one member" or "that has at least one member who", then the test.
+- The front has one unit noun, and no second condition, no negation, no income or
+  resource word and no "with".
+- The test has no unit noun and no word that can stand for the unit ("its", "they",
+  "total").
+
+Every other excerpt is read as before. An amount or a count about a person, a rule with
+another excerpt that tests the unit, and "unless at least one member" stay refused.
+
 ## Roman numerals in U.S. Code units
 
 For `complete-source-unit:structure/branch-unencoded`, a clause ending in

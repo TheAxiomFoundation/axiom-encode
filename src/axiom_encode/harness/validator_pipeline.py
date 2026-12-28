@@ -26063,11 +26063,62 @@ def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
     )
 
 
+# A sentence that gives a unit a result because of one of its members, with a test of
+# that member and of nothing else: "A SNAP budgetary unit gets a standard medical
+# deduction if at least one member is 60 years or older or has a verified disability",
+# "The deduction is given to an assistance unit that has at least one eligible member
+# who is elderly or disabled". The parts:
+# - the unit and its result in front, without a second condition or a test of the unit
+#   (`_ANOTHER_TEST`);
+# - "if", "when", "that has" or "that includes", directly before "at least one" and a
+#   member noun;
+# - the test of the member up to the end of the sentence, without a unit or a word that
+#   can stand for one (`_ANY_UNIT_NOUN_PATTERN`, `_STANDS_FOR_THE_UNIT`).
+# "At least one" says that the test is done for each member: a rule about the member
+# states it, and a rule about the unit counts the members.
+_ONE_MEMBER_CONDITION = re.compile(
+    r"\A[ \t]*(?P<front>[A-Z][^.;:!?]{0,200}?)\s+"
+    r"(?:(?:if|when)\s+at\s+least\s+one\s+(?P<noun>{noun})"
+    r"|(?:that|which)\s+(?:has|includes)\s+at\s+least\s+one\s+{noun}\s+(?:who|that))"
+    r"\s+(?P<test>(?:is|has|was|receives|gets|meets|does|did|cannot|must)\b"
+    r"[^.;:!?]{0,240})\.?\s*\Z".replace(
+        "{noun}",
+        r"(?:(?:eligible|household|family|budgetary\s+unit)\s+){0,2}"
+        r"(?:member|person|individual|participant)",
+    )
+)
+_ANOTHER_TEST = re.compile(
+    r"\b(?:if|when|where|unless|until|only|and|or|but|whose|with|without|not|no"
+    r"|incomes?|resources?|assets?|limits?|tests?)\b",
+    re.IGNORECASE,
+)
+_STANDS_FOR_THE_UNIT = re.compile(
+    r"\b(?:it|its|they|their|them|units?|group|combined|total|all|each|every|both)\b",
+    re.IGNORECASE,
+)
+
+
+def _states_one_member_condition_only(text: str) -> bool:
+    """Whether the text is one sentence that tests a member for a result of the unit."""
+
+    found = _ONE_MEMBER_CONDITION.match(text)
+    return (
+        found is not None
+        and len(_ANY_UNIT_NOUN_PATTERN.findall(found["front"])) == 1
+        and not _ANOTHER_TEST.search(found["front"])
+        and not _ANY_UNIT_NOUN_PATTERN.search(found["test"])
+        and not _STANDS_FOR_THE_UNIT.search(found["test"])
+    )
+
+
 def _person_rule_unit_scope_rests_on_person_subject_sentences(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> bool:
-    """Whether each unit-scoped text of a Person rule is only a left-out object.
+    """Whether each unit-scoped text of a Person rule has the unit only as an object.
+
+    The unit is what the person is left out of, or, for a judgment, what gets a result
+    because one member passes the test (`_states_one_member_condition_only`).
 
     The texts are the ones `_rule_source_scope` classifies. Only the unit
     reading of a `Person` rule is released here, so no other entity's check
@@ -26081,8 +26132,10 @@ def _person_rule_unit_scope_rests_on_person_subject_sentences(
         for text in source_texts
         if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
     ]
+    judgment = str(rule.get("dtype") or "").strip().lower() == "judgment"
     return bool(unit_texts) and all(
-        _unit_reading_rests_on_person_subject_sentences(
+        (judgment and _states_one_member_condition_only(text))
+        or _unit_reading_rests_on_person_subject_sentences(
             _mask_person_resource_type_description(
                 _mask_family_expense_table_instruction(
                     _mask_household_filing_statuses(text)

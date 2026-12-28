@@ -1,0 +1,1 @@
+The source scope check now accepts a judgment about a person that rests on one sentence of the form "the unit gets a result if at least one member passes a test". A second condition or a test of the unit in the sentence keeps the refusal.
