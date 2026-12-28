@@ -45,7 +45,7 @@ def _more() -> dict:
 #: A file in which every form of the list stands once.
 FILE = [
     {**_usd("out", "match asked:\n  0 => 1\n  _ => asked / 2  # a/b"), **_more()},
-    {**_table(effective_to="2026-12-31"), **_more()},
+    {**_table(effective_to="2026-12-31"), "unit": "USD", "period": "Year", **_more()},
     {
         **RELATION,
         **_more(),
