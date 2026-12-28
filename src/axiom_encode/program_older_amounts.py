@@ -31,7 +31,7 @@ from axiom_encode.program_assemble import (
     Refusal,
     _normalize_target,
 )
-from axiom_encode.program_compiled import Program
+from axiom_encode.program_compiled import DERIVED, CompileError, Program
 from axiom_encode.program_entries import (
     REPLACED,
     Asked,
@@ -46,6 +46,12 @@ from axiom_encode.program_years import Years
 
 #: The kind of these refusals.
 OLDER = "amount"
+#: Why an engine is too old, after the rules whose first day it forgets.
+OLD_ENGINE = (
+    ", as each axiom-rules-engine without its pull request 342 does for a rule with one "
+    "version and no last day. So nobody can tell how old their numbers are: take a newer "
+    "engine"
+)
 
 
 @dataclass(frozen=True)
@@ -77,8 +83,15 @@ class Papers:
             if any(target in year.modules for year in series.periods)
             for year in series.periods
             for page in year.modules
-            if _has(self.files.get(page), name, one.version.begins or "")
+            if (one.version.begins or "") in _first_days(self.files.get(page), name)
         ]
+
+    def dropped(self, one: Reached) -> bool:
+        """Whether the page says since when the number holds, and the engine forgot it."""
+
+        target, _, name = (one.rule or "").partition("#")
+        lost = one.item[0] == DERIVED and one.version.begins is None
+        return lost and any(_first_days(self.files.get(target), name))
 
     def in_question(
         self, program: Program, output: str, days: tuple[str, str]
@@ -95,14 +108,15 @@ class Papers:
         ]
 
 
-def _has(file: Mapping[str, Any] | None, name: str, begins: str) -> bool:
-    """Whether a file has a rule of this name with a version that begins on that day."""
+def _first_days(file: Mapping[str, Any] | None, name: str) -> list[str | None]:
+    """The first day of each version that a file has of this rule."""
 
-    return any(
-        rule.get("name") == name and str(version.get("effective_from")) == begins
+    return [
+        version.get("effective_from")
         for rule in (file or {}).get("rules") or ()
+        if rule.get("name") == name
         for version in rule.get("versions") or ()
-    )
+    ]
 
 
 def _replaced(files: Mapping[str, Any]) -> Iterator[str]:
@@ -123,13 +137,22 @@ def older_amounts(
     entries: Mapping[tuple[str, ...], Entry],
     sources: Sources,
 ) -> list[Refusal]:
-    """A refusal for each older number of each output that isn't shown to hold."""
+    """A refusal for each older number of each output that isn't shown to hold, and one
+    for an engine that forgets how old some are."""
 
     days = assembly.report["from"], assembly.report["until"]
-    asked, refusals = Asked(program, *days), []
+    asked, refusals, dropped = Asked(program, *days), [], set()
     for output in assembly.spec["outputs"]:
-        found = papers.in_question(program, output, days)
+        try:
+            found = papers.in_question(program, output, days)
+        except CompileError:
+            if not assembly.refusals:
+                raise
+            continue  # An output of another period, and it's refused for that.
         for one, why in without_an_entry(asked, found, entries, sources):
+            if papers.dropped(one):
+                dropped.add(one.rule)
+                continue
             page, begins = one.rule or one.item[1], one.version.begins
             if one.rule in papers.replaced:
                 why = REPLACED
@@ -144,4 +167,7 @@ def older_amounts(
                 f"{f'since {begins}' if begins else 'without a first day'}: {why}"
             )
             refusals.append(Refusal(output.removeprefix(ANSWER), OLDER, reason))
+    if dropped:
+        reason = f"it forgets the first day of {', '.join(sorted(dropped))}{OLD_ENGINE}"
+        refusals.append(Refusal("engine", "engine", reason))
     return refusals
