@@ -554,7 +554,9 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
   one commit; no commit when nothing changed. A publish is refused when it
   leaves out a published source (`--drop-source LABEL`), when it loses a
   published attempt of a unit that is still in the queue, makes one less
-  blocking (for example `candidate` to `refused`), or a source shrinks by
+  blocking (for example `candidate` to `refused`, or an entry that moves
+  from the tree rule to its own unit only; see "Landed modules"), or a
+  source shrinks by
   more than 20 percent (`--allow-shrink`), and when it has no file
   (`--clear`). An entry is judged by all of its sources: dropping a source
   excuses a lost or less blocking entry only when every source of the
@@ -563,7 +565,9 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
 - **The tree rule.** An attempt applies to its own unit and to every unit
   above or below the attempted citation (the tree rule of the corpus hold
   format), for every outcome: the text of those units overlaps, so an
-  encode of one encodes the text of the other (fail closed). The version
+  encode of one encodes the text of the other (fail closed). The one
+  exception is an entry of a `rulespec-main-empty` source, which blocks
+  its own unit only (see "Landed modules"). The version
   rule below is the same for a tree match. The answer of a publish counts
   the units of the queue that only the tree rule blocks (`held_by_tree`,
   with the first units in `held_by_tree_units`); `status` gives the count
