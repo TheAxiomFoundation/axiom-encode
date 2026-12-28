@@ -49300,6 +49300,9 @@ def _record_pre_encode_gate_block(
         }
     )
     mark_replacement_trial_outcome(args, outcome)
+    if isinstance(getattr(args, "split_section_file", None), (str, Path)):
+        # The section is not read yet. The record says what the run is for.
+        outcome["split_offer"] = {"section": str(args.split_section_path)}
     db_path = getattr(args, "db", DEFAULT_DB)
     run = EncodingRun(
         citation=str(args.citation),

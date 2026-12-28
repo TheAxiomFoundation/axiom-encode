@@ -15956,6 +15956,25 @@ rules:
         logged = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert logged.outcome["split_offer"] == first.record()
 
+    def test_a_split_run_that_the_gate_blocks_is_no_production_run(self, tmp_path):
+        from axiom_encode.replacement_trial import is_replacement_trial_run
+
+        args = self._make_split_args(tmp_path, corpus_body=".")
+        with (
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+
+        model_call.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "pre_encode_blocked"
+        assert run.outcome["split_offer"] == {
+            "section": "us/regulations/7-cfr/273/5.yaml"
+        }
+        assert is_replacement_trial_run(run)
+
     def test_encode_refuses_a_split_section_before_any_model_call(self, tmp_path):
         args = self._make_split_args(tmp_path)
         args.apply = True

@@ -488,8 +488,9 @@ states such a rule, so a section that has one cannot pass the split content
 check today. A rule whose
 place is not clear (no labels, a range, labels without a section number) is not
 offered either. The outcome of the run names the offered rules and both other groups
-under `split_offer`; read the group `unclear` before the encode counts. A sync
-uploads no run with that record, as it uploads no replacement trial.
+under `split_offer`; read the group `unclear` before the encode counts. The run
+sync skips a run with that record, as it skips a replacement trial. A run that
+stops before its record is written has none.
 
 A listed rule can read a rule of another paragraph. The encode imports that rule
 when the module of that paragraph is in the context, and reads the name as an
