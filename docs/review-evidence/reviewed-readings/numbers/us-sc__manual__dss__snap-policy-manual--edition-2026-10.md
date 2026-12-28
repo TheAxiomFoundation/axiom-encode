@@ -137,6 +137,8 @@ Finding: YES. 5.1: §5.1 Verification Prior to Certification, Federal QC referen
 |---|---|---|---|
 | 57 | 21–23 | page_number | page 57 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 57 (21–23), a closed form of references releases it.
+
 Finding: YES. 57: Page 57.
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-77`
@@ -1042,6 +1044,8 @@ Finding: YES. 1, 2, 4: §12.4 Shelter Deduction begins here.
 |---|---|---|---|
 | 161 | 21–24 | page_number | page 161 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 161 (21–24), a closed form of references releases it.
+
 Finding: YES. 161: Page header before item (E).
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-162`
@@ -1270,6 +1274,8 @@ Finding: YES. 1, 4, 1: §14.1 Treatment of Income and Resources of Certain Non-H
 |---|---|---|---|
 | 188 | 21–24 | page_number | page 188 of this manual, the number of the page itself |
 
+Not asked for by the two number checks: 188 (21–24), a closed form of references releases it.
+
 Finding: YES. 188: Page header before subsection (2).
 
 # Numbers that are no amount: `us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-189`
@@ -1299,6 +1305,8 @@ Finding: YES. 189: Page header interrupting income-proration sentence.
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 199 | 21–24 | page_number | page 199 of this manual, the number of the page itself |
+
+Not asked for by the two number checks: 199 (21–24), a closed form of references releases it.
 
 Finding: YES. 199: Page header before item (A).
 
