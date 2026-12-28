@@ -5,7 +5,8 @@ Motivation (axiom-encode#1495): CI encode spend was only attributable
 through billing-email forensics. This script makes every targeted
 re-encode run print what it consumed.
 
-It reads the per-attempt traces the harness writes under
+The harness keeps one trace file per try. This summary lists one row per
+drafting call, including retries within a try. It reads files under
 ``<output-root>/**/traces/<runner>/*.json`` — for the OpenAI Responses
 backend the trace carries ``model`` plus the raw response payload under
 ``json_result`` (usage keys: ``input_tokens``, ``output_tokens``,
@@ -31,6 +32,7 @@ import json
 import os
 import sys
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +57,7 @@ class Attempt:
     output_tokens: int
     reasoning_tokens: int
     error: str | None = None
+    call_number: int | None = None
 
     @property
     def has_usage(self) -> bool:
@@ -123,12 +126,31 @@ def rates_for_model(models: dict[str, Rates], model: str) -> Rates | None:
 
 def parse_trace(trace_path: Path) -> Attempt | None:
     """Parse one trace file into an :class:`Attempt`, or None if unreadable."""
+    payload = _read_trace(trace_path)
+    return _parse_call(trace_path, payload) if payload is not None else None
+
+
+def _read_trace(trace_path: Path) -> dict | None:
     try:
         payload = json.loads(trace_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(payload, dict):
-        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _calls(payload: dict) -> Iterator[dict]:
+    entries = payload.get("attempts")
+    if not isinstance(entries, list) or not entries:
+        yield payload
+        return
+    for entry in entries:
+        trace = entry.get("trace") if isinstance(entry, dict) else None
+        yield from _calls(trace if isinstance(trace, dict) else {})
+
+
+def _parse_call(
+    trace_path: Path, payload: dict, call_number: int | None = None
+) -> Attempt:
     model = str(payload.get("model") or "")
     json_result = payload.get("json_result")
     usage: dict = {}
@@ -167,12 +189,13 @@ def parse_trace(trace_path: Path) -> Attempt | None:
         output_tokens=_int(usage.get("output_tokens")),
         reasoning_tokens=_int(output_details.get("reasoning_tokens")),
         error=error,
+        call_number=call_number,
     )
 
 
 def attempt_cost_usd(attempt: Attempt, rates: Rates | None) -> float | None:
     """Total cost mirroring ``estimate_usage_cost_breakdown``'s total."""
-    if rates is None:
+    if rates is None or not attempt.has_usage:
         return None
     non_cached_input = max(
         attempt.input_tokens
@@ -194,9 +217,12 @@ def collect_attempts(roots: list[Path]) -> list[Attempt]:
         if not root.is_dir():
             continue
         for trace_path in sorted(root.rglob("traces/*/*.json")):
-            attempt = parse_trace(trace_path)
-            if attempt is not None:
-                attempts.append(attempt)
+            payload = _read_trace(trace_path)
+            if payload is None:
+                continue
+            for number, call in enumerate(_calls(payload), start=1):
+                call_number = None if call is payload else number
+                attempts.append(_parse_call(trace_path, call, call_number))
     return attempts
 
 
@@ -212,16 +238,22 @@ def render_markdown(
     lines.append("|---|---|---:|---:|---:|---:|---:|")
     total = 0.0
     unpriced: set[str] = set()
+    missing_usage = 0
     for attempt in attempts:
         cost = attempt_cost_usd(attempt, rates_for_model(models, attempt.model))
-        if cost is None:
-            if attempt.model and attempt.has_usage:
-                unpriced.add(attempt.model)
+        if not attempt.has_usage and (attempt.model or attempt.call_number):
+            missing_usage += 1
+            cost_cell = "no usage read"
+        elif cost is None:
+            if attempt.has_usage:
+                unpriced.add(attempt.model or "?")
             cost_cell = "unpriced"
         else:
             total += cost
             cost_cell = f"{cost:.4f}"
         label = Path(attempt.trace_path).name
+        if attempt.call_number is not None:
+            label += f" (call {attempt.call_number})"
         if attempt.error:
             label += " (error)"
         lines.append(
@@ -231,6 +263,11 @@ def render_markdown(
         )
     lines.append("")
     lines.append(f"**Priced total: ${total:.4f}**")
+    if missing_usage:
+        lines.append(
+            f"Rows without readable usage: {missing_usage}. "
+            "Their cost, if any, isn't in the total."
+        )
     if unpriced:
         lines.append(
             "⚠️ Unpriced model(s): "

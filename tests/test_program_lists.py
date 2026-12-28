@@ -15,6 +15,10 @@ import pytest
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_facts import FACTS_FILE, FactsError, load_lists
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
+from tests.program_stand_in import (
+    TOOLS,
+    without_the_tools,  # noqa: F401
+)
 from tests.test_program_assemble import STATE, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
@@ -65,7 +69,7 @@ def test_one_list_fills_the_relations_of_both_files(two: Program, capsys) -> Non
     ]
     entries = {entry["name"]: entry for entry in result.spec["transformations"]}
     assert "people_is_one_list == 1" in entries["answer_out"]["formula"]
-    argv = ["assemble", "--root", str(two.root), "--slot-map", str(two.slots)]
+    argv = ["assemble", *TOOLS, "--root", str(two.root), "--slot-map", str(two.slots)]
     assert pa.run_programs([*argv, "--dry-run"]) == 0
     assert f"list people fills {KIN}, {HOME}\n" in capsys.readouterr().out
 
@@ -231,10 +235,7 @@ def test_people_under_another_word_have_no_stop(program: Program) -> None:
     program.file("root", other, _yes("out", "len(member_of_home) == 0"))
     program.map()
     [reason] = program.reasons()
-    assert "asks for the Individual of a Household" in reason
-    assert reason.endswith(
-        "if Individual means a person, the page has to call it Person"
-    )
+    assert "root#member_of_home is a list with Individual: a program is only" in reason
 
 
 def test_a_count_in_a_relation_of_somebody_else_is_refused(program: Program) -> None:
@@ -271,7 +272,14 @@ def test_a_page_outside_the_pool_that_works_a_fact_out_is_named(
     assert result.refusals == []
     assert result.report["notes"] == [note]
     program.check()
-    argv = ["assemble", "--root", str(program.root), "--slot-map", str(program.slots)]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(program.root),
+        "--slot-map",
+        str(program.slots),
+    ]
     assert pa.run_programs([*argv, "--dry-run"]) == 0
     assert f"note: {note}\n" in capsys.readouterr().out
 
@@ -370,7 +378,14 @@ def test_one_name_in_two_files_is_refused_until_the_fact_names_both(
     write_facts(program.root, AMOUNT, fills={"countable_amount": [RENT, CASH]})
     assert program.check() == []
     assert program.assemble().report["facts"] == {"countable_amount": [CASH, RENT]}
-    argv = ["assemble", "--root", str(program.root), "--slot-map", str(program.slots)]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(program.root),
+        "--slot-map",
+        str(program.slots),
+    ]
     assert pa.run_programs([*argv, "--dry-run"]) == 0
     assert f"fact countable_amount fills {CASH}, {RENT}\n" in capsys.readouterr().out
 
@@ -405,7 +420,14 @@ def test_check_says_what_a_fact_and_a_list_fill(program: Program, capsys) -> Non
     program.map()
     write_facts(program.root, AMOUNT)
     program.check()
-    argv = ["assemble", "--root", str(program.root), "--slot-map", str(program.slots)]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(program.root),
+        "--slot-map",
+        str(program.slots),
+    ]
     pa.run_programs([*argv, "--check", "--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64])
     said = capsys.readouterr().out.splitlines()
     inputs = [f"{MANUAL}/{file}#input.countable_amount" for file in ("part", "root")]

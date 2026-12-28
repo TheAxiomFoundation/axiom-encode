@@ -96,8 +96,9 @@ A worker that got no answer (a timeout) sends the same request again:
 | `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it; the `holds: required` and `attempts: required` markers | `add`, `move`, `package`; `holds publish` and `attempts publish` (the markers) |
 | `units/<package>.json` | The derived units of one package, with build inputs (corpus ref, RuleSpec ref, bundle date) and document counts | `build` only |
 | `ledger/<package>.json` | One entry per unit of the package that is not simply `ready`: lease, owner, outcome, attempts, refused versions | `claim`, `heartbeat`, `release`, `report`, `build` |
-| `lists/holds.json` | The hold list: units that must not be claimed, encoded or published now (see "Holds") | `holds publish` only |
-| `lists/attempts.json` | The attempt list of machine 1: units that the owner's local chain attempted (see "Attempts of machine 1") | `attempts publish` only |
+| `lists/holds.json` | The index of the hold list: units that must not be claimed, encoded or published now (see "Holds"). The rows are in its shards, `lists/holds/*.json` (see "Lists in shards") | `holds publish` only |
+| `lists/attempts.json` | The index of the attempt list of machine 1: units that the owner's local chain attempted (see "Attempts of machine 1"); shards in `lists/attempts/` | `attempts publish` only |
+| `lists/direct_claims.json` | The index of the list of direct claims (see "Direct claims"); shards in `lists/direct_claims/` | `claim --citation`, `heartbeat --claim`, `release`, `report` of a direct claim, `direct-claims init` |
 
 A backend stores the documents with one revision for all of them. Every
 write is a compare-and-swap on that revision: read, decide, commit only if
@@ -826,16 +827,14 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
   kit stops at the whole queue. **Every contributor must update the kit
   before the first `--scope all` publish.**
 - **Size.** The hold list holds at most 200,000 holds; the attempt list at
-  most 200,000 entries. A list is one document in one commit; a publish of a
-  list over 25,000,000 bytes (serialized as the store writes it) is refused
-  with a message that names sharding, which is not built. Measured with the
-  owner's files in December 2026: about 50,000 holds are 11.7 MB, about
-  14,000 attempts 2.8 MB. Every transaction parses, checks and indexes both
-  lists: about 1 to 1.5 seconds of CPU; a lookup takes microseconds. Each
-  machine downloads a changed list once (blobs are cached by SHA).
-- **Not tested:** a GitHub `createCommitOnBranch` request with a 12 MB file
-  (about 16 MB in base64). Test it once on a scratch repository before the
-  first live `--scope all` publish.
+  most 200,000 entries. A whole list over 25,000,000 bytes (serialized as
+  the store writes it) is refused. The store keeps each list in shards of at
+  most 3 MB (see "Lists in shards"). Measured with the owner's files in
+  December 2026: about 50,000 holds are 11.7 MB, about 14,000 attempts
+  2.8 MB (about 34,000 with the landed modules). Every transaction parses,
+  checks and indexes the lists: about 1 to 1.5 seconds of CPU; a lookup takes
+  microseconds. Each machine downloads a changed shard once (blobs are
+  cached by SHA).
 - **What is public.** Citations, the hold class (`<hold>:<class>` of a corpus
   row, or the class column or source label of a `unit` row), source labels,
   attempt outcome, encoder version, time and run label, and the login of the
@@ -880,6 +879,82 @@ It reads like `attempts export`: only the backend on its command line
 (`--git-remote` with `git fetch`, or `--store-dir`), never the GitHub API and
 never `$AXIOM_ENCODE_QUEUE_DIR` or `$AXIOM_ENCODE_QUEUE_REPO`. It writes
 nothing.
+
+## Lists in shards
+
+GitHub stores a `createCommitOnBranch` file of 4.1 MB and refuses one of
+8.3 MB (measured by the queue owner with synthetic files and this store
+code). So the hold list, the attempt list and the list of direct claims are
+each stored as one index and a set of shards (`encode_queue/shards.py`); the
+same code path serves all three lists and every backend (the local folder,
+the GitHub branch and the `git fetch` reader).
+
+- **Shards.** `lists/<name>/<jurisdiction>[.<n>].<sha256[:16]>.json`. The
+  rows are sorted stably by jurisdiction (the first segment of the
+  citation), so each jurisdiction is one run; a list sorted by citation (the
+  hold and attempt lists) keeps its order and its bytes. No reader depends
+  on the row order. A run over 3,000,000 bytes is cut, in order, into
+  numbered parts (`.1`, `.2`, ...) of at most that size. The same list
+  always gives the same files. The name ends in the digest of the file's
+  bytes, so a shard never changes: a new list writes new names, and an older
+  index still points at intact files.
+- **The index** is `lists/<name>.json`: the list's header (`schema`,
+  `published_at`, `published_by`, `sources`, `scope`, `checked` and so on)
+  under `header`, the total row count, and per shard its path, jurisdiction,
+  part, full sha256 and row count.
+- **Limits.** No file of the queue may pass 4,000,000 bytes, and no commit
+  may carry more than 3,500,000 bytes of additions (before base64; GitHub
+  stored one 4.1 MB file, about 5.5 MB in base64, so the cap keeps a
+  margin). A write over either limit is refused with a message that names
+  the limit (and, for a list, the shard rule).
+- **Write order.** A change of a list is decided once and written as a
+  chain: its new shards first, its index last. When the new shards and the
+  rest of the change fit in one commit (a direct claim, a small publish),
+  that is one commit. Otherwise the shards go in commits of at most
+  3,500,000 bytes, each on the revision that the one before it made
+  (`expectedHeadOid` on GitHub, the revision counter under the lock in a
+  folder), and the index commit goes on the last one. A publish of N shard
+  commits takes N + 1 commits, whatever the clock does. Only another writer
+  in between (a conflict) sends the transaction back to a new snapshot and
+  a new decision.
+- **Clean-up.** Every index commit deletes every file in the shard form of
+  that list (`lists/<name>/...`) that the new index does not name: the old
+  shards and the orphans of a stopped or conflicting publish. A deletion
+  carries no bytes. A reader at an older revision still reads its shards
+  there (by blob sha), and the shards of a concurrent publisher only make
+  its own index commit conflict and decide again. A file in any other form
+  is never deleted, so an index edited by hand cannot make a write delete
+  another file.
+- **A stop in between** (a crash, a refused write) leaves the old index,
+  which still reads its own shards: the list is the old one, whole. The new
+  shards change nothing that a reader sees; the next publish finds them by
+  blob sha (no download) and writes only what is missing, and its index
+  commit deletes the ones it does not name.
+- **The reader** goes only through the index. It refuses the whole list when
+  the index or a shard is missing, a file is over 4,000,000 bytes, a shard
+  does not hold the bytes of the digest that the index names, a row count
+  differs, or a shard holds a row outside its jurisdiction. A list that is
+  refused counts as damaged: no unit is claimed, the direct claims are
+  refused, and the export fails (fail closed). A claim is never checked
+  against part of a list.
+- **Lists written before shards.** A single-file list of at most 4,000,000
+  bytes is still read as it is; the next write replaces it with an index and
+  shards. A single-file list over 4,000,000 bytes (only a hold or attempt
+  list published with `--scope all` can be that large) is refused as
+  damaged; the way out is `holds publish ... --repair` or `attempts publish
+  ... --repair`, which writes it in shards. The list of direct claims has no
+  single-file history of that size.
+- **Older code** (before shards) checks `lists/<name>.json` as the whole
+  list. The index fails that check (another schema, unknown fields), so the
+  older code counts the list as damaged and claims nothing, and it never
+  reads a shard: it never acts on part of a list. **Every runtime and kit
+  must update before the first write in the new layout**, which is the next
+  publish, claim or `direct-claims init` after this change.
+- **Direct claims** take the same path: at most 50,000 entries of about 650
+  bytes (about 1,150 with a note of 500 characters) is 30 to 58 MB, far over
+  4 MB. The cap of 25,000,000 bytes for a whole list binds first, at about
+  38,000 claims without notes. One claim rewrites only the shards of its
+  jurisdiction and the index, in one commit.
 
 ## Direct claims
 

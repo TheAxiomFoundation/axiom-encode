@@ -1,8 +1,8 @@
 """Older numbers that two readers have found to go on: the list of entries.
 
 ``axiom-encode programs amounts`` lists the numbers that a program's answers read, and
-says which of them began before the program's year. Nothing in the files says whether
-such a number still holds. An entry says it, for one version of one rule and one
+says which of them began before the first day that is asked. Nothing in the files says
+whether such a number still holds. An entry says it, for one version of one rule and one
 program, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec checkout. One
 line is one entry::
 
@@ -72,6 +72,7 @@ from axiom_encode.judges.client import model_family
 from axiom_encode.program_amounts import (
     Reached,
     numbers_reached,
+    program_days,
     program_outputs,
     versions_missing,
 )
@@ -99,7 +100,7 @@ QUESTIONS = (
     "If the law prints it in another form (percent, words, a sum), how does it become "
     "this number?",
     "Is there a later yearly paper for this amount, and does it give one for the "
-    "program's year?",
+    "program's months?",
     "Until when does the law's own text let it apply?",
 )
 #: What an entry is bound to, and what the readers say.
@@ -563,6 +564,10 @@ def _compiled(
     )
     tools = Tools(options.composer.absolute(), options.engine.absolute())
     program, days = compile_program(options.root, path, tools), (first, until)
+    _require(
+        program_days(program, outputs) in (None, days),
+        f"{path} has answers for other days than {first} to {until}",
+    )
     return (
         Asked(program, name, period, until),
         numbers_reached(program, outputs, *days),

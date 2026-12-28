@@ -625,7 +625,8 @@ distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
 - `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
-  where the words around it deny a start, see the limits below; nowhere as the
+  where the words around it deny a start, see the limits below; nowhere only as the
+  last day of something, see the limits below, or as the
   date of a register issue that the text cites, `13 DE Reg. 1335 (04/01/10)`,
   or `62 FR 61344, November 17, 1997`, see `_REGISTER_CITATION_DATE`; so a rule
   that "took effect on publication" at such a citation has no printed start,
@@ -666,8 +667,17 @@ versions), in this order (`start_basis`):
   `regulation_effective_date`, `rule_effective_date`, `manual_effective_date`,
   `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
-  strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
-  differs from `source_as_of`. An `expression_date` that is the day of a server
+  strict `YYYY-MM-DD` value). Where the publisher prints a month without a day, the
+  field holds the first day of the next month, and `<field>_month_only` the printed
+  month (`YYYY-MM`); a marker of another month, or without its field, makes the date
+  no basis. An `expression_date` alone is no basis, because it does not say what it is:
+  the Arkansas SNAP manual has the day of its file name, 18 NYCRR the day of the
+  download, a Missouri memo its own day although its rule starts a month later. It is
+  one only when it differs from `source_as_of` and the row says that it states a start:
+  `expression_date_kind` is `section-effective` or `document-effective`, or the row has
+  no kind and the date is January 1 of its `tax_year`. The kind `section-revision` is
+  read as a `manual_revision_date`, with the same conditions. Every other kind is no
+  basis. No published row has a kind yet. An `expression_date` that is the day of a server
   date of the same row is no basis: `SERVER_DATE_FIELDS` (`source_last_modified`,
   `source_file_modified`, `original_last_modified`, `source_index_updated`) hold
   the day on which the publisher's server or index last changed the file. A named
@@ -678,8 +688,9 @@ versions), in this order (`start_basis`):
   not say that the page states no date: a page can print the date of a section in
   another row ("Effective Date: 12/15/2025"). It also does not see a server or
   edition date that no field of the row names, or that stands in a field outside this
-  closed list (`updated`, `source_updated_at`, `page_last_updated`). The start rule of the prompt does
-  not know this refusal yet, so it can still offer such a date; the issue names it.
+  closed list (`updated`, `source_updated_at`, `page_last_updated`). The start rule of the
+  prompt does not know these refusals yet, so it can still offer such a date; the issue
+  names it.
   A `CURRENCY_DATE_FIELDS` date is no basis
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
@@ -841,7 +852,8 @@ row, found by its full row identity: what any of them states counts as the
 unit's metadata, and when one of them cannot be read, the metadata is unread.
 The dates of a component row count as the unit's own row dates do: a
 component `expression_date` that differs from that row's `source_as_of` is a
-stated date (`component_rows.expression_date`), and a component row whose
+stated date (`component_rows.expression_date`) and a basis only when its row says that
+it states a start, and a component row whose
 `source_as_of` differs from the unit's, or whose dates are not ISO dates,
 states a date that is no basis (`component_rows.source_as_of`). Each bars
 the snapshot.
@@ -865,7 +877,7 @@ metadata dates it names the effective-date fields first and the revision or
 current-through fields only when no effective-date field states a date; when
 the fields of that group disagree, it names no single date (each stated date
 is still a basis), and without a stated field it names the `expression_date`
-when that differs from `source_as_of`. For a unit with an `unchanged_since`
+when the row says that it states a start. For a unit with an `unchanged_since`
 basis it names that date in the place of the floor. When no basis gives a
 start, the prompt asks for an unresolved-context blocker. The earlier prompt line
 "Prefer the earliest scaffold date ... copied precedent" is gone: a copied
@@ -904,8 +916,8 @@ The basis says where the date stands. The `kind` says what the date is
 - `snapshot`: the basis is `snapshot`.
 - `unclear`: nothing above shows the kind. This is the kind of an
   `expression_date` alone, because the corpus writes printed effective dates,
-  revision and publication dates and even file dates there, and has no typed
-  field that says which.
+  revision and publication dates and even file dates there. It is a basis only
+  when the row says that it states a start; the kind stays `unclear` then too.
 
 Every other metadata field with an effective date gives `unclear`, because it
 dates a page version or a whole book, and the corpus copies it to each row of the
@@ -1094,6 +1106,20 @@ the lane gives validation no replaced module, so no start is carried.
 `carried` says where the date is from; it does not say that the source supports
 it. So the kind of a carried start is always `unclear`.
 
+A local replacement trial (`encode --replace-rulespec-path --replacement-trial`)
+gives the module that it replaces to its own prompt and validation, with the
+writer on or off: it signs nothing, and the promotion checks each start again.
+The prompt then lists the starts that may be carried (`offered_carried_starts`:
+rule name, field, date and any end date; all starts of a rule, or none when one
+is refused), and asks for the carried start only where no printed or heading
+date states one. With amendment documents the trial, like the promotion,
+refuses the default dates, `2008-10-01` without a reviewed statement, and the
+old starts of a listed module. An `--apply` encode, a move to another path and
+every new module get neither the text nor the module. The offer reads the whole
+evidence of the validation, also the title months that the rest of the prompt
+leaves out. A unit with an `unchanged_since` basis is offered nothing: that proof
+is a metadata date.
+
 Known limits of the rule:
 
 - A date in the surrounding text (`surrounding-context.txt`: the parent's own
@@ -1147,6 +1173,19 @@ Known limits of the rule:
   right start is refused where the page prints it only as the border between two
   rules, or only as the end of the old one. It then needs another basis. Every other
   document class is read without this rule.
+- In every document class a date is no printed start when each place that prints it
+  makes it the last day of something (`_prints_last_days_only`): "through September
+  30, 2009", or an end verb with the last day of a month ("shall expire not later than
+  December 31, 2028", "beginning January 1, 2024 and ending December 31, 2025"). The
+  rule behind it starts on the next day. Not read, because the day can be the first
+  day of the next rule: "before January 1, 2026" and "expires July 1, 2025"; because it
+  begins something: "tax years that end December 31, 1995 and thereafter" and "each
+  July 1 through July 1, 2027". Limits, where the date still counts: a deadline ("shall,
+  not later than September 30, 2006, establish"), words between the verb and the date
+  ("expires at midnight on"), "until", "to", a dash, "expired", "ended" and "through
+  the close of" in front of the day, "from ... and ending", a day that a sentence in
+  the 240 characters in front of it names as a day of each year, and a proof quote that
+  prints the same day a second time where the quote is cut.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
@@ -1196,9 +1235,8 @@ Known limits of the rule:
   ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)). The
   issue stamps of the Minnesota Combined Manual are `printed` and `version`. The
   dates of `us-az/manual/des/faa3/arizona-residency/block-3` and
-  `us-md/manual/dhs/snap/210-income/block-3` are `metadata` and `unclear`: they
-  stand only in the `expression_date`, and the row's own notes name them revision
-  dates.
+  `us-md/manual/dhs/snap/210-income/block-3` have no basis now: they stand only in
+  the `expression_date`, and only the row's notes name them revision dates.
 - The issue date on a Minnesota Combined Manual page (`ISSUE DATE 08/2020`) is
   the date of that version of the section (its `kind` is `version`); the rule
   itself can be older. A reader of 20 sampled pages found no page that states
@@ -1238,7 +1276,7 @@ Known limits of the rule:
   5,113 month dates on 3,369 corpus rows no longer print a first of the month
   (a date that a row prints more than once counts once). 1,319 of these rows
   have an Oregon edition stamp (`(07/2026)`) and state the same date in their
-  metadata, which is a basis. A blind reader classed a random 40 of the 5,057
+  metadata, which is a basis only while the row says what it is. A blind reader classed a random 40 of the 5,057
   dates that an earlier form of the rule refused: 4 are the start of a rule, 11
   are a version date, and 25 are no start. So about 1 in 10 of the lost dates is
   a real start, and none of the 4 is the row's `expression_date`. 8 of the 11
@@ -2297,8 +2335,10 @@ field beside it, the amount has no value, as before. So give the sum or the cell
 its own and assert that rule in each case. The engine works out the amount of every case,
 so a wrong asserted amount fails there. A reviewer looks at which rows a sum adds up,
 which amount a share is taken of, whether each sum counts each person once, and what
-decides which branch applies. A printed limit on such an amount ("more than $35") is
-refused as before, and so is a rounding on a sum.
+decides which branch applies. The reviewer also looks at which table and which key a cell
+reads, which amount and which relation a sum takes, and which words of the source name
+each of them. A printed limit on such an amount ("more than $35") is refused as before,
+and so is a rounding on a sum.
 
 The condition of such a sum or count may be a `Judgment` with `entity: Person` in the
 same file. It has one value for each person and none for the household. The check
@@ -2395,7 +2435,8 @@ join sections across at most one line break.
 
 The whole list must end at a sentence stop, a semicolon or the end of the text,
 optionally after a closing parenthesis. If another quantity follows the
-semicolon, all numbers stay asked for. A parenthetical such as
+semicolon directly or after “and”, “or” or “plus”, all numbers stay asked for.
+A parenthetical such as
 `(TAFDC, EAEDC and SSI only)` may stand between the last section and that end
 when it contains at least two uppercase names of two to six letters, including
 one of at least four. Any other words behind it keep the numbers asked for.
