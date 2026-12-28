@@ -1,0 +1,1 @@
+`axiom-encode programs assemble` and `programs slots` print their report before they write a file. If a file can't be written, they say so and end with exit code 2. They write to no file that has a second name on the disk, and print what a terminal can't show as an escape.
