@@ -15,8 +15,10 @@ import yaml
 
 from axiom_encode.harness.companion_period_start import (
     CHECK_PERIOD_BEFORE_START,
+    first_month_from,
     period_before_start,
 )
+from axiom_encode.harness.eval_prompt_surface import render_start_basis_guidance
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.rules_engine_compat import run_rulespec_compile
 
@@ -569,3 +571,73 @@ def test_replay_checks_each_output_in_a_fallback():
 def test_a_name_that_yaml_12_reads_as_a_number_keeps_its_quotes():
     written = mapping("custom", "2026-04-01", "2026-04-30", name="1e5")
     assert 'name: "1e5"' in finding(written, ("2026-04-02", None)).expected
+
+
+@pytest.mark.parametrize(
+    ("day", "month"),
+    [
+        ("2026-04-01", "2026-04"),
+        ("2026-04-02", "2026-05"),
+        ("2026-04-30", "2026-05"),
+        ("2026-12-05", "2027-01"),
+    ],
+)
+def test_the_first_month_from_a_day_is_the_month_that_the_check_names(day, month):
+    assert first_month_from(date.fromisoformat(day)) == month
+    found = advice(day[:7], (day, None))
+    assert (found.named if found else day[:7]) == month
+
+
+TEST_MONTHS = "The first test period of a `period: Month` rule is "
+
+
+@pytest.mark.parametrize(
+    ("offered", "months"),
+    [
+        (
+            {"metadata_dates": [(date(2026, 4, 5), ["regulation_effective_date"])]},
+            "`2026-05` for `2026-04-05`.",
+        ),
+        ({"heading_start": date(2026, 12, 5)}, "`2027-01` for `2026-12-05`."),
+        ({"unchanged_since": date(2025, 2, 28)}, "`2025-03` for `2025-02-28`."),
+        (
+            {
+                "heading_start": date(2026, 3, 9),
+                "metadata_dates": [
+                    (date(2026, 4, 5), ["effective_date"]),
+                    (date(2026, 1, 1), ["effective_start"]),
+                    (date(2026, 3, 9), ["manual_effective_date"]),
+                ],
+            },
+            "`2026-04` for `2026-03-09`, `2026-05` for `2026-04-05`.",
+        ),
+    ],
+)
+def test_the_first_prompt_names_the_test_month_of_an_offered_start(offered, months):
+    text = render_start_basis_guidance(
+        source_as_of=None,
+        evidence_floor=None,
+        publisher_heading="A heading" if "heading_start" in offered else None,
+        **offered,
+    )
+    assert text.endswith(f"{TEST_MONTHS}{months}\n")
+
+
+@pytest.mark.parametrize(
+    "offered",
+    [
+        {},
+        {"metadata_dates": [(date(2026, 4, 1), ["effective_date"])]},
+        {"unchanged_since": date(2025, 3, 1)},
+        # The snapshot day is inside a month, and the floor beside it is not.
+        {"preferred_start": date(2026, 5, 1)},
+        # No month follows the last one of the calendar.
+        {"metadata_dates": [(date(9999, 12, 5), ["effective_date"])]},
+    ],
+)
+def test_no_other_prompt_gets_the_line(offered):
+    text = render_start_basis_guidance(
+        source_as_of=date(2026, 4, 12), evidence_floor=date(2026, 5, 1), **offered
+    )
+    assert "first test period" not in text
+    assert text.endswith("on or after the start date you choose.\n")

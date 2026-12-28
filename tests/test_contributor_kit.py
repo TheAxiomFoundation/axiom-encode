@@ -537,6 +537,12 @@ def probe(**extra) -> kit.Probe:
         runtime_attestation=attested(),
         is_ancestor=lambda older, newer: True,
         on_main_line=lambda commit: True,
+        checkout={
+            "head": "c" * 40,
+            "shallow": False,
+            "signing_merge": "d" * 40,
+            "contains": True,
+        },
     )
     values.update(extra)
     if "declared_version" not in values:
@@ -1182,6 +1188,138 @@ def test_the_floor_line_check_on_main_and_on_a_branch(
     _repo_git(repo, "update-ref", "-d", kit.MAIN_REF)
     with pytest.raises(AssertionError):  # without main's line nothing is proved
         _assert_on_mains_line(repo, merge, bump)
+
+
+def _checkout_problems(tmp_path: Path, repo: Path, signing: str) -> list[str]:
+    """Preflight problems about this axiom-encode checkout, read from ``repo``."""
+
+    problems, report = kit.preflight(
+        make_cfg(tmp_path),
+        probe(
+            checkout_version=signing,
+            signing_version=signing,
+            checkout=kit.checkout_state(repo, signing),
+        ),
+    )
+    assert report["checkout_commit"] == kit.checkout_state(repo, signing)["head"]
+    return [p for p in problems if "axiom-encode checkout" in p]
+
+
+def _main_at(repo: Path, ref: str) -> None:
+    _repo_git(repo, "update-ref", kit.MAIN_REF, ref)
+
+
+def test_preflight_refuses_a_checkout_at_a_bumps_own_commit(
+    tmp_path: Path, floor_history: dict
+) -> None:
+    # The known-bad checkout: bump2 declares main's version 0.2.2532, but it
+    # lacks fix2, which merged between the bump's base and its merge (as
+    # d204d9d8e, the 0.2.2574 bump's own commit, lacks #3409).
+    repo = floor_history["repo"]
+    _main_at(repo, "main")
+    _repo_git(repo, "checkout", "-q", "--detach", floor_history["bump2"])
+    assert kit.declared_version_at(repo, "HEAD") == "0.2.2532"
+    [problem] = _checkout_problems(tmp_path, repo, "0.2.2532")
+    assert floor_history["bump2"][:12] in problem
+    assert floor_history["merge2"][:12] in problem
+    assert "the merge of the 0.2.2532 version bump" in problem
+    assert problem.endswith("pull main")
+
+
+def test_preflight_accepts_a_checkout_at_the_bump_merge_or_later(
+    tmp_path: Path, floor_history: dict
+) -> None:
+    repo = floor_history["repo"]
+    _main_at(repo, "main")
+    _repo_git(repo, "checkout", "-q", "--detach", floor_history["merge2"])
+    assert (
+        kit.checkout_state(repo, "0.2.2532")["signing_merge"] == floor_history["merge2"]
+    )
+    assert _checkout_problems(tmp_path, repo, "0.2.2532") == []
+    # A later main commit and a branch on top of it contain the merge too.
+    _repo_git(repo, "checkout", "-q", "main")
+    (repo / "after.py").write_text("AFTER = True\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "A change after the bump")
+    _main_at(repo, "main")
+    _repo_git(repo, "checkout", "-q", "-b", "work")
+    (repo / "work.py").write_text("WORK = True\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "Local work")
+    state = kit.checkout_state(repo, "0.2.2532")
+    assert state["signing_merge"] == floor_history["merge2"]
+    assert _checkout_problems(tmp_path, repo, "0.2.2532") == []
+
+
+def test_the_signing_merge_is_where_main_reached_the_version(
+    floor_history: dict,
+) -> None:
+    repo = floor_history["repo"]
+    _main_at(repo, "main")
+    assert (
+        kit.version_arrival(repo, kit.MAIN_REF, "0.2.2532") == floor_history["merge2"]
+    )
+    # A later commit that changes __init__.py but not the version is not it.
+    init = repo / "src" / "axiom_encode" / "__init__.py"
+    init.write_text(init.read_text() + "__all__ = []\n")
+    _repo_git(repo, "commit", "-qam", "Export nothing")
+    _main_at(repo, "main")
+    assert (
+        kit.version_arrival(repo, kit.MAIN_REF, "0.2.2532") == floor_history["merge2"]
+    )
+    # Main at an older version, a version main never had, and no main ref.
+    _main_at(repo, floor_history["later"])
+    assert kit.version_arrival(repo, kit.MAIN_REF, "0.2.2531") == floor_history["merge"]
+    assert kit.version_arrival(repo, kit.MAIN_REF, "0.2.2532") is None
+    _repo_git(repo, "update-ref", "-d", kit.MAIN_REF)
+    assert kit.version_arrival(repo, kit.MAIN_REF, "0.2.2531") is None
+
+
+def test_preflight_refuses_a_shallow_checkout(
+    tmp_path: Path, floor_history: dict
+) -> None:
+    shallow = tmp_path / "shallow"
+    _repo_git(
+        tmp_path,
+        "clone",
+        "-q",
+        "--depth",
+        "1",
+        f"file://{floor_history['repo']}",
+        str(shallow),
+    )
+    _main_at(shallow, "HEAD")
+    assert kit.checkout_state(shallow, "0.2.2532")["shallow"] is True
+    [problem] = _checkout_problems(tmp_path, shallow, "0.2.2532")
+    assert "is shallow" in problem
+    assert "git fetch --unshallow" in problem
+    assert problem.endswith("pull main")
+
+
+def test_preflight_refuses_a_checkout_without_git_data(tmp_path: Path) -> None:
+    folder = tmp_path / "no-git"
+    folder.mkdir()
+    state = kit.checkout_state(folder, "0.2.2532")
+    assert state["head"] is None and state["contains"] is None
+    [problem] = _checkout_problems(tmp_path, folder, "0.2.2532")
+    assert "cannot read" in problem
+    assert problem.endswith("pull main")
+
+
+def test_preflight_refuses_a_checkout_when_mains_bump_merge_is_unknown(
+    tmp_path: Path, floor_history: dict
+) -> None:
+    repo = floor_history["repo"]
+    _repo_git(repo, "checkout", "-q", "--detach", floor_history["merge2"])
+    # No origin/main in this checkout: the merge cannot be found.
+    [problem] = _checkout_problems(tmp_path, repo, "0.2.2532")
+    assert "cannot find the merge of the 0.2.2532 version bump" in problem
+    assert problem.endswith("pull main")
+    # A probe without the checkout state (None) fails closed too.
+    problems, _ = kit.preflight(make_cfg(tmp_path), probe(checkout=None))
+    assert any(
+        "axiom-encode checkout" in p and p.endswith("pull main") for p in problems
+    )
 
 
 def test_a_claim_records_the_runtime_version_not_the_checkout(

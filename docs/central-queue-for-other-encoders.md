@@ -51,7 +51,7 @@ or to a unit below it (their text overlaps):
 | A reported direct claim | As an attempt with the reported outcome. |
 | An expired direct claim with no report | As an attempt with outcome `unknown`: every encoder version. |
 | A unit of a package that is claimed, encoding, decided or attempted | Every direct claim. |
-| A member of a package assigned to another person | Every direct claim by you. |
+| A member of a package assigned to another person | Every direct claim by you. The export for machine 1 names it (class `central-assigned`). |
 
 The queue owner publishes the modules that landed on RuleSpec main as
 attempts with outcome `blocked` and no version, so they block every version.
