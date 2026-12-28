@@ -1179,7 +1179,9 @@ Known limits of the rule:
   says what the day is; a revision date of the corpus is proved by such a line. A word
   for the date keeps it ("Effective", "Revised", "Reissued", "R.", "In Effect",
   "Issue"): on the line of the title or in a column head directly above it, or directly
-  in front of the number of the notice. Also kept: a period ("October 1, 2025, through
+  in front of the number of the notice, in its sentence. So a sentence that has the word
+  farther away loses the day: "Effective under IM-65, July 12, 2023", "As stated in the
+  SNAP Manual, October 1, 2025 is the first day". Also kept: a period ("October 1, 2025, through
   September 30, 2026"), a date alone in its line or table cell or in front of its title,
   an item of a list ("(1) July 1, 2029"), and a single word ("Washington, July 23,
   2026"). A table title with a date behind it ("Payment Standards October 1, 2025",

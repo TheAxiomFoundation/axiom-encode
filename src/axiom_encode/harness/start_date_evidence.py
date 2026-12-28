@@ -2224,7 +2224,7 @@ _HEAD_SAYS_WHAT_THE_DATE_IS = re.compile(
 )
 # "October 1, 2025, to September 30, 2026", also over a line break: a period.
 _PERIOD_GOES_ON = re.compile(
-    rf"\s*,?\s*(?:(?i:to|through|thru|until)\s+|[-\u2013\u2014]\s*){_DATE_ON_LINE.pattern}"
+    rf"\s*(?:,\s*)?(?:(?i:to|through|thru|until)\s+|[-\u2013\u2014]\s*){_DATE_ON_LINE.pattern}"
 )
 # The number of a notice directly in front of its day, wherever it stands: the memos of
 # Missouri ("IM-50 September 23, 2024 ; IM-81 September 21, 2023"), the bulletins of
@@ -2234,9 +2234,11 @@ _PERIOD_GOES_ON = re.compile(
 # The following items ..."). A mention of such a notice in a sentence gives its day too.
 _NOTICE_NUMBER = re.compile(
     r"(?:\b(?i:change)\s+(?i:notice\s+|no\.?\s+)?#?\s*[\dX]{1,3}(?:\s?[-\u2010-\u2013]\s?|\s)"
-    r"(?:[\dX]{4}|\d\d)"
+    r"[\dX]{4}"
+    # A year of two digits only behind "#" or "No.": "the limits change 10-24".
+    r"|\b(?i:change)\s+(?i:notice\s+)?(?:#|(?i:no)\b\.?)\s*\d{1,3}\s?[-\u2010-\u2013]\s?\d\d"
     r"|\bIM\s?[-\u2010-\u2013]\s?\d+|(?:BPB|RFB)\s+\d{4}\s?-\s?\w+"
-    r"|\b[A-Z]{2,8}\s*M(?:anual|ANUAL))[,;:]?\s+\(?\Z"
+    r"|\b[A-Z]{2,8}\s*M(?:anual|ANUAL))[,;:]?[^\S\n]+\(?\Z"
 )
 _DATE_WORDS_BEHIND = re.compile(
     r"(?:\b(?:dates?|with|by|on|in|as|of|the)\b\W*)*\Z", re.IGNORECASE
@@ -2278,8 +2280,12 @@ def _is_notice_day(text: str, place: int) -> bool:
     if notice is None:
         return False
     # Directly in front, not in a title ("Front End Referrals Change #1-2017").
-    words = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).split()
-    return not (words and _SAYS_WHAT_THE_DATE_IS.search(words[-1]))
+    before = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).rstrip()
+    word = before.split()[-1] if before else ""
+    # The last word of the sentence in front says nothing of the date: "The policy is
+    # effective. Change #02-2024 October 01, 2024".
+    ends = word.endswith(".") and word.lower() not in {"r.", "rev.", "eff."}
+    return ends or not _SAYS_WHAT_THE_DATE_IS.search(word)
 
 
 def _says_nothing_of_the_date(text: str, place: int) -> bool:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import pytest
@@ -76,6 +77,9 @@ BARE += [
     ("The worker must act before the case ends\nDefinition 2 07/01/97", "1997-07-01"),
     ("The unit has an effective date.\nDefinition 2 07/01/97", "1997-07-01"),
     ("Effective Date\n\nDefinition 2 07/01/97", "1997-07-01"),
+    # The word is the end of the sentence in front.
+    ("It is effective.\n\nChange #02-2024 October 01, 2024 A. The unit", "2024-10-01"),
+    ("The case is dated. SNAP Manual 07/01/03 A beneficiary", "2003-07-01"),
 ]
 WORDS = (
     "Effective,Eff.,In Effect,Takes Effect,Operative,In Force,Entry Into Force:,"
@@ -126,8 +130,18 @@ SAID = [
     ("beginning on\n2. July 1, 2029", "2029-07-01"),
     ("for a Resource July 1, 1997", "1997-07-01"),
     ("Payment Standards of October 1, 2025", "2025-10-01"),
-    ("Title " * 25 + "October 1, 2025", "2025-10-01"),
-    ("Resource Limits And The Rest Of It " * 5 + "October 1, 2025", "2025-10-01"),
+    # More than 24 words, and more than 160 characters.
+    ("Tab " * 25 + "October 1, 2025", "2025-10-01"),
+    ("Resources " * 16 + "October 1, 2025", "2025-10-01"),
+    # Each title of the line must be one.
+    ("it was paid July 1, 2023 Definition 2 07/01/97", "1997-07-01"),
+    ("SNAP Income Limits October 1, 2025 - September 30, 2026", "2025-10-01"),
+    # The date stands alone below the number, and a "change" that is no notice.
+    ("SNAP POLICY MANUAL\n\nOctober 1, 2025\n\nThe amount is $298.", "2025-10-01"),
+    ("Change #02-2024\nOctober 1, 2024\nThe limit is $5.", "2024-10-01"),
+    ("The limits change 10-24, October 1, 2024", "2024-10-01"),
+    ("Amounts change 5 10 October 1, 2025 and", "2025-10-01"),
+    ("Rev. SNAP Manual 10/01/08 The items", "2008-10-01"),
     # One other place says it.
     ("2 Change #1-2021 May 1, 2021 The limit is $5 on May 1, 2021.", "2021-05-01"),
     (f"{MEMO}\nEffective July 12, 2023, count it.", "2023-07-12"),
@@ -194,3 +208,12 @@ def test_a_quote_of_a_bare_title_proves_no_start(tmp_path):
         day = date(2023, 7, 12)
         found_basis = sde.start_basis(ev, day, source_text=body, proof_texts=[quote])
         assert found_basis == basis
+
+
+def test_a_long_run_of_spaces_behind_a_date_is_read_fast():
+    started = time.monotonic()
+    for gap in (" ", "\n", "\u00a0"):
+        text = "IM-65 July 12, 2023" + gap * 60_000 + "x"
+        assert sde._prints_no_start(text, date(2023, 7, 12))
+    # A quadratic pattern needs more than half a minute for each text.
+    assert time.monotonic() - started < 20
