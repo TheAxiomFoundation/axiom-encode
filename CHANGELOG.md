@@ -1,3 +1,8 @@
+## 0.2.2576
+
+- A printed last day is no start (#3425)
+- Test the floor commit against main's line also on a dispatched branch (#3420)
+
 ## 0.2.2575
 
 - An expression date is a start only when the corpus says that it is one (#3006)
