@@ -74,10 +74,12 @@ def start():
     global replay
     from scripts import replay_us_failure_bundles as replay
 
-    from axiom_encode.harness import answered_elsewhere, source_completeness
+    from axiom_encode.harness import source_completeness
 
     assert Path(source_completeness.__file__).is_relative_to(Path(SIDE).resolve())
     if "control" in MORE:
+        from axiom_encode.harness import answered_elsewhere
+
         answered_elsewhere.Places.frees = lambda *_args, **_more: True
     signal.signal(signal.SIGALRM, stop)
 
@@ -116,8 +118,9 @@ def look(job):
 
 def main():
     import yaml
-    from scripts import replay_us_failure_bundles as replay
 
+    # The four processes are copies of this one, so an error here ends the step.
+    start()
     part, parts = map(int, PIECE.split("/"))
     counts = collections.Counter()
     listed = [one for n, one in enumerate(modules()) if n % parts == part]
@@ -142,7 +145,7 @@ def main():
         needs = replay.referenced_context_keys(path.read_text("utf-8"), prefix)
         context = {key: str(every[key]) for key in needs if key in every}
         jobs.append((path, prefix, module, known[path], source, kind, context))
-    with multiprocessing.Pool(4, start) as pool, open(OUT, "w") as out:
+    with multiprocessing.get_context("fork").Pool(4) as pool, open(OUT, "w") as out:
         for one in pool.imap_unordered(look, jobs):
             counts[f"read against its {one['text']} words"] += 1
             counts[f"error: {one['error']}"] += 1 if one["error"] else 0

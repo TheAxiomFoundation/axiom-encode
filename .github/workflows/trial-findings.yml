@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: trial-findings
+  cancel-in-progress: true
+
 jobs:
   findings:
     runs-on: ubuntu-latest
