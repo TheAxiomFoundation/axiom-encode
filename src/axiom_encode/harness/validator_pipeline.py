@@ -305,6 +305,7 @@ from .start_date_evidence import (
     corpus_publisher_heading,
     is_manual_citation,
     start_date_evidence_from_metadata,
+    stated_versions,
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
@@ -447,9 +448,29 @@ CHECK_OLDER_VERSION_RETURNS = declare_check(
         "stops holding, so an older amount answers where the rule should have none."
     ),
     fix=(
-        "End every version of the rule, or none of them. Each version ends at the "
-        "latest on the day before the next one starts. If the source brings the "
-        "older value back, state it in a version of its own from that day."
+        "Give the older version the last day that the law gives it. If the older "
+        "amount really applies again, write it as a version of its own with its "
+        "first day."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=("axiom_encode/harness/validator_pipeline.py:find_returning_version_issues"),
+)
+CHECK_VERSION_DATE_UNREAD = declare_check(
+    "rulespec:version/unread-date",
+    title="A version has a date that only the engine can read",
+    requires=(
+        "The first and the last day of a version are written as YYYY-MM-DD, from "
+        "0001-01-01 on."
+    ),
+    why=(
+        "The engine also reads a date in the year 0000, with a short or a signed "
+        "year, or with spaces in it. The validator can't, so no check would see "
+        "from when to when the version is in force."
+    ),
+    fix=(
+        "Write the day that the law states as YYYY-MM-DD. Where a version has "
+        "always been in force, start it on 0001-01-01."
     ),
     cause="encoder_output",
     gate="ci",
@@ -23179,23 +23200,42 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
     return issues
 
 
+# What the engine reads as a date, apart from a year of four digits from 0001 on
+# without spaces: that is the validator's form, or no day of the calendar.
+_DATE_ONLY_THE_ENGINE_READS = re.compile(
+    r"(?!(?!0000)[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}$)"
+    r"(?:[+-][0-9]+|[0-9]{1,4})\s*-\s*[0-9]{1,2}\s*-\s*[0-9]{1,2}"
+)
+
+
 def find_returning_version_issues(content: str) -> list[str]:
     """Flag a rule that answers with an older version after a later one has ended.
 
     A version comes into force on its own first day. An interval that begins on
-    another day is a return. Entries with one name are read as one rule. Only the
-    first return of a rule is named, because ending every version mends them all.
+    another day is a return. Only the first return of a rule is named: its older
+    version is the one to end.
     """
 
-    rules = (_rulespec_payload(content) or {}).get("rules")
-    versions_by_rule: dict[str, list[object]] = {}
-    for rule in rules if isinstance(rules, list) else ():
-        if isinstance(rule, dict) and isinstance(rule.get("versions"), list):
-            name = str(rule.get("name") or "").strip()
-            versions_by_rule.setdefault(name, []).extend(rule["versions"])
-
+    try:
+        rules = stated_versions(content)
+    except (yaml.YAMLError, ValueError):
+        return []
     issues: list[str] = []
-    for name, versions in versions_by_rule.items():
+    for name, stated in rules:
+        versions = [{"from": start, "to": end} for start, end in stated]
+        for day in (day for days in stated for day in days if isinstance(day, str)):
+            if _DATE_ONLY_THE_ENGINE_READS.fullmatch(day.strip()):
+                issues.append(
+                    ValidationIssue(
+                        f"[rulespec:version] Rule `{name}`: a version has the date "
+                        f"{day.strip()}, which the validator can't read. Write "
+                        "the day that the law states as YYYY-MM-DD, or 0001-01-01 "
+                        "for a version that has always been in force.",
+                        check=CHECK_VERSION_DATE_UNREAD,
+                        subject=IssueSubject(rule=name),
+                    )
+                )
+                break
         dated = _dated_versions(versions)
         starts = {index: start for index, start, _end in dated}
         for index, _version, day, _end in _rule_effective_intervals(
@@ -23210,8 +23250,10 @@ def find_returning_version_issues(content: str) -> list[str]:
                 ValidationIssue(
                     f"[rulespec:version] Rule `{name}`: the version from "
                     f"{starts[index]} is in force again on {day}, after the version "
-                    f"from {starts[ended]} ended on {last_day}. End every version of "
-                    "the rule, or none of them.",
+                    f"from {starts[ended]} ended on {last_day}. Give the older "
+                    "version the last day that the law gives it. If the older amount "
+                    "really applies again, write it as a version of its own with its "
+                    "first day.",
                     check=CHECK_OLDER_VERSION_RETURNS,
                     subject=IssueSubject(rule=name),
                 )

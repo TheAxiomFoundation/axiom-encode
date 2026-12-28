@@ -14,10 +14,12 @@ from axiom_encode.harness import validator_pipeline as vp
 
 
 def _versions(*dates, short=False, table=False):
-    """One version for each ``(first day, last day or None)``."""
+    """One version for each ``(first day, last day or None)``, with an amount of
+    its own, or for each ``(first day, last day or None, amount)``."""
     first, last = ("from", "to") if short else ("effective_from", "effective_to")
     versions = []
-    for number, (start, end) in enumerate(dates, start=1):
+    for number, (start, end, *amount) in enumerate(dates, start=1):
+        number = amount[0] if amount else number
         value = {"values": {1: number, 2: number}} if table else {"formula": number}
         versions.append({first: start, **({last: end} if end else {}), **value})
     return versions
@@ -88,7 +90,9 @@ def test_the_older_version_is_named_with_its_first_day(dates, named, short, tabl
     assert issue == (
         f"[rulespec:version] Rule `amount`: the version from {older} is in force "
         f"again on {first_day}, after the version from {ended} ended on {last_day}. "
-        "End every version of the rule, or none of them."
+        "Give the older version the last day that the law gives it. If the older "
+        "amount really applies again, write it as a version of its own with its "
+        "first day."
     )
     assert issue.check == "rulespec:version/older-returns"
     assert issue.subject.rule == "amount"
@@ -111,8 +115,17 @@ def test_the_older_version_is_named_with_its_first_day(dates, named, short, tabl
         ],
         # A gap on purpose: no version holds July 2025.
         [("0001-01-01", "2025-06-30"), ("2025-08-01", None)],
-        # An exception ends, and a version of its own states the older value.
-        [("2024-10-01", None), ("2025-10-01", "2026-09-30"), ("2026-10-01", None)],
+        # An exception ends, and a version of its own states the older amount.
+        [
+            ("2024-10-01", None, 17),
+            ("2025-10-01", "2026-09-30", 21),
+            ("2026-10-01", None, 17),
+        ],
+        [
+            ("2024-10-01", "2025-09-30", 17),
+            ("2025-10-01", "2026-09-30", 21),
+            ("2026-10-01", "2027-09-30", 17),
+        ],
         [("2025-10-01", "2026-09-30")],
         [("2025-10-01", None)],
     ],
@@ -156,10 +169,115 @@ def test_entries_with_one_name_are_one_rule():
     assert vp.find_returning_version_issues(_module(old, other)) == []
 
 
+def _raw(*rules):
+    return "format: rulespec/v1\nrules:\n" + "".join(f"  - {{{r}}}\n" for r in rules)
+
+
+def test_the_dates_beside_a_formula_are_a_version():
+    """The engine reads them where a rule has no ``versions``."""
+    history = (
+        "name: fee, kind: parameter, versions: [{from: 2022-01-01, formula: 17},"
+        " {from: 2023-01-01, to: 2023-12-31, formula: 21}]"
+    )
+    restored = "name: fee, kind: parameter, from: 2024-01-01, formula: 17"
+    assert vp.find_returning_version_issues(_raw(history, restored)) == []
+    first = "name: fee, kind: parameter, effective_from: 2022-01-01, formula: 17"
+    for empty in ("", ", versions: []", ", versions: "):
+        [issue] = vp.find_returning_version_issues(
+            _raw(
+                first + empty,
+                "name: fee, kind: parameter,"
+                " versions: [{from: 2023-01-01, to: 2023-12-31, formula: 21}]",
+            )
+        )
+        assert "the version from 2022-01-01 is in force again on 2024-01-01" in issue
+    # Beside versions they are not read.
+    beside = history.replace("versions:", "from: 2024-01-01, formula: 17, versions:")
+    assert len(vp.find_returning_version_issues(_raw(beside))) == 1
+
+
+def test_a_name_is_read_as_it_is_written():
+    first = "name: {}, kind: parameter, versions: [{{from: 2022-01-01, formula: 17}}]"
+    second = (
+        "name: {}, kind: parameter,"
+        " versions: [{{from: 2023-01-01, to: 2023-12-31, formula: 21}}]"
+    )
+
+    def issues(*names):
+        return vp.find_returning_version_issues(
+            _raw(first.format(names[0]), second.format(names[1]))
+        )
+
+    assert issues("yes", "on") == issues("yes", "true") == issues("no", "off") == []
+    [issue] = issues("yes", "'yes'")
+    assert issue.startswith("[rulespec:version] Rule `yes`: ")
+    assert issue.subject.rule == "yes"
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_declarations_with_one_start_are_read_in_the_order_of_the_engine(turned):
+    """By their first and then by their last day, whatever the file's order."""
+    declarations = [
+        "name: fee, kind: parameter, versions: [{from: 2023-01-01, formula: 17}]",
+        "name: fee, kind: parameter,"
+        " versions: [{from: 2023-01-01, to: 2023-12-31, formula: 17}]",
+    ]
+    [issue] = vp.find_returning_version_issues(
+        _raw(*(reversed(declarations) if turned else declarations))
+    )
+    assert "is in force again on 2024-01-01" in issue
+
+
+@pytest.mark.parametrize("quote", ["", "'"])
+@pytest.mark.parametrize("field", ["effective_from", "from", "effective_to", "to"])
+@pytest.mark.parametrize(
+    "day",
+    ["0000-1-01", "0-1-1", "23-01-01", "+2023-01-01", "-0001-01-01", "2023 - 1 - 1"],
+)
+def test_a_date_that_only_the_engine_reads_is_refused(day, field, quote):
+    start = "" if field.endswith("from") else "from: 2022-01-01, "
+    version = f"{start}{field}: {quote}{day}{quote}, formula: 17"
+    [issue] = vp.find_returning_version_issues(
+        _raw(f"name: fee, kind: parameter, versions: [{{{version}}}]")
+    )
+    assert issue == (
+        f"[rulespec:version] Rule `fee`: a version has the date {day}, which the "
+        "validator can't read. Write the day that the law states as YYYY-MM-DD, or "
+        "0001-01-01 for a version that has always been in force."
+    )
+    assert issue.check == "rulespec:version/unread-date"
+
+
+@pytest.mark.parametrize(
+    "day", ["0001-01-01", "2023-1-1", " 2023-01-01 ", "9999-12-31"]
+)
+def test_a_date_that_the_validator_reads_is_not(day):
+    version = f"from: '{day}', formula: 17"
+    module = _raw(f"name: fee, kind: parameter, versions: [{{{version}}}]")
+    assert vp.find_returning_version_issues(module) == []
+
+
+@pytest.mark.parametrize("day", ["soon", "2023-02-30", "2023-13-01", "2023"])
+def test_a_date_that_the_engine_refuses_too_is_left_to_it(day):
+    version = f"from: '{day}', formula: 17"
+    module = _raw(f"name: fee, kind: parameter, versions: [{{{version}}}]")
+    assert vp.find_returning_version_issues(module) == []
+
+
+def test_a_parameter_and_a_result_of_one_name_are_two_rules():
+    module = _raw(
+        "name: fee, kind: parameter, versions: [{from: 2022-01-01, formula: 17}]",
+        "name: fee, kind: derived,"
+        " versions: [{from: 2023-01-01, to: 2023-12-31, formula: 21}]",
+    )
+    assert vp.find_returning_version_issues(module) == []
+
+
 @pytest.mark.parametrize(
     "content",
     [
         "",
+        "a: [",
         "- a list",
         "rules: none",
         "rules: [text, {name: a}, {name: b, versions: text}]",
@@ -204,4 +322,4 @@ def test_the_next_try_is_told_what_to_do():
     [issue] = _issues(*dates)
     feedback = evals._format_validation_retry_feedback([issue])
     assert issue in feedback
-    assert "state it in a version of its own from that day" in feedback
+    assert "Give the older version the last day that the law gives it." in feedback

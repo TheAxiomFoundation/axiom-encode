@@ -2444,7 +2444,7 @@
     {
       "category": "rulespec:version",
       "cause": "encoder_output",
-      "fix": "End every version of the rule, or none of them. Each version ends at the latest on the day before the next one starts. If the source brings the older value back, state it in a version of its own from that day.",
+      "fix": "Give the older version the last day that the law gives it. If the older amount really applies again, write it as a version of its own with its first day.",
       "gate": "ci",
       "id": "rulespec:version/older-returns",
       "requires": "After the last day of a version, no version of the rule that began before it is in force.",
@@ -2452,6 +2452,18 @@
       "site": "axiom_encode/harness/validator_pipeline.py:find_returning_version_issues",
       "title": "An older version of a rule is in force again after a later one has ended",
       "why": "The engine runs the version with the latest start among those whose dates hold the first day of the period. A version without an `effective_to` never stops holding, so an older amount answers where the rule should have none."
+    },
+    {
+      "category": "rulespec:version",
+      "cause": "encoder_output",
+      "fix": "Write the day that the law states as YYYY-MM-DD. Where a version has always been in force, start it on 0001-01-01.",
+      "gate": "ci",
+      "id": "rulespec:version/unread-date",
+      "requires": "The first and the last day of a version are written as YYYY-MM-DD, from 0001-01-01 on.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_returning_version_issues",
+      "title": "A version has a date that only the engine can read",
+      "why": "The engine also reads a date in the year 0000, with a short or a signed year, or with spaces in it. The validator can't, so no check would see from when to when the version is in force."
     },
     {
       "category": "source-binding",

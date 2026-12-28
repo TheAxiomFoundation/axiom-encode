@@ -1,1 +1,1 @@
-`rulespec:version/older-returns` refuses a rule in which an older version is in force again after a later one has ended, and names the rule, both versions and the first such day.
+`rulespec:version/older-returns` refuses a rule in which an older version is in force again after a later one has ended, and names the rule, both versions and the first such day. `rulespec:version/unread-date` refuses a version date that the engine reads and the validator can't, such as one in the year 0000.

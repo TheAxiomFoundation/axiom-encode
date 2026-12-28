@@ -2742,13 +2742,18 @@ From October 1, 2026 this rule gives 455, not "no amount". The check
 `rulespec:version/older-returns` refuses it, with the rule, both versions and the first
 day on which the older one answers.
 
-- End every version, each at the latest on the day before the next one starts, or end
-  none of them.
-- An open version that the next one replaces is no fault while the newest version is
-  open too. Nor is a gap between two versions in which none is in force.
-- If the source ends an exception and brings the older value back, the rule states that
-  value in a version of its own from that day.
-- Entries with one name are read as one rule.
+- Give the older version the last day that the law gives it. If the older amount
+  really applies again, write it as a version of its own with its first day.
+- An open version that the next one replaces is no fault as long as a later version
+  is in force on every day after that. Nor is a gap in which none is in force.
+- The versions of a rule are those that the engine reads: its `versions`, or the
+  dates beside its `formula` where it has none. Declarations of one name and one
+  kind are one rule, and a name is read as it is written (`yes` and `on` are two).
+
+The engine also reads dates that the validator can't: in the year 0000, with a short
+or a signed year, and with spaces (`23-1-1`, `+2023-01-01`, `2023 - 01 - 01`). The
+check `rulespec:version/unread-date` refuses them, because no check would see such a
+version. A version that has always been in force starts on 0001-01-01.
 
 ## The engine's record of a test case
 
