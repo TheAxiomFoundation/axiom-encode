@@ -22376,13 +22376,7 @@ def _branch_reason_citation_form(
     corpus_citation_path: str,
     branch: SourceStructureBranch,
 ) -> str | None:
-    """The spelling of a U.S. branch that `reason` and rule `source:` accept.
-
-    The displayed locator (`paragraph (a) of us/regulation/...`) is neither:
-    `_reason_cites_exact_current_statute_branch` reads `<unit path>(a)` (and
-    `42 U.S.C. 415(i)` for the U.S. Code). ``None`` when there is no branch,
-    the branch has sentence components, or the source is not U.S.
-    """
+    """A branch citation that both `reason` and rule `source:` accept."""
 
     unit = corpus_citation_path.strip().rstrip("/")
     # Gate on the path as given: `" tw/..."` is not a Taiwanese unit.
@@ -22391,11 +22385,22 @@ def _branch_reason_citation_form(
         # `_reason_cites_exact_current_statute_branch` and
         # `_paths_from_source_reference` read.
         return unit + "".join(f"({component})" for component in branch.path)
-    if (
-        not branch.path
-        or any(component.startswith("satz-") for component in branch.path)
-        or not _uses_english_branch_labels(unit)
-    ):
+    if not branch.path or any(part.startswith("satz-") for part in branch.path):
+        return None
+    if corpus_citation_path.startswith("nz/"):
+        form = unit + "".join(f"({part})" for part in branch.path)
+        # The source reader lowercases the marks, so check the path it returns.
+        if branch.path not in _paths_from_source_reference(
+            form, corpus_citation_path=corpus_citation_path
+        ) or not _reason_cites_exact_current_statute_branch(
+            form,
+            corpus_citation_path=corpus_citation_path,
+            path=branch.path,
+            strict_terminal=True,
+        ):
+            return None
+        return form
+    if not _uses_english_branch_labels(unit):
         return None
     if unit.startswith("us/statute/"):
         try:

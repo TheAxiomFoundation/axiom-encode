@@ -10,7 +10,7 @@ reword guarded content only with a benchmark run.
 
 import re
 
-__version__ = 14
+__version__ = 15
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -1959,6 +1959,17 @@ Complete-source-unit mode is enabled for this request:
 """
 
 
+def nz_branch_citation_guidance(citation_path: str | None) -> str:
+    """Show New Zealand units how to cite a branch in either field."""
+    if not (citation_path or "").startswith("nz/"):
+        return ""
+    return """- For a New Zealand branch, write the unit's path followed by the paragraph
+  markers in a rule's `source:` or a deferral's `reason`, for example
+  `nz/regulation/regulation/public/2018/0202/regulation/18(1)(a)`.
+  Keep `corpus_citation_path` at the unit path without the markers.
+"""
+
+
 def get_encoder_prompt(
     citation: str,
     output_path: str,
@@ -1987,6 +1998,7 @@ affected executable surface.
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
 """
+        corpus_section += nz_branch_citation_guidance(corpus_citation_path or citation)
     if marks := requirement_mark_guidance(corpus_citation_path or citation):
         corpus_section += f"\n{marks}"
 
