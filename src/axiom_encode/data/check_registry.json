@@ -2468,6 +2468,30 @@
       "why": "A request built from the declarations can fail before any rule executes."
     },
     {
+      "category": "rulespec:version",
+      "cause": "encoder_output",
+      "fix": "If the source says that the earlier amount applies again, give it a version from the day that the source states. If that leaves days before it, the earlier version needs its last day too. If the source states no day, stop and say so. If the amount doesn't apply again, the earlier version needs its last day, as the law gives it. If the law gives none and a newer version replaces the amount, that's the day before the newer one begins. If nothing replaces it, stop and say so.",
+      "gate": "ci",
+      "id": "rulespec:version/older-returns",
+      "requires": "On the day after a version ends, no version that began before it is in force.",
+      "severity": "important",
+      "site": "axiom_encode/harness/returning_versions.py:find_returning_version_issues",
+      "title": "An earlier version of a rule is in force again after a later one has ended",
+      "why": "The engine runs the version that began last, of those whose dates hold the first day of the period. A version without an `effective_to` never stops holding, so the earlier amount answers again when the later version has ended."
+    },
+    {
+      "category": "rulespec:version",
+      "cause": "encoder_output",
+      "fix": "Write each first and last day as YYYY-MM-DD, as the source states it. The checks read the years 0001 to 9999. Of the year 0, only the first day 0000-01-01 is allowed. If the source needs another day, stop and say so.",
+      "gate": "ci",
+      "id": "rulespec:version/other-day",
+      "requires": "Each first and last day of a version is written as YYYY-MM-DD.",
+      "severity": "important",
+      "site": "axiom_encode/harness/returning_versions.py:find_returning_version_issues",
+      "title": "A day of a version that the engine reads and some checks can't",
+      "why": "The engine also takes a day with a short year, with a sign or with spaces. Some checks here can't read such a day, and leave the version out."
+    },
+    {
       "category": "source-binding",
       "cause": "encoder_output",
       "fix": "Write `module.source_verification` as a plain block mapping with the one line `corpus_citation_path: <the requested citation path>`. Leave `source_sha256` out: the encoder writes it. Do not use flow style, anchors, tags, merge keys, quoted keys or a multi-line value there, and no `---` line. For an existing candidate run `axiom-encode bind-source-verification`.",

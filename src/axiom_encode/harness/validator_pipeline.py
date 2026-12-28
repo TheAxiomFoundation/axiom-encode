@@ -268,6 +268,7 @@ from .proof_validator import (
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
 from .requirement_marks import find_requirement_mark_issues
+from .returning_versions import find_returning_version_issues
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -44109,6 +44110,18 @@ class ValidatorPipeline:
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
+        if compiled_payload is not None:
+            issues.extend(
+                find_returning_version_issues(
+                    compiled_payload,
+                    content,
+                    _canonical_rulespec_file_target(
+                        policy_repo_path=self.policy_repo_path,
+                        rules_file=rules_file,
+                        symbol="",
+                    ),
+                )
+            )
         issues.extend(
             find_existing_target_oracle_contract_issues(
                 content,
@@ -51746,8 +51759,9 @@ def static_ci_findings(
     ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
     for an untyped issue), ``subject`` and ``expected`` (the typed fields that
     a fingerprint is made of) and ``message``. The static checks of the
-    companion cases are in the list. The compile finding and the findings of
-    executed companion tests are not: this function
+    companion cases are in the list. The compile finding, the findings of
+    executed companion tests and those of ``find_returning_version_issues``, which
+    reads the compiled program, are not: this function
     runs no engine, no oracle and no model.
 
     An error of the stage is raised, never turned into a finding, so a caller

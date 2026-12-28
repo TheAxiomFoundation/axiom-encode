@@ -147,6 +147,8 @@
     "rulespec:requirement-mark/invalid": "proof",
     "rulespec:source-relation/named-parameter-differs": "values",
     "rulespec:unread-input": "structure",
+    "rulespec:version/older-returns": "structure",
+    "rulespec:version/other-day": "structure",
     "source-binding/unbound": "source_bound",
     "temporal-dependency-coverage": "structure",
     "tests:period/before-start": "tests",
