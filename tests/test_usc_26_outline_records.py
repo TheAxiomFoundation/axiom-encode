@@ -1,4 +1,4 @@
-"""The texts of 26 U.S.C. 24 and 32 that are read with the U.S. Code's own levels.
+"""The texts of 26 U.S.C. 24, 32 and 642 read with the U.S. Code's own levels.
 
 ``usc_26_24_32_outline_places.jsonl`` names each listed text by its citation path, digest
 and length, with the place of every label in it: where the label stands, and its printed
@@ -6,9 +6,9 @@ path below the row's own citation. ``closing`` names the passage without a label
 follows a list: where it starts, the label before it, and the provision that the Code
 prints it at (``""`` is the row itself). The texts themselves are not in this
 repository. They are those of the Office of the Law Revision Counsel, in axiom-corpus
-version
-``2026-12-26-usc-119-162-sections-24-32-152-title-26``. The places were compared with the
-separately stored paragraphs of the same provisions.
+versions ``2026-12-26-usc-119-162-sections-24-32-152-title-26`` for sections 24 and 32
+and ``2026-12-26-usc-119-162-sections-151-642-title-26`` for section 642.
+The places were compared with the separately stored paragraphs of the same provisions.
 
 Somebody other than the author compares the places of a row with the printed Code before
 the row joins the list, and answers these questions for each label:
@@ -42,7 +42,7 @@ from axiom_encode.harness import validator_pipeline as vp
 
 FIXTURES = Path(__file__).parent / "fixtures" / "source_completeness"
 PLACES_FILE = (FIXTURES / "usc_26_24_32_outline_places.jsonl").read_text("utf-8")
-COMPARED = "fe1ebbd152a1f379b4c3f1b092ecef5231c04423d540615beb4d39508f33d686"
+COMPARED = "d435d414e711bbd8dd3e4998ae81a5b111462d4f795f5cb29107ca41eebdf254"
 ROWS = {row["citation_path"]: row for row in map(json.loads, PLACES_FILE.splitlines())}
 # The one text of the older list, _US_CODE_OUTLINE_RECORDS.
 XX = "us/statute/42/1396a/xx"
@@ -119,8 +119,8 @@ def test_every_record_has_its_places_in_the_tests():
         closing = (start, _path(owner)) if start else None
         expected.append((citation, row["sha256"], row["length"], closing))
     assert completeness._US_CODE_EXACT_RECORDS == tuple(expected)
-    assert len(ROWS) == 12
-    assert len([row for row in ROWS.values() if "closing" in row]) == 4
+    assert len(ROWS) == 14
+    assert len([row for row in ROWS.values() if "closing" in row]) == 6
 
 
 def test_the_places_are_those_that_were_compared():
@@ -179,9 +179,8 @@ def test_a_label_ends_where_the_closing_passage_starts(monkeypatch, citation):
     assert re.fullmatch(rf"[^\n]\n{{{ends}}}The", text[start - ends - 1 : start + 3])
     _list(monkeypatch, _row(citation))
     branches = {branch.path: branch for branch in _branches(text, citation)}
-    for path, branch in branches.items():
-        if branch.start < start < branch.end:
-            assert path == _path(owner)
+    held = {path for path, b in branches.items() if b.start < start < b.end}
+    assert held == {_path(owner)[:n] for n in range(1, len(_path(owner)) + 1)}
     # Without its entry the passage stands in labels below its provision. They end where
     # it starts, and every other label, the provision too, ends where it did.
     _list(monkeypatch, (*_row(citation)[:3], None))
@@ -520,3 +519,50 @@ def test_the_provision_above_the_list_is_asked_for_once(monkeypatch, name):
     text, unit, _owner, places, place = _close(monkeypatch, name)
     [finding] = _missed(text, unit, places)
     assert f"at {place} is neither" in finding
+
+
+CHAIN = """\
+(A) Grants The school makes grants.
+(B) Term Each grant lasts a year.
+(C) Costs A grant covers—
+(i) books for—
+(I) reading, and
+(II) writing,
+(ii) supplies for—
+(I) art, and
+(II) music,
+(iii) travel to—
+(I) classes, and
+(II) concerts, and
+(iv) meals.
+(D) Limit Each student gets one grant."""
+
+
+def test_four_clauses_stand_together_after_successive_lists(monkeypatch):
+    paths = (
+        "(A) (B) (C) (C)(i) (C)(i)(I) (C)(i)(II) (C)(ii) (C)(ii)(I) (C)(ii)(II) "
+        "(C)(iii) (C)(iii)(I) (C)(iii)(II) (C)(iv) (D)"
+    ).split()
+    labels = re.finditer(r"(?m)^\(", CHAIN)
+    expected = [[m.start(), path] for m, path in zip(labels, paths, strict=True)]
+    _list(monkeypatch)
+    assert [] != _places(CHAIN, UNIT) != expected
+    _list(monkeypatch, _record(CHAIN, UNIT))
+    assert _places(CHAIN, UNIT) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        CHAIN.replace("(iii)", "(ii)"),
+        CHAIN.replace("(iv)", "(v)").replace("(iii)", "(iv)"),
+        CHAIN.replace("(iv)", "(v)"),
+        CHAIN.replace("\n(I) art, and\n(II) music,", ""),
+    ],
+    ids=["repeated-ii", "missing-iii", "missing-iv", "no-subclauses-under-ii"],
+)
+def test_a_break_between_clauses_keeps_the_earlier_reading(monkeypatch, text):
+    _list(monkeypatch)
+    earlier = _branches(text, UNIT)
+    _list(monkeypatch, _record(text, UNIT))
+    assert _branches(text, UNIT) == earlier
