@@ -1,7 +1,7 @@
 name: Trial, assembled programs with their composer
 
 # A trial on a branch of its own, never merged. It runs the program tests of one commit of a
-# draft with the real composers and engines, because a draft skips that job. Round 4.
+# draft with the real composers and engines, because a draft skips that job. Round 5.
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ede84a58d85518f160ff73faf39f2eaee1d55206
+          ref: 016872b85f355098abfb990c19cf2402fa2dfc65
           persist-credentials: false
 
       - name: Install uv, first try
@@ -161,10 +161,10 @@ jobs:
         with:
           path: trial
           persist-credentials: false
-          sparse-checkout: overlay4
+          sparse-checkout: overlay5
 
       - name: Put the new files in their places
-        run: cp -R trial/overlay4/. .
+        run: cp -R trial/overlay5/. .
 
       - name: Run real-engine tests
         env:

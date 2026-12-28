@@ -1,6 +1,6 @@
 name: Trial, two versions of the closed list over the rule files
 
-# A trial on a branch of its own, never merged. It prints counts only. Second round.
+# A trial on a branch of its own, never merged. It prints counts only. Third round.
 
 on:
   push:
