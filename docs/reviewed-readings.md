@@ -363,6 +363,96 @@ name counts for anything. Whether an address is the right one, how the addresses
 joined, and whether an asserted value is what the other module gives is for the reviewer to
 say. State what stays open under `not_examined`.
 
+## A place that has its answer elsewhere
+
+At three kinds of places the check asks a file for something that it can't have:
+
+* a condition that an output of another module decides. No case of this file can switch it;
+* a printed number that another module applies. "Expenses in excess of 40 percent of the income
+  after all other deductions" sounds like a limit, so the check wants a case at exactly 40
+  percent;
+* a line that ends in "if:" or "unless:". It holds no fact itself. The items below it do.
+
+An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else.
+`text` is the whole condition as the check cut it out, or the printed number as the check reads
+it, such as `40 percent`. An entry on a part of these words, or on more, changes nothing. In
+place of `operand_words`, `answered_by` holds the demand and where the answer stands.
+
+An entry can also leave out the words. In place of `text` it then holds `physical_end`, the
+offset behind the last character, and `text_sha256`, the SHA-256 of exactly these characters in
+UTF-8. The check and the module's reviewer take the words from the stored text.
+
+**Another module answers.** `demand` is `pair` for a condition and `case_at_number` for a
+number. `citation_path` is the text that the other module encodes.
+
+```json
+{
+  "citation_path": "us/statute/7/9998/b",
+  "output": "state_has_opted",
+  "demand": "pair"
+}
+```
+
+* For a condition, the file imports the output for one of its rules, with the import in that
+  rule's proof. If two or more outputs decide, use `decided_elsewhere`.
+* For a number, a rule's description names the output, such as
+  `us:statutes/7/9998/b#excess_housing_expense`, between blanks.
+
+**The items below the line answer.** `items` names the file's own rule for each item, by the
+mark that the page prints. `result` is the file's result for the list, and `effect` is what the
+list does to it when it is met.
+
+```json
+{
+  "demand": "opening",
+  "items": {
+    "(A)": "us:statutes/7/9999/a#applicant_has_left",
+    "(B)": "us:statutes/7/9999/a#applicant_is_exempt"
+  },
+  "join": "or",
+  "result": "us:statutes/7/9999/a#grant_is_paid",
+  "effect": "lowers"
+}
+```
+
+* The words of the condition are only "if", "unless" or "when" with a colon or a dash. "Shall
+  not apply" right before them counts as the result.
+* Each name stands for one rule, fact or import of the file, and the file has no
+  `source_relation` of the type `sets`.
+* The items' rules and the result are Judgments of one entity, each with one version. One rule
+  joins the items' rules by "and" or "or" and holds no more, such as `applicant_has_left or
+  applicant_is_exempt`. The result is another rule and reads this one.
+* Cases show the result with none of the items met, with each one alone, and with all. For
+  `and`: with all, with each one alone missing, and with none. Each states the rules of all
+  items and the result, as in a case for `decided_elsewhere`. They have one period, on or after
+  the last start date of any version in the file.
+* Each case also states every rule that the result reads beside the list, but for a printed
+  number or table. The answers of these rules, and the facts that the result reads there
+  itself, are the same in all of them. None of these rules reads an item again. The file
+  declares these facts under `inputs`. A list or an import that the result needs there stands
+  in a rule of its own.
+* No other case of this period with these same answers and facts contradicts them.
+* No rule of the file has an earlier version that is still in force when its last one ends.
+
+An entry for a condition counts only if no pair of cases of this file fits the words. If one
+does, the check pairs it as always, so that the pair can't go to another condition. No entry
+counts in a text that defines terms, by the same test as for `decided_elsewhere`.
+
+**A reviewer answers the rest in writing:** whether the file uses another module's output in
+each result and the right way round, whether the rule of an item asks what the item asks, and
+whether the page has every ground that the result holds. `reviewer_must_verify` holds these
+questions, word for word as `answered_elsewhere.questions(row)` gives them. Each new version of
+the file or of its cases needs new answers, from a reviewer who wrote neither the file nor the
+entry. They stand in a comment on the pull request that brings the
+file, with the SHA-256 of the file, its cases, the entry and the other file if there is one.
+Without them the file isn't merged. Whoever changes the other file asks these questions again
+for each file that relies on it.
+
+Where the entry took a demand away, the result holds the advisory finding
+`complete-source-unit:tests/answered-elsewhere`. It names the place, where the answer stands
+and the first 16 letters of the entry's SHA-256. It refuses nothing, and no change to the
+module clears it.
+
 ## Slashes that join words
 
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no

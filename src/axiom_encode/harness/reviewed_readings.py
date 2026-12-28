@@ -1,5 +1,6 @@
 """Exact source readings and their replacement case obligations."""
 
+import hashlib
 import json
 import logging
 import re
@@ -14,7 +15,12 @@ from pathlib import Path
 import yaml
 
 from ..generalist_review_chunks import _marked_block
-from . import arithmetic_step, decided_elsewhere, proven_readings
+from . import (
+    answered_elsewhere,
+    arithmetic_step,
+    decided_elsewhere,
+    proven_readings,
+)
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
@@ -31,6 +37,7 @@ FIELDS = set(
 EXTRA = {
     "names_a_class": "",
     "hypothetical": "",
+    "answered_elsewhere": "answered_by",
     "arithmetic_step": "step",
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
@@ -41,7 +48,11 @@ EXTRA = {
     "no_amount": "numbers",
 }
 # These settle one condition and hold questions for the reviewer.
-ASKS = {"decided_by": decided_elsewhere, "step": arithmetic_step}
+ASKS = {
+    "answered_by": answered_elsewhere,
+    "decided_by": decided_elsewhere,
+    "step": arithmetic_step,
+}
 
 
 def require(ok):
@@ -443,9 +454,17 @@ def parse(raw):
                 validate_numbers(row)
         else:
             asks = extra in ASKS
-            require(set(row) == fields - ({"operand_words"} if asks else set()))
-            registry._literal(row["text"], "text")
-            require(row["text"].strip())
+            fields -= {"operand_words"} if asks else set()
+            if extra == "answered_by" and "text" not in row:
+                # The words stay out of the list. ``applying`` takes them from the text.
+                require(set(row) == fields - {"text"} | {"physical_end", "text_sha256"})
+                registry._digest(row["text_sha256"], "digest")
+                require(type(row["physical_end"]) is int)
+                require(0 <= row["physical_start"] < row["physical_end"])
+            else:
+                require(set(row) == fields)
+                registry._literal(row["text"], "text")
+                require(row["text"].strip())
             if asks:
                 require(ASKS[extra].valid(row))
                 questions = ASKS[extra].questions(row)
@@ -525,6 +544,16 @@ def on_path(cite):
         return ()
 
 
+def _worded(row, text):
+    """The entry with its words, or ``None`` if other words stand at its place."""
+    start = row["physical_start"]
+    if "text" in row:
+        return row if text.startswith(row["text"], start) else None
+    words = text[start : row["physical_end"]]
+    known = hashlib.sha256(words.encode()).hexdigest() == row["text_sha256"]
+    return row | {"text": words} if known else None
+
+
 def applying(cite, text):
     """Every entry of any kind for this path and exact text."""
     rows = on_path(cite)
@@ -532,12 +561,8 @@ def applying(cite, text):
         digest = text_sha256(text) if rows else None
     except (ValueError, TypeError):
         return ()
-    return tuple(
-        r
-        for r in rows
-        if digest == r["source_text_sha256"]
-        and text.startswith(r["text"], r["physical_start"])
-    )
+    found = (_worded(r, text) for r in rows if digest == r["source_text_sha256"])
+    return tuple(row for row in found if row is not None)
 
 
 def matching(cite, text, *, joined=False, numbers=False):
@@ -592,7 +617,8 @@ def lookup(cite, text):
     """The reviewed entries for this text, then the readings its words prove."""
     reviewed = matching(cite, text)
     # A condition that other modules decide says nothing about its numbers.
-    taken = [span(r) for r in reviewed if r["reading"] != "decided_elsewhere"]
+    elsewhere = ("answered_elsewhere", "decided_elsewhere")
+    taken = [span(r) for r in reviewed if r["reading"] not in elsewhere]
     return reviewed + tuple(
         r
         for r in proven_readings.rows(cite, text)
@@ -1098,6 +1124,11 @@ def evaluate(
             if isinstance(i, dict) and i.get("name")
         }
         try:
+            if "answered_by" in row:
+                listed = [c for c in cases or [] if isinstance(c, dict)]
+                require(answered_elsewhere.shown(row, text, payload, listed))
+                accepted.append(row)
+                continue
             if "decided_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
                 require(decided_elsewhere.shown(row, text, payload, listed))
@@ -1155,7 +1186,9 @@ def explain(issues, failures):
 
     for _cite, row in failures:
         words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
-        if "decided_by" in row:
+        if "answered_by" in row:
+            hint = answered_elsewhere.steps(row)
+        elif "decided_by" in row:
             hint = decided_elsewhere.steps(row)
         elif "fixed_by" in row:
             law = row["fixed_by"]
@@ -1202,6 +1235,8 @@ def explain(issues, failures):
                 sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id,
             )
             if numeric([row])
+            else (sc.CHECK_TESTS_BOUNDARY_UNEXERCISED.id,)
+            if answered_elsewhere.Places([row], "case_at_number")
             else (sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id,)
         )
         found = [
@@ -1209,10 +1244,12 @@ def explain(issues, failures):
             for i, issue in enumerate(issues)
             if getattr(issue, "check", None) in checks
         ]
-        if "fixed_by" in row or "decided_by" in row:
-            # Only for this clause.
+        if "fixed_by" in row or "decided_by" in row or "answered_by" in row:
+            # Only for this clause, or on the finding that prints this number.
             listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
-            found = [i for i in found if f"]: `{listed}`" in issues[i]]
+            if not answered_elsewhere.Places([row], "case_at_number"):
+                listed = f"]: `{listed}`"
+            found = [i for i in found if listed in issues[i]]
         # Nobody chose the place of a proven reading, so it speaks only on a
         # finding about its own words.
         found = [i for i in found if row["text"] in issues[i]] or (

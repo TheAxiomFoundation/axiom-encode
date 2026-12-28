@@ -51,9 +51,11 @@ PROGRAM_READS = "program:entity/cross-entity-read"
 MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
 # Places in U.S. units that the outline leaves out (axiom-encode#3216).
 LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
-ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS)
+# A reviewed entry that took a demand away (axiom-encode#3307).
+ANSWERED = "complete-source-unit:tests/answered-elsewhere"
+ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, ANSWERED, PROGRAM_READS)
 # Their findings go to no model prompt.
-PEOPLE_ONLY_IDS = (LEFT_OUT,)
+PEOPLE_ONLY_IDS = (LEFT_OUT, ANSWERED)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."

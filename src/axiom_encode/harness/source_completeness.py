@@ -69,7 +69,7 @@ from axiom_encode.checks import (
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.harness import bracket_schedule_rows as brackets
-from axiom_encode.harness import reviewed_readings
+from axiom_encode.harness import answered_elsewhere, reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -11952,7 +11952,10 @@ def _analyze_rulespec_payload(
         extract_numeric_occurrences,
     )
     # A condition that other modules decide says nothing about a formula.
-    if any(row["reading"] != "decided_elsewhere" for row in readings):
+    if any(
+        row["reading"] not in ("answered_elsewhere", "decided_elsewhere")
+        for row in readings
+    ):
         formula_branches = tuple(principal_formula_clause_rules)
     if principal_rules:
         companion_issues.extend(
@@ -34702,6 +34705,7 @@ def _companion_test_issues(
             source_text=source_text,
         )
     )
+    answered_numbers = answered_elsewhere.Places(readings, "case_at_number")
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
         narrative_formula_branches=formula_branches,
@@ -34709,6 +34713,7 @@ def _companion_test_issues(
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
         example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
+        answered=answered_numbers,
     )
     # A fragment that states several thresholds composes them into one
     # interval, which keeps only the tighter of two same-direction bounds
@@ -34722,7 +34727,9 @@ def _companion_test_issues(
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
         example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
+        answered=answered_numbers,
     )
+    issues.extend(answered_numbers.notes())
     # Keyed by the branch object: a narrative formula clause can share its
     # paragraph's path while its offsets are in its own first-line frame.
     conjoined_sources = {
@@ -35218,6 +35225,7 @@ def _companion_test_issues(
             and reviewed_readings.needs_pair(branch, source_text, readings)
         )
         list_feedback: dict[SourceStructureBranch, str] = {}
+        unpaired_branches: set[SourceStructureBranch] = set()
         missing_exception_branches = _unwitnessed_exception_branches(
             ordinary_exception_branches,
             publisher_spans=publisher_spans,
@@ -35239,6 +35247,7 @@ def _companion_test_issues(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
+            unpaired=unpaired_branches,
         )
         from .printed_phaseout_definitions import definitions_left
 
@@ -35624,6 +35633,18 @@ def _companion_test_issues(
                 missing_exception_branches = row_allocation.unmatched(
                     missing_exception_branches
                 )
+            # A condition has its answer elsewhere only if no pair of this file fits it.
+            # It stays on the list until here, so that no other one gets its pair.
+            answered_pairs = answered_elsewhere.Places(readings, "pair", "opening")
+            missing_exception_branches = tuple(
+                branch
+                for branch in missing_exception_branches
+                if branch not in unpaired_branches
+                or not answered_pairs.frees(
+                    (branch.start, branch.start + len(branch.text))
+                )
+            )
+            issues.extend(answered_pairs.notes())
         if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
@@ -51831,6 +51852,7 @@ def _unwitnessed_exception_branches(
     certified_paths: Any = None,
     certified_operations: Any = None,
     row_allocation: _RowExceptionAllocation | None = None,
+    unpaired: set[SourceStructureBranch] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     bare_branches = (
         recognize_source_structure(
@@ -51980,6 +52002,9 @@ def _unwitnessed_exception_branches(
             )
         row_allocation.candidates = normalized
         row_allocation.missing = missing
+    if unpaired is not None and certified_composition is None:
+        # Rows of a table fit only in a module that imports nothing.
+        unpaired.update(b for b, pairs in augmented_witnesses.items() if not pairs)
     # New operation evidence cannot retroactively authorize annual evidence
     # from an otherwise unmatched legacy witness. Annual activation is separate.
     if certified_paths is not None:
@@ -60970,6 +60995,7 @@ def _source_boundary_obligations(
     source_text: str | None = None,
     corpus_citation_path: str = "",
     example_spans: Sequence[tuple[int, int]] = (),
+    answered: answered_elsewhere.Places | None = None,
 ) -> tuple[tuple[SourceStructureBranch, NumericOccurrenceLike], ...]:
     # Physical deduplication belongs only to positively recognized bare
     # outlines. Ambiguous sources retain the existing fallback obligations.
@@ -60991,7 +61017,7 @@ def _source_boundary_obligations(
     ) -> tuple[str, _NumericRecallSourceMap | None]:
         source_map = (
             _NumericRecallSourceMap(list(range(len(raw_text))))
-            if physical_coordinates or example_spans
+            if physical_coordinates or example_spans or answered
             else None
         )
         return (
@@ -61163,6 +61189,7 @@ def _source_boundary_obligations(
             ): (branch, occurrence)
             for index, (branch, occurrence, raw_span) in enumerate(obligations)
             if not _in_example_span(raw_span, example_spans)
+            and not (answered and answered.frees(raw_span))
         }.values()
     )
 
@@ -61282,6 +61309,7 @@ def _source_conjoined_threshold_obligations(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     source_text: str = "",
     example_spans: Sequence[tuple[int, int]] = (),
+    answered: answered_elsewhere.Places | None = None,
 ) -> tuple[
     tuple[SourceStructureBranch, NumericOccurrenceLike, _NumericInterval, int], ...
 ]:
@@ -61337,7 +61365,8 @@ def _source_conjoined_threshold_obligations(
         raw_direct_text = _source_branch_direct_text(branch, branches=boundary_branches)
         source_map = (
             _NumericRecallSourceMap(list(range(len(raw_direct_text))))
-            if example_spans and source_text.startswith(raw_direct_text, branch.start)
+            if (example_spans or answered)
+            and source_text.startswith(raw_direct_text, branch.start)
             else None
         )
         direct_text = authoritative_numeric_recall_text(
@@ -61433,9 +61462,12 @@ def _source_conjoined_threshold_obligations(
                         continue
                     if source_map is not None:
                         span = source_map.source_span(occurrence.start, occurrence.end)
-                        if span is not None and _in_example_span(
-                            (branch.start + span[0], branch.start + span[1]),
-                            example_spans,
+                        place = span and (
+                            branch.start + span[0],
+                            branch.start + span[1],
+                        )
+                        if _in_example_span(place, example_spans) or (
+                            answered and answered.frees(place)
                         ):
                             continue
                     branch_claims = claimed.setdefault(branch.path, [])

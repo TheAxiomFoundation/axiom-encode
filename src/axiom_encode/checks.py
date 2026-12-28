@@ -89,7 +89,11 @@ ADVISORY_GATE = "ci"
 #: Advisory checks whose findings are for a person to look at. The log and the
 #: records hold them; no model reviewer gets them.
 PEOPLE_ONLY_CHECKS: frozenset[str] = frozenset(
-    {"complete-source-unit:structure/paragraph-after-reference"}
+    {
+        "complete-source-unit:structure/paragraph-after-reference",
+        # The module's reviewer reads the entry itself with its questions.
+        "complete-source-unit:tests/answered-elsewhere",
+    }
 )
 
 #: Modules that declare checks. ``load_checks`` imports them so the registry is
@@ -97,6 +101,7 @@ PEOPLE_ONLY_CHECKS: frozenset[str] = frozenset(
 #: :func:`declare_check` is missing here.
 CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.source_completeness",
+    "axiom_encode.harness.answered_elsewhere",
     "axiom_encode.harness.start_date_evidence",
     "axiom_encode.harness.publisher_history_notes",
     "axiom_encode.harness.proof_validator",
