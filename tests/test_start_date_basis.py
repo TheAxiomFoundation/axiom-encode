@@ -826,8 +826,10 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
     ):
         ev = evidence(unit_citation_paths=paths)
         basis = start_basis(ev, date(2024, 10, 1), source_text=text)
-        # The words of three lines deny a start, which counts in a manual (#2941).
-        assert basis == (None if MANUAL in paths and text in _DENIED else "printed")
+        # The words of three lines deny a start, which counts in a manual (#2941). The
+        # last day of something is no start in any class.
+        denied = text in _DENIED and (MANUAL in paths or " through " in text)
+        assert basis == (None if denied else "printed")
         kind = sde.start_kind(ev, date(2024, 10, 1), "printed", source_text=text)
         assert kind == expected
 

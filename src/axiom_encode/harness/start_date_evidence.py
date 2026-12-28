@@ -78,7 +78,8 @@ only when one of six bases holds, computed by code from
 
 * ``printed``: the unit text, or the start-date proof evidence of the same
   rule, prints the date; not in a manual whose words around the date speak
-  against a start on it (:func:`_words_deny_start`);
+  against a start on it (:func:`_words_deny_start`), and not only as the last day
+  of something (:func:`_prints_last_days_only`);
 * ``heading``: the unit's witnessed publisher heading states it in the
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
@@ -2196,6 +2197,12 @@ _EFFECTIVE_DATE_BEHIND = re.compile(
 )
 
 
+def _one_space(text: str) -> str:
+    """``text`` with one space for white space, and a line break for a blank line."""
+
+    return re.sub(r"\s+", lambda run: "\n" if run[0].count("\n") > 1 else " ", text)
+
+
 def _words_deny_start(text: str, places: Iterable[int]) -> bool:
     """Whether the words in front of a date, printed at ``places``, deny a start.
 
@@ -2208,16 +2215,96 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
 
     kinds = set()
     for place in places:
-        before = re.sub(
-            r"\s+",
-            lambda run: "\n" if run[0].count("\n") > 1 else " ",
-            text[max(0, place - _LABEL_WINDOW) : place],
-        )
+        before = _one_space(text[max(0, place - _LABEL_WINDOW) : place])
         if _NOT_BEFORE_DAY.search(before) or _EFFECTIVE_DATE_BEHIND.match(text, place):
             return False
         found = _FRONT_OF_DAY.search(before)
         kinds.add(found and found.lastgroup)
     return None not in kinds and ("end" in kinds or kinds == {"since", "event"})
+
+
+# The last day of something, in the words directly in front of its date, in every
+# document class: "through September 30, 2009", and an end verb with the last day of
+# a month: "shall expire not later than December 31, 2028" (7 U.S.C. 2015(o)(7)(D)).
+# What follows starts on the next day. Another end can be the first day of the rule
+# behind it, so it is not read here: "before January 1, 2026", "expires July 1,
+# 2025". Nor is a deadline ("shall, not later than ..., establish").
+_THROUGH_DAY = re.compile(
+    r"(?<!\bnot )\b(?:through|thru)(?: and including)? (?:the )?\Z", re.IGNORECASE
+)
+_ENDS_ON_DAY = re.compile(
+    r"\b(?:expires?|terminates?|sunsets?|ceases?|ends?)"
+    r"(?: to (?:be effective|have effect|apply))?"
+    r"(?: on(?: or before)?| by| (?:no|not) later than)? (?:the )?\Z"
+    r"|(?<=\band )ending(?: on)? \Z",
+    re.IGNORECASE,
+)
+# "The grant does not automatically expire December 31, 2028."
+_NEGATED_VERB = re.compile(r"\b(?:not|never|cannot)(?: \w+)?\s*\Z", re.IGNORECASE)
+# "The period beginning January 1, 2024 and ending December 31, 2025."
+_PERIOD_BEGINS = re.compile(
+    r"\b(?:beginning|commencing|starting)\b[^.;:\n]*\Z", re.IGNORECASE
+)
+# "Tax years that end December 31, 1995 and thereafter" begins a rule.
+_YEARS_THAT_END = re.compile(
+    r"\b(?:years?|quarters?|months?|periods?)\b[^.;:\n]*\Z", re.IGNORECASE
+)
+_GOES_ON_BEHIND_DAY = re.compile(
+    # The printed date itself, in one of its forms.
+    r"(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
+    r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+(?:day\s+)?of)?\s+[A-Za-z]+\.?,?\s+\d{2,4}"
+    r"|\d+[/-]\d+[/-]\d+)"
+    r"\s*(?:,\s*)?(?:\(\s*)?(?:and|or)\s+"
+    r"(?:(?:thereafter|later|after|afterwards?|beyond|subsequently)\b"
+    r"|(?:for\s+|in\s+)?(?:each|every|any|all|subsequent|succeeding|following|later)\s+"
+    r"(?:\w+\s+){0,3}?(?:years?|quarters?|months?|periods?)\b)",
+    re.IGNORECASE,
+)
+
+
+def _recurs_in(text: str, value: date) -> bool:
+    """Whether ``text`` names the day of ``value`` as a day of each year."""
+
+    day = rf"{_month_alternatives(value.month)}\s+0?{value.day}\b"
+    return bool(
+        re.search(
+            rf"\b(?:each|every|annual(?:ly)?)\s+(?:\w+\s+){{0,3}}?{day}"
+            rf"|{day}\s+(?:of\s+)?(?:each|every)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _prints_last_days_only(text: str, value: date) -> bool:
+    """Whether each place in ``text`` that prints ``value`` makes it a last day."""
+
+    month_ends = value.day == calendar.monthrange(value.year, value.month)[1]
+    places = list(_printed_date_starts(text, value))
+    for place in places:
+        before = _one_space(text[max(0, place - _LAST_DAY_WINDOW) : place])
+        near = before[-_LABEL_WINDOW:]
+        if _THROUGH_DAY.search(near):
+            # "Each July 1 beginning July 1, 2023, through July 1, 2027": a start.
+            last = not _recurs_in(before, value)
+        else:
+            end = _ENDS_ON_DAY.search(near) if month_ends else None
+            front = "" if end is None else before[: len(before) - len(end[0])]
+            last = (
+                end is not None
+                and not _NEGATED_VERB.search(front)
+                and (
+                    not end[0].lower().startswith("ending")
+                    or bool(_PERIOD_BEGINS.search(front))
+                )
+                and not (
+                    _YEARS_THAT_END.search(front)
+                    and _GOES_ON_BEHIND_DAY.match(text, place)
+                )
+            )
+        if not last:
+            return False
+    return bool(places)
 
 
 # The label directly in front of a printed date that says what kind of date it
@@ -2528,6 +2615,8 @@ _HEADING_DATED_WORDS = re.compile(
 _NUMBER_RUN = re.compile(r"\d+(?:[./\-]\d+)*", re.ASCII)
 # The longest temporal label with its separators is shorter than this.
 _LABEL_WINDOW = 64
+# How far in front of a last day its year or its period is read.
+_LAST_DAY_WINDOW = 240
 _HEADING_DASHES = str.maketrans(
     {
         **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
@@ -2975,7 +3064,8 @@ CHECK_START_UNSUPPORTED = declare_check(
 
 _BASIS_SITE = "axiom_encode/harness/start_date_evidence.py:start_basis_issues"
 _BASIS_REQUIRES = (
-    "the date is printed in the unit text, or in the evidence text of an "
+    "the date is printed in the unit text, not only as the last day of something, "
+    "or in the evidence text of an "
     "`effective_period` proof atom of the same rule that cites the unit's "
     "requested corpus path and lies outside the unit text (a text inside "
     "it, or an atom of the stored parent of a slice, adds nothing; a month "
@@ -4286,12 +4376,17 @@ def _prints_start(
     """Whether a unit text prints ``value`` as a day that can be a start.
 
     Not as the number of a manual section or the date of a register issue, and in
-    a manual not only with words that deny a start (:func:`_words_deny_start`).
+    a manual not only with words that deny a start (:func:`_words_deny_start`). In no
+    text only as the last day of something (:func:`_prints_last_days_only`).
     """
 
     text = without_register_citation_dates(without_manual_numbers(text, prefixes))
     places = list(_printed_date_starts(text, value))
-    return bool(places) and not (manual and _words_deny_start(text, places))
+    return (
+        bool(places)
+        and not (manual and _words_deny_start(text, places))
+        and not _prints_last_days_only(text, value)
+    )
 
 
 def _unprinted_revision_dates(
@@ -4899,7 +4994,8 @@ def start_basis(
     page prints it, and has no basis when an effective date overrides it: the
     record then tells a revision date from an effective date. After that, in
     order: ``printed`` (the unit text prints the date, not only as the date of
-    a register issue that it cites, and in a manual its words
+    a register issue that it cites or as the last day of something,
+    :func:`_prints_last_days_only`, and in a manual its words
     do not deny a start there, :func:`_words_deny_start`, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
@@ -4924,12 +5020,13 @@ def start_basis(
             return None
     prefixes = evidence.manual_prefixes
     manual = any(map(is_manual_citation, evidence.unit_citation_paths))
-    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
-        excerpt_prints_date(
-            without_register_citation_dates(without_manual_numbers(text, prefixes)),
-            start,
-        )
+    quotes = (
+        without_register_citation_dates(without_manual_numbers(text, prefixes))
         for text in proof_texts
+    )
+    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
+        excerpt_prints_date(text, start) and not _prints_last_days_only(text, start)
+        for text in quotes
     ):
         return START_BASIS_PRINTED
     if (
@@ -5180,7 +5277,7 @@ def available_start_bases_text(
     """
 
     parts = [
-        "`printed`: a date printed in the unit text (in a manual none that only "
+        "`printed`: a date printed in the unit text (no last day; in a manual none that only "
         "ends something, such as `prior to` a date) or in the evidence text of "
         f"an `{START_DATE_PROOF_KIND}` proof atom of the same rule"
     ]
@@ -5375,6 +5472,17 @@ def start_basis_issues(
                 "metadata, which is no basis while the metadata also states an "
                 "effective date: the effective date dates the text"
                 if overridden
+                else f"{where}: the last day of something in the unit text "
+                "(`through` it, or `expires` on it), which is no start: what follows "
+                "starts on the next day. No other evidence of this unit gives it a "
+                "basis"
+                if (day := _strict_iso_date(start)) is not None
+                and _prints_last_days_only(
+                    without_register_citation_dates(
+                        without_manual_numbers(source_text, evidence.manual_prefixes)
+                    ),
+                    day,
+                )
                 else f"{where}: {what} with no basis in this unit's evidence. It "
                 "is not printed in the unit text (or, in a manual, only with "
                 "words that deny a start, such as `prior to`) or in an "
