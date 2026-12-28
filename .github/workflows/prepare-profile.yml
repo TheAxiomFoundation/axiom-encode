@@ -1,0 +1,47 @@
+# Measures where the time goes while a try is prepared, with an invented text. This branch is never merged.
+# Read rights only, no secrets, nothing is signed, no model is called.
+name: Prepare profile
+on:
+  push:
+    branches: [hub/prepare-profile-1228]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    env:
+      UNDER_TEST: 980c839822965c964a67b637a5589f8b7b7ddfb2
+      RULES_COMMIT: bf6fa192a37a3fbc879d2bb3910162c347e2ddca
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Go to the commits under test
+        run: |
+          set -euo pipefail
+          cp -R hubcheck "$RUNNER_TEMP/hubcheck"
+          git checkout -q --detach "$UNDER_TEST"
+          test -z "$(git status --porcelain)"
+          git init -q "$RUNNER_TEMP/rules/rulespec-us"
+          cd "$RUNNER_TEMP/rules/rulespec-us"
+          git remote add origin https://github.com/TheAxiomFoundation/rulespec-us.git
+          git fetch -q --depth=1 origin "$RULES_COMMIT"
+          git checkout -q --detach "$RULES_COMMIT"
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+      - run: uv sync --locked --python 3.13 --extra dev
+      - run: echo /usr/bin >> "$GITHUB_PATH"
+      - name: Profile two units
+        run: |
+          set -euo pipefail
+          export RULES="$(cd "$RUNNER_TEMP/rules/rulespec-us" && pwd -P)"
+          for unit in 119 30D; do
+            .venv/bin/python -B -u "$RUNNER_TEMP/hubcheck/profile_prepare.py" "$unit"
+          done
+          .venv/bin/python "$RUNNER_TEMP/hubcheck/show.py" "$RUNNER_TEMP/119.json" "$RUNNER_TEMP/30D.json"
