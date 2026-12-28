@@ -1103,16 +1103,16 @@ def _checkout_has(commit: str) -> bool:
 
 
 def _assert_on_mains_line(repo: Path, commit: str, bump: str) -> None:
-    """``commit`` is on main's first-parent line and in HEAD; ``bump`` is not on it.
+    """``commit`` is on the first-parent line of HEAD or of main; ``bump`` is not.
 
     HEAD has that line on main, in a pull request run and in the merge queue. A
     branch that merged main has main as the second parent, and a CI run that is
     dispatched on the branch checks out the branch itself: there only
-    ``origin/main`` has the line.
+    ``origin/main`` has the line. In each case HEAD contains ``commit``.
     """
 
     on_head = kit.on_first_parent_line(repo, commit, "HEAD") is True
-    line = "HEAD" if on_head else "origin/main"
+    line = "HEAD" if on_head else kit.MAIN_REF
     assert kit.on_first_parent_line(repo, commit, line) is True
     assert kit.on_first_parent_line(repo, bump, line) is False
     assert kit.commit_is_ancestor(repo, commit, "HEAD") is True
@@ -1146,27 +1146,29 @@ def test_the_floor_line_check_on_main_and_on_a_branch(
     floor_history: dict[str, Path | str],
 ) -> None:
     repo = floor_history["repo"]
-    base, merge, bump = (floor_history[key] for key in ("base", "merge", "bump"))
-    _repo_git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    base, merge, bump, bump2 = (
+        str(floor_history[key]) for key in ("base", "merge", "bump", "bump2")
+    )
+    _repo_git(repo, "update-ref", kit.MAIN_REF, "main")
     _assert_on_mains_line(repo, merge, bump)
-    with pytest.raises(AssertionError):
-        _assert_on_mains_line(repo, bump, merge)
+    with pytest.raises(AssertionError):  # in main, but not on its line
+        _assert_on_mains_line(repo, bump, bump2)
 
     # A branch from before the floor that merges main: main is the second parent.
-    _repo_git(repo, "checkout", "-q", "-b", "work", str(base))
+    _repo_git(repo, "checkout", "-q", "-b", "work", base)
     (repo / "work.py").write_text("WORK = True\n")
     _repo_git(repo, "add", "-A")
     _repo_git(repo, "commit", "-q", "-m", "work")
     with pytest.raises(AssertionError):  # the branch does not have the floor yet
         _assert_on_mains_line(repo, merge, bump)
     _repo_git(repo, "merge", "-q", "--no-ff", "-m", "Merge main", "main")
-    assert kit.on_first_parent_line(repo, str(merge), "HEAD") is False
+    assert kit.on_first_parent_line(repo, merge, "HEAD") is False
     _assert_on_mains_line(repo, merge, bump)
     with pytest.raises(AssertionError):  # the bump's own commit is still refused
-        _assert_on_mains_line(repo, bump, merge)
+        _assert_on_mains_line(repo, bump, bump2)
     with pytest.raises(AssertionError):  # and so is a bump that is on the line
-        _assert_on_mains_line(repo, merge, str(base))
-    _repo_git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+        _assert_on_mains_line(repo, merge, base)
+    _repo_git(repo, "update-ref", "-d", kit.MAIN_REF)
     with pytest.raises(AssertionError):  # without main's line nothing is proved
         _assert_on_mains_line(repo, merge, bump)
 
