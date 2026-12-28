@@ -27,7 +27,9 @@ def program(tmp_path: Path, monkeypatch) -> Program:
     out["versions"].insert(0, {**old, "formula": "asked"})
     cap = _rule("cap", None, "Money", "5", kind="parameter", unit="USD")
     pay = _usd("pay", "sum(member_of_home.counted_pay)")
-    made.file("root", out, cap, _usd("aside", "asked"), RELATION, pay)
+    # For the engine, a parameter that is worked out is a derived rule.
+    double = _rule("double", None, "Money", "cap * 2", kind="parameter", unit="USD")
+    made.file("root", out, cap, _usd("aside", "asked"), RELATION, pay, double)
     made.map()
     return made
 
@@ -171,7 +173,8 @@ def test_the_older_engine_may_drop_one_first_day(program: Program, monkeypatch) 
         return lambda rules: rules[name].update(versions=[])
 
     # One version without a last day: that engine writes no first day.
-    assert _reads(program, monkeypatch, undated("aside")) == []
+    for name in ("aside", "double"):
+        assert _reads(program, monkeypatch, undated(name)) == []
     [reason] = _reads(program, monkeypatch, undated("out"))
     assert reason.startswith(f"{HERE}its versions are 2020-01-01 to 2025-12-31; ")
     assert reason.endswith("and no first day to no last day for the engine")

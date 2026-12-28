@@ -16,8 +16,8 @@ are one list, so the relation that a formula counts is compared by its name.
 A difference refuses the program, and says both sides. It doesn't say which one is right.
 
 The engine for published programs (axiom-rules-engine 98af0dce) drops the first day of a
-derived rule with one version that has no last day. For such a rule alone, no first day is
-no difference.
+rule with one version that has no last day, unless it keeps the rule as a parameter. For
+such a rule alone, no first day is no difference.
 """
 
 from __future__ import annotations
@@ -26,7 +26,14 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import NamedTuple
 
 from axiom_encode.program_assemble import Loaded, Refusal, Rule
-from axiom_encode.program_compiled import INPUT, RELATION, CompileError, Item, Program
+from axiom_encode.program_compiled import (
+    DERIVED,
+    INPUT,
+    RELATION,
+    CompileError,
+    Item,
+    Program,
+)
 from axiom_encode.program_formula_use import formula_uses
 
 _RULES = frozenset({"parameter", "derived"})
@@ -102,7 +109,7 @@ def _of_a_rule(program: Program, rule: Rule, kinds: Mapping[str, str]) -> Iterat
     engine = program.versions(item)
     own = [(first or None, last) for first, last in rule.days]
     theirs = [(one.begins, one.ends) for one in engine]
-    dropped = rule.kind == "derived" and len(own) == 1 and own[0][1] is None
+    dropped = item[0] == DERIVED and len(own) == 1 and own[0][1] is None
     if theirs != own and not (dropped and theirs == [(None, None)]):
         yield (
             f"its versions are {'; '.join(_days(*one) for one in own)} for the "
