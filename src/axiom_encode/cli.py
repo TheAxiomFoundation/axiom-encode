@@ -74679,8 +74679,9 @@ def _apply_generated_encoding_result(
             _recover_apply_transaction_locked(checkout_root)
             pre_install_check()
             create_new_files(
+                checkout_root,
                 [
-                    (checkout_root / path, contents[checkout_root / path])
+                    (path, contents[checkout_root / path])
                     for path in new_rulemaking.files
                 ],
                 before=lambda: require_new(

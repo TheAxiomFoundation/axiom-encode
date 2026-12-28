@@ -16198,7 +16198,8 @@ rules:
         from axiom_encode import cli as cli_module
 
         repo = tmp_path / "rulespec-us"
-        target = repo / self._new_rulemaking_files()[which]
+        files = self._new_rulemaking_files()
+        target = repo / files[which]
         look = cli_module.require_new
 
         def then_somebody_writes(*args, **kwargs):
@@ -16209,10 +16210,40 @@ rules:
         with patch("axiom_encode.cli.require_new", then_somebody_writes):
             _repo, outcome = self._install_new_rulemaking_module(tmp_path)
         assert outcome["status"] == "apply_blocked_manifest", outcome
-        assert f"there is already a file at {target}" in outcome["apply_error"]
+        error = outcome["apply_error"]
+        assert f"there is already a file at {files[which]}." in error
+        assert ", ".join(files[:which]) in error
         assert target.read_text() == theirs
-        for path in self._new_rulemaking_files():
-            assert repo / path == target or not (repo / path).exists()
+        # What this run has created stays, and nothing comes after the refusal.
+        assert [(repo / path).exists() for path in files] == [
+            position <= which for position in range(3)
+        ]
+
+    def test_encode_new_rulemaking_module_creates_the_manifest_last(self, tmp_path):
+        created = []
+        create = os.open
+
+        def watch(path, flags, *args, **kwargs):
+            descriptor = create(path, flags, *args, **kwargs)
+            if flags & os.O_EXCL and str(path).startswith("2026-03829."):
+                created.append(path)
+            return descriptor
+
+        with patch("os.open", watch):
+            _repo, outcome = self._install_new_rulemaking_module(tmp_path)
+        assert outcome["status"] == "apply_applied", outcome
+        assert created == ["2026-03829.yaml", "2026-03829.test.yaml", "2026-03829.json"]
+
+    def test_encode_new_rulemaking_module_sees_a_citation_in_a_proof(self, tmp_path):
+        args = self._new_rulemaking_module_args(tmp_path)
+        path = args.policy_repo_path / "us/statutes/7/2014.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            "rules:\n- metadata:\n    proof:\n      atoms:\n      - source:\n"
+            f"          corpus_citation_path: {self._FR_CITATION}\n"
+        )
+        message = self._refused_new_rulemaking_module(args, "is cited already by")
+        assert "us/statutes/7/2014.yaml" in message
 
     def test_encode_new_rulemaking_module_writes_no_other_file(self, tmp_path):
         """Not signed and not installed: a draft with a test of another module."""

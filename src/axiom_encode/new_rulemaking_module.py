@@ -16,13 +16,13 @@ document is in force remains a question for the judge who reads the encoding.
 In doubt the switch stops, as ``encode`` does without it. That goes for every file
 that :func:`modules_citing` can't read, too. With ``--apply``, :func:`require_new`
 runs again right before the first file is created, because somebody else can write
-to the checkout while the draft is made. :func:`create_new_files` replaces nothing.
+to the checkout while the draft is made. :func:`create_new_files` replaces and
+deletes nothing.
 """
 
 from __future__ import annotations
 
 import os
-import re
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -32,11 +32,13 @@ from typing import Any
 import yaml
 
 from .constants import RULESPEC_ATOMIC_MODULE_ROOTS, RULESPEC_TEST_FILE_SUFFIX
+from .corpus_materialize import _open_directories
 from .corpus_resolver import (
     CorpusResolutionError,
     normalize_corpus_identifier,
     read_bounded_regular_file,
 )
+from .harness.proof_validator import _typographic_excerpt_text
 from .harness.start_date_evidence import INSTRUMENT_DATE_FIELDS, metadata_start_dates
 from .rulespec_citation_paths import citation_rulespec_path
 
@@ -55,11 +57,10 @@ RULEMAKING_STATUS_FIELDS = (
 #: The one value that names a proposed rule and an emergency rule in force at once.
 #: "Proposed emergency rule" is only proposed, so no word is an exception here.
 EMERGENCY_AND_PROPOSED_SUBTYPE = "state_register_emergency_and_proposed_rule_notice"
-#: Whole words, so "Proposition 65" is none. ``PRORULE`` is the Federal Register's
-#: code for a proposed rule; an ANPRM or SNPRM is a notice of proposed rulemaking.
-_PROPOSED = re.compile(
-    r"(?<![a-z])(?:(?:re)?propos(?:e|ed|es|ing|al|als)|prorule|a?nprm|snprm)(?![a-z])"
-)
+#: Parts of words, so "PROPOSEDRULE" counts; "Proposition 65" holds none of them.
+#: ``PRORULE`` is the Federal Register's code for a proposed rule, and an NPRM is a
+#: notice of proposed rulemaking (ANPRM and SNPRM are others).
+_PROPOSED = ("propose", "proposal", "proposing", "prorule", "nprm")
 
 _MAX_MODULE_BYTES = 10 * 1024 * 1024
 
@@ -74,9 +75,9 @@ def proposed_status_fields(metadata: Mapping[str, Any] | None) -> tuple[str, ...
             continue
         if name == "document_subtype" and value == EMERGENCY_AND_PROPOSED_SUBTYPE:
             continue
-        # As it stands, and with "ProposedRule" and "NPRMNotice" as two words.
-        split = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", str(value))
-        if any(_PROPOSED.search(text.casefold()) for text in (str(value), split)):
+        # Without soft hyphens and other characters that nobody sees.
+        text = _typographic_excerpt_text(str(value)).casefold()
+        if any(word in text for word in _PROPOSED):
             found.append(name)
     return tuple(found)
 
@@ -102,34 +103,40 @@ def _is_above(path: str, other: str) -> bool:
     return other.startswith(f"{path}/")
 
 
-def _under(nodes: Iterable[yaml.Node], key: str) -> list[yaml.Node]:
-    """Every value under a key, a repeated key included. A merge is an error."""
+def _citations(root: yaml.Node) -> Iterator[str]:
+    """Every value of a citation field, wherever the field stands in a module.
 
-    found = []
-    for node in nodes:
-        for name, value in node.value if isinstance(node, yaml.MappingNode) else ():
-            if name.tag == "tag:yaml.org,2002:merge" or name.value == "<<":
+    So a citation in a proof or an interpretation counts as one in
+    ``source_verification`` does, and no list of places can fall behind the
+    validator's. A repeated key counts each time.
+    """
+
+    todo, seen = [root], set()
+    while todo:
+        node = todo.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            todo += node.value
+        if not isinstance(node, yaml.MappingNode):
+            continue
+        for key, value in node.value:
+            if key.tag == "tag:yaml.org,2002:merge" or key.value == "<<":
                 raise ValueError("it merges YAML mappings")
-            if name.value == key:
-                found.append(value)
-    return found
-
-
-def _mappings(nodes: Iterable[yaml.Node], key: str) -> list[yaml.Node]:
-    """The mappings under a key; ``null`` is none, another value is an error."""
-
-    found = [
-        node
-        for node in _under(nodes, key)
-        if not isinstance(node, yaml.ScalarNode) or node.value not in ("", "~", "null")
-    ]
-    if not all(isinstance(node, yaml.MappingNode) for node in found):
-        raise ValueError(f"its `{key}` is no mapping")
-    return found
+            todo += (key, value)
+            if key.value not in ("corpus_citation_path", "corpus_citation_paths"):
+                continue
+            for item in (
+                value.value if isinstance(value, yaml.SequenceNode) else [value]
+            ):
+                if not isinstance(item, yaml.ScalarNode):
+                    raise ValueError("a corpus citation in it is not text")
+                yield item.value
 
 
 def _cited_documents(text: str) -> tuple[str, ...]:
-    """The rulemaking citations in a module's ``source_verification``.
+    """The rulemaking citations of a module.
 
     Raises ``ValueError`` when the file can't be read for sure.
     """
@@ -144,33 +151,34 @@ def _cited_documents(text: str) -> tuple[str, ...]:
         raise ValueError("it is not valid YAML") from exc
     if not isinstance(root, yaml.MappingNode):
         raise ValueError("it is not a mapping")
-    sources = _mappings(_mappings([root], "module"), "source_verification")
-    values = _under(sources, "corpus_citation_path")
-    for listed in _under(sources, "corpus_citation_paths"):
-        values += listed.value if isinstance(listed, yaml.SequenceNode) else [listed]
     cited = []
-    for value in values:
-        if not isinstance(value, yaml.ScalarNode):
-            raise ValueError("a corpus citation in it is not text")
-        if "rulemaking" not in value.value.casefold():
+    for value in _citations(root):
+        if "rulemaking" not in value.casefold():
             continue
         try:
-            path = normalize_corpus_identifier(value.value)
+            path = normalize_corpus_identifier(value)
         except (CorpusResolutionError, ValueError):
             path = ""
-        # Free text can come out as the path of some other document.
-        if path != value.value and path.split("/")[1:2] != ["rulemaking"]:
-            raise ValueError(f"its citation {value.value[:200]!r} is unclear")
+        # A path, or RuleSpec's other spelling of one (`us:statutes/...`). Free text
+        # can come out as the path of some other document.
+        clear = path == value.strip().strip("/") or ":" in value.split("/")[0]
+        if not path or not clear:
+            raise ValueError(f"its citation {value[:200]!r} is unclear")
         cited.append(path)
     return tuple(cited)
 
 
-def _is_folder(path: Path) -> bool:
-    """Whether a plain folder is there. Only "not found" is absence."""
+def _is_folder(path: Path, *, or_file: bool = False) -> bool:
+    """Whether a plain folder is there. Only "not found" is absence.
+
+    With ``or_file`` a plain file is none either; else it is an error, as a link is.
+    """
 
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
+        return False
+    if or_file and stat.S_ISREG(mode):
         return False
     if not stat.S_ISDIR(mode):
         raise ValueError(f"{path} can't be searched: it is no plain folder")
@@ -196,7 +204,7 @@ def _rule_files(
             for root in sorted(RULESPEC_ATOMIC_MODULE_ROOTS)
             if is_rule_file((base := parent / root).relative_to(checkout) / "a.yaml")
         ]
-        if not bases or not _is_folder(parent):
+        if not bases or not _is_folder(parent, or_file=True):
             continue
         for base in bases:
             if not _is_folder(base):
@@ -218,8 +226,8 @@ def modules_citing(
 ) -> tuple[str, ...]:
     """The rule files of a checkout that cite a page of the class ``rulemaking``.
 
-    That is every primary file under the four roots of any jurisdiction whose
-    ``source_verification`` names the page, a page under it or a citation above it.
+    That is every primary file under the four roots of any jurisdiction that names
+    the page, a page under it or a citation above it in a citation field.
     Raises ``ValueError`` when one of the files can't be read for sure.
     """
 
@@ -314,81 +322,63 @@ def require_only_its_files(new: NewRulemakingModule, planned: Iterable[Path]) ->
         )
 
 
-def _is_ours(target: Path, descriptor: int) -> bool:
-    """Whether a name still leads to the file that this run has created.
+def _create(checkout: Path, path: Path, raw: bytes, created: list[str]) -> None:
+    """Create one file, only where nothing is, without following a link."""
 
-    The open descriptor keeps its inode from being given to another file.
-    """
-
+    made: list[tuple[int, str]] = []
     try:
-        return os.path.samestat(target.lstat(), os.fstat(descriptor))
-    except FileNotFoundError:
-        return False
-
-
-def _create(target: Path, raw: bytes, created: list[tuple[Path, int]]) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    created.append((target, descriptor))
-    rest = memoryview(raw)
-    while rest:
-        rest = rest[os.write(descriptor, rest) :]
-    os.fchmod(descriptor, 0o644)
-    os.fsync(descriptor)
+        folder = _open_directories(checkout, PurePosixPath(path.parent), made)
+    finally:
+        for descriptor, _name in made:
+            os.close(descriptor)
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        try:
+            descriptor = os.open(path.name, flags, 0o644, dir_fd=folder)
+        except FileExistsError as exc:
+            raise ValueError(f"there is already a file at {path.as_posix()}") from exc
+    finally:
+        os.close(folder)
+    created.append(path.as_posix())
+    with os.fdopen(descriptor, "wb") as file:
+        file.write(raw)
+        file.flush()
+        os.fchmod(descriptor, 0o644)
+        os.fsync(descriptor)
 
 
 def create_new_files(
+    checkout: Path,
     files: Sequence[tuple[Path, bytes]],
     *,
     before: Callable[[], None],
     after: Callable[[], None],
 ) -> None:
-    """Create the files in their order, each only where nothing is, or none of them.
+    """Create the files in their order, each only where nothing is.
 
-    ``before`` runs right before the first one, ``after`` when all are there. If a
-    file can't be created or a check refuses, the files that this call has created
-    are removed again: those whose name still leads to the inode that it holds open.
-    Their content plays no part. New folders stay.
+    ``files`` are relative to the checkout. ``before`` runs right before the first
+    one, ``after`` when all are there.
 
-    Nothing is written down for a later run. After a killed run its files stay, and
-    the next run stops at them.
+    Nothing is ever replaced or deleted. If a step fails, the files that are there
+    stay, the error names them, and the next run stops at them. The same goes for a
+    killed run.
     """
 
     before()
-    created: list[tuple[Path, int]] = []
+    created: list[str] = []
     try:
-        for target, raw in files:
-            _create(target, raw, created)
+        for path, raw in files:
+            _create(checkout, path, raw, created)
         after()
-        for (target, raw), (_target, descriptor) in zip(files, created, strict=True):
-            if not _is_ours(target, descriptor) or target.read_bytes() != raw:
-                raise RuntimeError(f"{target} changed while it was installed")
-    except BaseException as exc:
-        stay = []
-        for target, descriptor in reversed(created):
-            try:
-                if _is_ours(target, descriptor):
-                    target.unlink()
-                    continue
-            except OSError:
-                pass
-            stay.append(target)
-        if not isinstance(exc, Exception):
-            raise
-        reason = (
-            f"there is already a file at {exc.filename}"
-            if isinstance(exc, FileExistsError)
-            else str(exc)
+    except Exception as exc:
+        left = (
+            f"This run has created {', '.join(created)} and removes nothing. Look at "
+            "each of them by hand, and delete it before the next run only if nobody "
+            "else has changed it."
+            if created
+            else "This run has created no file."
         )
-        look = (
-            f". This run doesn't remove {', '.join(map(str, stay))}; look at it by hand"
-            if stay
-            else ""
-        )
-        raise RuntimeError(f"No new module was installed: {reason}{look}") from exc
-    finally:
-        for _target, descriptor in created:
-            os.close(descriptor)
+        raise RuntimeError(f"The installation stopped: {exc}. {left}") from exc
 
 
 def new_rulemaking_module(

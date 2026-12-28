@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from axiom_encode import cli, new_rulemaking_module
+from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.start_date_evidence import INSTRUMENT_DATE_FIELDS
 from axiom_encode.new_rulemaking_module import (
     EMERGENCY_AND_PROPOSED_SUBTYPE,
@@ -112,11 +113,15 @@ PROPOSED = (
     {"type": "PRORULE"},
     {"action": "ANPRM"},
     {"action": "Reproposed rule"},
-    # As it stands, or with its words apart.
+    # In any case, as part of a longer word and with a character that nobody sees.
     {"status": "ProPosed"},
     {"document_type": "pROPOSED"},
     {"type": "NPRMNotice"},
     {"type": "USProposedRule"},
+    {"document_type": "PROPOSEDRULE"},
+    {"document_type": "NOTICEOFPROPOSEDRULEMAKING"},
+    {"action": "Notice of pro\u00adposed rulemaking"},
+    {"action": "Counterproposal; comment period"},
 )
 
 
@@ -143,7 +148,7 @@ def test_a_document_that_a_row_calls_proposed_is_refused(status, place):
         {"type": "Rule", "action": "Interim final rule with comment period."},
         # Whole words count, not their beginnings.
         {"action": "Final rule implementing Proposition 65."},
-        {"action": "Final rule on proposer fees; counterproposals considered."},
+        {"action": "Final rule on Prop. 65; the disposal of property."},
         {"status": "in_force", "document_type": "Rule"},
         # Sentences are the judge's: no title and no note is read.
         {"title": "Text of the proposed rule", "caveat": "a proposed rule"},
@@ -242,6 +247,26 @@ def _module(citation, key="corpus_citation_path"):
     return f"module:\n  source_verification:\n    {key}: {citation}\nrules: []\n"
 
 
+#: The citation fields of `_citation_fields_by_path`, each with the page alone.
+_VALIDATED = [
+    _module(PAGE),
+    "rules:\n- metadata:\n    proof:\n      atoms:\n      - source:\n"
+    f"          corpus_citation_path: {PAGE}\n",
+    f"module:\n  interpretations:\n  - texts:\n    - corpus_citation_path: {PAGE}\n",
+]
+
+
+def test_the_search_reads_every_citation_field_of_the_validator(tmp_path):
+    """A new field there has to come into `_VALIDATED`."""
+    read = [validator_pipeline._citation_fields_by_path(text) for text in _VALIDATED]
+    assert [list(fields) for fields in read] == [[PAGE]] * 3
+    assert {name for fields in read for name in fields[PAGE]} == {
+        value
+        for name, value in vars(validator_pipeline).items()
+        if name.endswith("_CITATION_FIELD")
+    }
+
+
 def _search(root):
     return new_rulemaking_module.modules_citing(root, PAGE, is_rule_file=_is_rule_file)
 
@@ -273,6 +298,9 @@ def test_the_search_looks_wherever_a_rule_file_may_lie(tmp_path, relative):
         _module(f"[us/statute/7/2014, {NOTICE}]", "corpus_citation_paths"),
         _module(f"us-zz:{MODULE.removeprefix('us-zz/')}"),
         _module('"us-zz/\\x72ulemaking/dos/register/2030-01-02/abc-1"'),
+        # Where the validator reads a citation, too: a proof and an interpretation.
+        *_VALIDATED,
+        f"rules:\n- proof: {{atoms: [{{source: {{corpus_citation_path: {PAGE}}}}}]}}\n",
         # A key that stands twice.
         _module(f"{PAGE}\n    corpus_citation_path: us/statute/7/2014"),
     ],
@@ -289,8 +317,14 @@ def test_each_form_of_a_citation_is_found(tmp_path, text):
         ("us-zz/policies/a.yaml", _module(f"{NOTICE}/document-2")),
         ("us-zz/policies/a.yaml", _module("us/statute/7/2014")),
         ("us-zz/policies/a.yaml", _module("us-zz/guidance/dos/rulemaking-guide")),
+        # RuleSpec's other spelling of a path, here of a statute.
+        ("us-zz/policies/a.yaml", _module("us:statutes/rulemaking/10")),
+        ("us-zz/policies/a.yaml", _module("/us/statute/rulemaking/10")),
         ("us-zz/policies/a.yaml", "module:\n  summary: On rulemaking.\nrules: []\n"),
         ("us-zz/policies/a.yaml", "# rulemaking\nmodule:\nrules: []\n"),
+        # An anchor that holds itself.
+        ("us-zz/policies/a.yaml", "module: &x [rulemaking, *x]\n"),
+        ("us-zz/policies/a.yaml", "module: rulemaking\nrules: [rulemaking]\n"),
         # No primary rule files.
         ("us-zz/policies/a.test.yaml", _module(PAGE)),
         ("us-zz/programs/a.yaml", _module(PAGE)),
@@ -320,10 +354,9 @@ def test_other_files_do_not_count(tmp_path, relative, text):
         "module:\n  source_verification:\n    '<<': *x\n",
         f"!!merge a: {{module: {{source_verification: {{x: {PAGE}}}}}}}\n",
         "- rulemaking\n",
-        "module: rulemaking\n",
-        "module:\n  source_verification: [rulemaking]\n",
         _module("{a: rulemaking}"),
         _module("rulemaking of 2030"),
+        _module('"note: on rulemaking"'),
         _module(PAGE).encode("utf-16"),
         pytest.param(
             _module("us/statute/7/2014").encode() + b"#" * (10 * 1024 * 1024),
@@ -396,6 +429,8 @@ def test_a_folder_that_holds_no_rule_files_does_not_stop_the_search(tmp_path):
     (tmp_path / "docs/policies").symlink_to(tmp_path, target_is_directory=True)
     (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
     _write(tmp_path, "README.md", PAGE)
+    # A plain file, although a jurisdiction could have the name.
+    _write(tmp_path, "ci", PAGE)
     assert _search(tmp_path) == ()
 
 
@@ -423,105 +458,139 @@ def _no_check():
     return None
 
 
-def _three(root):
-    new = _path()[0]
+def _three():
     raws = (b"rules: []\n", b"[]\n", b"{}\n")
-    return [(root / path, raw) for path, raw in zip(new.files, raws, strict=True)]
+    return list(zip(_path()[0].files, raws, strict=True))
 
 
-def _create(files, before=_no_check, after=_no_check):
-    new_rulemaking_module.create_new_files(files, before=before, after=after)
+def _create(root, files, before=_no_check, after=_no_check):
+    new_rulemaking_module.create_new_files(root, files, before=before, after=after)
 
 
-def _somebody_else(monkeypatch, target, raw):
-    """Another writer creates ``target`` in the moment before this run does."""
+def _watch_creations(monkeypatch, meanwhile=None):
+    """The names of the files that are created, in order.
+
+    ``meanwhile`` gets each name right before its creation.
+    """
+    created = []
     create = os.open
 
-    def late(path, flags, *args, **kwargs):
-        if Path(path) == target and flags & os.O_CREAT and not target.exists():
-            target.write_bytes(raw)
-            target.chmod(0o644)
-        return create(path, flags, *args, **kwargs)
+    def watch(path, flags, *args, **kwargs):
+        if flags & os.O_EXCL and meanwhile is not None:
+            meanwhile(path)
+        descriptor = create(path, flags, *args, **kwargs)
+        if flags & os.O_EXCL:
+            created.append(path)
+        return descriptor
 
-    monkeypatch.setattr(new_rulemaking_module.os, "open", late)
+    monkeypatch.setattr(new_rulemaking_module.os, "open", watch)
+    return created
 
 
-def test_the_three_files_are_created_the_record_last(tmp_path):
-    files = _three(tmp_path)
+def test_the_three_files_are_created_the_record_last(tmp_path, monkeypatch):
+    created = _watch_creations(monkeypatch)
     seen = []
     _create(
-        files,
-        before=lambda: seen.append([path.exists() for path, _raw in files]),
-        after=lambda: seen.append([path.read_bytes() for path, _raw in files]),
+        tmp_path,
+        _three(),
+        before=lambda: seen.append(list(tmp_path.iterdir())),
+        after=lambda: seen.append([(tmp_path / p).read_bytes() for p, _ in _three()]),
     )
-    assert seen == [[False] * 3, [raw for _path, raw in files]]
-    assert "encoding-manifests" in files[-1][0].parts
-    for path, _raw in files:
-        assert path.stat().st_mode & 0o777 == 0o644 and path.stat().st_nlink == 1
+    assert seen == [[], [raw for _path, raw in _three()]]
+    assert created == ["document-1.yaml", "document-1.test.yaml", "document-1.json"]
+    assert "encoding-manifests" in _three()[-1][0].parts
 
 
 def test_everybody_may_read_the_files(tmp_path):
-    files = _three(tmp_path)
     old = os.umask(0o077)
     try:
-        _create(files)
+        _create(tmp_path, _three())
     finally:
         os.umask(old)
-    assert {path.stat().st_mode & 0o777 for path, _raw in files} == {0o644}
+    modes = {(tmp_path / path).stat().st_mode & 0o777 for path, _raw in _three()}
+    assert modes == {0o644}
 
 
 @pytest.mark.parametrize("which", (0, 1, 2))
 @pytest.mark.parametrize("same", (True, False))
-def test_the_file_of_somebody_else_stays(tmp_path, monkeypatch, which, same):
-    files = _three(tmp_path)
-    target, raw = files[which]
-    theirs = raw if same else b"theirs\n"
-    _somebody_else(monkeypatch, target, theirs)
-    with pytest.raises(RuntimeError, match="there is already a file at") as refused:
-        _create(files)
-    assert str(target) in str(refused.value)
+def test_nothing_is_replaced_and_nothing_is_deleted(tmp_path, monkeypatch, which, same):
+    files = _three()
+    target = tmp_path / files[which][0]
+    theirs = files[which][1] if same else b"theirs\n"
+
+    def somebody_writes(name):
+        if name == target.name:
+            target.write_bytes(theirs)
+            # And edits what this run has created already.
+            if which:
+                (tmp_path / files[0][0]).write_bytes(b"edited\n")
+
+    _watch_creations(monkeypatch, somebody_writes)
+    with pytest.raises(RuntimeError) as refused:
+        _create(tmp_path, files)
+    message = str(refused.value)
+    assert f"there is already a file at {files[which][0].as_posix()}" in message
+    ours = [path.as_posix() for path, _raw in files[:which]]
+    assert (f"has created {', '.join(ours)} and" if ours else "no file") in message
     assert target.read_bytes() == theirs
-    assert [path for path, _raw in files if path.exists()] == [target]
-
-
-@pytest.mark.parametrize("same", (True, False))
-def test_a_file_put_in_the_place_of_ours_stays(tmp_path, same):
-    files = _three(tmp_path)
-    target, raw = files[0]
-    theirs = raw if same else b"theirs\n"
-
-    def replace():
-        other = tmp_path / "other"
-        other.write_bytes(theirs)
-        other.rename(target)
-
-    with pytest.raises(RuntimeError, match="changed while it was installed") as refused:
-        _create(files, after=replace)
-    assert f"doesn't remove {target}; look at it by hand" in str(refused.value)
-    assert target.read_bytes() == theirs
-    assert not files[1][0].exists() and not files[2][0].exists()
-
-
-def test_a_file_that_is_gone_or_changed_stops_the_installation(tmp_path):
-    files = _three(tmp_path)
-    with pytest.raises(RuntimeError, match="changed while it was installed"):
-        _create(files, after=files[1][0].unlink)
-    with pytest.raises(RuntimeError, match="changed while it was installed"):
-        _create(files, after=lambda: files[1][0].write_bytes(b"more\n"))
-    assert not any(path.exists() for path, _raw in files)
+    assert not which or (tmp_path / files[0][0]).read_bytes() == b"edited\n"
+    there = [path for path, _raw in files if (tmp_path / path).exists()]
+    assert there == [path for path, _raw in files[: which + 1]]
 
 
 @pytest.mark.parametrize("error", (ValueError("not closed"), KeyboardInterrupt()))
-def test_a_refusal_after_the_last_file_takes_all_three_back(tmp_path, error):
-    files = _three(tmp_path)
-
+def test_a_refusal_after_the_last_file_leaves_all_three(tmp_path, error):
     def after():
         raise error
 
-    expected = RuntimeError if isinstance(error, Exception) else KeyboardInterrupt
-    with pytest.raises(expected):
-        _create(files, after=after)
-    assert not any(path.exists() for path, _raw in files)
+    with pytest.raises((RuntimeError, KeyboardInterrupt)) as refused:
+        _create(tmp_path, _three(), after=after)
+    assert [(tmp_path / path).read_bytes() for path, _raw in _three()] == [
+        raw for _path, raw in _three()
+    ]
+    if isinstance(error, ValueError):
+        assert "The installation stopped: not closed. This run has" in str(
+            refused.value
+        )
+        for path, _raw in _three():
+            assert path.as_posix() in str(refused.value)
+
+
+def test_a_file_that_is_written_halfway_is_named(tmp_path, monkeypatch):
+    def full(_descriptor):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(new_rulemaking_module.os, "fsync", full)
+    with pytest.raises(RuntimeError, match="No space left") as refused:
+        _create(tmp_path, _three())
+    assert f"has created {_three()[0][0].as_posix()} and" in str(refused.value)
+
+
+@pytest.mark.parametrize("level", (0, 1, -1))
+@pytest.mark.parametrize("which", (0, 2))
+def test_a_folder_that_became_a_link_is_not_followed(tmp_path, which, level):
+    """The link appears after the last look."""
+    root, elsewhere = tmp_path / "checkout", tmp_path / "elsewhere"
+    parents = _three()[which][0].parent.parts
+    folder = root.joinpath(*parents[: level + 1 or None])
+
+    def swap():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        elsewhere.mkdir()
+        folder.symlink_to(elsewhere, target_is_directory=True)
+
+    root.mkdir()
+    with pytest.raises(RuntimeError, match="is not a real directory"):
+        _create(root, _three(), before=swap)
+    assert not list(elsewhere.iterdir())
+
+
+def test_no_folder_handle_stays_open(tmp_path):
+    before = len(os.listdir("/dev/fd"))
+    _create(tmp_path, _three())
+    with pytest.raises(RuntimeError):
+        _create(tmp_path, _three())
+    assert len(os.listdir("/dev/fd")) == before
 
 
 def test_a_refusal_before_the_first_file_creates_nothing(tmp_path):
@@ -529,14 +598,14 @@ def test_a_refusal_before_the_first_file_creates_nothing(tmp_path):
         raise ValueError("cited")
 
     with pytest.raises(ValueError, match="cited"):
-        _create(_three(tmp_path), before=before)
+        _create(tmp_path, _three(), before=before)
     assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("left", (0, 1, 2))
 def test_what_a_killed_run_left_stops_the_next_one(tmp_path, left):
-    files = _three(tmp_path)
-    path, raw = files[left]
+    relative, raw = _three()[left]
+    path = tmp_path / relative
     path.parent.mkdir(parents=True)
     path.write_bytes(raw)
     with pytest.raises(ValueError, match="there is already a file at .* by hand"):

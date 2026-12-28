@@ -396,17 +396,20 @@ The module goes to the path that the citation gives,
 - The page's own corpus row must state one first day in force, in `effective_date`
   or `effective_start`. No row of the document may say in `document_subtype`,
   `document_type`, `rule_status`, `status`, `type` or `action` that something is
-  proposed. The switch reads no title and no text for this. Whether the document is
-  in force remains a question for the judge who reads the encoding.
+  proposed. One exact `document_subtype` is an exception:
+  `state_register_emergency_and_proposed_rule_notice`, an emergency rule in force that
+  the same notice proposes as a permanent rule. The switch reads no
+  title and no text for this. Whether the document is in force remains a question for
+  the judge who reads the encoding.
 - No module, companion test or manifest may stand at the path, and no rule file of
   the checkout may cite the page, a page under it or a citation above it. A rule
   file that can't be read or is longer than 10 MiB stops the switch.
 - With `--apply`, the draft may bring these three files only. Right before the first
   one is created, the switch looks for both again. Each file is created only where
-  nothing is, the manifest last. If that fails, the run removes the files that it has
-  created itself.
-- A run that is killed in between leaves its files, and the next run stops at them.
-  Look at them by hand.
+  nothing is, the manifest last. Nothing is replaced or deleted.
+- If the installation fails, its files stay and the message names them; the next run
+  stops at them, also after a killed run. Look at each file by hand, and delete it only
+  if nobody else has changed it.
 
 ## Run telemetry and repair manifests
 
