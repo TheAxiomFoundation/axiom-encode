@@ -1,3 +1,8 @@
+## 0.2.2579
+
+- Export the ready members of a package assigned to another person (#3442)
+- Name the first test month of a start inside a month in the first prompt (#3427)
+
 ## 0.2.2578
 
 - Offer the landed names to an encode of one paragraph of a split (#3401)
