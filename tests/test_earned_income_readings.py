@@ -101,7 +101,12 @@ OTHER_FACTS = {
 
 
 def entries():
-    return tuple(r for r in rr.load() if r["citation_path"].startswith(SECTION))
+    # tests/test_arithmetic_step_entries.py has the entries for the steps of section 32.
+    return tuple(
+        r
+        for r in rr.load()
+        if r["citation_path"].startswith(SECTION) and r["reading"] != "arithmetic_step"
+    )
 
 
 def kind(name, value):
