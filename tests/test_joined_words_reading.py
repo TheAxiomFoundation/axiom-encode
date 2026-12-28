@@ -73,7 +73,7 @@ def test_exact_registry():
                 (source["citation_path"], source["sha256"], a, text[a:b], pairs)
             )
     rows = [r for r in rr.load() if r["reading"] == "joined_words"]
-    assert len(rows) == len(expected) == 16
+    assert len(rows) == len(expected) == 17
     assert sorted(
         (
             r["citation_path"],
@@ -86,7 +86,9 @@ def test_exact_registry():
     ) == sorted(expected)
 
 
-@pytest.mark.parametrize("source,count", zip(SOURCES, [7, 5, 1, 1, 1, 1], strict=True))
+@pytest.mark.parametrize(
+    "source,count", zip(SOURCES[:6], [7, 5, 1, 1, 1, 1], strict=True)
+)
 def test_real_places(monkeypatch, source, count):
     text, cite = source["text"], source["citation_path"]
     assert formulas(text, cite) == ()
@@ -101,6 +103,35 @@ def test_real_places(monkeypatch, source, count):
     ]
     if source is SOURCES[0]:
         assert "formula_coordinates=7;" in format_coverage_index(text, cite)
+
+
+def test_the_cable_and_internet_fees_of_colorado(monkeypatch):
+    """The division among the members in the same section stays a computation."""
+
+    source = SOURCES[6]
+    text, cite = source["text"], source["citation_path"]
+    [[a, b, _pairs]] = source["clauses"]
+    [share] = formulas(text, cite)
+    assert "shall be divided evenly among all household members" in share.text
+    monkeypatch.setattr(rr, "load", lambda: ())
+    before, fees = formulas(text, cite)
+    assert before == share
+    assert (fees.start, fees.end, fees.text) == (a, b, text[a:b])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The cable/internet fee is 50 percent of the bill.",
+        "The cable/internet/telephone fees are not deductible.",
+        "The cable/internet fees above $20 are deductible.",
+        "The cable/phone fees are not deductible.",
+    ],
+)
+def test_other_clauses_on_cable_get_no_entry(text):
+    pairs = re.findall("[a-zA-Z]+/[a-zA-Z]+", text)
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(text, pairs=pairs)))
 
 
 def analyze(text, amount=900):
