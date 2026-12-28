@@ -30,8 +30,8 @@ _LAW_ROW = re.compile(
     rf"|Over ({_M}) (?:but not over ({_M}) )?\| ({_M}), plus "
     rf"(\d{{1,3}})% of the excess over ({_M}))(?=\. \|(?:\n|\Z))"
 )
-# After it the page ends or a new paragraph starts. Other words can change the tax.
-_LAW_END = re.compile(r"\s*(?:\Z|\((?:[A-Za-z]|\d{1,2})\) )")
+# The page ends with it. Text after it, also a new paragraph, can change the tax.
+_LAW_END = re.compile(r"\s*\Z")
 # Words such as `, but not more than $5,000` belong to the row before them.
 _RUNS_ON = re.compile(r"\s*(?:,|[a-z]+(?![a-z.)])|\((?!\w{1,5}\)))")
 _TITLE = re.compile(r"\bTABLE\s+\d+\b")
@@ -124,7 +124,8 @@ def ordinary_reading():
 
 
 def _law_tables(text):
-    """Tables as the U.S. Code prints them: the two heads, then only whole rows."""
+    """The table that ends a page as the U.S. Code prints it: the two heads, then only
+    whole rows."""
     for heads in _LAW_HEADS.finditer(text):
         run = []
         end = heads.end()
@@ -162,7 +163,7 @@ def schedules(text: str) -> tuple[Schedule, ...]:
     with localcontext(prec=32):
         result.extend(_read(run, heading, columns))
     result.extend(_law_tables(text))
-    return tuple(sorted(result, key=lambda table: table.span))
+    return tuple(result)
 
 
 def _printed(text, span):
@@ -445,7 +446,7 @@ def shown_incomes(text, citation, rules, parameters, cases, environment):
         )
         for index in sorted({i for _version, i in owned}):
             table, first = tables[index], tables[index].rows[0]
-            hits, checked, why, reads = {}, set(), None, None
+            hits, checked, why, reads = {}, {}, None, None
             if (
                 not _names_the_tax(name)
                 or str(rule.get("dtype")).lower() in sc._BOOLEAN_INPUT_DTYPES
@@ -478,22 +479,29 @@ def shown_incomes(text, citation, rules, parameters, cases, environment):
                 ):
                     continue
                 amounts = sorted(run.inputs - set(gates))
-                if len(amounts) != 1 or not _is_income(amounts[0]):
+                alone = len(amounts) == 1 and _is_income(amounts[0])
+                if not alone:
                     reads = (
                         f"reads {', '.join(f'`{n}`' for n in amounts) or 'no amount'}; "
                         "this schedule depends on one amount, `taxable_income`, and on "
                         "no condition but one true or false input that is named for all "
                         "the taxpayers in its title"
                     )
-                period = (version, sc._normalized_case_period(case))
-                if period not in checked:
-                    checked.add(period)
-                    found = [_difference(table, run, gates, n) for n in amounts]
-                    if None not in found:
-                        denied.add(index)
-                        why = found[0] if len(found) == 1 else reads
-                        break
-                if reads:
+                # Whatever else it reads can change the tax. So it has to follow the
+                # table with each setting of its other inputs that a case gives.
+                period = sc._normalized_case_period(case)
+                found = []
+                for n in amounts:
+                    others = tuple(str(run.given(m)) for m in amounts if m != n)
+                    setting = (version, period, n, others)
+                    if setting not in checked:
+                        checked[setting] = _difference(table, run, gates, n)
+                    found.append(checked[setting])
+                if None not in found:
+                    denied.add(index)
+                    why = found[0] if len(found) == 1 else reads
+                    break
+                if not alone:
                     # It follows the table on one amount: no credit, no denial.
                     continue
                 x = sc._rulespec_runtime_decimal(run.given(amounts[0]))
@@ -522,7 +530,7 @@ def shown_incomes(text, citation, rules, parameters, cases, environment):
                     # No case can assert a result that the rule doesn't have at
                     # the bound itself, so the first dollar above it shows it.
                     hits[row.span].add(first.lower)
-            run_versions = {v for v, _period in checked}
+            run_versions = {setting[0] for setting in checked}
             if not why and any(i == index and v not in run_versions for v, i in owned):
                 why = (
                     "quotes this schedule on a formula version that no case runs in it"

@@ -19,6 +19,17 @@ LINES = [
 ]
 TABLE = HEADS + "".join(LINES)
 LAW = "Each beekeeper pays this tax:\n" + TABLE
+# The same table as the yearly IRS papers print it.
+PAPER_ROWS = [
+    line.strip("| .\n")
+    .replace(" | ", " ")
+    .replace(", plus", " plus")
+    .replace("of taxable", "of the taxable")
+    for line in LINES
+]
+PAPER = "Each beekeeper pays this tax. If Taxable Income Is: The Tax Is: " + " ".join(
+    PAPER_ROWS
+)
 NUMBERS = {
     "end_0": 1000,
     "end_1": 4000,
@@ -152,25 +163,116 @@ def test_each_row_and_each_bound_needs_a_case():
         "The tax falls by 5 percent of wages.",
     ],
 )
-@pytest.mark.parametrize("before", [False, True])
-def test_other_text_keeps_its_findings(sentence, before):
-    text = f"{sentence}\n{LAW}" if before else f"{LAW}\n(b) {sentence}"
+def test_other_text_keeps_its_findings(sentence):
+    text = f"{sentence}\n{LAW}"
     assert len(schedules(text)) == 1
     assert findings(text, *example())
 
 
+def test_a_paragraph_after_the_table_leaves_the_ordinary_reading():
+    text = f"(a) {LAW}\n(b) The tax imposed by subsection (a) shall be doubled."
+    payload, cases = example(quote=text)
+    assert findings(text, payload, cases)
+    assert not findings(f"(a) {LAW}", *example())
+
+
 def test_the_clauses_of_a_page():
-    text = f"(a) Beekeepers\n{TABLE}\n(b) Potters\n{TABLE}\n(c) Here."
-    first, second = schedules(text)
-    for table in (first, second):
-        assert text[slice(*table.columns)].startswith("If taxable income is:")
-        assert [text[slice(*r.span)] for r in table.rows] == [
-            line.strip("| .\n") for line in LINES
-        ]
-    assert first.span < second.span
+    text = f"(a) Beekeepers\n{TABLE}\n(b) Potters\n{TABLE}"
+    (table,) = schedules(text)
+    assert table.span[0] > text.index("Potters")
+    assert text[slice(*table.columns)].startswith("If taxable income is:")
+    assert [text[slice(*r.span)] for r in table.rows] == [
+        line.strip("| .\n") for line in LINES
+    ]
     spans = {(a, b) for a, b, _text in sc._source_clause_spans(text, branches=())}
-    assert {r.span for t in (first, second) for r in t.rows} <= spans
-    assert {first.columns, second.columns} <= spans
+    assert {table.columns, *(r.span for r in table.rows)} <= spans
+
+
+SECOND = "tax_due"
+
+
+@pytest.fixture(params=["code", "paper"])
+def law(request):
+    """The page and its last row, in each of the two printed forms."""
+    return (
+        (LAW, LINES[-1].strip()) if request.param == "code" else (PAPER, PAPER_ROWS[-1])
+    )
+
+
+def beside(law, versions, shown, *, quote=None, backwards=False):
+    """The findings on a right rule with a second one beside it."""
+    text, row = law
+    payload, cases = example(quote=row)
+    second = _source_rule(SECOND, versions[0], quote or row, dtype="Money")
+    if len(versions) > 1:
+        ends = {"effective_from": "2026-01-01", "effective_to": "2026-12-31"}
+        second["versions"] = [
+            {**ends, "formula": versions[0]},
+            {"effective_from": "2027-01-01", "formula": versions[1]},
+        ]
+        atoms = second["metadata"]["proof"]["atoms"]
+        atoms.append({**atoms[0], "path": "versions[1].formula"})
+    payload["rules"].insert(1, second)
+    payload["inputs"].append({"name": "offset", "dtype": "Money"})
+    for case in cases:
+        case["period"] = "2026-06-01"
+    more = [
+        {
+            "period": f"{year}-06-01",
+            "input": {X: x, **({} if offset is None else {"offset": offset})},
+            "output": {SECOND: given},
+        }
+        for year, x, offset, given in shown
+    ]
+    return findings(text, payload, cases + (more[::-1] if backwards else more))
+
+
+LESS = f"{NAME} - offset"
+WITHOUT = [(2026, x, 0, tax(NUMBERS, x)) for x in INCOMES]
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_second_rule_counts_with_every_case(law, backwards):
+    """One case takes a dollar off. It can stand first or last."""
+    shown = [*WITHOUT, (2026, 12600, 1, 3639)]
+    assert tax(NUMBERS, 12600) == 3640
+    assert any(
+        f"`{SECOND}` reads `offset`, `{X}`" in s
+        for s in beside(law, [LESS], shown, backwards=backwards)
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "offsets", "quote"),
+    [
+        # It quotes no row, so it can be another amount.
+        (LESS, (0, 1), "Each beekeeper pays this tax"),
+        # No case takes anything off.
+        (LESS, (0,), None),
+        # The other input never changes the tax.
+        (f"if offset > 5: {NAME} else: {NAME}", (0, 1, 9), None),
+    ],
+)
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_second_rule_that_may_stand_there(law, formula, offsets, quote, backwards):
+    shown = [
+        (2026, x, off, tax(NUMBERS, x) - (off if formula == LESS else 0))
+        for off in offsets
+        for x in INCOMES
+    ]
+    assert not beside(law, [formula], shown, quote=quote, backwards=backwards)
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_version_on_the_income_alone_counts_with_every_case(law, backwards):
+    """Only one version reads more. The other one leaves the table at an income that
+    it computes itself, and a case shows it."""
+    jump = f"if {X} == end_0 * 3 + 7: 0 else: {NAME}"
+    shown = [(2026, 100, 0, 10), (2027, 100, None, 10), (2027, 3007, None, 0)]
+    assert any(
+        f"`{SECOND}` doesn't give the table's tax at `{X}` 3007" in s
+        for s in beside(law, [LESS, jump], shown, backwards=backwards)
+    )
 
 
 def lines(*edits):
@@ -201,6 +303,10 @@ def lines(*edits):
         lines(("| Over $4,000", "> Over $4,000")),
         lines((LINES[3], "")),
         lines((LINES[0], "")),
+        # Fewer than three rows.
+        HEADS
+        + LINES[0]
+        + "| Over $1,000 | $100, plus 20% of the excess over $1,000. |\n",
         # Words that go on.
         lines(("over $9,000. |", "over $9,000, but not more than $5,000. |")),
         lines(("over $9,000. |", "over $9,000 |")),
@@ -211,7 +317,9 @@ def lines(*edits):
         LAW + "less the credit under section 27.",
         LAW + "\n(half of it for a spouse)",
         LAW + "(b)half of it for a spouse",
-        LAW.rstrip("\n") + "*(b) Potters",
+        LAW.rstrip("\n") + "*",
+        # Two rows on one line.
+        lines((LINES[1], LINES[1].replace("\n", " "))),
         LAW + "; half of it for a spouse",
         # No other check asks for the text of a lone `(ii)`.
         LAW + "(ii) half of it for a spouse",
@@ -219,6 +327,10 @@ def lines(*edits):
         LAW + " | Widows | none |",
         LAW + "\n| Widows | none |",
         LAW + "\nThe tax is due in May.",
+        # A new paragraph can change the tax too.
+        LAW + "\n(b) Potters",
+        LAW + "(12) Potters",
+        LAW + "\n(b) The tax imposed by subsection (a) shall be doubled.",
         LAW + ", but not more than $5,000",
         # Another print of a row.
         lines(("$700, plus", "$700 plus")),
@@ -235,28 +347,25 @@ def test_no_other_table_is_read(text):
     assert len(schedules(LAW)) == 1 and not schedules(text)
 
 
-@pytest.mark.parametrize("after", ["", "\n(b) Potters", "\n(12) Potters"])
-def test_what_may_follow(after):
+@pytest.mark.parametrize("after", ["", "\n", "\n \n"])
+def test_only_white_space_may_follow(after):
     assert len(schedules(LAW + after)) == len(schedules(LAW.rstrip("\n") + after)) == 1
 
 
 def test_the_two_printed_forms_on_one_page():
-    paper = (
-        "If Taxable Income Is: The Tax Is: Not over $100 10% of the taxable income "
-        "Over $100 but not over $200 $10 plus 20% of the excess over $100 "
-        "Over $200 $30 plus 30% of the excess over $200"
-    )
-    for text in (f"{LAW}\n(b) {paper}", f"{paper}\n{LAW}"):
-        found = schedules(text)
-        assert len(found) == 2 and found[0].span < found[1].span
+    found = schedules(f"{PAPER}\n{LAW}")
+    assert len(found) == 2 and found[0].span < found[1].span
+    # The second one alone, because text follows the first.
+    (table,) = schedules(f"{LAW}\n(b) {PAPER}")
+    assert table.span[0] > len(LAW)
 
 
 @pytest.mark.parametrize(
-    "unit", [HEADS, HEADS + LINES[0], TABLE + "(b) Potters\n", "| --- "]
+    "unit", [HEADS, HEADS + LINES[0], "(b) Potters\n" + TABLE, "| --- "]
 )
 def test_the_reader_takes_time_in_proportion_to_the_text(unit):
     text = unit * (200_000 // len(unit))
     start = time.process_time()
     found = schedules(text)
     assert time.process_time() - start < 5
-    assert len(found) == text.count(TABLE)
+    assert len(found) == text.endswith(TABLE)

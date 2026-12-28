@@ -77,14 +77,18 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   to choose each one by a true or false input that is named for all the
   taxpayers in its title. Another rule that is named as a tax and quotes the
   schedule has to follow it too, on `taxable_income` or on another amount it
-  reads. Each row then needs an asserted case inside it. The finding says which
+  reads. If it reads more than one amount, it has to do so with each setting of
+  the others that a case gives, in any order of the cases. Each row then needs an
+  asserted case inside it. The finding says which
   of these a quoting rule missed. A schedule whose last row runs on into more
   words, such as `, but not more than $5,000`, keeps the ordinary reading. Two
   printed forms are read: that of the yearly IRS papers, and that of the U.S.
-  Code. The second has the column heads `If taxable income is:` and
+  Code. In both, a table has at least three rows, and its rates are whole
+  percentages. The second form has the column heads `If taxable income is:` and
   `The tax is:`, bars between the cells, and below the heads only whole rows, one
-  a line, from `Not over` on. Then the page ends or a new paragraph such as `(b)`
-  starts. With any other line or words there, the ordinary reading stays. That
+  a line, from `Not over` to a last `Over` without an upper bound. The page has to
+  end with this table. With any other line in it, or with any text after it, a new
+  paragraph such as `(b)` included, the ordinary reading stays. That
   reading runs first on every page, and a module that it accepts stays accepted,
   also with an advisory finding.
 - A schedule boundary needs a case at that exact income for that same schedule.

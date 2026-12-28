@@ -1,1 +1,1 @@
-Read a marginal tax table row by row also in the form of the U.S. Code, with the column heads "If taxable income is:" and "The tax is:" and one line per bracket.
+Read a marginal tax table row by row also in the form of the U.S. Code, with the column heads "If taxable income is:" and "The tax is:" and one line per bracket, where it ends the page. A second rule that quotes such a table and reads more than the income has to follow the table with each setting of its other inputs that a case gives.
