@@ -100,6 +100,20 @@ def test_the_mapping_form_of_the_list_is_read():
     assert "`child_counts`." in issue and "`b`" not in issue
 
 
+@pytest.mark.parametrize("name", ["on", "off", "yes", "no"])
+def test_a_listed_name_that_yaml_reads_as_true_or_false_is_let_be(name):
+    fact = {"description": WORDS}
+    for listed in (_file(_fact("WORD", **fact)), _file(inputs={"WORD": fact})):
+        content = listed.replace("WORD", name)
+        assert input_descriptions.listed_facts(yaml.safe_load(content)) == []
+        assert _find(content, _read(name)) == []
+        # Another fact that the list leaves out is still named.
+        [issue] = _find(content, _read(name, "rent"))
+        assert "doesn't list them: `rent`." in issue
+    [issue] = _find(_file(), _read(name))
+    assert f"doesn't list them: `{name}`." in issue
+
+
 def test_one_finding_names_every_fact_once():
     facts = [_fact("a"), _fact("a"), _fact("b", description=WORDS), _fact("c")]
     [issue] = _find(_file(*facts), _read("a", "b", "c"))
@@ -503,33 +517,54 @@ def test_a_repair_is_told_to_add_what_no_finding_names(role):
     assert role == "passing" or not told(tests_only=True)
 
 
-def test_the_examples_describe_every_fact(tmp_path):
+BY_STATUS = (
+    "snap_member_eligible",
+    {"member_has_required_status", "member_is_excluded_student"},
+)
+BY_SIZE = ("example_amount_by_household_size", {"household_size"})
+BY_CONDITION = ("example_amount", {"example_condition"})
+#: The first rule of each example that reads a fact, in order, and its facts. The
+#: encoder's prompt has its examples twice.
+EXAMPLES = {
+    "encoder": [BY_SIZE, BY_STATUS, BY_SIZE, BY_STATUS],
+    "eval-openai": [BY_CONDITION, BY_STATUS],
+    "eval-claude-api": [BY_CONDITION, BY_STATUS],
+}
+#: Results of other files in the example that imports them.
+IMPORTED = {"tier_1_employee_tax", "tier_2_employee_tax"}
+
+
+def test_each_example_describes_every_fact_that_it_reads(tmp_path):
     from tests.test_range_bound_prompt_rule import _copies
 
-    seen = set()
-    for prompt in _copies(tmp_path).values():
-        blocks = re.findall(r"^inputs:\n(?:[ ].*\n)+rules:\n(?:[ ].*\n)+", prompt, re.M)
-        for block in map(yaml.safe_load, blocks):
+    copies = _copies(tmp_path)
+    assert copies.keys() == EXAMPLES.keys()
+    for copy, prompt in copies.items():
+        examples = []
+        for text in re.findall(
+            r"^(?:inputs:\n(?:[ ].*\n)+)?rules:\n(?:[ ].*\n)+", prompt, re.M
+        ):
+            block = yaml.safe_load(text)
             rules = block["rules"]
             read = {
                 name
                 for rule in rules
-                for version in rule["versions"]
+                for version in rule.get("versions", ())
                 if "formula" in version
                 for name in formula_names(str(version["formula"]))
             } - {rule["name"] for rule in rules}
-            assert read == {fact["name"] for fact in block["inputs"]}
-            assert all(fact["description"] for fact in block["inputs"])
-            seen |= read
-    assert seen == {
-        "example_condition",
-        "household_size",
-        "member_has_required_status",
-        "member_is_excluded_student",
-    }
+            read -= IMPORTED
+            facts = block.get("inputs", ())
+            assert read == {fact["name"] for fact in facts if fact["description"]}
+            if read:
+                examples.append((rules[0]["name"], read))
+        assert examples == EXAMPLES[copy]
 
 
 # What the formulas read: the compile step's hand-over
+
+
+WAGE = f"{MODULE}#input.wage"
 
 
 def _node(name, kind="input", **more):
@@ -545,11 +580,19 @@ def test_the_compile_step_hands_on_what_the_formulas_read():
             {"expr": {"kind": "sum_related", "value": _node("pay"), "where": None}},
             {"expr": {"kind": "add", "items": [_node("a"), _node("b", "derived")]}},
             {"expr": _node("late", "input_or_else", default={"kind": "integer"})},
+            {"expr": {"kind": "input_for_year", "input": WAGE, "year": 2025}},
         ],
     }
     homes = {
         "name": f"{MODULE}#relation.homes",
-        "derivation": {"predicate": {"kind": "comparison", "left": _node("warm")}},
+        "derivation": {
+            "predicate": {
+                "kind": "comparison",
+                "left": _node("warm"),
+                "right": _node("near", "role_input", term="anchor"),
+                "extra": _node("grown", "role_derived", term="candidate"),
+            }
+        },
     }
     program = {
         "derived": [grant, {"name": "plain", "expr": _node("bare")}],
@@ -557,7 +600,8 @@ def test_the_compile_step_hands_on_what_the_formulas_read():
         "parameters": [{"name": "rate", "id": f"{MODULE}#rate", "indexed_by": "size"}],
     }
     reads = validator_pipeline._compiled_input_reads({"program": program})
-    own = [f"{MODULE}#input.{name}" for name in ("a", "first", "late", "pay", "warm")]
+    names = ("a", "first", "late", "near", "pay", "wage", "warm")
+    own = [f"{MODULE}#input.{name}" for name in names]
     assert reads == ["bare", *own]
     assert validator_pipeline._compiled_input_reads({}) is None
     assert validator_pipeline._compiled_input_reads(None) is None
@@ -596,7 +640,9 @@ MEMBERS = {
 def compile_and_judge(tmp_path, real_engine):
     """The findings on a new file, from the engine's own compiled file."""
 
-    def run(formula, *, label=None, imports=False, on_the_rule=False, rules=()):
+    def run(
+        formula, *, label=None, imports=False, on_the_rule=False, rules=(), listed=""
+    ):
         root = tmp_path / "rulespec-us" / "us-zz"
         draft = root / "policies/kites/season.yaml"
         draft.parent.mkdir(parents=True, exist_ok=True)
@@ -612,7 +658,8 @@ def compile_and_judge(tmp_path, real_engine):
             values = {"effective_from": "2026-01-01", "values": {1: 5, 30: 6}}
             found.append({**table, "versions": [values]})
         imported = ["us-zz:policies/kites/other"] if imports else None
-        draft.write_text(_file(imports=imported, rules=found))
+        content = _file(imports=imported, rules=found)
+        draft.write_text(content.replace("inputs: []\n", f"inputs: [{listed}]\n"))
         pipeline = validator_pipeline.ValidatorPipeline(
             policy_repo_path=root,
             axiom_rules_path=real_engine.root,
@@ -641,6 +688,31 @@ ADULTS = {
     },
     "versions": [{"effective_from": "2026-01-01", "formula": "years > 17"}],
 }
+GROWN = {
+    "name": "grown",
+    "kind": "derived",
+    "entity": "Person",
+    "dtype": "Judgment",
+    "period": "Month",
+    "versions": [{"effective_from": "2026-01-01", "formula": "years > 17"}],
+}
+#: The ends of a pair by name: a fact of each end, and a rule of one.
+BIG = {
+    **ADULTS,
+    "name": "big",
+    "derived_relation": {
+        **ADULTS["derived_relation"],
+        "slot_entities": ["Person", "Household"],
+    },
+    "versions": [
+        {
+            "effective_from": "2026-01-01",
+            "formula": "candidate.height > anchor.least and candidate.grown",
+        }
+    ],
+}
+#: One entry, described, whose name stands there without quotes.
+ENTRY = "{name: %s, entity: Household, dtype: %s, period: %s, description: Made up.}"
 MATCH = "match people:\n    colour => 1\n    _ => 2\n"
 
 
@@ -664,6 +736,15 @@ MATCH = "match people:\n    colour => 1\n    _ => 2\n"
         ("sum_where(members, wage, works)", {}, "`wage`, `works`"),
         ("len(adults)", {"rules": [ADULTS], "label": "years"}, "`years`"),
         ("(" * 151 + "size" + ")" * 151, {"label": "size"}, "`size`"),
+        ("len(big)", {"rules": [GROWN, BIG]}, "`height`, `least`, `years`"),
+        ("if on: 1 else: 2", {}, "`on`"),
+        ("if on: 1 else: 2", {"listed": ENTRY % ("on", "Judgment", "Month")}, ""),
+        ("if no: 1 else: 2", {"listed": ENTRY % ("no", "Judgment", "Month")}, ""),
+        (
+            "input_for_year(cost, 2025)",
+            {"listed": ENTRY % ("cost", "Integer", "Year")},
+            "",
+        ),
     ],
 )
 def test_real_engine_says_what_a_formula_reads(
@@ -700,34 +781,3 @@ def test_the_rule_reads_the_catalog_of_the_compile_step(tmp_path):
     )
     [issue] = ci.issues
     assert "`rent`" in issue and "`heating`" not in issue
-
-
-# A repair of a candidate with the mapping form
-
-
-def _repaired(tmp_path, preserved, answer):
-    path = tmp_path / "grant.yaml"
-    path.write_text(_file(inputs=answer))
-    evals._overlay_validation_retry_candidate(
-        path,
-        artifact_root=tmp_path,
-        candidate=evals.ValidationRetryCandidate(rulespec=_file(inputs=preserved)),
-    )
-    return yaml.safe_load(path.read_text())["inputs"]
-
-
-def test_a_partial_repair_fits_the_mapping_form(tmp_path):
-    entry = {"entity": "Person", "dtype": "Judgment"}
-    preserved = {"fuel": entry, "rent": {**entry, "name": "other"}}
-    described = {"name": "fuel", **entry, "description": WORDS}
-    kept = {"name": "rent", **entry}
-    assert _repaired(tmp_path, preserved, [described]) == [described, kept]
-    # The answer can have that form too.
-    answer = {"fuel": {**entry, "description": WORDS}}
-    assert _repaired(tmp_path, preserved, answer) == [described, kept]
-    assert _repaired(tmp_path, [kept], answer) == [described, kept]
-
-
-def test_another_mapping_is_still_refused(tmp_path):
-    with pytest.raises(ValueError, match="inputs must be a list"):
-        _repaired(tmp_path, {"name": "fuel"}, [])

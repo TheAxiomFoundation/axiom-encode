@@ -25195,16 +25195,6 @@ def _normalize_repair_deferred_source_roots(
     return normalized, repairs
 
 
-def _list_the_inputs(payload: dict[str, object]) -> None:
-    """Bring the mapping form of ``inputs``, a name and its entry, into the list form."""
-
-    inputs = payload.get("inputs")
-    if isinstance(inputs, dict) and all(isinstance(e, dict) for e in inputs.values()):
-        payload["inputs"] = [
-            {"name": name} | entry | {"name": name} for name, entry in inputs.items()
-        ]
-
-
 def _repair_overlay_candidate_base_issue(
     candidate: ValidationRetryCandidate,
 ) -> str | None:
@@ -25217,7 +25207,6 @@ def _repair_overlay_candidate_base_issue(
     if not isinstance(preserved, dict):
         return "preserved repair overlay RuleSpec must be a YAML mapping"
 
-    _list_the_inputs(preserved)
     imports = preserved.get("imports", [])
     if not isinstance(imports, list) or any(
         not isinstance(import_target, str) for import_target in imports
@@ -25909,8 +25898,6 @@ def _overlay_validation_retry_candidate(
         raise _PreservedRepairOverlayError(
             "preserved repair overlay RuleSpec must be a YAML mapping"
         )
-    for payload in (generated, preserved):
-        _list_the_inputs(payload)
 
     repairs: list[str] = (
         _keep_omitted_keys(generated, preserved) if keep_omitted else []

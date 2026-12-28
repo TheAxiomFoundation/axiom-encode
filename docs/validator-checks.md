@@ -3082,7 +3082,8 @@ What a formula reads stands in the compiled file, and the check takes it from th
 the label of a table (`indexed_by`) is asked for where a formula of the file reads it, as
 in `amount_table[household_size]`. Where every lookup uses another name, it is only a
 label, and `inputs` can leave it out. If the list has an entry for it all the same, that
-entry needs its words too.
+entry needs its words too. Without quotes, YAML reads the names `on`, `off`, `yes` and
+`no` as true or false. The check asks nothing about a listed fact with such a name.
 
 **When it counts:** where `encode` judges what it is about to hand over for a path at
 which the RuleSpec checkout has no file, from the first version of the encoder that holds
@@ -3096,10 +3097,11 @@ instruction says so. `validate`, a promotion and an evaluation suite don't run i
 The report is the advisory check `rulespec:input-description/look-again`. For new and existing files it also names
 
 - a description that only repeats the words of the name;
-- a listed fact that no rule of the file reads. `encode --apply` refuses such a fact as
+- a listed fact that no rule of the file reads and that isn't the label of one of its
+  tables (`indexed_by`). If `inputs` is a list, `encode --apply` refuses such a fact as
   `rulespec:unread-input`, unless another file of the checkout imports this one, directly
   or through others, and reads the fact, and a case in its test file gives the fact a
-  value under that file's own name.
+  value under that file's own name. If `inputs` is a mapping, the report is all.
 
 Reports stand in the log (a `WARNING` of `axiom_encode.harness.input_descriptions`) and
 in the result's `advisory_issues`. No model reviewer gets them.

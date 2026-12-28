@@ -98,9 +98,9 @@ def check_is_on() -> bool:
     return _ON.get()
 
 
-def _load(content: str) -> dict[Any, Any]:
+def _load(content: str, loader: Any = yaml.SafeLoader) -> dict[Any, Any]:
     try:
-        payload = yaml.safe_load(content)
+        payload = yaml.load(content, Loader=loader)
     except (yaml.YAMLError, ValueError, RecursionError):
         return {}
     return payload if isinstance(payload, dict) else {}
@@ -198,6 +198,9 @@ def find_input_description_issues(
         )
     )
     listed = {name for name, _entry in entries}
+    # YAML reads a name such as `on` or `no` as true or false, and the engine reads the
+    # word. Nothing is asked about such a fact: `BaseLoader` leaves the words as written.
+    listed.update(name for name, _ in listed_facts(_load(content, yaml.BaseLoader)))
     unlisted = sorted(read - listed)
     issues = []
     if missing or unlisted:
