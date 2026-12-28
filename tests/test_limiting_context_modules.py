@@ -284,5 +284,19 @@ def test_an_input_for_a_cited_exception_needs_the_words_of_the_citation(
 
 def test_the_prompt_teaches_names_that_the_check_accepts():
     text = " ".join(sc._REFER_TO_LIMITS.split())
-    assert "`credit_excepted_as_provided_in_subsection_c`" in text
-    assert "`paragraph_h_applies`" in text
+    assert (
+        "One case goes before both, also when that note or a later rule gives "
+        "another name: when this unit's own text cites the paragraph in an exception"
+    ) in text
+    assert (
+        'For "except as provided in subsection (c)" it is '
+        "`credit_excepted_as_provided_in_subsection_c`."
+    ) in text
+    assert (
+        'For another wording, such as "unless paragraph (h) applies" or "except as '
+        'specified in paragraph (h)", it is `paragraph_h_applies`;'
+    ) in text
+    assert (
+        "use that form; it is a reference too. Only the name of an input for a cited "
+        "exception comes from the naming rule above."
+    ) in text

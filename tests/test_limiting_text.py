@@ -755,6 +755,7 @@ def test_the_reviewer_does_not_ask_for_the_content_of_the_other_rule(tmp_path):
     guidance = sc.reviewer_guidance(context)
     assert "whose name gives the outcome and the place of the limit" in guidance
     assert "or is the name that a module outside the import targets gives" in guidance
+    assert "a name such as `paragraph_h_applies` or" in guidance
     assert "Do not ask for the facts, amounts or steps of that other rule" in guidance
 
 

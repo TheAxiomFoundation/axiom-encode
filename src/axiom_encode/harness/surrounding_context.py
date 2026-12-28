@@ -1132,9 +1132,9 @@ _REFER_TO_LIMITS = """\
     `late_filing_excused_under_paragraph_c_2` or
     `interview_waived_under_wag_04_07_02`. When the note on modules that are not
     import targets lists a name for exactly this outcome, the input has that name.
-    One case goes before both: when this unit's own text cites the paragraph in an
-    exception, the name says in this unit's words that the paragraph takes the case
-    out. For "except as provided in subsection (c)" it is
+    One case goes before both, also when that note or a later rule gives another
+    name: when this unit's own text cites the paragraph in an exception, the name
+    says in this unit's words that the paragraph takes the case out. For "except as provided in subsection (c)" it is
     `credit_excepted_as_provided_in_subsection_c`. For another wording, such as
     "unless paragraph (h) applies" or "except as specified in paragraph (h)", it is
     `paragraph_h_applies`;
@@ -1157,7 +1157,8 @@ _REFER_TO_LIMITS = """\
   `household_may_appeal_before_paragraph_h_2_limit`.
 - When this unit itself cites the limiting paragraph or provision, and another
   rule of this prompt gives an import or input form for it, use that form; it is a
-  reference too. In every other case use the form above, also where a later rule
+  reference too. Only the name of an input for a cited exception comes from the
+  naming rule above. In every other case use the form above, also where a later rule
   says to defer, or not to create a local input, because a provision is not
   encoded, or is encoded without an output for this limit.
 - These are no limits: a statement that does not mention the case, a duty of
@@ -1360,6 +1361,6 @@ Surrounding context: {what}, each part under its corpus citation path. It is aut
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
 - For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
-- A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit, or is the name that a module outside the import targets gives to that outcome. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
+- A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit, or is the name that a module outside the import targets gives to that outcome. When the slice itself cites the paragraph in an exception, a name such as `paragraph_h_applies` or `credit_excepted_as_provided_in_subsection_c` carries it too. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
 {given}{left_out}"""
