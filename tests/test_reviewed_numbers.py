@@ -10,6 +10,9 @@ import pytest
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.numeric_recall_document_labels import (
+    document_label_discharges,
+)
 from axiom_encode.harness.numeric_recall_reference_numbers import (
     reference_number_spans,
 )
@@ -22,9 +25,13 @@ LAW = (
 )
 
 
+def _module(rules=(), inputs=()):
+    return json.dumps(dict(format="rulespec/v1", module={}, rules=rules, inputs=inputs))
+
+
 def _analysis(source, citation=CITE, *, rules=(), cases=None, inputs=()):
     return sc.analyze_complete_source_unit(
-        json.dumps(dict(format="rulespec/v1", module={}, rules=rules, inputs=inputs)),
+        _module(rules, inputs),
         source,
         corpus_citation_path=citation,
         test_cases=cases,
@@ -296,6 +303,7 @@ def _read_page(text, cite):
         corpus_citation_path=cite,
         extract_numeric_occurrences=extract,
         discharge_records=records,
+        rulespec_content=_module(),
     )
     analysis = _analysis(text, cite)
     names = sorted(
@@ -353,6 +361,14 @@ def _form_spans(text, cite):
     ]
 
 
+def _label_spans(text, cite):
+    """The printed labels that a module may leave out: no entry is needed for them."""
+    return [
+        d.span
+        for d in document_label_discharges(text, _module(), corpus_citation_path=cite)
+    ]
+
+
 def _why_uncounted(text, spans, uncounted, released=()):
     from unicodedata import category
 
@@ -398,9 +414,10 @@ def _check_page(monkeypatch, page):
             if r["rule"] == "reviewed-number/no-amount"
         } == {s: spans[s] for s in counted}
     assert kept == still == page["stays"]
-    assert (
-        count == named == sorted(kept + list(_listed_values(text, counted).elements()))
-    )
+    # Without the entries a printed label of a module without that number is not
+    # asked for; with them the entry is applied to it, as the records above show.
+    asked = counted - set(_label_spans(text, cite))
+    assert count == named == sorted(kept + list(_listed_values(text, asked).elements()))
     assert current == clauses
     # An entry leaves every formula clause with its operands and operations.
     assert after == before
