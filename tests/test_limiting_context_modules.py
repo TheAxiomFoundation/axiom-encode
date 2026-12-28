@@ -21,6 +21,7 @@ from axiom_encode.harness.validator_pipeline import (
     find_missing_same_section_subsection_import_issues,
 )
 from tests.test_cfr_cited_section_context import _DEFERRED, _live, _write
+from tests.test_cfr_own_section_deferral_guidance import _case, _exception_unit_issues
 from tests.test_evals import _canonical_rulespec_content_root
 
 UNIT = "us/regulation/7/273/24/a/1"
@@ -206,10 +207,75 @@ def test_the_form_of_the_prompt_passes_the_check_on_sibling_imports(
             f"  - name: {name}\n    kind: derived\n    dtype: Judgment\n"
             "    versions:\n      - effective_from: '2026-01-01'\n"
             "        formula: expenses_paid and not "
-            "credit_disallowed_under_subsection_c\n"
+            "credit_disallowed_as_provided_in_subsection_c\n"
         )
     unit = _write(root / "statutes/26/21/a.yaml", content)
     issues = find_missing_same_section_subsection_import_issues(
         content, rules_file=unit, policy_repo_path=root
     )
     assert (issues == []) is accepted
+
+
+@pytest.mark.parametrize(
+    ("source", "guard", "accepted"),
+    [
+        (
+            "(2) Except as provided in paragraph (h) of this section, a household "
+            "may appeal.",
+            "household_appeal_barred_as_provided_in_paragraph_h",
+            True,
+        ),
+        (
+            "(2) Except as provided in paragraph (h) of this section, a household "
+            "may appeal.",
+            "household_appeal_barred_under_paragraph_h",
+            False,
+        ),
+        (
+            "(2) A household may appeal unless paragraph (h) of this section applies.",
+            "paragraph_h_applies",
+            True,
+        ),
+        (
+            "(2) A household may appeal unless paragraph (h) of this section applies.",
+            "household_appeal_barred_under_paragraph_h",
+            False,
+        ),
+    ],
+)
+def test_an_input_for_a_cited_exception_needs_the_words_of_the_citation(
+    tmp_path, source, guard, accepted
+):
+    """Why the prompt asks for these words: the test check compares the names."""
+
+    fact = "household_requested_appeal"
+    limit = "household_may_appeal_before_paragraph_h_limit"
+    result = "household_may_appeal"
+    rules = [(limit, fact), (result, f"{limit} and not {guard}")]
+    cases = [
+        _case(
+            name,
+            {fact: asked, guard: barred},
+            {
+                limit: "holds" if asked else "not_holds",
+                result: "holds" if asked and not barred else "not_holds",
+            },
+        )
+        for name, asked, barred in (
+            ("not barred", True, False),
+            ("barred", True, True),
+            ("no request", False, False),
+        )
+    ]
+    complete, same_section = _exception_unit_issues(
+        tmp_path, rules, cases, source=source
+    )
+    assert same_section == []
+    assert (complete == []) is accepted
+
+
+def test_the_prompt_teaches_names_that_the_check_accepts():
+    text = " ".join(sc._REFER_TO_LIMITS.split())
+    assert "the name repeats the words of that citation" in text
+    assert "credit_disallowed_as_provided_in_subsection_c" in text
+    assert "`paragraph_h_applies`" in text

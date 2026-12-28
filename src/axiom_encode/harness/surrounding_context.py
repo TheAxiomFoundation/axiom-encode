@@ -1131,7 +1131,11 @@ _REFER_TO_LIMITS = """\
     text prints it (a paragraph, a page number or a heading), for example
     `late_filing_excused_under_paragraph_c_2` or
     `interview_waived_under_wag_04_07_02`. When the note on modules that are not
-    import targets lists a name for exactly this outcome, the input has that name;
+    import targets lists a name for exactly this outcome, the input has that name.
+    One case goes before both: when this unit's own text cites the paragraph in an
+    exception, the name repeats the words of that citation. For "except as provided
+    in subsection (c)" it is `credit_disallowed_as_provided_in_subsection_c`, and
+    for "unless paragraph (h) applies" it is `paragraph_h_applies`;
   - its type follows the limit. A limit that takes a case out or lets a case in is
     a Boolean: `and not` it, `and` it, or `or` it. A limit that is an amount, a
     period or a defined quantity is an input of that type;
