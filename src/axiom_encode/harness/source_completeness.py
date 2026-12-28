@@ -14010,14 +14010,14 @@ def _paths_from_source_reference(
                         same_unit_reference=same_unit_reference,
                     )
                 )
+    if not paths:
+        paths.add(())
     if us_source:
         # `26 USC 170(p), including paragraphs (1) and (2)` cites the unit itself
         # and then names parts of it.
         label = read_unit_source_label(value, corpus_citation_path)
         if label is not None and not label.remarks:
-            paths.update(path for path in label.paths if path or not paths)
-    if not paths:
-        paths.add(())
+            paths.update(path for path in label.paths if path)
     return paths
 
 

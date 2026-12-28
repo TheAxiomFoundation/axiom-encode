@@ -78,6 +78,12 @@ OUTSIDE = [
     ("us/statute/26/911/a", "26 USC 911(a), 26 USC 911(b)"),
     ("us/statute/26/911/a", "us/statute/26/911/b(1)"),
     ("us/statute/26/911/a", "26 USC 911(a), b"),
+    ("us/statute/26/911/a", "26 USC 911(a), subsection b"),
+    ("us/statute/26/911/a", "26 USC 911(a), section b"),
+    ("us/statute/26/911/a", "26 USC 911(a), and note"),
+    ("us/statute/42/1381", "42 USC 1381, subsections a and b"),
+    ("us/statute/42/1381", "42 USC 1381-(a)"),
+    ("us/statute/42/1381", "42 USC 1381 through (c)"),
     ("us/statute/26/911/a", "26 USC 911(a), HIPAA"),
     ("us/statute/26/911/a", "26 USC 911(a), proviso, (b)"),
     ("us/statute/26/170/p", "26 USC 170(p), as limited by subsection (b)(1) and (2)"),
@@ -179,3 +185,27 @@ def test_a_remark_or_an_exclusion_covers_no_further_part():
 
 def test_a_citation_of_a_part_does_not_cover_the_whole_unit():
     assert _cited("26 USC 170(p)(1), 26 USC 170(p)", "us/statute/26/170/p") == {("1",)}
+
+
+def test_a_repeated_citation_of_a_whole_section_sets_the_levels_of_its_labels():
+    assert _cited("42 USC 1481, 42 USC 1481(1)-(3)", "us/statute/42/1481") == {
+        ("1",),
+        ("2",),
+        ("3",),
+    }
+    assert _cited("26 USC 63, 26 USC 63(c)(1), (2)", "us/statute/26/63") == {
+        ("c", "1"),
+        ("c", "2"),
+    }
+
+
+def test_the_parts_come_on_top_of_the_reading_before():
+    unit = "us/statute/26/170/p"
+
+    assert _cited("26 USC § 170(p)(1), 26 USC 170(p)", unit) == {(), ("1",)}
+
+
+def test_a_unit_that_skips_a_level_is_left_to_the_reading_before():
+    unit = "us/statute/42/402/a/A"
+
+    assert read_unit_source_label("42 USC 402(a)(A), (B)", unit) is None

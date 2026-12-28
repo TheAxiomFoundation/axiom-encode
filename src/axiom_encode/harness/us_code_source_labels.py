@@ -21,14 +21,6 @@ _RANGE_LIMIT = 25
 
 _CHAIN = r"(?:\([A-Za-z0-9]{1,6}\))+"
 _RANGE = r"(?:\s*(?:[-–—]|through|thru|to)\s*(?P<last>\([A-Za-z0-9]{1,6}\)))?"
-# "(A)(i)-(ii)", "paragraph (1)", "including paragraphs (1) and (2)".
-_ITEM = re.compile(
-    r"(?P<including>including\s+)?"
-    r"(?:(?P<level>subsection|paragraph|subparagraph|clause|subclause|item|subitem)"
-    rf"s?\s+)?(?P<chain>{_CHAIN}){_RANGE}"
-)
-# The words of a provision before its first label. They are part of the provision.
-_CHAPEAU = re.compile(r"\s*chapeau(?![A-Za-z0-9-])")
 _LEVEL_NAMES = (
     "subsection",
     "paragraph",
@@ -38,10 +30,21 @@ _LEVEL_NAMES = (
     "item",
     "subitem",
 )
+# "(A)(i)-(ii)", "paragraph (1)", "including paragraphs (1) and (2)".
+_ITEM = re.compile(
+    r"(?P<including>including\s+)?"
+    rf"(?:(?P<level>{'|'.join(_LEVEL_NAMES)})s?\s+)?(?P<chain>{_CHAIN}){_RANGE}"
+)
+# The words of a provision before its first label. They are part of the provision.
+_CHAPEAU = re.compile(r"\s*chapeau(?![A-Za-z0-9-])")
 _SEPARATOR = re.compile(r"\s*(?:[,;]\s*(?:and\s+|or\s+)?|\s(?:and|or)\s+|\n\s*)")
-# A remark on the citation in lower case. It holds no number and no label, so it
-# cannot name a provision, a title or an act.
+# A remark on the citation in lower case: "proviso", "second sentence". It holds no
+# number, no label and no name of a part of the law, such as "section twelve".
 _REMARK = re.compile(r"[a-z]+(?:[ -][a-z]+)*")
+_PART_OF_THE_LAW = re.compile(
+    rf"(?:{'|'.join(_LEVEL_NAMES)}|section|part|subpart|chapter|subchapter|title"
+    r"|subtitle|act|law|code|note|rule|regulation|order)s?"
+)
 _CODE_NAME = r"(?:USC|U\.\s?S\.\s?C\.)"
 
 
@@ -163,8 +166,23 @@ def read_unit_source_label(source: str, unit_path: str) -> UnitSourceLabel | Non
     labels = cited_labels(head)
     # A section without subsections begins with (1), so (1) is its first level. The
     # first label that is printed tells which of the two the section is.
-    printed = labels or scope
-    base = None if not printed else 2 if printed[0][0].isdigit() else 1
+    base: int | None = None
+
+    def fits(path: tuple[str, ...]) -> bool:
+        """Tell whether each label of a full citation has the form of its level."""
+
+        nonlocal base
+        if not path:
+            return True
+        if base is None:
+            base = 2 if path[0][0].isdigit() else 1
+        return all(
+            base + depth in _levels(label.lower()) | _levels(label.upper())
+            for depth, label in enumerate(path)
+        )
+
+    if not fits(tuple(scope)) or not fits(labels):
+        return None
     paths: list[tuple[str, ...]] = []
     anchor = labels
 
@@ -178,8 +196,9 @@ def read_unit_source_label(source: str, unit_path: str) -> UnitSourceLabel | Non
     def add_range(path: tuple[str, ...], last: str | None) -> tuple[str, ...] | None:
         if last is None:
             return path
-        level = base + len(path) - 1
-        siblings = _siblings(path[-1], last, level) if path else None
+        siblings = None
+        if path and base is not None:
+            siblings = _siblings(path[-1], last, base + len(path) - 1)
         if siblings is None or not all(add((*path[:-1], s)) for s in siblings):
             return None
         return (*path[:-1], last)
@@ -214,6 +233,8 @@ def read_unit_source_label(source: str, unit_path: str) -> UnitSourceLabel | Non
                 tail = re.compile(_RANGE).match(text, position)
                 if tail.group("last") is not None:
                     last, position = tail.group("last"), tail.end()
+                if not fits(path):
+                    return None
                 top = 1
             elif (item := _ITEM.match(text, position)) is not None:
                 chain = tuple(re.findall(r"\(([A-Za-z0-9]+)\)", item.group("chain")))
@@ -244,8 +265,11 @@ def read_unit_source_label(source: str, unit_path: str) -> UnitSourceLabel | Non
                 anchor = moved
                 continue
         remark = _REMARK.match(text, position)
-        # A bare "b" or "ii" is a label without its brackets.
-        if remark is None or _levels(remark.group(0)):
+        # In "subsection b", the "b" is a label without its brackets.
+        if remark is None or any(
+            _levels(word) or _PART_OF_THE_LAW.fullmatch(word)
+            for word in re.split("[ -]", remark.group(0))
+        ):
             return None
         remarks = True
         position = remark.end()

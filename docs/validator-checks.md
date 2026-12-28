@@ -1717,8 +1717,9 @@ unit or of a part of it, and then holds only:
 - **the name of the level, `including` and `chapeau`:** `including paragraphs (1)
   and (2)`, `chapeau and (B)`. After `including`, a label stands below the
   provision before that word.
-- **at the end, a remark in lower case without a number or a label:** `proviso`,
-  `second sentence, security`.
+- **at the end, a remark in lower case:** `proviso`, `second sentence, security`. It
+  holds no number, no label and no name of a part of the law, so `subsection b` and
+  `and note` are no remarks.
 
 If every part lies in the unit, the scope check doesn't refuse the label. The
 complete-source check counts the parts for a derived output, but not when a remark
