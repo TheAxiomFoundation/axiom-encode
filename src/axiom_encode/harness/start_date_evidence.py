@@ -2111,7 +2111,7 @@ _GOES_ON_BEHIND_DAY = re.compile(
     r"(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
     r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+(?:day\s+)?of)?\s+[A-Za-z]+\.?,?\s+\d{2,4}"
     r"|\d+[/-]\d+[/-]\d+)"
-    r"\s*,?\s*\(?\s*(?:and|or)\s+"
+    r"\s*(?:,\s*)?(?:\(\s*)?(?:and|or)\s+"
     r"(?:(?:thereafter|later|after|afterwards?|beyond|subsequently)\b"
     r"|(?:for\s+|in\s+)?(?:each|every|any|all|subsequent|succeeding|following|later)\s+"
     r"(?:\w+\s+){0,3}?(?:years?|quarters?|months?|periods?)\b)",

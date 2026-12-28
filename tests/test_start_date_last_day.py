@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import pytest
@@ -136,3 +137,12 @@ def test_a_quote_of_a_last_day_proves_no_start(tmp_path):
             )
             == basis
         )
+
+
+def test_a_long_run_of_spaces_behind_a_last_day_is_read_fast():
+    started = time.monotonic()
+    for gap in (" ", "\n", "\u00a0", " , "):
+        text = "Tax years that end December 31, 2023" + gap * 20_000 + "x"
+        assert sde._prints_last_days_only(text, date(2023, 12, 31))
+    # A cubic pattern needs more than 10 seconds for 2,000 spaces.
+    assert time.monotonic() - started < 20
