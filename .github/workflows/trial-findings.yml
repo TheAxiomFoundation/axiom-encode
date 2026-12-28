@@ -114,3 +114,77 @@ jobs:
               after/.venv/bin/python -I trial/tools/trial_compare.py "$RUNNER_TEMP/few.jsonl" "$RUNNER_TEMP/none.jsonl"
               ;;
           esac
+
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        piece: ["0/40"]
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: fba82e9800fea63211fd5922c6887c4405f8037f
+          path: after
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: b319fb4bcbbb87bd03eb654b4cab36f37578a1a3
+          path: before
+          persist-credentials: false
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-1.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Install locked dependencies
+        working-directory: after
+        run: |
+          set -euo pipefail
+          cmp uv.lock ../before/uv.lock
+          uv python install 3.13
+          uv sync --locked --python 3.13 --extra dev
+
+      - name: Check out the scripts of this branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: trial
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Compare
+        env:
+          PIECE: ${{ matrix.piece }}
+        run: |
+          set -euo pipefail
+          python3 -I trial/tools/trial_tests.py files "$PIECE" > files.txt
+          wc -l < files.txt
+          one() {
+            mkdir -p "$RUNNER_TEMP/$1"
+            split -n "r/$2/2" files.txt > "$1-$2.txt"
+            cd "$1"
+            TRIAL_RECORD="$RUNNER_TEMP/$1" PYTHONPATH="$GITHUB_WORKSPACE/$1/src:$GITHUB_WORKSPACE/trial/tools" \
+              ../after/.venv/bin/python -m pytest -q -o addopts= -p trial_record -p no:cacheprovider \
+              -m "not real_engine" --tb=no --hypothesis-seed=0 $(cat "../$1-$2.txt") > "$RUNNER_TEMP/$1-$2.out" 2>&1 || true
+            echo "$1 $2: $(tail -1 "$RUNNER_TEMP/$1-$2.out")"
+          }
+          for side in before after; do for half in 1 2; do (one "$side" "$half") & done; done
+          wait
+          python3 -I trial/tools/trial_tests.py compare "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
