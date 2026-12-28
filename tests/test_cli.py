@@ -15889,6 +15889,104 @@ rules:
         assert kwargs["required_import_paths"] == (required,)
         assert required not in kwargs["extra_context_paths"]
 
+    def _make_split_args(self, tmp_path, **overrides):
+        args = self._make_args(
+            tmp_path, citation="us/regulation/7/273/5/b/1", sync=False, **overrides
+        )
+        args.split_section_file = tmp_path / "section.yaml"
+        args.split_section_file.write_text(
+            "format: rulespec/v1\n"
+            "module:\n"
+            "  source_verification:\n"
+            "    corpus_citation_path: us/regulation/7/273/5\n"
+            "rules:\n"
+            "  - name: age_exemption\n"
+            "    kind: derived\n"
+            "    source: 7 CFR 273.5(b)(1)\n"
+            "    versions:\n"
+            "      - effective_from: '2019-06-14'\n"
+            "        formula: student_age <= 17\n"
+        )
+        args.split_section_path = Path("us/regulations/7-cfr/273/5.yaml")
+        return args
+
+    def test_encode_gives_every_try_the_same_split_section(self, tmp_path):
+        from axiom_encode.harness.evals import ValidationRetryCandidate
+
+        args = self._make_split_args(
+            tmp_path,
+            escalation_enabled=True,
+            escalation_model="test-model",
+            escalate_after=2,
+        )
+
+        def generate(**_kwargs):
+            # An edit between two tries must not change the section.
+            args.split_section_file.write_text("format: other\n")
+            result = self._make_eval_result(run.call_count > 1)
+            if not result.success:
+                result.error = "Generated RuleSpec failed compile validation"
+            result.citation = args.citation
+            return [result]
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as run,
+            patch(
+                "axiom_encode.cli._capture_validation_retry_candidate",
+                return_value=ValidationRetryCandidate(
+                    "format: rulespec/v1\nrules:\n- name: probe_value\n", "[]\n"
+                ),
+            ),
+            patch("axiom_encode.cli._clear_retry_destination"),
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 0
+        first, second = (call.kwargs["split_section"] for call in run.call_args_list)
+        assert first is second
+        assert first.module.path == "us/regulations/7-cfr/273/5.yaml"
+        assert [item.name for item in first.names] == ["age_exemption"]
+        assert "replaced_module" not in run.call_args.kwargs
+        logged = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert logged.outcome["split_offer"] == first.record()
+
+    def test_a_split_run_that_the_gate_blocks_is_no_production_run(self, tmp_path):
+        from axiom_encode.replacement_trial import is_replacement_trial_run
+
+        args = self._make_split_args(tmp_path, corpus_body=".")
+        with (
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+
+        model_call.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "pre_encode_blocked"
+        assert run.outcome["split_offer"] == {
+            "section": "us/regulations/7-cfr/273/5.yaml"
+        }
+        assert is_replacement_trial_run(run)
+
+    def test_encode_refuses_a_split_section_before_any_model_call(self, tmp_path):
+        args = self._make_split_args(tmp_path)
+        args.apply = True
+        args.require_review = False
+        with (
+            patch("axiom_encode.cli.run_model_eval") as run,
+            patch("axiom_encode.cli.apply_landing_path_refusal", return_value=None),
+            pytest.raises(ValueError, match="cannot be used with --apply"),
+        ):
+            cmd_encode(args)
+        run.assert_not_called()
+
     # A replacement trial (--replace-rulespec-path --replacement-trial, no
     # --apply). The existing module lives at a path that is not the encoder's
     # default target for the citation, and another module reads one name.
@@ -16026,6 +16124,8 @@ rules:
         )
         assert kwargs["target_relative_output"] == Path(self._TRIAL_TARGET)
         assert kwargs["replacement_overlay_scope"] is True
+        assert kwargs["replaced_module"].path == f"us/{self._TRIAL_TARGET}"
+        assert "synthetic_maximum_amount" in kwargs["replaced_module"].content
         assert checkout / "us" / self._TRIAL_TARGET in kwargs["extra_context_paths"]
         (workspace,) = workspaces
         interface = workspace.root / "importer-interface.txt"

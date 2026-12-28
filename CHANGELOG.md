@@ -1,3 +1,14 @@
+## 0.2.2577
+
+- Refuse a start on a date behind a bare title or a notice number (#3432)
+- Check that the contributor checkout contains the merge of main's version bump (#3434)
+- Offer a replacement encode the starts it may carry (#3000)
+
+## 0.2.2576
+
+- A printed last day is no start (#3425)
+- Test the floor commit against main's line also on a dispatched branch (#3420)
+
 ## 0.2.2575
 
 - An expression date is a start only when the corpus says that it is one (#3006)
