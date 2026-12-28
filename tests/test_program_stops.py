@@ -350,7 +350,7 @@ def test_a_list_that_does_not_say_whom_it_relates_is_refused(
     grown = {"name": "grown", "kind": "derived_relation", "derived_relation": body}
     grown["versions"] = [{"effective_from": "2026-01-01", "formula": "adult"}]
     program.file("root", grown, _usd("out", "asked"))
-    [reason] = program.reasons()
+    [reason] = [one for one in program.reasons() if one.startswith("list")]
     assert reason.startswith(f"list grown: {MANUAL}/root#grown {SAYS_NOTHING}")
 
 

@@ -208,6 +208,17 @@ def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
             assert ask("out", given, lists).startswith("stopped: ")
 
 
+HOME = f"{MANUAL}/root#{LIST}"
+
+
+def _filter(name: str, formula: str) -> dict:
+    body = {"arity": 2, "source_relation": HOME}
+    body |= {"slot_entities": ["Person", "Household"]}
+    versions = [{"effective_from": "2026-01-01", "formula": formula}]
+    kind = {"kind": "derived_relation", "derived_relation": body}
+    return {"name": name, **kind, "versions": versions}
+
+
 #: Ways of writing that the two read differently: the rules, and what is refused.
 _CAP = _rule("cap", None, "Money", "5", kind="parameter", unit="USD")
 _OLD = {"effective_from": "2025-01-01", "effective_to": "2025-12-31", "formula": "7"}
@@ -232,13 +243,21 @@ WAYS = {
     ),
     "a parameter as a member's field": (
         [RELATION, _usd("out", "sum(member_of_home.cap)"), _CAP],
-        "reads cap (a rule of each member_of_home) for the assembler, and cap (asked of "
-        "each member_of_home) for the engine",
+        f"reads cap (a rule of each {HOME}) for the assembler, and cap (asked of each "
+        f"{HOME}) for the engine",
     ),
     "a formula and a table": (
         [_usd("out", "asked + cap[1]"), {**_CAP, "indexed_by": "size", **_BOTH}],
         "its versions are 2025-01-01 to 2025-12-31; 2026-01-01 to no last day for the "
         "assembler, and 2026-01-01 to no last day for the engine",
+    ),
+    "a word that is no name, in a filter": (
+        [_usd("out", "asked"), RELATION, _filter("grown", "case")],
+        "its formula reads nothing for the assembler, and case (asked) for the engine",
+    ),
+    "a list that only a formula names": (
+        [_usd("out", "match len(cap):\n  _ => cap"), _CAP],
+        "the engine has it among its relations, and no file states it",
     ),
 }
 
@@ -256,18 +275,27 @@ def test_what_the_engine_reads_in_another_way_is_refused(
     assert said.endswith(why)
 
 
-def test_an_entity_that_only_the_assembler_sees_is_refused(
-    program: Program, real_program_tools, real_assembled_composer
+@pytest.mark.parametrize("asked", ["counted_pay", "kin_pay"])
+def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
+    program: Program, real_program_tools, real_assembled_composer, asked: str
 ) -> None:
-    # PyYAML follows a merge key, and the engine doesn't.
-    path = program.file("root", _usd("out", "asked"))
-    merged = path.read_text().replace("entity: Household", "<<: {entity: Household}")
-    path.write_text(merged)
+    kin_pay = _usd("kin_pay", "pay", entity="Person")
+    program.file("kin", {**RELATION, "name": "kin"}, kin_pay)
+    adds = _usd("adds", f"sum(kin.{asked})")
+    program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
     program.map()
     engine = real_program_tools.program_engine
     refused = _assemble(program, real_assembled_composer, engine).refusals
-    [said] = [one.reason for one in refused if one.op == "reading"]
-    assert said == "its entity is Household for the assembler, and none for the engine"
+    said = [one.reason for one in refused if one.op == "reading"]
+    if asked == "kin_pay":
+        assert said == []
+        return
+    each, kin = "counted_pay (asked of each ", f"{MANUAL}/kin#relation.kin"
+    assert said == [
+        f"its version of 2026-01-01 reads {each}{kin}), {kin} (a relation) for the "
+        f"assembler, and {each}kin), kin (a relation) for the engine",
+        "the engine has it among its relations, and no file states it",
+    ]
 
 
 def test_an_open_version_is_read_alike(
@@ -279,8 +307,11 @@ def test_an_open_version_is_read_alike(
     grown = _yes("grown", "adult", entity="Person")
     pay = _usd("pay", "sum(member_of_home.counted_pay)")
     out = _usd("out", "if count_where(member_of_home, grown) > 0: double else: pay")
-    program.file("root", RELATION, _CAP, double, grown, pay, out)
+    program.file(
+        "root", RELATION, _CAP, double, grown, pay, out, _filter("old", "adult")
+    )
     program.map()
+    facts = {"adult": ("Person", "yes or no"), "counted_pay": ("Person", "amount")}
+    write_facts(program.root, facts, program.lists())
     engine = real_program_tools.program_engine
-    refused = _assemble(program, real_assembled_composer, engine).refusals
-    assert [one for one in refused if one.op in ("reading", pa.NOT_BUILT)] == []
+    assert _assemble(program, real_assembled_composer, engine).refusals == []

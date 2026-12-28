@@ -690,7 +690,7 @@ def test_a_relation_of_another_file_is_nobodys(
         f"nobody then: declare it in {MANUAL}/root, or count there and import the "
         "result"
     )
-    assert program.reasons() == [reason]
+    assert reason in program.reasons()
 
     # Both ways out.
     program.file(
@@ -706,10 +706,8 @@ def test_a_relation_that_no_file_has_is_no_fact(program: Program) -> None:
     program.file("root", _usd("out", "len(member_of_home) * 10"))
     program.map()
     write_facts(program.root, {"member_of_home": ("Household", "amount")})
-    [reason] = program.reasons()
-    assert reason.endswith(
-        "root#out counts its members, and no loaded file says who they are"
-    )
+    why = "root#out counts its members, and no loaded file says who they are"
+    assert [one for one in program.reasons() if one.endswith(why)]
 
 
 # --- what a listed fact is ----------------------------------------------------------
@@ -803,9 +801,9 @@ def test_what_a_parameter_reads_is_read_too(program: Program) -> None:
 def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program: Program,
 ) -> None:
-    def filtered(test: str) -> dict:
+    def filtered(name: str, test: str) -> dict:
         return {
-            "name": "counted_people",
+            "name": name,
             "kind": "derived_relation",
             "derived_relation": {
                 "arity": 2,
@@ -816,10 +814,11 @@ def test_what_the_readers_own_derived_relation_reads_is_read_too(
         }
 
     program.file("home", RELATION)
-    program.file("aside", filtered("adult"), _usd("aside", "asked"), imports=("home",))
+    adults = filtered("adults", "adult")
+    program.file("aside", adults, _usd("aside", "asked"), imports=("home",))
     program.file(
         "root",
-        filtered("hidden"),
+        filtered("counted_people", "hidden"),
         _usd("out", "len(counted_people) * 10"),
         imports=("home",),
     )

@@ -76,8 +76,8 @@ The command writes no program and no report into the checkout. ``--dry-run`` or
 landed modules that no output reads, refusals) and the difference against the hand-written program
 file, with each removed hand-written transformation mapped to the unit the
 slot map names for it or to "unfilled". ``--emit PATH`` writes the generated
-program file outside the checkout, for a compile check. The output is the
-same bytes for the same inputs.
+program file outside the checkout, for a compile check, if nothing in it is refused. The
+output is the same bytes for the same inputs.
 
 ``--check`` is the regeneration check, the binding control of a generated
 program file that lands by reviewed PR (owner decision 2026-12-19). It
@@ -107,9 +107,11 @@ Each program is built once with the composer and the engine, so the command need
 (``program_build``). The composed file has to have each rule and each list that the
 assembler wrote as it wrote them. In the compiled program only the days of these rules
 are compared, that a stop is still the stop, and that the formula of an answer still
-names its checks and that of a check its stops. The rest of a compiled formula rests on
-the engine's commit, which rulespec-us pins and this command doesn't check. If a program
-can't be built, nothing is written.
+names its page's rule and its checks and that of a check its stops. The rest of a
+compiled formula rests on the engine's commit, which rulespec-us pins and this command
+doesn't check. Each rule of the pages is compared with what the engine has read there: its
+days, its names and what it's about (``program_readings``). A page with a form that the
+assembler doesn't follow is refused before that (``program_forms``).
 
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
@@ -164,6 +166,7 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
+from axiom_encode.program_forms import FORM, NOT_FOLLOWED, load_law_file
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -334,6 +337,8 @@ class Module:
     format: str | None = None
     #: sha256 of the module file's bytes.
     sha256: str = ""
+    #: (rule, form) of each form that the assembler doesn't follow.
+    other_forms: tuple[tuple[str, str], ...] = ()
 
     @property
     def provision_backed(self) -> bool:
@@ -639,9 +644,10 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data = yaml.safe_load(data_bytes) or {}
+        data, other_forms = load_law_file(data_bytes)
     except yaml.YAMLError as exc:
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
+    data = data or {}
     if not isinstance(data, Mapping):
         raise AssembleError(f"{path}: module root must be a mapping")
     meta = data.get("module") if isinstance(data.get("module"), Mapping) else {}
@@ -668,6 +674,7 @@ def _read_module(
         signed=digest in hashes.get(rel_path, set()),
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
+        other_forms=other_forms,
     )
 
 
@@ -1580,6 +1587,10 @@ def _output_refusals(slot_map: SlotMap, result: Walk) -> list[Refusal]:
         rule = result.reached.get(name)
         if name in result.conflicts:
             continue
+        if name in _FORMULA_WORDS:
+            why = "is a word of the formulas, so no answer could read the rule"
+            refusals.append(Refusal(name, "output", why))
+            continue
         if rule is not None and rule.kind == "derived":
             if rule.period and _last_start(rule.period, days) is None:
                 why = (
@@ -1762,6 +1773,22 @@ def _people_counted(
 
 def _address(relation: Rule) -> str:
     return f"{relation.module}#relation.{relation.name}"
+
+
+def _filters_of_one_name(loaded: Iterable[Module]) -> list[Refusal]:
+    """Relations of one name, if one of them filters another list. The engine may count
+    the one for the other. Two plain ones are filled from one list."""
+
+    by_name: dict[str, list[Rule]] = {}
+    for file in loaded:
+        for rule in filter(_is_relation, file.rules):
+            by_name.setdefault(rule.name, []).append(rule)
+    why = "have one name, and one of them is a filter: it needs a name of its own"
+    return [
+        Refusal(name, "scope", f"{' and '.join(map(_address, homes))} {why}")
+        for name, homes in sorted(by_name.items())
+        if len(homes) > 1 and any(rule.kind == "derived_relation" for rule in homes)
+    ]
 
 
 def _filled(
@@ -2141,23 +2168,30 @@ def assemble(
         for item in _duplicate_names(scope_targets, final.loaded.modules, kept)
         if item.slot not in final.conflicts
     )
+    closure = [
+        target
+        for target in sorted(_import_closure(scope_targets, modules))
+        if target in modules
+    ]
     refusals.extend(
         Refusal(
             target,
             "scope",
             "is a composition written by hand: a program rests on encoded pages only",
         )
-        for target in sorted(_import_closure(scope_targets, modules))
-        if target in modules and modules[target].kind == "composition"
+        for target in closure
+        if modules[target].kind == "composition"
+    )
+    refusals.extend(
+        Refusal(f"{target}#{rule}" if rule else target, FORM, f"{form}: {NOT_FOLLOWED}")
+        for target in closure
+        for rule, form in modules[target].other_forms
     )
     refusals.extend(_name_bindings(modules, final))
     facts = facts or {}
     # Joined years are read as the one rule that the engine gets.
-    loaded = [
-        final.loaded.modules[target]
-        for target in sorted(_import_closure(scope_targets, modules))
-        if target in modules
-    ]
+    loaded = [final.loaded.modules[target] for target in closure]
+    refusals.extend(_filters_of_one_name(loaded))
     refusals.extend(_thing_refusals(asked, final, loaded))
     refusals.extend(_open_names(slot_map.outputs, final, facts, loaded))
     spec: dict[str, Any] = {
@@ -2852,7 +2886,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--emit",
         type=Path,
-        help="write the generated program file here (outside --root)",
+        help="write the generated program file here (outside --root), unless it's refused",
     )
     parser.add_argument(
         "--no-compare",
@@ -3507,7 +3541,7 @@ def run_programs(argv: Iterable[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
-    if options.emit is not None:
+    if options.emit is not None and not assembly.refusals:
         options.emit.write_bytes(assembly.text)
     if options.json is not None:
         payload = dict(assembly.report)

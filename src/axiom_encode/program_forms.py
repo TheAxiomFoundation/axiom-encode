@@ -1,0 +1,72 @@
+"""Forms of a law file that the assembler doesn't follow. No program may load such a file.
+
+The engine knows more ways to write a rule than the assembler. Each of these is refused
+where the file is read, with its rule, so nothing is worked out from half of a file.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping
+from typing import Any
+
+import yaml
+
+#: Why such a form is refused.
+NOT_FOLLOWED = "the assembler doesn't follow it, so no program loads the file"
+#: The kind of these refusals. A program with one isn't built.
+FORM = "form"
+
+_MERGE = "tag:yaml.org,2002:merge"
+_WORD = re.compile(r"[A-Za-z_]\w*", re.ASCII)
+#: What belongs to a version. A rule without ``versions`` may have it itself.
+_OF_A_VERSION = ("effective_from", "from", "effective_to", "to", "formula")
+#: What a filter may say. ``source`` is the engine's other word for ``source_relation``.
+#: With ``entity`` and ``member_relation``, it counts this list in the place of another.
+_FILTER = frozenset(
+    "arity source_relation slot_entities current_slot related_slot".split()
+)
+
+
+class _MergeKey(Exception):
+    pass
+
+
+class _LawFile(yaml.SafeLoader):
+    """PyYAML puts what a merge key names in its place. The engine reads over the key."""
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        if any(key.tag == _MERGE for key, _ in node.value):
+            raise _MergeKey
+        super().flatten_mapping(node)
+
+
+def load_law_file(text: bytes) -> tuple[Any, tuple[tuple[str, str], ...]]:
+    """What a file says, and (rule, form) of each form that isn't followed. Of a file with
+    a merge key, nothing else is read."""
+
+    try:
+        data = yaml.load(text, Loader=_LawFile)  # noqa: S506
+    except _MergeKey:
+        return None, (("", "a YAML merge key (<<)"),)
+    rules = data.get("rules") if isinstance(data, Mapping) else None
+    return data, tuple(
+        (str(rule.get("name")), form)
+        for rule in (rules if isinstance(rules, list) else ())
+        if isinstance(rule, Mapping)
+        for form in _of_a_rule(rule)
+    )
+
+
+def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
+    if any(key in rule for key in _OF_A_VERSION):
+        yield "a version that isn't under versions"
+    entity = rule.get("entity")
+    # The engine writes it without quotes into a text that it reads again.
+    if entity is not None and not (isinstance(entity, str) and _WORD.fullmatch(entity)):
+        yield "an entity that isn't one word"
+    relation, filters = rule.get("source_relation"), rule.get("derived_relation")
+    if isinstance(relation, Mapping) and relation.get("type") == "sets":
+        yield "an amount that a page sets for a rule of another one (sets)"
+    if isinstance(filters, Mapping):
+        yield from (f"a filter with {key}" for key in filters if key not in _FILTER)

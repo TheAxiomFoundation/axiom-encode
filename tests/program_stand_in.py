@@ -53,11 +53,43 @@ def _branches(test: dict, then: dict, other: dict) -> dict:
     return {"kind": "if", "condition": test, "then_expr": then, "else_expr": other}
 
 
-class _Names:
-    """The rules of the program, and how a formula refers to each."""
+_YES = {"kind": "literal", "value": {"kind": "bool", "value": True}}
 
-    def __init__(self, rules: Mapping[str, Mapping]) -> None:
-        self.rules = rules
+
+def _asked_for_yes(made: dict) -> dict:
+    """A bare name in a predicate: for the engine, something asked has to be true."""
+
+    if made["kind"] != "input":
+        return made
+    return {"kind": "comparison", "op": "eq", "left": made, "right": _YES}
+
+
+class _Names:
+    """The rules of the program, and how a formula of the file ``home`` refers to each."""
+
+    def __init__(
+        self, rules: Mapping[str, Mapping], relations: dict[str, dict], home: str
+    ) -> None:
+        self.rules, self.relations, self.home = rules, relations, home
+
+    def counted(self, name: str, *fields: str) -> str:
+        """The address of the relation that the engine takes for ``name``: that of this
+        file, or else the only one if what's read of the members is a rule of another
+        file. If it's none of these, the engine makes a relation without a file."""
+
+        own = f"{self.home}#relation.{name}"
+        found = [one for one in (name, own) if one in self.relations]
+        if not found and any(
+            self.table(field) == "derived"
+            and self.rules[field]["address"].partition("#")[0] != self.home
+            for field in fields
+        ):
+            ends = f"#relation.{name}"
+            found = [one for one in self.relations if one.endswith(ends)]
+        if len(found) != 1:
+            self.relations.setdefault(name, {"name": name, "address": name})
+            return name
+        return found[0]
 
     def table(self, name: str) -> str | None:
         rule = self.rules.get(name)
@@ -75,7 +107,7 @@ class _Names:
     def read(self, name: str, index=None) -> dict:
         table = self.table(name)
         if table == "relations":
-            address = self.rules[name]["address"]
+            address = self.counted(name)
             return {"kind": "count_related", "relation": address, **_SLOTS}
         if table == "parameters":
             index = index or _FIRST_ROW
@@ -90,11 +122,14 @@ class _Names:
             kind = "derived" if self.table(name) == "derived" else "input"
             return {"kind": kind, "name": name}
 
-        rule = self.rules.get(listed.id) or {"address": listed.id}
-        made = {"kind": "count_related", "relation": rule["address"], **_SLOTS}
+        fields = [field for field in (value, where) if field is not None]
+        relation = self.counted(listed.id, *fields)
+        made = {"kind": "count_related", "relation": relation, **_SLOTS}
         if value is not None:
             made |= {"kind": "sum_related", "value": of_each(value)}
-        return made | ({"where": of_each(where)} if where is not None else {})
+        if where is not None:
+            made["where"] = _asked_for_yes(of_each(where))
+        return made
 
     def over_members(self, node) -> dict | None:
         """The calls that the engine knows about a relation."""
@@ -215,25 +250,17 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
                 raise CompileError(f"two rules have the name {rule['name']}")
             rules[rule["name"]] = {**rule, "kind": kind, "address": address}
     rules |= {rule["name"]: rule | {"address": rule["name"]} for rule in own}
-    names = _Names(rules)
     tables = ("units", "parameters", "derived", "relations")
     compiled: dict[str, list] = {table: [] for table in tables}
     for rule in own:
         if rule["kind"] in _RELATIONS:
             relations[rule["name"]] = rule | {"address": rule["name"]}
-    for address, rule in relations.items():
-        made = {"name": address, "arity": 2}
-        if "derived_relation" in rule:
-            name = rule["derived_relation"]["source_relation"]
-            source = f"{address.partition('#')[0]}#relation.{name}"
-            if source not in relations:
-                source = rules.get(name, {"address": name})["address"]
-            [version] = rule["versions"]
-            predicate = names.tree(_tree(str(version["formula"])))
-            made["derivation"] = {"source_relation": source, **_SLOTS}
-            made["derivation"]["predicate"] = predicate
-        compiled["relations"].append(made)
+
+    def names_of(rule: Mapping) -> _Names:
+        return _Names(rules, relations, rule["address"].partition("#")[0])
+
     for name, rule in rules.items():
+        names = names_of(rule)
         if (table := names.table(name)) != "relations":
             made = {
                 "name": name,
@@ -252,6 +279,18 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
                 last = made["versions"][-1]
                 made |= {key: last[key] for key in ("semantics", "expr")}
             compiled[table].append(made)
+    for address, rule in list(relations.items()):
+        made = {"name": address, "arity": 2}
+        if "derived_relation" in rule:
+            # The engine knows an address, and the short name of a list of this file.
+            name, names = rule["derived_relation"]["source_relation"], names_of(rule)
+            own_list = f"{names.home}#relation.{name}"
+            source = own_list if own_list in relations else name
+            [version] = rule["versions"]
+            predicate = _asked_for_yes(names.tree(_tree(str(version["formula"]))))
+            made["derivation"] = {"source_relation": source, **_SLOTS}
+            made["derivation"]["predicate"] = predicate
+        compiled["relations"].append(made)
     by_address = {item.get("id"): item for table in compiled.values() for item in table}
     for target, value in sets.items():
         gives = by_address[value]

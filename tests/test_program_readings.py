@@ -16,6 +16,7 @@ from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import MANUAL, RELATION, Program, _usd
 
 HERE = f"reading {MANUAL}/root#out: "
+HOME = f"{MANUAL}/root#relation.member_of_home"
 
 
 @pytest.fixture
@@ -158,26 +159,137 @@ def test_the_record_that_a_name_is_read_on_counts(
 
     assert _reads(program, monkeypatch, on_the_home) == [
         f"reading {MANUAL}/root#pay: its version of 2026-01-01 reads counted_pay (asked "
-        "of each member_of_home), member_of_home (a relation) for the assembler, and "
-        "counted_pay (asked) for the engine"
+        f"of each {HOME}), {HOME} (a relation) for the assembler, and counted_pay "
+        "(asked) for the engine"
     ]
 
 
 def test_both_have_the_same_relations(program: Program, monkeypatch) -> None:
-    here = f"{MANUAL}/root#relation."
+    child = f"{MANUAL}/root#relation.child_of_home"
 
     def renamed(rules: dict) -> None:
-        name = rules["member_of_home"]["name"] = f"{here}child_of_home"
+        name = rules["member_of_home"]["name"] = child
         rules["pay"]["versions"][-1]["expr"]["relation"] = name
 
     assert _reads(program, monkeypatch, renamed) == [
         f"reading {MANUAL}/root#pay: its version of 2026-01-01 reads counted_pay (asked "
-        "of each member_of_home), member_of_home (a relation) for the assembler, and "
-        "child_of_home (a relation), counted_pay (asked of each child_of_home) for the "
-        "engine",
-        f"reading {here}member_of_home: the engine has no such relation",
-        f"reading {here}child_of_home: the engine has it, and no file states it",
+        f"of each {HOME}), {HOME} (a relation) for the assembler, and counted_pay (asked "
+        f"of each {child}), {child} (a relation) for the engine",
+        f"reading {HOME}: the engine has no such relation",
+        f"reading {child}: the engine has it among its relations, and no file states it",
     ]
+
+
+def test_a_relation_with_the_name_of_a_rule_is_seen(
+    program: Program, monkeypatch
+) -> None:
+    def another(compiled: dict) -> Compiled:
+        compiled["program"]["relations"].append({"name": "cap", "arity": 2})
+        return Compiled(compiled)
+
+    monkeypatch.setattr(program_stand_in, "Program", another)
+    assert program.reasons() == [
+        "reading cap: the engine has it among its relations, and no file states it"
+    ]
+
+
+def _two_homes(program: Program, relation: dict = RELATION) -> None:
+    """Another file has a list of the same name."""
+
+    people = _usd("people_pay", "sum(member_of_home.counted_pay)")
+    program.file("kin", relation, people)
+    program.map(roots=("root", "kin"))
+
+
+def test_two_plain_lists_of_one_name_are_compared_by_their_addresses(
+    program: Program, monkeypatch
+) -> None:
+    _two_homes(program)
+    kin = HOME.replace("/root#", "/kin#")
+
+    def the_other(rules: dict) -> None:
+        rules["pay"]["versions"][-1]["expr"]["relation"] = kin
+
+    assert _reads(program, monkeypatch, lambda rules: None) == []
+    assert _reads(program, monkeypatch, the_other) == [
+        f"reading {MANUAL}/root#pay: its version of 2026-01-01 reads counted_pay (asked "
+        f"of each {HOME}), {HOME} (a relation) for the assembler, and counted_pay (asked "
+        f"of each {kin}), {kin} (a relation) for the engine"
+    ]
+
+
+def _filter_of(name: str) -> dict:
+    body = {"arity": 2, "source_relation": HOME}
+    body |= {"slot_entities": ["Person", "Household"]}
+    versions = [{"effective_from": "2026-01-01", "formula": "adult"}]
+    kind = {"kind": "derived_relation", "derived_relation": body}
+    return {"name": name, **kind, "versions": versions}
+
+
+def test_two_lists_of_one_name_are_refused_if_one_is_a_filter(program: Program) -> None:
+    _two_homes(program, _filter_of("member_of_home"))
+    kin = HOME.replace("/root#", "/kin#")
+    assert (
+        f"scope member_of_home: {kin} and {HOME} have one name, and one of them is a "
+        "filter: it needs a name of its own"
+    ) in program.reasons()
+
+
+@pytest.mark.parametrize("asked", ["counted_pay", "kin_pay"])
+def test_a_list_of_an_imported_file_is_compared_by_its_address(
+    program: Program, asked: str
+) -> None:
+    """The engine finds it only if a rule of an imported file is added up. Otherwise it
+    counts a list that no file has."""
+
+    kin_pay = _usd("kin_pay", "asked", entity="Person")
+    program.file("kin", {**RELATION, "name": "kin"}, kin_pay)
+    adds = _usd("adds", f"sum(kin.{asked})")
+    program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
+    kin = f"{MANUAL}/kin#relation.kin"
+    each = f"{asked} (asked of each "
+    assert program.reasons() == (
+        []
+        if asked == "kin_pay"
+        else [
+            f"reading {MANUAL}/root#adds: its version of 2026-01-01 reads {each}{kin}), "
+            f"{kin} (a relation) for the assembler, and {each}kin), kin (a relation) for "
+            "the engine",
+            "reading kin: the engine has it among its relations, and no file states it",
+        ]
+    )
+
+
+OTHER = f"{MANUAL}/root#relation.other"
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (lambda grown: None, None),
+        (
+            lambda grown: grown["derivation"].update(source_relation=OTHER),
+            f"it filters {HOME} for the assembler, and {OTHER} for the engine",
+        ),
+        (
+            lambda grown: grown["derivation"].update(predicate=_asks("case")),
+            "its formula reads adult (asked) for the assembler, and case (asked) for the "
+            "engine",
+        ),
+        (
+            lambda grown: grown.pop("derivation"),
+            "it's a filter for only one of the two",
+        ),
+    ],
+)
+def test_a_filter_is_compared_too(
+    program: Program, monkeypatch, change: Callable, why: str | None
+) -> None:
+    lists = RELATION, {**RELATION, "name": "other"}, _filter_of("grown")
+    program.file("root", _usd("out", "asked"), *lists)
+    refused = _reads(program, monkeypatch, lambda rules: change(rules["grown"]))
+    grown = f"reading {MANUAL}/root#relation.grown: "
+    assert refused == ([] if why is None else [grown + why])
 
 
 def test_the_older_engine_may_drop_one_first_day(program: Program, monkeypatch) -> None:
@@ -190,3 +302,23 @@ def test_the_older_engine_may_drop_one_first_day(program: Program, monkeypatch) 
     [reason] = _reads(program, monkeypatch, undated("out"))
     assert reason.startswith(f"{HERE}its versions are 2020-01-01 to 2025-12-31; ")
     assert reason.endswith("and no first day to no last day for the engine")
+
+
+def test_nothing_else_may_lose_a_day(program: Program, monkeypatch) -> None:
+    """Not a rule with a last day, and not a parameter."""
+
+    aside = _usd("aside", "asked")
+    aside["versions"][0]["effective_to"] = "2026-12-31"
+    cap = _rule("cap", None, "Money", "5", kind="parameter", unit="USD")
+    program.file("root", _usd("out", "asked + cap"), cap, aside)
+
+    def undated(rules: dict) -> None:
+        rules["aside"].update(versions=[])
+        rules["cap"]["versions"][0]["effective_from"] = "2026-02-01"
+
+    assert _reads(program, monkeypatch, undated) == [
+        f"reading {MANUAL}/root#cap: its versions are 2026-01-01 to no last day for the "
+        "assembler, and 2026-02-01 to no last day for the engine",
+        f"reading {MANUAL}/root#aside: its versions are 2026-01-01 to 2026-12-31 for the "
+        "assembler, and no first day to no last day for the engine",
+    ]

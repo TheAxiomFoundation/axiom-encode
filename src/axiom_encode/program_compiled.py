@@ -46,7 +46,8 @@ _SECONDS = 900
 _ROOTS = "AXIOM_RULESPEC_REPO_ROOTS"
 _FORMAT = 2
 PARAMETER, DERIVED, RELATION = "parameters", "derived", "relations"
-#: What somebody has to answer. The compiled program has no table of these.
+#: What somebody has to answer. No table of the program has these; the engine may list
+#: them in the file's metadata, which nothing here reads.
 INPUT = "inputs"
 
 #: What a field may hold. One that may be ``None`` may also be missing.
@@ -305,7 +306,8 @@ def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
             _check(filters, _FILTER, "a filter")
             source = RELATION, filters["source_relation"]
             # The engine drops the days of a filter.
-            yield _version({}, [source, *_parts(filters["predicate"], ("filter",))])
+            predicate = filters["predicate"]
+            yield _version({}, [source, *_parts(predicate, ("filter",))], predicate)
         return
     versions = rule.get("versions", [])
     for version in versions:
