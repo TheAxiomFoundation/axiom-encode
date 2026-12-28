@@ -1,7 +1,7 @@
 name: Trial, the program files of rulespec-us and the engine's reading
 
 # A trial on a branch of its own, never merged. It compares each rule of the program files
-# with what the engine for published programs has read, and prints counts only.
+# with what the engine for published programs has read, and prints counts only, faster now.
 
 on:
   push:

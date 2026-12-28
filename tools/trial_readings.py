@@ -18,9 +18,13 @@ root, composer, engine = (Path(one).resolve() for one in sys.argv[1:4])
 SIDES = re.compile(r"reads (.*) for the assembler, and (.*) for the engine$")
 
 
-def payload(target: str) -> dict:
+def file_of(target: str) -> Path:
     place, _, page = target.partition(":")
-    file = root / place / f"{page}.yaml"
+    return root / place / f"{page}.yaml"
+
+
+def payload(target: str) -> dict:
+    file = file_of(target)
     return yaml.safe_load(file.read_bytes()) or {} if file.is_file() else {}
 
 
@@ -78,7 +82,10 @@ for file in sorted((root / "programs").rglob("*.yaml")):
     except CompileError:
         count["refused"] = 1
     else:
-        modules = pa.index_modules(root, sorted(files))
+        # Only the files that the program loads.
+        modules = {
+            one: pa._read_module(root, file_of(one), one, {}) for one in files
+        }
         every = pa._load(sorted(one for one in files if one in modules), modules, Years())
         count["rules"] = sum(
             rule.kind in ("parameter", "derived")
