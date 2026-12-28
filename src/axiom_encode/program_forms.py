@@ -1,9 +1,14 @@
-"""The forms that a file may have if a program loads it: a closed list.
+"""How a law file may be written, and which forms it may have if a program loads it.
 
-The engine reads more than the assembler follows. This list says what a file may hold
-without understanding any of it: which keys, which kind of value under each, and one body
-for each version. A form that isn't here is refused with its file and its rule. What a
-formula reads, and on which days, the engine is asked itself (``program_readings``).
+PyYAML reads the files for the assembler, and the engine has another reader. A sign that
+the two may take for different things isn't followed: the file isn't read any further, and
+no request may have it in its pool.
+
+The engine also reads more forms than the assembler follows. A closed list says what a
+file may hold, without understanding any of it: which keys, which kind of value under
+each, and one body for each version. A form that isn't here is refused with its file and
+its rule. What a formula reads, and on which days, the engine is asked itself
+(``program_readings``).
 """
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ from datetime import date
 from typing import Any
 
 import yaml
+
+from axiom_encode.yaml_serialization import is_yaml12_core_non_string
 
 #: Why another form is refused.
 NOT_FOLLOWED = "the assembler doesn't follow it, so no program loads the file"
@@ -53,95 +60,76 @@ _BODY = ("formula", "values")
 _TEXTS = ("entity", "dtype", "period", "unit", "indexed_by")
 _NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
-#: The formulas without quotes that PyYAML and the engine read alike.
-_BARE = re.compile(r"true|false|0|[1-9][0-9]*", re.ASCII)
+#: Words without quotes that aren't text, and that both readers take for the same.
+_ALIKE = re.compile(
+    r"|~|true|false|\d{4}-\d{2}-\d{2}|-?((0|[1-9]\d*)(\.\d*)?|\.\d+)", re.ASCII
+)
+#: The engine rounds a number with more digits.
+_DIGITS = 15
 _TEXT = "tag:yaml.org,2002:str"
 
 
-class _RuleFile(yaml.SafeLoader):
-    """A YAML file as PyYAML reads it, and what in it the engine reads in another way."""
+#: The engine's reader is built on libyaml, and so is this one.
+_LIBYAML = getattr(yaml, "CSafeLoader", None)
 
-    def __init__(self, text: bytes) -> None:
-        super().__init__(text)
-        self.signs: list[str] = []
 
-    def compose_node(self, parent: Any, index: Any) -> Any:  # type: ignore[override]
-        event = self.peek_event()
-        node = super().compose_node(parent, index)
+class NotRead(ValueError):
+    """Why a law file isn't read."""
+
+
+def _not_read(sign: str, at: yaml.Event | yaml.Node) -> NotRead:
+    line = at.start_mark.line + 1
+    return NotRead(
+        f"{sign} in line {line}: PyYAML and the engine may read it in two ways"
+    )
+
+
+class _LawFile(_LIBYAML or yaml.SafeLoader):
+    def construct_mapping(self, node: Any, deep: bool = False) -> dict:
+        made = super().construct_mapping(node, deep)
+        if len(made) < len(node.value):
+            raise _not_read("a key that is there twice, in the table", node)
+        return made
+
+
+def _refuse_other_writing(text: bytes) -> None:
+    file, inside = _LawFile(text), []
+    while file.check_event():
+        event = file.get_event()
+        if isinstance(event, yaml.CollectionStartEvent):
+            inside.append(event.anchor)
+        elif isinstance(event, yaml.CollectionEndEvent):
+            inside.pop()
         if isinstance(event, yaml.AliasEvent):
-            return node  # Both put the same thing there, and it has been looked at.
-        if event.tag is not None:
-            self.signs.append(f"the tag {event.tag}")
-        if isinstance(node, yaml.MappingNode):
-            keys = [str(key.value) for key, _ in node.value]
-            twice = sorted({key for key in keys if keys.count(key) > 1})
-            self.signs += [f"the key {key} twice" for key in twice]
-            self.signs += ["the merge key <<"] * ("<<" in keys)
-        return node
+            if event.anchor in inside:  # It would stand in itself.
+                raise _not_read(f"the alias *{event.anchor}", event)
+        elif getattr(event, "tag", None) is not None:
+            raise _not_read(f"the tag {event.tag}", event)
+        elif isinstance(event, yaml.ScalarEvent) and event.implicit[0]:
+            tag = file.resolve(yaml.ScalarNode, event.value, event.implicit)
+            if not _alike(event.value, tag == _TEXT):
+                raise _not_read(f"{event.value} without quotes", event)
 
 
-def _day_as_written(file: _RuleFile, node: yaml.Node) -> date | str:
-    """PyYAML would make a date of other spellings, and stop at a day that isn't one."""
-
-    text = file.construct_scalar(node)
-    return date.fromisoformat(text) if _DAY.fullmatch(text) and is_a_day(text) else text
-
-
-_RuleFile.add_constructor("tag:yaml.org,2002:timestamp", _day_as_written)
+def _alike(word: str, a_text: bool) -> bool:
+    if a_text:
+        return not is_yaml12_core_non_string(word)
+    # A merge key isn't here either.
+    return bool(_ALIKE.fullmatch(word)) and sum(map(str.isdigit, word)) <= _DIGITS
 
 
-def _under(node: Any, key: str) -> list[Any]:
-    if not isinstance(node, yaml.MappingNode):
-        return []
-    return [value for name, value in node.value if name.value == key]
-
-
-def _items(node: Any, key: str) -> list[Any]:
-    lists = (one for one in _under(node, key) if isinstance(one, yaml.SequenceNode))
-    return [item for one in lists for item in one.value]
-
-
-def _bare_formulas(file: Any) -> Iterator[tuple[str, str]]:
-    """The formulas that aren't text. Only the nodes say how a word is written."""
-
-    for rule in _items(file, "rules"):
-        for version in _items(rule, "versions"):
-            for formula in _under(version, "formula"):
-                word = formula.value if isinstance(formula, yaml.ScalarNode) else None
-                if word is None or formula.tag != _TEXT and not _BARE.fullmatch(word):
-                    name = "".join(str(one.value) for one in _under(rule, "name"))
-                    said = "a list or a table" if word is None else word
-                    yield name, f"a formula that isn't text ({said})"
-
-
-def load_law_file(
-    text: bytes,
-) -> tuple[Any, tuple[tuple[str, str], ...], frozenset[str]]:
-    """What a file says for PyYAML, and (rule, form) of each form that isn't on the list.
-    A form of the file itself has no rule. Then every name that a rule of the file may
-    have: no program loads a file with such a form, but a reader may mean it.
+def load_law_file(text: bytes) -> tuple[Any, tuple[tuple[str, str], ...]]:
+    """What a file says, and (rule, form) of each form that isn't on the list. A form of
+    the file itself has no rule. The names of such a file still count: no program loads
+    it, but a reader may mean it.
     """
 
-    file = _RuleFile(text)
-    try:
-        if (node := file.get_single_node()) is None:
-            return None, (), frozenset()
-        named = [
-            name for rule in _items(node, "rules") for name in _under(rule, "name")
-        ]
-        # Before PyYAML makes values of the nodes: it follows a merge key there.
-        shown = [*(("", sign) for sign in file.signs), *_bare_formulas(node)]
-        data = file.construct_document(node)
-    finally:
-        file.dispose()
-    names = {str(name.value) for name in named}
-    if isinstance(data, Mapping):
-        shown += _other_forms(data)
-        rules = data.get("rules")
-        for rule in rules if isinstance(rules, list) else ():
-            # A merge key gives a rule its name for PyYAML alone.
-            names |= {str(rule.get("name"))} if isinstance(rule, Mapping) else set()
-    return data, tuple(dict.fromkeys(shown)), frozenset(names)
+    if _LIBYAML is None:
+        raise NotRead("this PyYAML is built without libyaml, on which the engine reads")
+    _refuse_other_writing(text)
+    data = yaml.load(text, Loader=_LawFile)  # noqa: S506 - a SafeLoader
+    shown = _other_forms(data) if isinstance(data, Mapping) else ()
+    return data, tuple(dict.fromkeys(shown))
 
 
 def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
@@ -188,7 +176,13 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
     if not isinstance(pair, list) or not all(isinstance(one, str) for one in pair):
         yield f"a value of {kind}.arguments that isn't a list of texts"
     if "versions" not in RULES[kind]:
+        if not body:
+            yield f"no {kind}"
         return
+    if not versions:
+        yield "no version"
+    if "indexed_by" in rule and not any("values" in one for one in versions):
+        yield "an index without a table"
     stated = [key for one in versions if isinstance(one, Mapping) for key in one]
     if all(body in stated for body in _BODY):
         yield "a formula and a table in one rule"
@@ -205,6 +199,8 @@ def _of_a_version(version: Mapping[Any, Any]) -> Iterator[str]:
         day = version.get(key, "0001-01-01")
         if not isinstance(day, str) or not is_a_day(day):
             yield f"a value of {key} that isn't a day in quotes"
+    if not isinstance(version.get("formula", ""), str | int):
+        yield "a formula that isn't text"
     if not isinstance(version.get("values", {}), Mapping):
         yield "values that aren't a table"
     # False and 0 are formulas.

@@ -337,7 +337,8 @@ rules:
 - {name: cap, kind: parameter, dtype: &money Money, unit: &usd USD,
    versions: [{effective_from: &day '2026-01-01', formula: &five 5}]}
 - {name: rates, kind: parameter, dtype: *money, unit: *usd, indexed_by: size,
-   versions: [{effective_from: *day, values: &table {1: 5, 2: 7}}]}
+   versions: [{effective_from: *day, values: &table
+     {1: 5, 2: 7., 3: .5, 4: -1.50, 5: -0, 6: 123456789.012345}}]}
 - {name: more, kind: parameter, dtype: *money, unit: *usd, indexed_by: size,
    versions: [{effective_from: *day, values: *table}]}
 - {name: again, kind: parameter, dtype: *money, unit: *usd,
@@ -350,7 +351,8 @@ rules:
 def test_an_alias_gives_the_engine_what_yaml_gives(
     program: Program, real_program_tools, real_assembled_composer
 ) -> None:
-    """A text, a number and a mapping, against the same page without aliases."""
+    """A text, a number and a mapping, against the same page as PyYAML writes it: with
+    no alias, and each number in the usual way."""
 
     page = program.file("root", _usd("out", "asked"))
     program.map()
