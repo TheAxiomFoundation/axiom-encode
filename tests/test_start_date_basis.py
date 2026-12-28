@@ -3464,7 +3464,7 @@ def test_a_day_first_date_with_of_needs_a_four_digit_year(text, value):
         ("Paid on the 15th day of April, 1957.", date(1957, 4, 15)),
         ("Paid on the 1st day of Aug. 1952.", date(1952, 8, 1)),
         # The month-first date in the same text is still read.
-        ("Presidential Policy Directive 21 of February 12, 2013", date(2013, 2, 12)),
+        ("under Policy Directive 21 of February 12, 2013", date(2013, 2, 12)),
         # Without "of" the two-digit year is read, as before.
         ("Rev. 18 Nov 25 MTL 22/25", date(2025, 11, 18)),
     ],
