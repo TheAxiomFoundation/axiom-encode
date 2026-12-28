@@ -1,0 +1,112 @@
+name: Trial, the findings of two versions over the rule files
+
+# A trial on a branch of its own, never merged. It prints counts only.
+
+on:
+  push:
+    branches: [claude/trial-findings-of-two-versions]
+    paths:
+      - .github/workflows/trial-findings.yml
+
+permissions:
+  contents: read
+
+jobs:
+  findings:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        piece: ["us 0/200", "us 1/200", others]
+    timeout-minutes: 300
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: fba82e9800fea63211fd5922c6887c4405f8037f
+          path: after
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: b319fb4bcbbb87bd03eb654b4cab36f37578a1a3
+          path: before
+          persist-credentials: false
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-1.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Install locked dependencies
+        working-directory: after
+        run: |
+          set -euo pipefail
+          cmp uv.lock ../before/uv.lock
+          uv python install 3.13
+          uv sync --locked --python 3.13 --extra dev
+
+      - name: Check out the scripts of this branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: trial
+          persist-credentials: false
+          sparse-checkout: tools
+
+      # The last commit of the corpus that holds the stored rows in Git.
+      - name: Check out the stored rows of the law
+        run: |
+          set -euo pipefail
+          git init -q law
+          git -C law remote add origin https://github.com/TheAxiomFoundation/axiom-corpus.git
+          git -C law sparse-checkout set --no-cone /data/corpus/provisions/
+          git -C law fetch -q --depth 1 --filter=blob:none origin ba45e8bb95ce0ec688b22ea312124c1989ad011a
+          git -C law checkout -q --detach ba45e8bb95ce0ec688b22ea312124c1989ad011a
+          du -sh law/data
+
+      - name: Compare
+        env:
+          PIECE: ${{ matrix.piece }}
+        run: |
+          set -euo pipefail
+          run() {
+            after/.venv/bin/python -I trial/tools/trial_findings.py "$GITHUB_WORKSPACE/$1" \
+              "$RUNNER_TEMP/rulespec-$2" "$GITHUB_WORKSPACE/law" "$3" "$RUNNER_TEMP/$4" ${5:-}
+          }
+          compare() {
+            git clone -q --depth 1 "https://github.com/TheAxiomFoundation/rulespec-$1.git" "$RUNNER_TEMP/rulespec-$1"
+            git -C "$RUNNER_TEMP/rulespec-$1" rev-parse HEAD
+            date -u +%H:%M:%S
+            run before "$1" "$2" before.jsonl
+            date -u +%H:%M:%S
+            run after "$1" "$2" after.jsonl
+            date -u +%H:%M:%S
+            after/.venv/bin/python -I trial/tools/trial_compare.py "$RUNNER_TEMP/before.jsonl" "$RUNNER_TEMP/after.jsonl"
+          }
+          if [ "$PIECE" = others ]; then
+            for one in ca nz uk us-ca; do compare "$one" 0/10; done
+          else
+            compare ${PIECE% *} "${PIECE#* }"
+          fi
+          case "$PIECE" in
+            "us 0/"*)
+              echo "Control: the same files, and each demand that an entry could take away is gone."
+              part="${PIECE#* 0/}"
+              run after us "0/$((part * 1))" few.jsonl
+              run after us "0/$((part * 1))" none.jsonl control
+              after/.venv/bin/python -I trial/tools/trial_compare.py "$RUNNER_TEMP/few.jsonl" "$RUNNER_TEMP/none.jsonl"
+              ;;
+          esac
