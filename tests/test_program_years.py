@@ -32,6 +32,7 @@ from tests.test_program_assemble_joins import (
     _reader,
     _since,
     _usd,
+    _yes,
 )
 
 FIRST = ("2025-10-01", "2026-09-30")
@@ -441,12 +442,12 @@ def test_what_an_older_version_reads_has_begun_when_it_applies_again(
             "source_relation": "member_of_home",
             "slot_entities": ["Person", "Household"],
         },
-        "versions": [{"effective_from": "2026-07-01", "formula": "adult"}],
+        "versions": [{"effective_from": "2026-07-01", "formula": "is_grown"}],
     }
-    more = [_rule("out", "Household", "Integer", "between + 1")]
-    program.file(
-        "root", RELATION, grown, count(through), *(more if through == "between" else [])
-    )
+    more = [_yes("is_grown", "adult", entity="Person")]
+    if through == "between":
+        more.append(_rule("out", "Household", "Integer", "between + 1"))
+    program.file("root", RELATION, grown, count(through), *more)
     program.map()
     assert program.reasons() == [
         f"rule grown: {MANUAL}/root#grown begins on 2026-07-01, and "

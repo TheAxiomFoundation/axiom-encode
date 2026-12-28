@@ -261,12 +261,13 @@ def test_the_order_of_a_tax_unit_is_refused_with_the_relations_name(
     count = _rule("out", "TaxUnit", "Integer", "len(person_of_return)")
     program.file("root", people, count)
     program.map()
-    [reason] = program.reasons()
-    assert reason == (
+    assert program.reasons() == [
         f"people person_of_return: {MANUAL}/root#person_of_return names TaxUnit and "
         "Person in this order, which axiom-compose can't hand on to the engine, so "
-        "the program can't count its people"
-    )
+        "the program can't count its people",
+        f"reading {MANUAL}/root#out: it's about a TaxUnit, and the engine looks for "
+        f"that among the Person entries of {MANUAL}/root#relation.person_of_return",
+    ]
 
 
 def test_a_count_on_somebody_elses_record_is_refused(program: Program) -> None:
@@ -366,7 +367,11 @@ def test_no_output_rests_on_a_rule_about_a_thing(
     why = (
         f"rule worth: {MANUAL}/root#worth is about {entity}, and an output rests on it"
     )
-    assert program.reasons() == [f"{why}{ONLY}"]
+    assert program.reasons() == [
+        f"name worth: {MANUAL}/root#half reads {MANUAL}/root#worth on Household, and "
+        f"it's about {entity}: a read across entities needs an encoded aggregation",
+        f"{why}{ONLY}",
+    ]
 
     # Asked for itself, it is refused too. Loaded only, it changes nothing.
     program.map(outputs=("worth",))
@@ -428,11 +433,12 @@ def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) 
             "source_relation": f"{MANUAL}/home#relation.member_of_home",
             "slot_entities": ["Person", "Household"],
         },
-        "versions": [{"effective_from": "2026-01-01", "formula": "adult"}],
+        "versions": [{"effective_from": "2026-01-01", "formula": "grown"}],
     }
+    grown = _yes("grown", "adult", entity="Person")
     count = _rule("out", "Household", "Integer", "len(grown_people)")
     program.file("home", RELATION)
-    program.file("root", adults, count, imports=("home",))
+    program.file("root", adults, grown, count, imports=("home",))
     program.map()
     result = program.assemble()
     assert result.refusals == []
@@ -441,7 +447,7 @@ def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) 
 
     # The engine keeps the filter's formula and drops its days.
     adults["versions"][0]["effective_to"] = "2026-06-30"
-    program.file("root", adults, count, imports=("home",))
+    program.file("root", adults, grown, count, imports=("home",))
     assert program.reasons() == [
         f"rule grown_people: {MANUAL}/root#grown_people is a filter with a last day, "
         "2026-06-30, and the engine goes on counting after it: the rule that counts "
@@ -450,14 +456,14 @@ def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) 
     del adults["versions"][0]["effective_to"]
 
     adults["derived_relation"]["source_relation"] = f"{MANUAL}/gone#relation.other"
-    program.file("root", adults, count, imports=("home",))
+    program.file("root", adults, grown, count, imports=("home",))
     assert any("filters a relation that no loaded" in r for r in program.reasons())
 
     adults["derived_relation"].update(
         source_relation=f"{MANUAL}/home#relation.member_of_home",
         slot_entities=["Person", "TaxUnit"],
     )
-    program.file("root", adults, count, imports=("home",))
+    program.file("root", adults, grown, count, imports=("home",))
     assert any("don't relate the same two" in r for r in program.reasons())
 
 

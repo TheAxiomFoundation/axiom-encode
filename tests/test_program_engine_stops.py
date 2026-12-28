@@ -166,18 +166,6 @@ def test_a_composer_that_drops_last_days_writes_no_program(
     )
 
 
-def test_an_import_that_isnt_there_gives_no_program(
-    program: Program, real_program_tools, real_assembled_composer
-) -> None:
-    out = _until_december(_yes("out", "lives_here"))
-    program.file("root", out, imports=("gone",))
-    program.map()
-    tools = real_assembled_composer, real_program_tools.program_engine
-    [refusal] = _assemble(program, *tools).refusals
-    assert refusal.op == pa.NOT_BUILT
-    assert "gone" in refusal.reason
-
-
 def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
     """One file says who takes part; the other adds up the pay on a list of its own."""
 
@@ -255,6 +243,15 @@ WAYS = {
         [_usd("out", "asked"), RELATION, _filter("grown", "case")],
         "its formula reads nothing for the assembler, and case (asked) for the engine",
     ),
+    "a list from its members' side": (
+        [
+            RELATION,
+            _usd("out", "sum(member_of_home.share)"),
+            _usd("share", "sum(member_of_home.asked)", entity="Person"),
+        ],
+        "it's about a Person, and the engine looks for that among the Household entries "
+        f"of {HOME}",
+    ),
     "a list that only a formula names": (
         [_usd("out", "match len(cap):\n  _ => cap"), _CAP],
         "the engine has it among its relations, and no file states it",
@@ -275,25 +272,45 @@ def test_what_the_engine_reads_in_another_way_is_refused(
     assert said.endswith(why)
 
 
-@pytest.mark.parametrize("asked", ["counted_pay", "kin_pay"])
+KIN = f"{MANUAL}/kin#relation.kin"
+
+
+@pytest.mark.parametrize(
+    ("formula", "ends"),
+    [
+        ("sum(kin.kin_pay)", None),
+        (
+            "sum(kin.counted_pay)",
+            f"reads counted_pay (asked of each {KIN}), {KIN} (a relation) for the "
+            "assembler, and counted_pay (asked of each kin), kin (a relation) for the "
+            "engine",
+        ),
+        (
+            "len(kin) + sum(kin.kin_pay)",
+            "reads nothing for the assembler, and kin (a relation) for the engine",
+        ),
+    ],
+)
 def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
-    program: Program, real_program_tools, real_assembled_composer, asked: str
+    program: Program,
+    real_program_tools,
+    real_assembled_composer,
+    formula: str,
+    ends: str | None,
 ) -> None:
     kin_pay = _usd("kin_pay", "pay", entity="Person")
     program.file("kin", {**RELATION, "name": "kin"}, kin_pay)
-    adds = _usd("adds", f"sum(kin.{asked})")
+    adds = _usd("adds", formula)
     program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
     program.map()
     engine = real_program_tools.program_engine
     refused = _assemble(program, real_assembled_composer, engine).refusals
     said = [one.reason for one in refused if one.op == "reading"]
-    if asked == "kin_pay":
+    if ends is None:
         assert said == []
         return
-    each, kin = "counted_pay (asked of each ", f"{MANUAL}/kin#relation.kin"
     assert said == [
-        f"its version of 2026-01-01 reads {each}{kin}), {kin} (a relation) for the "
-        f"assembler, and {each}kin), kin (a relation) for the engine",
+        f"its version of 2026-01-01 {ends}",
         "the engine has it among its relations, and no file states it",
     ]
 

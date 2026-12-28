@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,8 @@ import yaml
 
 from axiom_encode import program_assemble as pa
 from axiom_encode import program_build
-from axiom_encode.program_forms import NOT_FOLLOWED
+from axiom_encode.program_compiled import CompileError
+from axiom_encode.program_forms import NOT_FOLLOWED, load_law_file
 from tests.program_stand_in import TOOLS, without_the_tools  # noqa: F401
 from tests.test_program_assemble import _rule
 from tests.test_program_assemble_check import COMMIT
@@ -33,12 +35,16 @@ def program(tmp_path: Path, monkeypatch) -> Program:
 def _only_these(program: Program, monkeypatch, *forms: str) -> None:
     """These are refused, and no tool is started."""
 
+    starts = []
+
     def started(*_: object) -> None:
-        raise AssertionError("a tool was started")
+        starts.append("a tool")
+        raise CompileError("a tool was started")
 
     with monkeypatch.context() as patch:
         patch.setattr(program_build, "compile_program", started)
         refused = [one for one in program.assemble().refusals if one.op == "form"]
+    assert starts == []
     assert [f"{one.slot}: {one.reason}" for one in refused] == [
         f"{form}: {NOT_FOLLOWED}" for form in forms
     ]
@@ -120,13 +126,94 @@ def test_what_a_file_says_about_its_sources_is_no_reason(
     says = {"type": kind, "target": "us:statutes/1/1"}
     about = {"name": "says", "kind": "source_relation", "source_relation": says}
     program.file("root", _usd("out", "asked"), about)
-    assert not [one for one in program.reasons() if one.startswith("form")]
+    assert program.reasons() == []
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_an_entity_that_is_no_text_is_refused_by_its_name(
+    program: Program, monkeypatch, read: bool
+) -> None:
+    aside = _usd("aside", "asked", entity=["Household"])
+    program.file("root", _usd("out", "aside" if read else "asked"), aside)
+    form = f"{ROOT}#aside: an entity that isn't one word"
+    _only_these(program, monkeypatch, form)
+
+
+@pytest.mark.parametrize(
+    "day",
+    [
+        "+2026-01-01",
+        " 2026-01-01",
+        "2026-1-1",
+        "26-01-01",
+        "2026-02-30",
+        "0000-01-01",
+        "2026-01-01T00:00:00",
+        20260101,
+        "\uff12\uff10\uff12\uff16-01-01",
+    ],
+)
+@pytest.mark.parametrize("key", ["effective_from", "effective_to", "from", "to"])
+def test_a_day_in_another_form_is_refused(
+    program: Program, monkeypatch, key: str, day: object
+) -> None:
+    out = _usd("out", "asked")
+    out["versions"][0] |= {key: day}
+    program.file("root", out)
+    form = f"{ROOT}#out: a day that isn't written like 2026-01-31"
+    _only_these(program, monkeypatch, form)
+
+
+@pytest.mark.parametrize(
+    ("day", "right"),
+    [("2026-01-01", True), ("2026-01-01 00:00:00", False), ("20260101", False)],
+)
+def test_a_day_without_quotes_has_the_same_form(day: str, right: bool) -> None:
+    text = f"rules: [{{name: a, versions: [{{effective_from: {day}}}]}}]"
+    assert (load_law_file(text.encode())[1] == ()) is right
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda text: f"{text}<<: {{inputs: []}}\n",
+        lambda text: text.replace("entity: Household", "entity: 'Household # one'"),
+    ],
+)
+def test_a_file_with_such_a_form_may_be_the_one_that_a_reader_means(
+    program: Program, change: Callable[[str], str]
+) -> None:
+    """Without the form, two files have the amount, and nobody says which one is meant."""
+
+    page = "us-xx/manual/one-page"
+    program.file("one", _usd("pay", "5"), page=page)
+    two = program.file("two", _usd("pay", "9"), page=page)
+    program.file("root", _usd("out", "pay"), page=page)
+    [reason] = program.reasons()
+    assert f"{MANUAL}/one and {MANUAL}/two both work it out" in reason
+    two.write_text(change(two.read_text()))
+    [reason] = program.reasons()
+    assert reason.startswith(
+        f"open pay: read by {ROOT}#out, and nothing answers it: {MANUAL}/one and "
+        f"{MANUAL}/two may work it out, and nobody can tell, because {MANUAL}/two has "
+    )
+
+
+def test_an_import_that_nobody_has_read_is_refused(
+    program: Program, monkeypatch
+) -> None:
+    program.file("root", _usd("out", "asked"), imports=("gone",))
+    with monkeypatch.context() as patch:
+        starts = []
+        patch.setattr(program_build, "compile_program", starts.append)
+        [refused] = program.assemble().refusals
+    assert (refused.op, refused.slot, starts) == ("form", f"{MANUAL}/gone", [])
 
 
 def test_a_word_of_the_formulas_is_no_output(program: Program) -> None:
     program.file("root", _usd("period_start", "asked"))
     program.map(outputs=("period_start",))
-    why = "is a word of the formulas, so no answer could read the rule"
+    why = "is a word of the formula language, and the assembler takes no such name"
     assert f"output period_start: {why}" in program.reasons()
 
 

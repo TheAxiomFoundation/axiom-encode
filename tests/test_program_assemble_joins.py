@@ -798,6 +798,9 @@ def test_what_a_parameter_reads_is_read_too(program: Program) -> None:
     assert reason.endswith("is a parameter, which belongs to nobody, and reads base")
 
 
+PEOPLE = "len(counted_people) * 10"
+
+
 def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program: Program,
 ) -> None:
@@ -819,13 +822,32 @@ def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program.file(
         "root",
         filtered("counted_people", "hidden"),
-        _usd("out", "len(counted_people) * 10"),
+        _usd("out", PEOPLE),
         imports=("home",),
     )
     program.map(roots=("root", "aside"), outputs=("out", "aside"))
     [reason] = program.reasons()
     assert reason.startswith(f"open hidden: read by {MANUAL}/root#counted_people")
     write_facts(program.root, {**FACTS, "hidden": ("Person", "yes or no")})
+    # The engine for published programs takes no answer that only a filter reads.
+    [reason] = program.reasons()
+    assert f"only the filter {MANUAL}/root#counted_people reads it" in reason
+    seen = _yes("seen", "hidden", entity="Person")
+    counted, out = filtered("counted_people", "seen"), _usd("out", PEOPLE)
+    program.file("root", counted, seen, out, imports=("home",))
+    write_facts(program.root, {**FACTS, "hidden": ("Person", "yes or no")})
+    assert program.reasons() == []
+
+
+def test_a_rule_of_the_same_file_is_about_its_readers_entity(program: Program) -> None:
+    pay = _usd("pay", "counted_pay", entity="Person")
+    program.file("root", _usd("out", "pay"), pay)
+    program.map()
+    assert (
+        f"name pay: {MANUAL}/root#out reads {MANUAL}/root#pay on Household, and it's "
+        "about Person: a read across entities needs an encoded aggregation"
+    ) in program.reasons()
+    program.file("root", RELATION, _usd("out", "sum(member_of_home.pay)"), pay)
     assert program.reasons() == []
 
 

@@ -68,9 +68,11 @@ class _Names:
     """The rules of the program, and how a formula of the file ``home`` refers to each."""
 
     def __init__(
-        self, rules: Mapping[str, Mapping], relations: dict[str, dict], home: str
+        self, rules: Mapping[str, Mapping], relations: Mapping[str, dict], home: str
     ) -> None:
         self.rules, self.relations, self.home = rules, relations, home
+        #: The names for which the engine makes a relation without a file.
+        self.made: set[str] = set()
 
     def counted(self, name: str, *fields: str) -> str:
         """The address of the relation that the engine takes for ``name``: that of this
@@ -86,10 +88,10 @@ class _Names:
         ):
             ends = f"#relation.{name}"
             found = [one for one in self.relations if one.endswith(ends)]
-        if len(found) != 1:
-            self.relations.setdefault(name, {"name": name, "address": name})
-            return name
-        return found[0]
+        if len(found) == 1:
+            return found[0]
+        self.made.add(name)
+        return name
 
     def table(self, name: str) -> str | None:
         rule = self.rules.get(name)
@@ -242,7 +244,8 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
             mark = "relation." if kind in _RELATIONS else ""
             address = f"{target}#{mark}{rule['name']}"
             if kind == "source_relation":
-                sets[rule[kind]["target"]] = rule[kind]["value"]
+                if rule[kind]["type"] == "sets":
+                    sets[rule[kind]["target"]] = rule[kind]["value"]
                 continue
             if mark:
                 relations[address] = {**rule, "address": address}
@@ -256,8 +259,12 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
         if rule["kind"] in _RELATIONS:
             relations[rule["name"]] = rule | {"address": rule["name"]}
 
+    made_up: set[str] = set()
+
     def names_of(rule: Mapping) -> _Names:
-        return _Names(rules, relations, rule["address"].partition("#")[0])
+        names = _Names(rules, relations, rule["address"].partition("#")[0])
+        names.made = made_up
+        return names
 
     for name, rule in rules.items():
         names = names_of(rule)
@@ -279,7 +286,7 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
                 last = made["versions"][-1]
                 made |= {key: last[key] for key in ("semantics", "expr")}
             compiled[table].append(made)
-    for address, rule in list(relations.items()):
+    for address, rule in relations.items():
         made = {"name": address, "arity": 2}
         if "derived_relation" in rule:
             # The engine knows an address, and the short name of a list of this file.
@@ -291,6 +298,7 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
             made["derivation"] = {"source_relation": source, **_SLOTS}
             made["derivation"]["predicate"] = predicate
         compiled["relations"].append(made)
+    compiled["relations"] += [{"name": name, "arity": 2} for name in sorted(made_up)]
     by_address = {item.get("id"): item for table in compiled.values() for item in table}
     for target, value in sets.items():
         gives = by_address[value]

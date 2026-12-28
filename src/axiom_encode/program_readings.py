@@ -16,6 +16,10 @@ the address that the assembler took: that of the rule's own file, or else the on
 a loaded file has. The engine may count another one, or one that no file has. A list that
 filters another one has to filter that one, and to read the same names of each member.
 
+The engine looks for a rule's own record in one of the two entries of a list, whatever
+the list's file says about them. For everything that the program's own rules rest on, that
+has to be the entry of the rule's entity.
+
 A difference refuses the program, and says both sides. It doesn't say which one is right.
 
 The engine for published programs (axiom-rules-engine 98af0dce) drops the first day of a
@@ -35,6 +39,7 @@ from axiom_encode.program_assemble import (
     Refusal,
     Rule,
     _address,
+    _own_entity,
     _relation_of,
 )
 from axiom_encode.program_compiled import (
@@ -216,6 +221,50 @@ def _of_a_relation(program: Program, rule: Rule, names: _Names) -> Iterator[str]
         yield f"its formula {why}"
 
 
+def _items(rule: Rule) -> set[Item]:
+    """Where the program may have a rule. The engine keeps a parameter with a formula
+    among the derived rules."""
+
+    if rule.kind in _RELATIONS:
+        return {(RELATION, _address(rule))}
+    return {(table, rule.name) for table in _TABLES} if rule.kind in _RULES else set()
+
+
+def _from_the_other_side(
+    program: Program, rule: Rule, item: Item, names: _Names
+) -> Iterator[str]:
+    """Each list in which the engine looks for the rule's record among the members. One
+    that doesn't say whom it relates is refused as a whole."""
+
+    own = _own_entity(rule)
+    pairs = {
+        _address(one): one.members
+        for homes in names.relations.values()
+        for one in homes
+    }
+    slots = [slot for version in program.versions(item) for slot in version.slots]
+    for relation, place, _ in dict.fromkeys(slots):
+        pair = pairs.get(relation)
+        entry = dict(enumerate(pair or ())).get(place)
+        if pair is not None and entry != own:
+            yield (
+                f"it's about a {own}, and the engine looks for that among the {entry} "
+                f"entries of {relation}"
+            )
+
+
+def _rests_on(program: Program, start: Iterable[Item]) -> set[Item]:
+    """What these rules rest on, through any of their versions."""
+
+    found: set[Item] = set()
+    left = [*start]
+    while left:
+        if (item := left.pop()) not in found:
+            found.add(item)
+            left += [read for one in program.versions(item) for read in one.reads]
+    return found
+
+
 def other_readings(
     program: Program, loaded: Loaded, own: Collection[Item]
 ) -> list[Refusal]:
@@ -242,7 +291,14 @@ def other_readings(
         for (_, address), rule in sorted(stated.items())
         for why in _of_a_relation(program, rule, names)
     ]
-    known = {*stated, *own} | {(table, one.name) for table in _TABLES for one in rules}
+    rests_on = _rests_on(program, {*own} & {*program.items()})
+    found += [
+        (item[1] if item[0] == RELATION else rule.ref, why)
+        for rule in every
+        for item in _items(rule) & rests_on
+        for why in _from_the_other_side(program, rule, item, names)
+    ]
+    known = {*own}.union(*map(_items, every))
     found += [
         (name, f"the engine has it among its {table}, and no file states it")
         for table, name in sorted({*program.items()} - known)

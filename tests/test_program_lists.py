@@ -160,6 +160,16 @@ def test_two_entries_of_the_script_have_two_names(program: Program) -> None:
 # --- a person's household -----------------------------------------------------------
 
 
+def _other_side(rule: str) -> str:
+    """What the engine for published programs makes of a person who asks for the home."""
+
+    home = f"{MANUAL}/{rule.partition('#')[0]}#relation.member_of_home"
+    return (
+        f"reading {MANUAL}/{rule}: it's about a Person, and the engine looks for that "
+        f"among the Household entries of {home}"
+    )
+
+
 def test_a_persons_answer_that_rests_on_the_household_is_refused(
     program: Program,
 ) -> None:
@@ -171,37 +181,41 @@ def test_a_persons_answer_that_rests_on_the_household_is_refused(
         f"people member_of_home: {MANUAL}/root#out asks for the Household of a Person, "
         "the engine finds none if nobody states one, and the program has no stop for "
         "that: ask about the Household instead, with a rule that counts the Person in "
-        f"{MANUAL}/root#member_of_home"
+        f"{MANUAL}/root#member_of_home",
+        _other_side("root#out"),
     ]
 
 
 def test_somebody_who_was_counted_in_a_household_has_one(program: Program) -> None:
+    """So the program needs no stop for that. But this engine doesn't find the home."""
+
     asks = _yes("passes", "count_where(member_of_home, barred) == 0", entity="Person")
     out = _yes("out", "count_where(member_of_home, passes) > 0")
     program.file("root", RELATION, asks, out)
     program.map()
     write_facts(program.root, {"barred": ("Household", "yes or no")})
-    assert program.reasons() == []
+    assert program.reasons() == [_other_side("root#passes")]
 
     # Also when another rule about the same person asks for the household.
     deep = _yes("deep", "passes", entity="Person")
     out = _yes("out", "count_where(member_of_home, deep) > 0")
     program.file("root", RELATION, asks, deep, out)
-    assert program.reasons() == []
+    assert program.reasons() == [_other_side("root#passes")]
 
     out = _yes("out", "count_where(member_of_home, passes) > 0")
     # Nobody can tell in which of two relations the person was counted.
     guest = _of("guest_of_home", "Person", "Household")
     both = _yes("out", "count_where(member_of_home, passes) > len(guest_of_home)")
     program.file("root", RELATION, guest, asks, both)
-    [reason] = program.reasons()
+    [reason, _] = program.reasons()
     assert reason.startswith(f"people member_of_home: {MANUAL}/root#passes asks for")
 
     # Through a relation of the second file nobody may be stated.
     program.file("kin", RELATION, asks)
     program.file("root", RELATION, out, imports=("kin",))
-    [reason] = program.reasons()
+    [reason, other] = program.reasons()
     assert reason.startswith(f"people member_of_home: {MANUAL}/kin#passes asks for the")
+    assert other == _other_side("kin#passes")
 
 
 def test_a_filter_that_asks_another_relation_is_refused(program: Program) -> None:
@@ -224,10 +238,8 @@ def test_a_filter_that_asks_another_relation_is_refused(program: Program) -> Non
     program.file("root", RELATION, guest, grown, _yes("out", "len(grown_people) > 0"))
     program.map()
     write_facts(program.root, {"barred": ("Household", "yes or no")})
-    [reason] = program.reasons()
-    assert reason.startswith(
-        f"people guest_of_home: {MANUAL}/root#grown_people asks for the Household"
-    )
+    why = f"people guest_of_home: {MANUAL}/root#grown_people asks for the Household"
+    assert [one for one in program.reasons() if one.startswith(why)]
 
 
 def test_people_under_another_word_have_no_stop(program: Program) -> None:

@@ -235,29 +235,59 @@ def test_two_lists_of_one_name_are_refused_if_one_is_a_filter(program: Program) 
     ) in program.reasons()
 
 
-@pytest.mark.parametrize("asked", ["counted_pay", "kin_pay"])
+KIN = f"{MANUAL}/kin#relation.kin"
+
+
+@pytest.mark.parametrize(
+    ("formula", "differs"),
+    [
+        ("sum(kin.kin_pay)", None),
+        (
+            "sum(kin.counted_pay)",
+            f"reads counted_pay (asked of each {KIN}), {KIN} (a relation) for the "
+            "assembler, and counted_pay (asked of each kin), kin (a relation) for the "
+            "engine",
+        ),
+        (
+            "len(kin) + sum(kin.kin_pay)",
+            "reads nothing for the assembler, and kin (a relation) for the engine",
+        ),
+    ],
+)
 def test_a_list_of_an_imported_file_is_compared_by_its_address(
-    program: Program, asked: str
+    program: Program, formula: str, differs: str | None
 ) -> None:
     """The engine finds it only if a rule of an imported file is added up. Otherwise it
     counts a list that no file has."""
 
     kin_pay = _usd("kin_pay", "asked", entity="Person")
     program.file("kin", {**RELATION, "name": "kin"}, kin_pay)
-    adds = _usd("adds", f"sum(kin.{asked})")
+    adds = _usd("adds", formula)
     program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
-    kin = f"{MANUAL}/kin#relation.kin"
-    each = f"{asked} (asked of each "
     assert program.reasons() == (
         []
-        if asked == "kin_pay"
+        if differs is None
         else [
-            f"reading {MANUAL}/root#adds: its version of 2026-01-01 reads {each}{kin}), "
-            f"{kin} (a relation) for the assembler, and {each}kin), kin (a relation) for "
-            "the engine",
+            f"reading {MANUAL}/root#adds: its version of 2026-01-01 {differs}",
             "reading kin: the engine has it among its relations, and no file states it",
         ]
     )
+
+
+def test_the_engine_has_to_look_on_the_readers_side_of_a_list(
+    program: Program,
+) -> None:
+    """It takes the second entry for the reader. Here a person asks for the home."""
+
+    share = _usd("share", "sum(member_of_home.asked)", entity="Person")
+    program.file("root", RELATION, _usd("out", "sum(member_of_home.share)"), share)
+    assert program.reasons() == [
+        f"reading {MANUAL}/root#share: it's about a Person, and the engine looks for "
+        f"that among the Household entries of {HOME}"
+    ]
+    # Nothing rests on it here.
+    program.file("root", RELATION, _usd("out", "len(member_of_home) * asked"), share)
+    assert program.reasons() == []
 
 
 OTHER = f"{MANUAL}/root#relation.other"
