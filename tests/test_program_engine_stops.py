@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -390,7 +391,8 @@ rules:
 - {name: cap, kind: parameter, dtype: &money Money, unit: &usd USD,
    versions: [{effective_from: &day '2026-01-01', formula: &five 5}]}
 - {name: rates, kind: parameter, dtype: *money, unit: *usd, indexed_by: size,
-   versions: [{effective_from: *day, values: &table {1: 5, 2: 7}}]}
+   versions: [{effective_from: *day, values: &table
+     {1: 5, 2: 7., 3: .5, 4: -1.50, 5: -0, 6: 123456789.012345}}]}
 - {name: more, kind: parameter, dtype: *money, unit: *usd, indexed_by: size,
    versions: [{effective_from: *day, values: *table}]}
 - {name: again, kind: parameter, dtype: *money, unit: *usd,
@@ -401,29 +403,70 @@ rules:
 """
 
 
+def _compiled(program: Program, text: str, composer: Path, engine: Path) -> dict:
+    """The compiled rules of a program with this text as its page."""
+
+    program.file("root", _usd("out", "asked")).write_text(text)
+    program.map()
+    assembly = _assemble(program, composer, engine)
+    assert assembly.refusals == []
+    file = program.root.parent / "program.yaml"
+    file.write_bytes(assembly.text)
+    made = compile_program(program.root, file, Tools(composer, engine))
+    return {item: made.rule(item) for item in made.items()}
+
+
 def test_an_alias_gives_the_engine_what_yaml_gives(
     program: Program, real_program_tools, real_assembled_composer
 ) -> None:
-    """A text, a number and a mapping, against the same page without aliases."""
+    """A text, a number and a mapping, against the same page as PyYAML writes it: with
+    no alias, and each number in the usual way."""
 
-    page = program.file("root", _usd("out", "asked"))
-    program.map()
     engine = real_program_tools.program_engine
     plain = yaml.dump(yaml.safe_load(ALIASED), Dumper=_Plain)
     assert "*" in ALIASED and "*" not in plain
-    built = []
-    for text in (ALIASED, plain):
-        page.write_text(text)
-        assembly = _assemble(program, real_assembled_composer, engine)
-        assert assembly.refusals == []
-        file = program.root.parent / "program.yaml"
-        file.write_bytes(assembly.text)
-        made = compile_program(
-            program.root, file, Tools(real_assembled_composer, engine)
-        )
-        built.append({item: made.rule(item) for item in made.items()})
-    assert built[0] == built[1]
-    assert len(built[0]) > 5
+    built, again = (
+        _compiled(program, text, real_assembled_composer, engine)
+        for text in (ALIASED, plain)
+    )
+    assert built == again
+    assert len(built) > 5
+
+
+#: The first rule is one of rulespec-ca.
+BARE = """
+format: rulespec/v1
+module: {source_verification: {corpus_citation_path: us-xx/manual/root}}
+rules:
+- name: bc428_2025_bracket_1_rate
+  kind: parameter
+  dtype: Rate
+  source: CRA BC428 2025 Part A column 1 line 5 gives the rate as 5.06%
+  versions:
+  - effective_from: '2026-01-01'
+    formula: 0.0506
+- {name: five, kind: parameter, dtype: Rate,
+   versions: [{effective_from: '2026-01-01', formula: 5.0}]}
+- {name: whole, kind: parameter, dtype: Money, unit: USD,
+   versions: [{effective_from: '2026-01-01', formula: 5}]}
+- {name: out, kind: derived, entity: Household, dtype: Money, period: Month,
+   unit: USD, versions: [{effective_from: '2026-01-01',
+   formula: whole * five * bc428_2025_bracket_1_rate}]}
+"""
+
+
+def test_a_number_without_quotes_is_the_same_formula(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    quoted = re.sub(r"formula: ([0-9.]+)", r"formula: '\1'", BARE)
+    assert quoted.count("formula: '") == 3
+    engine = real_program_tools.program_engine
+    built, again = (
+        _compiled(program, text, real_assembled_composer, engine)
+        for text in (BARE, quoted)
+    )
+    assert built == again
+    assert len(built) > 3
 
 
 @pytest.mark.usefixtures("with_filters")

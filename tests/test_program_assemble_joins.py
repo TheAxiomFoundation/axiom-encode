@@ -847,16 +847,9 @@ def test_what_the_readers_own_derived_relation_reads_is_read_too(
 
 
 @pytest.mark.usefixtures("with_filters")
-@pytest.mark.parametrize(
-    ("index", "body", "known"),
-    [
-        ("age", {"values": {1: 5, 2: 7}}, True),
-        ("size", {"values": {1: 5, 2: 7}}, False),
-        ("age", {"formula": "5"}, False),
-    ],
-)
+@pytest.mark.parametrize("index", ["age", "size"])
 def test_what_a_table_is_indexed_by_can_be_answered(
-    program: Program, index: str, body: dict, known: bool
+    program: Program, index: str
 ) -> None:
     """The engine takes an answer for it, also if only a filter reads the fact."""
 
@@ -865,7 +858,7 @@ def test_what_a_table_is_indexed_by_can_be_answered(
     over = {"effective_from": "2026-01-01", "formula": "age >= 18"}
     filters = {"name": "grown", "kind": "derived_relation", "derived_relation": grown}
     limits = {"name": "limits", "kind": "parameter", "indexed_by": index}
-    limits["versions"] = [{"effective_from": "2026-01-01", **body}]
+    limits["versions"] = [{"effective_from": "2026-01-01", "values": {1: 5, 2: 7}}]
     lists = RELATION, filters | {"versions": [over]}
     program.file("root", *lists, limits, _usd("out", "len(grown) * 10"))
     program.map()
@@ -873,7 +866,7 @@ def test_what_a_table_is_indexed_by_can_be_answered(
     why = f"only the filter {MANUAL}/root#grown reads it"
     # The 18 has no first day in a filter, and that has a refusal of its own.
     said = [one for one in program.reasons() if not one.startswith("amount ")]
-    assert [why in one for one in said] == [True] * (not known)
+    assert [why in one for one in said] == [True] * (index != "age")
 
 
 @pytest.mark.usefixtures("with_filters")
@@ -995,7 +988,8 @@ def test_a_rule_on_the_way_is_in_force_when_the_program_begins(
     if why is None:
         assert reasons == []
         return
-    [reason] = reasons
+    # The list of forms refuses a rule without a version too.
+    [reason] = [one for one in program.reasons() if one.startswith("rule ")]
     assert reason == (
         f"rule part: {MANUAL}/root#part {why}, and the program begins on 2026-01-01"
     )

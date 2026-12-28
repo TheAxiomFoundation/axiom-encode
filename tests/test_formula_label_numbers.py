@@ -214,9 +214,17 @@ def encoder_analysis(candidate, cases):
     )
 
 
-def test_encoder_output_stays_refused():
-    # The formula is right, but the 1 of "for every $1" is still demanded.
+def test_encoder_output_passes():
+    # The formula is right, and no part of it stands for the 1 of "for every $1".
     analysis = encoder_analysis(MODULE, yaml.safe_load(CASES))
+    assert not analysis.issues
+
+
+def test_encoder_output_with_an_inexact_rate_stays_refused():
+    # As a float, this rate is 0.35 too.
+    candidate = MODULE.replace('"0.35"', '"0.34999999999999999"')
+    assert candidate != MODULE
+    analysis = encoder_analysis(candidate, yaml.safe_load(CASES))
     assert sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id in {
         issue.check for issue in analysis.issues
     }

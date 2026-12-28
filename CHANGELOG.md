@@ -1,3 +1,9 @@
+## 0.2.2580
+
+- Let encode write a new module for a register page (#3414)
+- Run CI on 16 ordinary and three real-engine groups (#3400)
+- Leave out hold rows below a held row of the same source in a scope-all hold list (#3441)
+
 ## 0.2.2579
 
 - Export the ready members of a package assigned to another person (#3442)
