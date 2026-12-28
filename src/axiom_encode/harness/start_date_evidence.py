@@ -78,7 +78,9 @@ only when one of six bases holds, computed by code from
 
 * ``printed``: the unit text, or the start-date proof evidence of the same
   rule, prints the date; not in a manual whose words around the date speak
-  against a start on it (:func:`_words_deny_start`);
+  against a start on it (:func:`_words_deny_start`), and not only as the last day
+  of something or behind a title that does not say what the date is
+  (:func:`_prints_no_start`);
 * ``heading``: the unit's witnessed publisher heading states it in the
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
@@ -741,8 +743,9 @@ class StartDateEvidence:
     checked as a new candidate's.
 
     ``replaced_module`` is the module of main that a reviewed replacement
-    replaces (the replacement promotion only, and only while the signed
-    manifest can label the start; ``None`` everywhere else). A start with no
+    replaces (the replacement promotion, only while the signed manifest can
+    label the start, and a local replacement trial, which signs nothing;
+    ``None`` everywhere else). A start with no
     basis of its own may then have the basis ``carried``
     (:func:`replacement_carry_refusal`).
 
@@ -2196,6 +2199,12 @@ _EFFECTIVE_DATE_BEHIND = re.compile(
 )
 
 
+def _one_space(text: str) -> str:
+    """``text`` with one space for white space, and a line break for a blank line."""
+
+    return re.sub(r"\s+", lambda run: "\n" if run[0].count("\n") > 1 else " ", text)
+
+
 def _words_deny_start(text: str, places: Iterable[int]) -> bool:
     """Whether the words in front of a date, printed at ``places``, deny a start.
 
@@ -2208,16 +2217,259 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
 
     kinds = set()
     for place in places:
-        before = re.sub(
-            r"\s+",
-            lambda run: "\n" if run[0].count("\n") > 1 else " ",
-            text[max(0, place - _LABEL_WINDOW) : place],
-        )
+        before = _one_space(text[max(0, place - _LABEL_WINDOW) : place])
         if _NOT_BEFORE_DAY.search(before) or _EFFECTIVE_DATE_BEHIND.match(text, place):
             return False
         found = _FRONT_OF_DAY.search(before)
         kinds.add(found and found.lastgroup)
     return None not in kinds and ("end" in kinds or kinds == {"since", "event"})
+
+
+# The last day of something, in the words directly in front of its date, in every
+# document class: "through September 30, 2009", and an end verb with the last day of
+# a month: "shall expire not later than December 31, 2028" (7 U.S.C. 2015(o)(7)(D)).
+# What follows starts on the next day. Another end can be the first day of the rule
+# behind it, so it is not read here: "before January 1, 2026", "expires July 1,
+# 2025". Nor is a deadline ("shall, not later than ..., establish").
+_THROUGH_DAY = re.compile(
+    r"(?<!\bnot )\b(?:through|thru)(?: and including)? (?:the )?\Z", re.IGNORECASE
+)
+_ENDS_ON_DAY = re.compile(
+    r"\b(?:expires?|terminates?|sunsets?|ceases?|ends?)"
+    r"(?: to (?:be effective|have effect|apply))?"
+    r"(?: on(?: or before)?| by| (?:no|not) later than)? (?:the )?\Z"
+    r"|(?<=\band )ending(?: on)? \Z",
+    re.IGNORECASE,
+)
+# "The grant does not automatically expire December 31, 2028."
+_NEGATED_VERB = re.compile(r"\b(?:not|never|cannot)(?: \w+)?\s*\Z", re.IGNORECASE)
+# "The period beginning January 1, 2024 and ending December 31, 2025."
+_PERIOD_BEGINS = re.compile(
+    r"\b(?:beginning|commencing|starting)\b[^.;:\n]*\Z", re.IGNORECASE
+)
+# "Tax years that end December 31, 1995 and thereafter" begins a rule.
+_YEARS_THAT_END = re.compile(
+    r"\b(?:years?|quarters?|months?|periods?)\b[^.;:\n]*\Z", re.IGNORECASE
+)
+_GOES_ON_BEHIND_DAY = re.compile(
+    # The printed date itself, in one of its forms.
+    r"(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
+    r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+(?:day\s+)?of)?\s+[A-Za-z]+\.?,?\s+\d{2,4}"
+    r"|\d+[/-]\d+[/-]\d+)"
+    r"\s*(?:,\s*)?(?:\(\s*)?(?:and|or)\s+"
+    r"(?:(?:thereafter|later|after|afterwards?|beyond|subsequently)\b"
+    r"|(?:for\s+|in\s+)?(?:each|every|any|all|subsequent|succeeding|following|later)\s+"
+    r"(?:\w+\s+){0,3}?(?:years?|quarters?|months?|periods?)\b)",
+    re.IGNORECASE,
+)
+
+
+def _recurs_in(text: str, value: date) -> bool:
+    """Whether ``text`` names the day of ``value`` as a day of each year."""
+
+    day = rf"{_month_alternatives(value.month)}\s+0?{value.day}\b"
+    return bool(
+        re.search(
+            rf"\b(?:each|every|annual(?:ly)?)\s+(?:\w+\s+){{0,3}}?{day}"
+            rf"|{day}\s+(?:of\s+)?(?:each|every)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _is_last_day(text: str, place: int, value: date) -> bool:
+    """Whether the words in front of ``value``, printed at ``place``, make it a last day."""
+
+    month_ends = value.day == calendar.monthrange(value.year, value.month)[1]
+    before = _one_space(text[max(0, place - _LAST_DAY_WINDOW) : place])
+    near = before[-_LABEL_WINDOW:]
+    if _THROUGH_DAY.search(near):
+        # "Each July 1 beginning July 1, 2023, through July 1, 2027": a start.
+        last = not _recurs_in(before, value)
+    else:
+        end = _ENDS_ON_DAY.search(near) if month_ends else None
+        front = "" if end is None else before[: len(before) - len(end[0])]
+        last = (
+            end is not None
+            and not _NEGATED_VERB.search(front)
+            and (
+                not end[0].lower().startswith("ending")
+                or bool(_PERIOD_BEGINS.search(front))
+            )
+            and not (
+                _YEARS_THAT_END.search(front) and _GOES_ON_BEHIND_DAY.match(text, place)
+            )
+        )
+    return last
+
+
+# A line that holds only a title or the number of a document, and behind it a date
+# that no word explains: "IM-65 July 12, 2023" (the day of a memo; the rule of memo
+# IM-143 of December 5, 2022 starts on January 1, 2023), "2271 Definition of a Resource
+# 07/01/97", "BEM 400 7 of 77 ASSETS BPB 2026-002 1-1-2026", "Executive Order 14389
+# of February 20, 2026". A date alone on its line, as the head of a table column, or
+# in front of a title is not such a line.
+_DATE_ON_LINE = re.compile(
+    r"(?<![\w/\-])(?:[A-Z][A-Za-z]{2,8}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
+    r"|\d{1,2}(?:st|nd|rd|th)?\s+[A-Z][A-Za-z]{2,8}\.?,?\s+\d{4}"
+    r"|\d{1,4}[/-]\d{1,2}[/-]\d{1,4})"
+    r"(?![\w/\-])"
+)
+_TITLE_WORD = re.compile(
+    r"[(\"'#]?(?:[A-Z][\w&.'/\-:()]*|\d[\w.\-]*)[)\"',:]?|[&|:;,\-]"
+)
+_SMALL_WORDS = frozenset(
+    "a an the and or of in for to with by on at from under".split()
+)
+_TITLE_WORDS = 24
+_PAGE_OF_LINE = re.compile(r"\s*Page \d+(?: of \d+)?\W*\Z")
+
+
+def _is_title(words: Sequence[str]) -> bool:
+    """Whether the words in front of a date are a title or the number of a document."""
+
+    words = [word for word in words if word not in {";", ",", "|", "-", ":", "("}]
+    small = [word.lower() in _SMALL_WORDS for word in words]
+    if not 0 < len(words) <= _TITLE_WORDS or small[0]:
+        return False
+    # "Order 14389 of February 20, 2026", but not "Payment Standards for October 1".
+    if words[-1] == "of" and (words[-2][0].isdigit() or words[-2] == "Memorandum"):
+        words = words[:-1]
+        small = small[:-1]
+    return (
+        not small[-1]
+        # "Paid July 1, 2024" is a sentence without its verb, "(1) July 1, 2029;" an
+        # item of a list whose words stand above it.
+        and (
+            len(words) > 1
+            or words == ["Memorandum"]
+            or bool(re.search(r"[A-Z].*\d", words[0]))
+        )
+        and all(
+            is_small or _TITLE_WORD.fullmatch(w) for w, is_small in zip(words, small)
+        )
+    )
+
+
+# A word of the line that says what a date is.
+_SAYS_WHAT_THE_DATE_IS = re.compile(
+    r"\b(?:r\.|(?:effective|eff|effect|operative|force|valid|applicable"
+    r"|revis\w+|rev|reissued?|issued?|issue|amended|amendments?"
+    r"|adopted|updated?|dated?|published|approved|enacted|begin\w*|start\w*|commenc\w+"
+    r"|as of|since|after|until|through|thru|before|expires?|ends?|ending)(?=\W|\Z))",
+    re.IGNORECASE,
+)
+# The head of a table column that says it for the line below ("Form and Effective
+# Date"). Not "before" or "after", which a sentence above the stamp can hold.
+_HEAD_SAYS_WHAT_THE_DATE_IS = re.compile(
+    r"\b(?:effective|eff|operative|revis\w+|rev|reissued?|issued?|issue|dates?"
+    r"|begin\w*|start\w*)(?=\W|\Z)",
+    re.IGNORECASE,
+)
+# "October 1, 2025, to September 30, 2026", also over a line break: a period.
+_PERIOD_GOES_ON = re.compile(
+    rf"\s*(?:,\s*)?(?:(?i:to|through|thru|until)\s+|[-\u2013\u2014]\s*){_DATE_ON_LINE.pattern}"
+)
+# The number of a notice directly in front of its day, wherever it stands: the memos of
+# Missouri ("IM-50 September 23, 2024 ; IM-81 September 21, 2023"), the bulletins of
+# Michigan ("BPB 2026-002 1-1-2026"), the change notices of North Carolina ("Change
+# #6-20XX July 12, 2021 D. Receives ..."; the manual calls the day a revised date), and
+# the page heads of the Arkansas manuals ("4420 Household Goods SNAP Manual 10/01/08
+# The following items ..."). A mention of such a notice in a sentence gives its day too.
+_NOTICE_NUMBER = re.compile(
+    r"(?:\b(?i:change)\s+(?i:notice\s+|no\.?\s+)?#?\s*[\dX]{1,3}(?:\s?[-\u2010-\u2013]\s?|\s)"
+    r"[\dX]{4}"
+    # A year of two digits only behind "#" or "No.": "the limits change 10-24".
+    r"|\b(?i:change)\s+(?i:notice\s+)?(?:#|(?i:no)\b\.?)\s*\d{1,3}\s?[-\u2010-\u2013]\s?\d\d"
+    r"|\bIM\s?[-\u2010-\u2013]\s?\d+|(?:BPB|RFB)\s+\d{4}\s?-\s?\w+)"
+    # The day can stand alone on the next line; see `_is_notice_day`.
+    r"[,;:]?(?:[^\S\n]+\(?|(?P<next_line>\s{1,20}))\Z"
+    r"|\b[A-Z]{2,8}\s*M(?:anual|ANUAL)[,;:]?[^\S\n]+\(?\Z"
+)
+_DATE_WORDS_BEHIND = re.compile(
+    r"(?:\b(?:dates?|with|by|on|in|as|of|the)\b\W*)*\Z", re.IGNORECASE
+)
+
+
+def _is_title_line(text: str, place: int) -> bool:
+    """Whether the line of ``place`` holds only titles, each with a date behind it."""
+
+    start = text.rfind("\n", 0, place) + 1
+    end = text.find("\n", place)
+    end = end if end >= 0 else len(text)
+    line = text[start:end].strip()
+    if len(line) > _TITLE_LINE_LENGTH or text[start:place].rstrip().endswith("|"):
+        return False
+    # A line above that ends a sentence, or behind a blank line, is no column head.
+    above = text[: max(0, start - 1)].rsplit("\n", 1)[-1].rstrip()
+    # Titles and dates in turn: "IM-65 July 12, 2023 ; IM-142 December 2, 2005".
+    *titles, tail = _DATE_ON_LINE.split(_PAGE_OF_LINE.sub("", line))
+    return (
+        bool(titles)
+        # A full stop ends a sentence.
+        and not re.search(r"\w|\.", tail)
+        and all(_is_title(title.split()) for title in titles)
+        and not _SAYS_WHAT_THE_DATE_IS.search(line)
+        and (
+            above.endswith(".")
+            or not _HEAD_SAYS_WHAT_THE_DATE_IS.search(above[-_TITLE_LINE_LENGTH:])
+        )
+    )
+
+
+def _is_notice_day(text: str, place: int) -> bool:
+    """Whether the number of a notice or the head of a manual page stands directly in
+    front of ``place``."""
+
+    front = text[max(0, place - _TITLE_LINE_LENGTH) : place]
+    notice = _NOTICE_NUMBER.search(front)
+    if notice is None:
+        return False
+    if notice["next_line"]:
+        # "Change #02-2024\nOctober 01, 2024": only a day that is alone on its line. A
+        # sentence of the text can also open with a date.
+        date_there = _DATE_ON_LINE.match(text, place)
+        if date_there is None:
+            return False
+        line_end = text.find("\n", date_there.end())
+        rest = text[date_there.end() : line_end if line_end >= 0 else len(text)]
+        if rest.strip().strip(")"):
+            return False
+    # Directly in front, not in a title ("Front End Referrals Change #1-2017").
+    before = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).rstrip()
+    word = before.split()[-1] if before else ""
+    # The last word of the sentence in front says nothing of the date: "The policy is
+    # effective. Change #02-2024 October 01, 2024".
+    ends = word.endswith(".") and word.lower() not in {"r.", "rev.", "eff."}
+    return ends or not _SAYS_WHAT_THE_DATE_IS.search(word)
+
+
+def _says_nothing_of_the_date(text: str, place: int) -> bool:
+    """Whether the date at ``place`` stands behind a bare title or a notice number."""
+
+    date_there = _DATE_ON_LINE.match(text, place)
+    if date_there and _PERIOD_GOES_ON.match(text, date_there.end()):
+        return False
+    return _is_notice_day(text, place) or _is_title_line(text, place)
+
+
+def _prints_last_days_only(text: str, value: date) -> bool:
+    """Whether each place in ``text`` that prints ``value`` makes it a last day."""
+
+    places = list(_printed_date_starts(text, value))
+    return bool(places) and all(_is_last_day(text, p, value) for p in places)
+
+
+def _prints_no_start(text: str, value: date) -> bool:
+    """Whether each place in ``text`` that prints ``value`` makes it a last day or a
+    date behind a title that nothing explains."""
+
+    places = list(_printed_date_starts(text, value))
+    return bool(places) and all(
+        _is_last_day(text, p, value) or _says_nothing_of_the_date(text, p)
+        for p in places
+    )
 
 
 # The label directly in front of a printed date that says what kind of date it
@@ -2528,6 +2780,10 @@ _HEADING_DATED_WORDS = re.compile(
 _NUMBER_RUN = re.compile(r"\d+(?:[./\-]\d+)*", re.ASCII)
 # The longest temporal label with its separators is shorter than this.
 _LABEL_WINDOW = 64
+# How far in front of a last day its year or its period is read.
+_LAST_DAY_WINDOW = 240
+# A longer line is a sentence.
+_TITLE_LINE_LENGTH = 160
 _HEADING_DASHES = str.maketrans(
     {
         **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
@@ -2975,7 +3231,9 @@ CHECK_START_UNSUPPORTED = declare_check(
 
 _BASIS_SITE = "axiom_encode/harness/start_date_evidence.py:start_basis_issues"
 _BASIS_REQUIRES = (
-    "the date is printed in the unit text, or in the evidence text of an "
+    "the date is printed in the unit text, not only as the last day of something or "
+    "behind a title that does not say what the date is, "
+    "or in the evidence text of an "
     "`effective_period` proof atom of the same rule that cites the unit's "
     "requested corpus path and lies outside the unit text (a text inside "
     "it, or an atom of the stored parent of a slice, adds nothing; a month "
@@ -3789,6 +4047,55 @@ def replacement_carry_refusal(
     return None
 
 
+def offered_carried_starts(
+    evidence: StartDateEvidence, source_text: str
+) -> tuple[tuple[str, str, date, date | None], ...]:
+    """The starts of the replaced module that a replacement may write again.
+
+    ``(rule name, field, start, end)`` per start, in the module's order, for each
+    rule whose every start :func:`replacement_carry_refusal` admits in a new
+    module equal to the replaced one. A rule with one refused start is offered
+    nothing: a start is carried only beside every other start and end of its
+    rule. The
+    fields must be ``versions[0].effective_from`` and so on without a gap, the
+    form that the prompt asks for. The new module is checked again with its own
+    bytes. Empty without a replaced module, and for a module that cannot be
+    read.
+    """
+
+    replaced = evidence.replaced_module
+    if replaced is None:
+        return ()
+    try:
+        stated = tuple(_stated_starts(_engine_start_payload(replaced.content)))
+    except (ValueError, yaml.YAMLError):
+        return ()
+    by_rule: dict[int, list[_StatedStart]] = {}
+    for item in stated:
+        by_rule.setdefault(item.rule_index, []).append(item)
+    return tuple(
+        (item.rule_name, item.field, item.start, item.end)
+        for items in by_rule.values()
+        if all(
+            item.field == f"versions[{index}].effective_from"
+            and isinstance(item.start, date)
+            and (item.end is None or isinstance(item.end, date))
+            and replacement_carry_refusal(
+                evidence,
+                source_text=source_text,
+                raw_content=replaced.content,
+                rule_name=item.rule_name,
+                field=item.field,
+                start=item.start,
+            )
+            is None
+            for index, item in enumerate(items)
+        )
+        for item in items
+        if isinstance(item.start, date) and not isinstance(item.end, str)
+    )
+
+
 def replacement_start_bar(
     evidence: StartDateEvidence, source_text: str, rule_name: str, start: str
 ) -> str | None:
@@ -4281,17 +4588,29 @@ def _server_dates(records: Sequence[Any]) -> frozenset[date]:
 
 
 def _prints_start(
-    text: str, value: date, *, prefixes: tuple[str, ...], manual: bool
+    text: str,
+    value: date,
+    *,
+    prefixes: tuple[str, ...],
+    manual: bool,
+    explained: bool = False,
 ) -> bool:
     """Whether a unit text prints ``value`` as a day that can be a start.
 
     Not as the number of a manual section or the date of a register issue, and in
-    a manual not only with words that deny a start (:func:`_words_deny_start`).
+    a manual not only with words that deny a start (:func:`_words_deny_start`). In no
+    text only as the last day of something or, with ``explained`` false, as a date
+    behind a title that nothing explains (:func:`_prints_no_start`). ``explained``: a
+    corpus field says what the day is, and the text only has to print it.
     """
 
     text = without_register_citation_dates(without_manual_numbers(text, prefixes))
     places = list(_printed_date_starts(text, value))
-    return bool(places) and not (manual and _words_deny_start(text, places))
+    return (
+        bool(places)
+        and not (manual and _words_deny_start(text, places))
+        and not (_prints_last_days_only if explained else _prints_no_start)(text, value)
+    )
 
 
 def _unprinted_revision_dates(
@@ -4314,6 +4633,7 @@ def _unprinted_revision_dates(
         reader = {
             "prefixes": manual_prefixes(metadata),
             "manual": is_manual_citation(record.row.citation_path),
+            "explained": True,
         }
         if value is None or _prints_start(unit_text, value, **reader):
             continue
@@ -4899,7 +5219,8 @@ def start_basis(
     page prints it, and has no basis when an effective date overrides it: the
     record then tells a revision date from an effective date. After that, in
     order: ``printed`` (the unit text prints the date, not only as the date of
-    a register issue that it cites, and in a manual its words
+    a register issue that it cites, as the last day of something or behind a bare
+    title, :func:`_prints_no_start`, and in a manual its words
     do not deny a start there, :func:`_words_deny_start`, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
@@ -4924,12 +5245,13 @@ def start_basis(
             return None
     prefixes = evidence.manual_prefixes
     manual = any(map(is_manual_citation, evidence.unit_citation_paths))
-    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
-        excerpt_prints_date(
-            without_register_citation_dates(without_manual_numbers(text, prefixes)),
-            start,
-        )
+    quotes = (
+        without_register_citation_dates(without_manual_numbers(text, prefixes))
         for text in proof_texts
+    )
+    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
+        excerpt_prints_date(text, start) and not _prints_no_start(text, start)
+        for text in quotes
     ):
         return START_BASIS_PRINTED
     if (
@@ -5180,7 +5502,7 @@ def available_start_bases_text(
     """
 
     parts = [
-        "`printed`: a date printed in the unit text (in a manual none that only "
+        "`printed`: a date printed in the unit text (no last day, no bare title line; in a manual none that only "
         "ends something, such as `prior to` a date) or in the evidence text of "
         f"an `{START_DATE_PROOF_KIND}` proof atom of the same rule"
     ]
@@ -5375,6 +5697,28 @@ def start_basis_issues(
                 "metadata, which is no basis while the metadata also states an "
                 "effective date: the effective date dates the text"
                 if overridden
+                else f"{where}: the last day of something in the unit text "
+                "(`through` it, or `expires` on it), which is no start: what follows "
+                "starts on the next day. No other evidence of this unit gives it a "
+                "basis"
+                if (day := _strict_iso_date(start)) is not None
+                and _prints_last_days_only(
+                    without_register_citation_dates(
+                        without_manual_numbers(source_text, evidence.manual_prefixes)
+                    ),
+                    day,
+                )
+                else f"{where}: a date that the unit text prints only behind a title "
+                "or the number of a document, on a line that does not say what the "
+                "date is. It can be the day of a memo, a bulletin or an edition. No "
+                "other evidence of this unit gives it a basis"
+                if day is not None
+                and _prints_no_start(
+                    without_register_citation_dates(
+                        without_manual_numbers(source_text, evidence.manual_prefixes)
+                    ),
+                    day,
+                )
                 else f"{where}: {what} with no basis in this unit's evidence. It "
                 "is not printed in the unit text (or, in a manual, only with "
                 "words that deny a start, such as `prior to`) or in an "
