@@ -1074,6 +1074,9 @@ def _set(loaded: Loaded) -> Loaded:
             why = f"{by[0].ref} sets it to {value}, which is set itself"
         elif _set_kind(old) != _set_kind(new) or old.kind != "derived":
             why = f"{by[0].ref} sets it to {value}, which is another kind of value"
+        elif len({start for start, _ in new.days}) < len(new.days):
+            why = f"{by[0].ref} sets it to {value}, and two versions of that begin on "
+            why += "one day"
         else:
             reads = (new.name,)
             now = replace(
