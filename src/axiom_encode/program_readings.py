@@ -256,9 +256,11 @@ def _from_the_other_side(
                 f"it's about a {own}, and the engine looks for that among the "
                 f"{pair[place]} entries of {relation}"
             )
-    filters = program.rule(item).get("derivation")
-    if filters and (filters["current_slot"], filters["related_slot"]) != (1, 0):
-        yield "the engine doesn't take the members from the first entry of its list"
+    if filters := program.rule(item).get("derivation"):
+        slots = [filters["current_slot"], filters["related_slot"]]
+        if slots != [1, 0]:
+            here = " and ".join(map(str, slots))
+            yield f"the engine takes the entries {here} of its list, and not 1 and 0"
 
 
 def _rests_on(program: Program, start: Iterable[Item]) -> set[Item]:

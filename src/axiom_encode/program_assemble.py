@@ -298,6 +298,8 @@ class Rule:
     source: str | None = None
     #: The relations whose members the formulas count or add up.
     counts: tuple[str, ...] = ()
+    #: What a table is indexed by.
+    index: str | None = None
     #: Where the rule begins in its file; 0 for a rule that stands in none.
     line: int = field(default=0, compare=False)
 
@@ -647,7 +649,8 @@ def _read_module(
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
         data, other_forms = load_law_file(data_bytes)
-    except yaml.YAMLError as exc:
+    except (AttributeError, LookupError, ValueError, yaml.YAMLError) as exc:
+        # PyYAML has no error of its own for a value like ``!!bool maybe``.
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
     data = data or {}
     if not isinstance(data, Mapping):
@@ -699,6 +702,11 @@ def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
 
 
+def _table_index(rule: Mapping[str, Any]) -> str | None:
+    a_table = any(version.get("values") for version in _versions(rule))
+    return _as_text(rule.get("indexed_by")) if a_table else None
+
+
 def _module_rules(
     data: Mapping[str, Any],
     target: str,
@@ -714,7 +722,7 @@ def _module_rules(
             continue
         rules.append(
             Rule(
-                name=raw["name"],
+                name=str(raw["name"]),  # Not ``_AsWritten``, which YAML can't write.
                 kind=str(raw.get("kind") or "derived"),
                 **{key: _as_text(raw.get(key)) for key in _DECLARED + ("unit",)},
                 reads=_rule_reads(raw),
@@ -729,6 +737,7 @@ def _module_rules(
                 members=_relation_members(raw),
                 source=_source_relation(raw),
                 counts=_counted_relations(raw),
+                index=_table_index(raw),
                 line=(lines or {}).get(raw["name"], 0),
             )
         )
@@ -930,21 +939,27 @@ def _need(
     )
 
 
+def _of_nobody(rule: Rule) -> bool:
+    """A parameter, unless it names an entity: the engine then takes it for a rule about
+    that one."""
+
+    return rule.kind == _PARAMETER_KIND and rule.entity in _SCALAR_ENTITIES
+
+
 def _misfits(rule: Rule, need: Need) -> list[str]:
     """Why ``rule`` is not what its readers need; empty when nothing speaks against it."""
 
     found: list[str] = []
-    if rule.kind != _PARAMETER_KIND:
-        if need.entities - {rule.entity}:
-            found.append(
-                f"it is on {rule.entity} and is read on {sorted(need.entities)}: "
-                "a read across entities needs an encoded aggregation"
-            )
-        if need.periods - {rule.period}:
-            found.append(
-                f"it has period {rule.period} and is read with period "
-                f"{sorted(need.periods)}"
-            )
+    if need.entities - {rule.entity} and not _of_nobody(rule):
+        found.append(
+            f"it is on {rule.entity} and is read on {sorted(need.entities)}: "
+            "a read across entities needs an encoded aggregation"
+        )
+    if need.periods - {rule.period} and rule.kind != _PARAMETER_KIND:
+        found.append(
+            f"it has period {rule.period} and is read with period "
+            f"{sorted(need.periods)}"
+        )
     measure = measure_of(rule.dtype, rule.unit)
     for reader, needed in need.measures:
         why = misfit(needed, measure)
@@ -1987,7 +2002,7 @@ def _of_somebody_else(
     """Why a rule of the reader's own file is about somebody else than its reader. The
     engine would work it out on the reader's record."""
 
-    if _is_relation(rule) or rule.kind == _PARAMETER_KIND:
+    if _is_relation(rule) or _of_nobody(rule):
         return None
     need = _need(rule.name, [reader], known, result.relations)
     if not need.entities - {rule.entity}:
@@ -2025,10 +2040,14 @@ def _inputs_of(name: str, loaded: Iterable[Module]) -> dict[str, Rule]:
 
 
 def _only_a_filters(name: str, loaded: Iterable[Module]) -> str | None:
-    """Why nobody can answer a fact that no rule reads, but only a filter."""
+    """Why nobody can answer a fact that no rule reads, but only a filter. The engine
+    does take an answer for what a loaded table is indexed by."""
 
-    readers = [one for module in loaded for one in module.rules if name in one.reads]
+    rules = [rule for module in loaded for rule in module.rules]
+    readers = [rule for rule in rules if name in rule.reads]
     if not readers or not all(map(_is_relation, readers)):
+        return None
+    if any(rule.index == name for rule in rules):
         return None
     return (
         f"only the filter {readers[0].ref} reads it, and the engine for published "

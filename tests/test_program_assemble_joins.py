@@ -844,6 +844,26 @@ def test_what_the_readers_own_derived_relation_reads_is_read_too(
     assert program.reasons() == []
 
 
+@pytest.mark.parametrize("index", ["age", "size"])
+def test_what_a_table_is_indexed_by_can_be_answered(
+    program: Program, index: str
+) -> None:
+    """The engine takes an answer for it, also if only a filter reads the fact."""
+
+    grown = {"arity": 2, "slot_entities": ["Person", "Household"]}
+    grown["source_relation"] = f"{MANUAL}/root#relation.member_of_home"
+    over = {"effective_from": "2026-01-01", "formula": "age >= 18"}
+    filters = {"name": "grown", "kind": "derived_relation", "derived_relation": grown}
+    limits = {"name": "limits", "kind": "parameter", "indexed_by": index}
+    limits["versions"] = [{"effective_from": "2026-01-01", "values": {1: 5, 2: 7}}]
+    lists = RELATION, filters | {"versions": [over]}
+    program.file("root", *lists, limits, _usd("out", "len(grown) * 10"))
+    program.map()
+    write_facts(program.root, {**FACTS, "age": ("Person", "number")})
+    why = f"only the filter {MANUAL}/root#grown reads it"
+    assert [why in one for one in program.reasons()] == [True] * (index != "age")
+
+
 def test_a_filter_asks_about_the_members(program: Program) -> None:
     """The engine would ask the home for its own rule. No file does that, and the
     assembler refuses it."""
@@ -868,6 +888,28 @@ def test_a_filter_asks_about_the_members(program: Program) -> None:
         f"name ok: {MANUAL}/root#people_here reads {MANUAL}/root#ok on Person, and it's "
         "about Household: a read across entities needs an encoded aggregation"
     ) in program.reasons()
+
+
+@pytest.mark.parametrize("entity", [None, "Scalar", "Household", "Person"])
+@pytest.mark.parametrize("home", ["root", "part"])
+def test_a_parameter_that_names_an_entity_is_about_it(
+    program: Program, entity: str | None, home: str
+) -> None:
+    """The engine takes it for a rule about a person, and reads it on the household."""
+
+    pay = _rule("pay", None, "Money", "5", kind="parameter", unit="USD")
+    pay |= {} if entity is None else {"entity": entity}
+    out = _usd("out", "pay")
+    if home == "root":
+        program.file("root", out, pay)
+    else:
+        program.file("part", pay)
+        program.file("root", out, imports=("part",))
+    program.map()
+    names = [one for one in program.reasons() if one.startswith("name")]
+    assert ["a read across entities" in one for one in names] == [True] * (
+        entity == "Person"
+    )
 
 
 def test_a_rule_of_the_same_file_is_about_its_readers_entity(program: Program) -> None:

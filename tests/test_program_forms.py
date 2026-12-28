@@ -71,6 +71,15 @@ def test_a_merge_key_is_refused_wherever_it_stands(
     _only_these(program, monkeypatch, f"{ROOT}: {MERGE}")
 
 
+def test_a_file_with_a_value_that_yaml_cannot_make_is_named(program: Program) -> None:
+    """PyYAML has no error of its own for it."""
+
+    path = program.file("root", _usd("out", "asked"))
+    path.write_text(f"{path.read_text()}note: !!bool maybe\n")
+    with pytest.raises(pa.AssembleError, match=r"root\.yaml: not YAML: "):
+        program.assemble()
+
+
 def test_an_imported_file_counts_and_another_one_does_not(
     program: Program, monkeypatch
 ) -> None:
@@ -92,6 +101,10 @@ def test_an_imported_file_counts_and_another_one_does_not(
         (
             {"name": "short", "kind": "parameter", **DAYS, "formula": "12"},
             "a version that isn't under versions",
+        ),
+        (
+            {**RELATION, "name": "aside", "versions": [{**DAYS, "formula": "true"}]},
+            "a data_relation with versions",
         ),
         (_usd("aside", "1", entity="Household # one"), "an entity that isn't one word"),
         (_usd("aside", "1", entity=True), "an entity that isn't one word"),
@@ -166,6 +179,30 @@ def test_such_a_name_still_counts(program: Program) -> None:
         f"{MANUAL}/two may work it out, and nobody can tell, because {MANUAL}/two has a "
         "name that YAML doesn't read as text, which the assembler doesn't follow"
     )
+
+
+@pytest.mark.parametrize("merge", ["", "<<: {inputs: []}\n"])
+def test_such_a_name_counts_through_an_alias_too(program: Program, merge: str) -> None:
+    """PyYAML makes the value of the anchor first. It has to be the text by then."""
+
+    page = "us-xx/manual/one-page"
+    program.file("one", _usd("on", "5"), page=page)
+    two = program.file("two", _usd("on", "9"), page=page)
+    program.file("root", _usd("out", "on + 1"), page=page)
+    text = two.read_text().replace("name: 'on'", "name: *it")
+    two.write_text(f"title: &it on\n{text}{merge}")
+    [reason] = program.reasons()
+    assert reason.startswith(f"open on: read by {ROOT}#out, and nothing answers it: ")
+    form = MERGE if merge else "a name that YAML doesn't read as text"
+    assert f"nobody can tell, because {MANUAL}/two has {form}, which" in reason
+
+
+def test_such_a_name_may_be_an_output(program: Program, monkeypatch) -> None:
+    path = program.file("root", _usd("on", "asked"))
+    path.write_text(path.read_text().replace("name: 'on'", "name: on"))
+    program.map(outputs=("on",))
+    form = f"{ROOT}#on: a name that YAML doesn't read as text"
+    _only_these(program, monkeypatch, form)
 
 
 @pytest.mark.parametrize("read", [True, False])

@@ -248,6 +248,8 @@ KIN = f"{MANUAL}/kin#relation.kin"
     ("formula", "differs"),
     [
         ("sum(kin.kin_pay)", None),
+        # With an entity, a parameter is a rule about each member.
+        ("sum(kin.rate)", None),
         (
             "sum(kin.counted_pay)",
             f"reads counted_pay (asked of each {KIN}), {KIN} (a relation) for the "
@@ -290,7 +292,9 @@ def test_a_list_of_an_imported_file_is_compared_by_its_address(
         _rule(name, None, "Rate", made, kind="parameter")
         for name, made in literals.items()
     ]
-    program.file("kin", {**RELATION, "name": "kin"}, kin_pay, *plain)
+    rate = _rule("rate", None, "Rate", "0.5", kind="parameter")
+    rate["entity"] = "Person"
+    program.file("kin", {**RELATION, "name": "kin"}, kin_pay, rate, *plain)
     adds = _usd("adds", formula)
     program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
     assert program.reasons() == (
@@ -333,25 +337,37 @@ def test_a_list_that_only_a_filters_rule_counts_is_looked_at_too(
     assert side in program.reasons()
 
 
-def test_the_engine_has_to_take_both_entries_of_a_list(
-    program: Program, monkeypatch
+@pytest.mark.parametrize("slots", [(1, 0), (0, 0), (1, 1), (0, 1)])
+def test_the_engine_has_to_take_the_right_entries_of_a_list(
+    program: Program, monkeypatch, slots: tuple[int, int]
 ) -> None:
+    """For a count, and for a filter."""
+
     grown = _filter_of("grown")
     grown["versions"][0]["formula"] = "grown_up"
     grown_up = _yes("grown_up", "adult", entity="Person")
     pay = _usd("pay", "sum(member_of_home.counted_pay)")
     out = _usd("out", "pay * len(grown)")
     program.file("root", RELATION, grown, grown_up, pay, out)
-
-    def turned(rules: dict) -> None:
-        rules["pay"]["versions"][-1]["expr"].update(related_slot=1)
-        rules["grown"]["derivation"].update(current_slot=0, related_slot=1)
-
-    assert _reads(program, monkeypatch, turned) == [
-        f"reading {MANUAL}/root#relation.grown: the engine doesn't take the members from "
-        "the first entry of its list",
-        f"reading {MANUAL}/root#pay: the engine takes the entries 1 and 1 of {HOME}",
-    ]
+    current, related = slots
+    turned = {"current_slot": current, "related_slot": related}
+    counts = f"the engine takes the entries {current} and {related} of {HOME}"
+    if slots == (0, 1):
+        counts = (
+            "it's about a Household, and the engine looks for that among the Person "
+        )
+        counts += f"entries of {HOME}"
+    filters = f"the engine takes the entries {current} and {related} of its list, and "
+    filters += "not 1 and 0"
+    for name, part, address, why in (
+        ("pay", lambda rule: rule["versions"][-1]["expr"], "pay", counts),
+        ("grown", lambda rule: rule["derivation"], "relation.grown", filters),
+    ):
+        refused = _reads(
+            program, monkeypatch, lambda rules: part(rules[name]).update(turned)
+        )
+        said = [f"reading {MANUAL}/root#{address}: {why}"]
+        assert refused == ([] if slots == (1, 0) else said)
 
 
 OTHER = f"{MANUAL}/root#relation.other"

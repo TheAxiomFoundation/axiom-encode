@@ -112,6 +112,16 @@ def test_a_later_declared_year_comes_along_as_the_same_rule(program: Program) ->
     assert [(p["from"], p["to"]) for p in entry["periods"]] == [FIRST, SECOND]
 
 
+def test_a_year_that_yaml_cannot_read_is_refused_by_its_name(program: Program) -> None:
+    """PyYAML has no error of its own for such a value."""
+
+    _both(program)
+    later = program.file("table-two", _since(_usd("part", "13"), *SECOND))
+    later.write_text(f"{later.read_text()}note: !!timestamp +2028-02-29\n")
+    why = f"are not one rule: {MANUAL}/table-two has no readable module"
+    assert why in program.reasons()[0]
+
+
 def test_the_file_of_every_year_is_signed(program: Program) -> None:
     _both(program)
     [failure] = program.check(unsigned=["table-two"])
@@ -439,7 +449,7 @@ def test_what_an_older_version_reads_has_begun_when_it_applies_again(
         "kind": "derived_relation",
         "derived_relation": {
             "arity": 2,
-            "source_relation": "member_of_home",
+            "source_relation": f"{MANUAL}/root#relation.member_of_home",
             "slot_entities": ["Person", "Household"],
         },
         "versions": [{"effective_from": "2026-07-01", "formula": "is_grown"}],

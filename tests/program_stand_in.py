@@ -49,6 +49,17 @@ def _is(cell) -> dict:
     return {"kind": "literal", "value": _value(cell)}
 
 
+def _is_plain(formula: object) -> bool:
+    """A number, a text, true or false. ``None`` is a name for the engine."""
+
+    match _tree(str(formula)):
+        case fn.Num():
+            return True
+        case fn.Lit(value):
+            return value is not None
+    return False
+
+
 def _branches(test: dict, then: dict, other: dict) -> dict:
     return {"kind": "if", "condition": test, "then_expr": then, "else_expr": other}
 
@@ -99,13 +110,13 @@ class _Names:
             return None
         if rule["kind"] in _RELATIONS:
             return "relations"
+        # With an entity, a parameter is a derived rule for the engine.
+        of_nobody = rule["kind"] == "parameter" and rule.get("entity") is None
         plain = all(
-            "values" in version
-            or isinstance(_tree(str(version["formula"])), (fn.Num, fn.Lit))
+            "values" in version or of_nobody and _is_plain(version["formula"])
             for version in rule["versions"]
         )
-        amount = rule["kind"] == "parameter" and plain
-        return "parameters" if amount else "derived"
+        return "parameters" if plain else "derived"
 
     def read(self, name: str, index=None) -> dict:
         table = self.table(name)
@@ -157,7 +168,7 @@ class _Names:
         if isinstance(node, fn.Num):
             return _is(node.lexeme or node.value)
         if isinstance(node, fn.Lit):
-            return _is(node.value)
+            return self.read("None") if node.value is None else _is(node.value)
         if isinstance(node, fn.Name):
             return self.read(node.id)
         if isinstance(node, fn.Unary) and node.op == "-":
@@ -290,10 +301,10 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
     for address, rule in relations.items():
         made = {"name": address, "arity": 2}
         if "derived_relation" in rule:
-            # The engine knows an address, and the short name of a list of this file.
-            name, names = rule["derived_relation"]["source_relation"], names_of(rule)
-            own_list = f"{names.home}#relation.{name}"
-            source = own_list if own_list in relations else name
+            # The engine finds it by its whole address alone.
+            source, names = rule["derived_relation"]["source_relation"], names_of(rule)
+            if source not in relations:
+                raise CompileError(f"{address} filters {source}, which isn't there")
             [version] = rule["versions"]
             predicate = _asked_for_yes(names.tree(_tree(str(version["formula"]))))
             made["derivation"] = {"source_relation": source, **_SLOTS}

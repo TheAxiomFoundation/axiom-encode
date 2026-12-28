@@ -279,6 +279,7 @@ KIN = f"{MANUAL}/kin#relation.kin"
     ("formula", "ends"),
     [
         ("sum(kin.kin_pay)", None),
+        ("sum(kin.rate)", None),
         (
             "sum(kin.counted_pay)",
             f"reads counted_pay (asked of each {KIN}), {KIN} (a relation) for the "
@@ -299,7 +300,9 @@ def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
     ends: str | None,
 ) -> None:
     kin_pay = _usd("kin_pay", "pay", entity="Person")
-    program.file("kin", {**RELATION, "name": "kin"}, kin_pay)
+    rate = _rule("rate", None, "Rate", "0.5", kind="parameter")
+    rate["entity"] = "Person"
+    program.file("kin", {**RELATION, "name": "kin"}, kin_pay, rate)
     adds = _usd("adds", formula)
     program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
     program.map()
@@ -313,6 +316,19 @@ def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
         f"its version of 2026-01-01 {ends}",
         "the engine has it among its relations, and no file states it",
     ]
+
+
+def test_what_a_table_is_indexed_by_can_be_answered(program: Program, ask) -> None:
+    """Only the filter reads the age. The engine takes an answer because of the table."""
+
+    table = {"name": "limits", "kind": "parameter", "indexed_by": "age"}
+    table["versions"] = [{"effective_from": "2026-01-01", "values": {1: 5, 2: 7}}]
+    count = _until_december(_usd("out", "len(grown) * 10"))
+    program.file("root", RELATION, table, _filter("grown", "age >= 18"), count)
+    program.map()
+    write_facts(program.root, {"age": ("Person", "number")}, program.lists())
+    ages = {"root#input.age": {"ann": "20", "bo": "7", "cy": "18"}}
+    assert ask("out", ages, {"root": ("ann", "bo", "cy")}) == "20"
 
 
 def test_an_open_version_is_read_alike(

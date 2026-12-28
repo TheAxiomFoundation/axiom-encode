@@ -41,16 +41,18 @@ class _AsWritten(str):
 
 class _LawFile(yaml.SafeLoader):
     """PyYAML puts what a merge key names in its place. The engine reads over the key.
-    PyYAML takes the name ``on`` for a yes. For the engine it's a name."""
+    PyYAML takes the name ``on`` for a yes. For the engine it's a name. Both are seen
+    before PyYAML makes a value of anything."""
 
     merges = False
 
-    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+    def compose_mapping_node(self, anchor: Any) -> Any:
+        node = super().compose_mapping_node(anchor)
         self.merges |= any(key.tag == _MERGE for key, _ in node.value)
         for key, value in node.value:
             if key.value == "name" and isinstance(value, yaml.ScalarNode):
                 value.tag = value.tag if value.tag == _TEXT else _WRITTEN
-        super().flatten_mapping(node)
+        return node
 
 
 def _as_written(file: _LawFile, node: yaml.Node) -> date | _AsWritten:
@@ -95,6 +97,9 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
             yield f"a {body} on a rule of the kind {kind}"
     if any(key in rule for key in _OF_A_VERSION):
         yield "a version that isn't under versions"
+    if kind == "data_relation" and rule.get("versions"):
+        # The engine drops them, and their days.
+        yield "a data_relation with versions"
     entity = rule.get("entity")
     # The engine writes it without quotes into a text that it reads again.
     if entity is not None and not (isinstance(entity, str) and _WORD.fullmatch(entity)):
