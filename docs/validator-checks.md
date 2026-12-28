@@ -2817,8 +2817,9 @@ From October 1, 2026 this rule gives 455, not "no amount". The check
 it. It names the rule, both versions and the first day on which the earlier one is back.
 
 - Give the amount that came back its own version if the source says that it applies
-  again; otherwise the earlier version needs its last day. If the source gives no day,
-  stop and say so.
+  again; otherwise the earlier version needs its last day. If a newer version replaces
+  the amount, that's the day before the newer one begins. If the law gives no day and
+  nothing replaces the amount, stop and say so.
 - An earlier version without a last day is no fault as long as a later one is in force
   on every day after. Nor is a time in which no version is in force.
 - **Which versions a rule has, the engine says.** The check reads them, with their
@@ -2828,10 +2829,9 @@ it. It names the rule, both versions and the first day on which the earlier one 
   the files that it imports.
 - `static_ci_findings` runs no engine, so it doesn't have this check.
 
-The engine also reads days that the checks here can't, such as `+2023-01-01`,
-`2023 - 01 - 01` and `23-1-1` (the year 23). Such a version would go unseen. So
-`rulespec:version/other-day` refuses a day in the compiled program that the file writes
-in another way.
+`rulespec:version/other-day` refuses a first or last day that the engine reads and the
+checks here can't, such as `+2023-01-01`, `2023 - 01 - 01` and `23-1-1` (the year 23).
+Some checks would leave such a version out.
 
 ## The engine's record of a test case
 

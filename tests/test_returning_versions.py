@@ -19,8 +19,9 @@ RETURNS = "rulespec:version/older-returns"
 OTHER_DAY = "rulespec:version/other-day"
 ADVICE = (
     "Give the amount that came back its own version if the source says that it applies "
-    "again; otherwise the earlier version needs its last day. If the source gives no "
-    "day, stop and say so."
+    "again; otherwise the earlier version needs its last day. If a newer version "
+    "replaces the amount, that's the day before the newer one begins. If the law gives "
+    "no day and nothing replaces the amount, stop and say so."
 )
 
 
@@ -28,6 +29,13 @@ def _said(earlier, day, later, last_day, rule="fee"):
     return (
         f"[rulespec:version] Rule `{rule}`: the version from {earlier} is in force "
         f"again on {day}, after the version from {later} ended on {last_day}. {ADVICE}"
+    )
+
+
+def _writes(day):
+    return (
+        f"the file writes the day `{day}`. Write each first and last day as YYYY-MM-DD, "
+        "as the source states it."
     )
 
 
@@ -100,15 +108,6 @@ def _issues(*parameters, derived=(), written=None, address=f"{PAGE}#"):
             [("0000-01-01", None), ("2024-02-01", "2024-02-29")],
             ("0000-01-01", "2024-03-01", "2024-02-01", "2024-02-29"),
         ),
-        # In a table, the engine takes a year of five digits.
-        (
-            [
-                ("2022-01-01", None),
-                ("2023-01-01", "+10000-12-31"),
-                ("2024-01-01", "2024-12-31"),
-            ],
-            ("2023-01-01", "2025-01-01", "2024-01-01", "2024-12-31"),
-        ),
     ],
 )
 @pytest.mark.parametrize("table", ["parameters", "derived"])
@@ -140,7 +139,6 @@ def test_the_first_return_is_named(days, named, table):
         [("2020-01-01", None), ("2021-01-01", "2023-12-31"), ("2022-01-01", None)],
         # No day comes after this one.
         [("2024-10-01", None), ("2025-10-01", "9999-12-31")],
-        [("2024-10-01", "2025-09-30"), ("+10000-01-01", None)],
         [],
     ],
 )
@@ -169,33 +167,33 @@ def test_only_the_rules_of_the_file_itself_are_judged():
         ("+2023-01-01", "2023-01-01", True),
         ("2023 - 01 - 01", "2023-01-01", True),
         ("23-1-1", "0023-01-01", True),
+        ("+10000-01-01", "+10000-01-01", True),
         ("2023-1-1", "2023-01-01", False),
         (" 2023-01-01 ", "2023-01-01", False),
         ("0000-01-01", "0000-01-01", False),
     ],
 )
 @pytest.mark.parametrize("field", ["effective_from", "from"])
-def test_a_day_that_the_engine_reads_otherwise(written, read, other, field):
+def test_a_day_that_the_checks_cannot_read(written, read, other, field):
     in_file = f"rules: [{{name: fee, versions: [{{{field}: '{written}'}}]}}]"
     issues = _issues(_rule((read, None)), written=in_file)
     if not other:
         assert issues == []
         return
     [issue] = issues
-    assert issue == (
-        f"[rulespec:version] Rule `fee`: the engine reads the day {read}, which the "
-        "file writes in another way. Write each first and last day as YYYY-MM-DD, as "
-        "the source states it."
-    )
+    assert issue == f"[rulespec:version] Rule `fee`: {_writes(written)}"
     assert issue.check == OTHER_DAY
 
 
-def test_a_last_day_and_the_days_beside_a_formula_are_read_too():
+@pytest.mark.parametrize("nothing", ["", "~", "null"])
+def test_a_last_day_and_the_days_beside_a_formula_are_read_too(nothing):
     rule = _rule(("2023-01-01", "2023-12-31"))
-    beside = "rules: [{{name: fee, formula: 17, from: 2023-01-01, to: '{}'}}]"
+    beside = "rules: [{{name: fee, formula: 17, from: 2023-01-01, to: {}}}]"
     assert _issues(rule, written=beside.format("2023-12-31")) == []
     [issue] = _issues(rule, written=beside.format("+2023-12-31"))
-    assert "the engine reads the day 2023-12-31, which" in issue
+    assert _writes("+2023-12-31") in issue
+    open_ended = _rule(("2023-01-01", None))
+    assert _issues(open_ended, written=beside.format(nothing)) == []
 
 
 def test_the_next_try_gets_the_advice():
@@ -314,15 +312,20 @@ FILES = {
     ),
     "a version of its own, its day with a sign": (
         _fee(OPEN, FOR_A_YEAR.format(21), "from: '+2024-01-01', formula: 17"),
-        ["the engine reads the day 2024-01-01, which the file writes"],
+        [_writes("+2024-01-01")],
+    ),
+    "a day with a sign, and another rule writes it without": (
+        _fee(OPEN, FOR_A_YEAR.format(21), "from: '+2024-01-01', formula: 17")
+        + _fee("from: 2024-01-01, formula: 3", name="other"),
+        [_writes("+2024-01-01")],
     ),
     "a version of its own, its day with spaces": (
         _fee(OPEN, FOR_A_YEAR.format(21), "from: '2024 - 01 - 01', formula: 17"),
-        ["the engine reads the day 2024-01-01, which the file writes"],
+        [_writes("2024 - 01 - 01")],
     ),
     "a short year": (
         _fee("from: '23-1-1', formula: 17"),
-        ["the engine reads the day 0023-01-01, which the file writes"],
+        [_writes("23-1-1")],
     ),
     "a table with a year of five digits": (
         _fee(
@@ -330,7 +333,7 @@ FILES = {
             "from: '+10000-01-01', values: {1: 21}",
             about=TABLE,
         ),
-        [],
+        [_writes("+10000-01-01")],
     ),
     "the year 0": (_fee("from: '0000-01-01', formula: 17"), []),
     "the year 0, and it comes back": (
@@ -373,6 +376,55 @@ def test_an_imported_file_is_judged_on_its_own(real_engine, tmp_path):
     reads = _fee("from: 2022-01-01, formula: fee * 2", name="double", about=COMPUTED)
     imports = "imports: ['us-zz:policies/snap/page-2#fee']\n"
     assert run(reads, head=imports) == ([], True)
+
+
+SETS = (
+    "  - {name: takes_it, kind: source_relation, source_relation: {type: sets,"
+    " authority: state, basis: {delegation: 'us:regulations/7-cfr/900/2#other'},"
+    " target: 'us-zz:policies/snap/page-1#fee',"
+    " value: 'us:regulations/7-cfr/900/2#other'}}\n"
+)
+OTHER = _fee("from: 2019-01-01, formula: 3", name="other")
+USES = _fee("from: 2019-01-01, formula: other * 1", name="uses", about=COMPUTED)
+
+#: The file's own rules, and those of the file that it imports.
+SHARED = {
+    "the imported file has the later years": (
+        _fee("from: 2019-01-01, to: 2021-12-31, formula: 9") + USES,
+        _fee("from: 2022-01-01, formula: 17") + OTHER,
+    ),
+    "the imported file has the amount since an earlier day": (
+        _fee("from: 2024-10-01, formula: 17") + USES,
+        _fee("from: 2008-01-01, formula: 17") + OTHER,
+    ),
+    "only the version of the imported file is open": (
+        _fee("from: 2024-10-01, to: 2025-09-30, formula: 17") + USES,
+        _fee("from: 2008-01-01, formula: 17") + OTHER,
+    ),
+    "a rule of the imported file is set for it": (
+        _fee("from: 2024-10-01, formula: 17") + SETS,
+        OTHER,
+    ),
+    "a rule that comes back is set for it": (
+        _fee("from: 2024-10-01, formula: 17") + SETS,
+        _fee(
+            "from: 2019-01-01, formula: 3",
+            "from: 2020-01-01, to: 2020-12-31, formula: 4",
+            name="other",
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize(("rules", "imported"), SHARED.values(), ids=SHARED)
+def test_versions_that_the_engine_takes_from_an_imported_file_are_not_the_files_own(
+    real_engine, tmp_path, rules, imported
+):
+    page = tmp_path / "rulespec-us/us/regulations/7-cfr/900/2.yaml"
+    page.parent.mkdir(parents=True)
+    page.write_text(f"format: rulespec/v1\nrules:\n{imported}")
+    head = "imports: ['us:regulations/7-cfr/900/2#other']\n"
+    assert _step(tmp_path, real_engine)(rules, head=head) == ([], True)
 
 
 @pytest.mark.parametrize(("code", "said"), [(0, ["older-returns"]), (1, [])])

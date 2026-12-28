@@ -8,10 +8,15 @@ Which versions a rule has, and from when to when, the engine says itself. The va
 has compiled the file by the time that it asks here, and the compiled program lists the
 versions of each rule with their days. A file that doesn't compile is refused by that
 step, and nothing is said here.
+
+The engine joins the versions of one name, also when one of them stands in an imported
+file. So a return is named only if both versions stand in the file's own rule, and the
+days are read there as they are written.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
@@ -24,9 +29,12 @@ from .start_date_evidence import version_bound
 
 _WHAT_TO_DO = (
     "Give the amount that came back its own version if the source says that it "
-    "applies again; otherwise the earlier version needs its last day. If the source "
-    "gives no day, stop and say so."
+    "applies again; otherwise the earlier version needs its last day. If a newer "
+    "version replaces the amount, that's the day before the newer one begins. If the "
+    "law gives no day and nothing replaces the amount, stop and say so."
 )
+_YEAR_0 = re.compile(r"0000-\d{2}-\d{2}", re.ASCII)
+_NONE = frozenset({"", "~", "null", "Null", "NULL"})
 
 CHECK_OLDER_VERSION_RETURNS = declare_check(
     "rulespec:version/older-returns",
@@ -46,11 +54,11 @@ CHECK_OLDER_VERSION_RETURNS = declare_check(
 )
 CHECK_OTHER_DAY = declare_check(
     "rulespec:version/other-day",
-    title="The engine reads a day that the file writes in another way",
+    title="A day of a version that the engine reads and some checks can't",
     requires="Each first and last day of a version is written as YYYY-MM-DD.",
     why=(
-        "The engine also takes a day with a short year, with a sign or with spaces. The "
-        "checks here can't read such a day, so they would pass over the version."
+        "The engine also takes a day with a short year, with a sign or with spaces. "
+        "Some checks here can't read such a day, and leave the version out."
     ),
     fix="Write each first and last day as YYYY-MM-DD, as the source states it.",
     cause="encoder_output",
@@ -101,16 +109,23 @@ def _return(
     return None
 
 
-def _written_days(content: str) -> set[str]:
-    """Every first and last day in the file, as the checks of the validator read it."""
+def _written_days(content: str) -> dict[str, list[date | str]]:
+    """Each first and last day in the file, by the name of its rule: a date, or the text
+    if the checks of the validator can't read it as one.
 
-    rules = yaml.safe_load(content).get("rules")
-    found: set[str] = set()
+    The loader leaves each scalar as the file writes it, also a name such as ``yes``.
+    """
+
+    rules = yaml.load(content, Loader=yaml.BaseLoader).get("rules")
+    found: dict[str, list[date | str]] = {}
     for rule in rules if isinstance(rules, list) else ():
         versions = rule.get("versions") if isinstance(rule, Mapping) else None
         for dated in (rule, *(versions if isinstance(versions, list) else ())):
             if isinstance(dated, Mapping):
-                found |= {str(version_bound(dated, bound)) for bound in ("from", "to")}
+                days = (version_bound(dated, bound) for bound in ("from", "to"))
+                found.setdefault(str(rule.get("name")), []).extend(
+                    day for day in days if day is not None and day not in _NONE
+                )
     return found
 
 
@@ -137,22 +152,26 @@ def find_returning_version_issues(
             else rule.get("id") is None
         )
     ]
-    written = _written_days(content) if rules else set()
+    written = _written_days(content) if rules else {}
     issues: list[str] = []
     for rule in rules:
-        name, versions = str(rule.get("name")), rule.get("versions") or ()
-        read = [day for version in versions for day in _days(version) if day]
-        if other := next((day for day in read if day not in written), None):
+        name = str(rule.get("name"))
+        days = written.get(name, ())
+        others = (
+            day for day in days if isinstance(day, str) and not _YEAR_0.match(day)
+        )
+        if other := next(others, None):
             issues.append(
                 ValidationIssue(
-                    f"[rulespec:version] Rule `{name}`: the engine reads the day "
-                    f"{other}, which the file writes in another way. Write each first "
-                    "and last day as YYYY-MM-DD, as the source states it.",
+                    f"[rulespec:version] Rule `{name}`: the file writes the day "
+                    f"`{other}`. Write each first and last day as YYYY-MM-DD, as the "
+                    "source states it.",
                     check=CHECK_OTHER_DAY,
                     subject=IssueSubject(rule=name),
                 )
             )
-        if found := _return(versions):
+        found = _return(rule.get("versions") or ())
+        if found and {found[0], found[2]} <= set(map(str, days)):
             earlier, day, later, last_day = found
             issues.append(
                 ValidationIssue(

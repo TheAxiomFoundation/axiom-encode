@@ -2444,7 +2444,7 @@
     {
       "category": "rulespec:version",
       "cause": "encoder_output",
-      "fix": "Give the amount that came back its own version if the source says that it applies again; otherwise the earlier version needs its last day. If the source gives no day, stop and say so.",
+      "fix": "Give the amount that came back its own version if the source says that it applies again; otherwise the earlier version needs its last day. If a newer version replaces the amount, that's the day before the newer one begins. If the law gives no day and nothing replaces the amount, stop and say so.",
       "gate": "ci",
       "id": "rulespec:version/older-returns",
       "requires": "On the day after a version ends, no version that began before it is in force.",
@@ -2462,8 +2462,8 @@
       "requires": "Each first and last day of a version is written as YYYY-MM-DD.",
       "severity": "important",
       "site": "axiom_encode/harness/returning_versions.py:find_returning_version_issues",
-      "title": "The engine reads a day that the file writes in another way",
-      "why": "The engine also takes a day with a short year, with a sign or with spaces. The checks here can't read such a day, so they would pass over the version."
+      "title": "A day of a version that the engine reads and some checks can't",
+      "why": "The engine also takes a day with a short year, with a sign or with spaces. Some checks here can't read such a day, and leave the version out."
     },
     {
       "category": "source-binding",
