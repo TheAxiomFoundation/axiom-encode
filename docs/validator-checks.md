@@ -1159,6 +1159,22 @@ Known limits of the rule:
   not later than September 30, 2006, establish"), words between the verb and the date
   ("expires at midnight on"), and "until", "to", a dash, "expired", "ended" and "through
   the close of" in front of the day.
+- In every document class a date is no printed start when each place that prints it is
+  a last day (above) or stands behind a bare title (`_is_title_line`): the line holds
+  only titles or numbers of documents, each with a date behind it, and neither the line
+  nor the one above it has a word for the date ("effective", "revised", "reissued",
+  "R.", "issue"). Such lines are the memo stamps of the Missouri manual ("IM-65 July
+  12, 2023"), the page heads of the Michigan manual ("BEM 400 7 of 77 ASSETS BPB
+  2026-002 1-1-2026") and of the Arkansas manuals ("SNAP MANUAL 07/01/02"), and the
+  change stamps of North Carolina ("Section 220 Change #02-2024 October 01, 2024"). The
+  day can be the day of a memo: IM-143 has December 5, 2022, and its rule starts on
+  January 1, 2023. A start on it needs a corpus field that says what the day is; a
+  revision date of the corpus is proved by such a line. Not read as a bare title: a
+  period ("October 1, 2023, to September 30, 2024"), a date alone on its line or in
+  front of its title, a single word ("Washington, July 23, 2026"), a line with a full
+  stop at its end or of more than 160 characters. A table title with a date behind it
+  ("Payment Standards October 1, 2025") is read as one, so its start needs another
+  basis.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
