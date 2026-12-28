@@ -84,6 +84,7 @@ BARE += [
     ("Change #02-2024\nOctober 1, 2024\nThe limit is $5.", "2024-10-01"),
     ("16 Section 260 Change #02-2025 \n\n December 1, 2025\n\nHuman", "2025-12-01"),
     ("The unit may wait. IM-65\nJuly 12, 2023", "2023-07-12"),
+    ("IM-65\r\nJuly 12, 2023\u00a0\r\nThe limit is $5.", "2023-07-12"),
     ("BEM 400 7 of 77 ASSETS BPB 2026-002\n1-1-2026 \nThe limit", "2026-01-01"),
 ]
 WORDS = (

@@ -2429,8 +2429,11 @@ def _is_notice_day(text: str, place: int) -> bool:
         # "Change #02-2024\nOctober 01, 2024": only a day that is alone on its line. A
         # sentence of the text can also open with a date.
         date_there = _DATE_ON_LINE.match(text, place)
-        rest = text[date_there.end() :].split("\n", 1)[0] if date_there else "?"
-        if rest.strip(" \t)"):
+        if date_there is None:
+            return False
+        line_end = text.find("\n", date_there.end())
+        rest = text[date_there.end() : line_end if line_end >= 0 else len(text)]
+        if rest.strip().strip(")"):
             return False
     # Directly in front, not in a title ("Front End Referrals Change #1-2017").
     before = _DATE_WORDS_BEHIND.sub("", front[: notice.start()]).rstrip()
