@@ -190,7 +190,8 @@ words and the rule.
 - `non_blocking_issues`: a point doesn't hold but the RuleSpec is right, or you can't \
 tell and no other call of this review shows what is missing. Name the point.
 - `not_examined` is what the entry leaves open. Judge it as you judge the rest of the \
-RuleSpec.
+RuleSpec. "For the module to establish" means only that the entry does not decide the \
+point; rules A to C hold for it.
 Each line of the block is one place, as JSON. `physical_start` counts the characters of \
 the source text before its words, without the blanks at the start of the source text. \
 Each text in this prompt that isn't one of its instructions stands in a quoted block, \

@@ -6,6 +6,7 @@ nothing about what a model does with it: that needs a replay.
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -127,3 +128,23 @@ def test_a_blocking_issue_refuses_with_or_without_a_counterexample(
     )
     assert not result.passed
     assert result.issues == [issue]
+
+
+def test_the_parts_with_their_own_blocking_rule_say_how_they_meet_the_contract():
+    """Each part below decides itself what blocks; without its sentence, rule A
+    ("two readings", "an issue without a case") would decide against it."""
+    from axiom_encode import reviewed_replacement_review
+    from axiom_encode.harness import reviewed_readings, surrounding_context
+
+    def words(module):
+        text = Path(module.__file__).read_text(encoding="utf-8")
+        return " ".join(re.sub(r'"\n\s*"', "", text).split())
+
+    assert (
+        "the points below decide what is blocking, over rules A to C; the form of "
+        "a blocking issue stays that of rule A."
+    ) in words(surrounding_context)
+    assert "rules A to C hold for it." in words(reviewed_readings)
+    assert (
+        "These two findings block also when you cannot give a case (rule A)"
+    ) in words(reviewed_replacement_review)
