@@ -7,11 +7,11 @@ then the program would answer 0 for people whom nobody stated.
 
 So each program that the assembler writes is built once. The composed file has to have
 the assembler's own rules and lists as a whole, as it wrote them, and no other ones. It
-has to load the files that the assembler has read, and nothing else stands at its top. In the compiled program, only the
-days of these rules are compared, that a stop is still the stop, and that the formula of
-an answer still names its checks and that of a check its stops. Nobody asks whether the
-engine gets as far as that name. For this and for the rest of a compiled formula, the
-engine's pinned commit has to be right.
+has to load the files that the assembler has read, and it may have only four keys at its
+top, each once. In the compiled program, only the days of these rules are compared, that a
+stop is still the stop, and that the formula of an answer still names its checks and that
+of a check its stops. Nobody asks whether the engine gets as far as that name. For this
+and for the rest of a compiled formula, the engine's pinned commit has to be right.
 """
 
 from __future__ import annotations
