@@ -358,9 +358,9 @@ def test_an_edited_attempt_list_is_refused(github, mutate, message):
     queue = make_queue(base.github_store(github))
     seed(queue, {"snap-us-az": [A, B]})
     publish(queue, [entry(A)])
-    document = github.document("lists/attempts.json")
+    document = github.list_document("attempts")
     mutate(document)
-    github.put("lists/attempts.json", json.dumps(document))
+    github.put_list("attempts", document)
     with pytest.raises(model.DamagedAttemptsError, match=message):
         claim(queue)
     with pytest.raises(model.DamagedAttemptsError, match=message):

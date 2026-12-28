@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue import model, shards
 from axiom_encode.encode_queue.model import QueueError
 from tests import test_encode_queue as base
 from tests import test_encode_queue_attempts as attempts_tests
@@ -274,8 +274,11 @@ def test_the_byte_count_is_the_size_that_the_store_writes(tmp_path, clock):
     queue = make_queue(local)
     seed(queue, {"snap-us-az": [A]})
     publish_holds(queue, [OUTSIDE, "us-tx/manual/hhsc/1–4"], scope="all")
-    written = (tmp_path / "q" / "lists" / "holds.json").stat().st_size
-    assert written == model.document_bytes(queue.hold_list())
+    # Each file is checked at the size the store writes it (UTF-8 bytes).
+    for file in (tmp_path / "q" / "lists").rglob("*.json"):
+        text = file.read_text()
+        assert file.stat().st_size == shards.text_bytes(text)
+        assert file.stat().st_size == model.document_bytes(json.loads(text))
 
 
 def test_a_list_of_the_real_size_round_trips_through_the_local_store(tmp_path, clock):
@@ -310,8 +313,10 @@ def test_a_list_of_the_real_size_round_trips_through_the_local_store(tmp_path, c
     started = time.monotonic()
     result = queue.publish_holds(sources, rows, person="alice", scope="all")
     assert result["holds"] == 50_000
-    size = (tmp_path / "q" / "lists" / "holds.json").stat().st_size
+    files = list((tmp_path / "q" / "lists" / "holds").glob("*.json"))
+    size = sum(f.stat().st_size for f in files)
     assert 10_000_000 < size < model.MAX_LIST_BYTES
+    assert max(f.stat().st_size for f in files) <= shards.MAX_SHARD_BYTES
     attempts = [entry(c, "refused", V1, source="run-r2523") for c in tree[:14_000]]
     assert publish_attempts(queue, attempts, scope="all")["attempts"] == 14_000
     # A new reader of the same folder: every check passes, and the lookups

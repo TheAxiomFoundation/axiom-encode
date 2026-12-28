@@ -137,6 +137,7 @@ class Program:
                     "schema": pa.SLOT_MAP_SCHEMA,
                     "program": "us-xx/relief",
                     "period": "2026-01",
+                    "until": "2026-12-31",
                     "program_file": PROGRAM_FILE,
                     "outputs": list(outputs),
                     "roots": [f"{MANUAL}/{root}" for root in roots],
@@ -323,6 +324,48 @@ def test_a_name_that_the_engine_would_bind_by_itself_is_refused(
 
     program.file("root", _reader(), imports=("part",))
     assert program.check() == []
+
+
+def test_net_gains_dont_get_the_gross_gains_by_the_name_alone(program: Program) -> None:
+    # The first page means gains less losses, and the other one gains alone. They use
+    # one name, as 26 USC 1(h) and 1222 do.
+    program.file("net", _usd("out", "asked + long_term_gains"))
+    gross = _usd("long_term_gains", "asked")
+    program.file("gross", gross, _usd("other", "asked"))
+    program.map(roots=("net",))
+    # Without the other page, it's a question to the household.
+    assert [r.slot for r in program.assemble().refusals] == ["long_term_gains"]
+    assert program.slot("long_term_gains")["read_by"] == ["out"]
+    program.map(roots=("net", "gross"), outputs=("out", "other"))
+    [reason] = program.reasons()
+    assert reason.startswith(
+        f"name long_term_gains: {MANUAL}/net#out would get {MANUAL}/gross"
+    )
+
+
+def test_a_person_never_gets_the_status_of_the_return(program: Program) -> None:
+    def reasons(own: str) -> list[str]:
+        child = _yes("child_files_alone", f"{own} != 1", entity="Person")
+        program.file("child", child)
+        program.file("rate", _yes("joint", "filing_status == 1", entity="TaxUnit"))
+        program.map(roots=("child", "rate"), outputs=("child_files_alone", "joint"))
+        whose = {"filing_status": "TaxUnit", "individual_filing_status": "Person"}
+        facts = [
+            {"name": name, "about": about, "kind": "number"}
+            for name, about in whose.items()
+        ]
+        facts[0]["fills"] = [
+            f"{MANUAL}/{file}#input.filing_status" for file in ("child", "rate")
+        ]
+        path = program.root.joinpath(*FACTS_FILE)
+        path.write_text(json.dumps({"schema": FACTS_SCHEMA, "facts": facts}))
+        return program.reasons()
+
+    [reason] = reasons("filing_status")
+    assert reason.startswith("open filing_status: ")
+    assert "Person" in reason and "TaxUnit" in reason
+    facts = reasons("individual_filing_status")
+    assert [why for why in facts if "individual" in why] == []
 
 
 def test_names_are_checked_in_rules_that_no_output_reads_too(
@@ -561,7 +604,10 @@ def test_an_open_name_is_a_listed_fact(program: Program) -> None:
         "not on the list of facts"
     ]
     write_facts(program.root, {**FACTS, "away": ("Household", "yes or no")})
-    assert program.checked() == []
+    # The preview of the refused program isn't the program.
+    [why] = program.checked()
+    assert "committed bytes differ" in why and "-# REFUSED" in why
+    assert program.check() == []
 
 
 @pytest.mark.parametrize(
@@ -591,14 +637,14 @@ def _of(relation: str, *pair: str, **more) -> dict:
 
 
 def test_the_relation_of_the_readers_own_file_counts(program: Program) -> None:
-    # Another file has a relation of that name, about cars. Its name sorts first.
+    # Another file has a relation of that name, about tax units. Its name sorts first.
     page = "us-xx/manual/one-page"
     counted = _usd("out", "count_where(member_of_home, passes) * 10")
     program.file(
-        "cars", _of("member_of_home", "Asset", "Household"), _usd("cars", "asked")
+        "units", _of("member_of_home", "TaxUnit", "Household"), _usd("units", "asked")
     )
     program.file("passes", _yes("passes", "adult", entity="Person"), page=page)
-    program.map(roots=("root", "cars"), outputs=("out", "cars"))
+    program.map(roots=("root", "units"), outputs=("out", "units"))
 
     program.file("root", RELATION, counted, page=page)
     result = program.assemble()
@@ -606,9 +652,9 @@ def test_the_relation_of_the_readers_own_file_counts(program: Program) -> None:
     assert result.report["fills"]["by_name"] == {"passes": f"{MANUAL}/passes"}
 
     program.file(
-        "root", _of("member_of_home", "Asset", "Household"), counted, page=page
+        "root", _of("member_of_home", "TaxUnit", "Household"), counted, page=page
     )
-    program.file("cars", RELATION, _usd("cars", "asked"))
+    program.file("units", RELATION, _usd("units", "asked"))
     result = program.assemble()
     assert result.report["fills"]["by_name"] == {}
     assert "(Person)" in program.slot("passes")["same_name_other_entity"][0]
