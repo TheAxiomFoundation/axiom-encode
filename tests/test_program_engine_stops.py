@@ -256,6 +256,20 @@ def test_what_the_engine_reads_in_another_way_is_refused(
     assert said.endswith(why)
 
 
+def test_an_entity_that_only_the_assembler_sees_is_refused(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    # PyYAML follows a merge key, and the engine doesn't.
+    path = program.file("root", _usd("out", "asked"))
+    merged = path.read_text().replace("entity: Household", "<<: {entity: Household}")
+    path.write_text(merged)
+    program.map()
+    engine = real_program_tools.program_engine
+    refused = _assemble(program, real_assembled_composer, engine).refusals
+    [said] = [one.reason for one in refused if one.op == "reading"]
+    assert said == "its entity is Household for the assembler, and none for the engine"
+
+
 def test_an_open_version_is_read_alike(
     program: Program, real_program_tools, real_assembled_composer
 ) -> None:

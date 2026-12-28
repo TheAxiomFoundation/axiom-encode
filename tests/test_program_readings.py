@@ -116,6 +116,18 @@ def _an_older_version(rules: dict) -> None:
             "assembler, and 2020-01-01 to no last day; 2026-01-01 to no last day for the "
             "engine",
         ),
+        *(
+            (
+                lambda rules, what=what, now=now: rules["out"].update({what: now}),
+                f"its {what} is {ours} for the assembler, and {theirs} for the engine",
+            )
+            for what, now, ours, theirs in (
+                ("entity", "Person", "Household", "Person"),
+                ("entity", "Scalar", "Household", "none"),
+                ("period", "Year", "Month", "Year"),
+                ("unit", None, "USD", "none"),
+            )
+        ),
         (
             lambda rules: rules["out"].update(id=f"{MANUAL}/other#out"),
             f"the engine has it under the address {MANUAL}/other#out",

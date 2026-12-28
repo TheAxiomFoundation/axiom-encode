@@ -5,6 +5,7 @@ The engine reads them again, by rules of its own. So each program is built, and 
 two readings are compared, for every rule of every file that it loads
 
 * the rule is there, under its own address, and the program has no other one
+* it is about the same entity, for the same period and in the same unit
 * it has the same versions, each with its first and its last day
 * each version reads the same names. Each name is the same kind of thing (a rule, a
   relation, or something that somebody has to answer), and it's read on the same record:
@@ -23,9 +24,14 @@ such a rule alone, no first day is no difference.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
-from axiom_encode.program_assemble import Loaded, Refusal, Rule
+from axiom_encode.program_assemble import (
+    _SCALAR_ENTITIES,
+    Loaded,
+    Refusal,
+    Rule,
+)
 from axiom_encode.program_compiled import (
     DERIVED,
     INPUT,
@@ -97,6 +103,21 @@ def _days(first: str | None, last: str | None) -> str:
     return f"{first or 'no first day'} to {last or 'no last day'}"
 
 
+def _entity(name: str | None) -> str | None:
+    return None if name in _SCALAR_ENTITIES else name
+
+
+def _about(
+    rule: Rule, item: Item, made: Mapping[str, Any]
+) -> Iterator[tuple[str, str | None, str | None]]:
+    """(what, for the assembler, for the engine) of what a rule says of itself."""
+
+    yield "entity", _entity(rule.entity), _entity(made.get("entity"))
+    yield "unit", rule.unit or None, made.get("unit")
+    if item[0] == DERIVED:  # The engine keeps no period of a parameter.
+        yield "period", rule.period or None, made.get("period")
+
+
 def _of_a_rule(program: Program, rule: Rule, kinds: Mapping[str, str]) -> Iterator[str]:
     # The engine keeps a parameter with a formula among the derived rules.
     try:
@@ -106,6 +127,12 @@ def _of_a_rule(program: Program, rule: Rule, kinds: Mapping[str, str]) -> Iterat
         return
     if (address := program.address(item)) != rule.ref:
         yield f"the engine has it under the address {address}"
+    for what, ours, theirs in _about(rule, item, program.rule(item)):
+        if ours != theirs:
+            yield (
+                f"its {what} is {ours or 'none'} for the assembler, and "
+                f"{theirs or 'none'} for the engine"
+            )
     engine = program.versions(item)
     own = [(first or None, last) for first, last in rule.days]
     theirs = [(one.begins, one.ends) for one in engine]

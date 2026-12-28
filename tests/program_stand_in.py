@@ -247,7 +247,8 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
             if table == "parameters":
                 made["indexed_by"] = rule.get("indexed_by")
             else:
-                made |= {"entity": str(rule.get("entity")), "dtype": "decimal"}
+                made |= {"entity": rule.get("entity") or "Scalar", "dtype": "decimal"}
+                made["period"] = rule.get("period")
                 last = made["versions"][-1]
                 made |= {key: last[key] for key in ("semantics", "expr")}
             compiled[table].append(made)
