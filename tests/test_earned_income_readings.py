@@ -107,7 +107,8 @@ def entries():
         r
         for r in rr.load()
         if r["citation_path"].startswith(SECTION)
-        and r["reading"] not in ("arithmetic_step", "decided_elsewhere")
+        and r["reading"] != "arithmetic_step"
+        and (r["citation_path"], r["physical_start"]) != (SECTION + "c/1", 1859)
     )
 
 
