@@ -158,4 +158,4 @@ jobs:
           .venv/bin/python -I trial/tools/trial_readings.py rulespec-us
           "$RUNNER_TEMP/axiom-compose-launcher"
           "$RUNNER_TEMP/axiom-program-rules-engine/target/release/axiom-rules-engine"
-          us-ca/snap us-ga/snap
+          us-ca/snap us/fiit

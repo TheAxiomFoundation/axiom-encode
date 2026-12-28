@@ -14,7 +14,7 @@ import yaml
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_compiled import CompileError, Tools, compile_program
 from axiom_encode.program_readings import other_readings
-from axiom_encode.program_years import Years
+from axiom_encode.program_years import load_years
 
 root, composer, engine = (Path(one).resolve() for one in sys.argv[1:4])
 SIDES = re.compile(r"reads (.*) for the assembler, and (.*) for the engine$")
@@ -104,7 +104,7 @@ for file in sorted((root / "programs").rglob("*.yaml")):
         modules = {
             one: pa._read_module(root, file_of(one), one, {}) for one in files
         }
-        every = pa._load(sorted(one for one in files if one in modules), modules, Years())
+        every = pa._load(sorted(one for one in files if one in modules), modules, load_years(root))
         count["rules"] = sum(
             rule.kind in ("parameter", "derived")
             for one in every.scoped
