@@ -27,6 +27,9 @@ WEEK = timedelta(days=7)
 BLOCK_WEEKS = 2
 DEFAULT_SIMULATIONS = 2000
 LATER_STAGES = ("compiled", "served", "parity")
+FULL_TIER_REASON = (
+    "full bundle tier: no measured scope (the scope reads the screener tier only)"
+)
 LATER_STAGE_REASON = (
     "no measured rate: the stage model and its events are not built yet"
 )
@@ -339,8 +342,11 @@ def project_milestone(
         "stage": milestone.stage,
         "due": milestone.due.isoformat(),
         "firmness": milestone.firmness,
+        "tier": milestone.tier,
     }
     reasons: list[str] = []
+    if milestone.tier == "full":
+        reasons.append(FULL_TIER_REASON)
     if milestone.stage != "landed":
         reasons.append(f"{milestone.stage}: {LATER_STAGE_REASON}")
     for program in milestone.programs:
@@ -357,6 +363,10 @@ def project_milestone(
     result["stage_date"] = (
         {"status": "no_date", "reason": "; ".join(reasons)} if reasons else None
     )
+
+    if milestone.tier == "full":
+        result["landed_part"] = {"status": "no_date", "reason": FULL_TIER_REASON}
+        return result
 
     landed_reason: str | None = None
     gates: list[str] = []

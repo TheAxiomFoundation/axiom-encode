@@ -1,0 +1,1 @@
+Refuse newly generated output when a derived rule has several dated versions and one has no companion case. Read the version dates `from` and `to` like `effective_from` and `effective_to` in the temporal check, state in the prompt when a second version is allowed, and remove a repair that could never run.

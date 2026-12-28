@@ -1,0 +1,334 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us/statute/26/642/b
+    source_sha256: a22d5c9ca86d6126b9c4e69fe2128bc8013415c7a3b50becee4187b5ec32281a
+  summary: '(1) Estates An estate shall be allowed a deduction of $600.
+
+
+    (2) Trusts (A) In general Except as otherwise provided in this paragraph, a trust
+    shall be allowed a deduction of $100. (B) Trusts distributing income currently
+    A trust which, under its governing instrument, is required to distribute all of
+    its income currently shall be allowed a deduction of $300.
+
+
+    In the case of any taxable year beginning in a calendar year after 2018, the $4,150
+    2 2 So in original. amount in subparagraph (A) shall be increased in the same
+    manner as provided in section 6334(d)(4)(C).
+
+
+    (3) Deductions in lieu of personal exemption The deductions allowed by this subsection
+    shall be in lieu of the deductions allowed under section 151 (relating to deduction
+    for personal exemption).'
+  deferred_outputs:
+  - output: us:statutes/26/642/b/2/c#qualified_disability_trust_deduction
+    reason: Cannot be computed until 26 U.S.C. 68(b)(1)(C) is encoded.
+  - output: us:statutes/26/642/b/2/c/iii#inflation_adjusted_disability_trust_substitution
+    reason: Cannot be computed until 26 U.S.C. 6334(d)(4)(C) is encoded.
+    source_values:
+    - us:statutes/26/642/b#disability_trust_substitution_base_amount
+imports:
+- us:statutes/26/151#exemption_amount
+- us:statutes/26/67/e#estate_or_trust_adjusted_gross_income
+rules:
+- name: disability_trust_zero_exemption_substitution_applies
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: 26 U.S.C. 642(b)(2)(C)(iii)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: In the case of any taxable year in which the exemption amount under
+            section 151(d) is zero, clause (i) shall be applied by substituting “$4,150”
+            for “the exemption amount under section 151(d)”.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/151#exemption_amount
+          output: exemption_amount
+          hash: sha256:28fb0e7c50d48ad764ff1ddee8b654a18006fc3dde026034b4dfb6efb90a0fb2
+  versions:
+  - effective_from: '2026-01-01'
+    formula: exemption_amount == 0
+- name: disability_trust_exemption_base_before_adjustments
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 U.S.C. 642(b)(2)(C)(iii), 26 U.S.C. 642(b)(2)(C)(iii)(I)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: In the case of any taxable year in which the exemption amount under
+            section 151(d) is zero, clause (i) shall be applied by substituting “$4,150”
+            for “the exemption amount under section 151(d)”.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/151#exemption_amount
+          output: exemption_amount
+          hash: sha256:28fb0e7c50d48ad764ff1ddee8b654a18006fc3dde026034b4dfb6efb90a0fb2
+  versions:
+  - effective_from: '2026-01-01'
+    formula: "if disability_trust_zero_exemption_substitution_applies:\n    disability_trust_substitution_base_amount\n\
+      else:\n    exemption_amount"
+- name: estate_or_trust_personal_exemption_deduction
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 U.S.C. 642(b)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: An estate shall be allowed a deduction of $600.
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: Except as otherwise provided in this paragraph, a trust shall be
+            allowed a deduction of $100.
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: A trust which, under its governing instrument, is required to distribute
+            all of its income currently shall be allowed a deduction of $300.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: A qualified disability trust shall be allowed a deduction equal
+            to the exemption amount under section 151(d), determined—
+      - path: versions[0].formula
+        kind: ordering
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: The deductions allowed by this subsection shall be in lieu of the
+            deductions allowed under section 151 (relating to deduction for personal
+            exemption).
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if is_estate_or_trust:\n    if is_estate:\n        estate_deduction_amount\n\
+      \    else:\n        match is_qualified_disability_trust:\n            false\
+      \ => if governing_instrument_requires_current_distribution_of_all_income:\n\
+      \                current_distribution_trust_deduction_amount\n            else:\n\
+      \                general_trust_deduction_amount\nelse:\n    0"
+- name: general_trust_deduction_applies
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: 26 U.S.C. 642(b)(2)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: Except as otherwise provided in this paragraph, a trust shall be
+            allowed a deduction of $100.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: A trust which, under its governing instrument, is required to distribute
+            all of its income currently shall be allowed a deduction of $300.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: A qualified disability trust shall be allowed a deduction equal
+            to the exemption amount under section 151(d), determined—
+  versions:
+  - effective_from: '1990-01-01'
+    formula: '(is_estate_or_trust and not is_estate)
+
+      and not is_qualified_disability_trust
+
+      and not governing_instrument_requires_current_distribution_of_all_income'
+- name: qualified_disability_trust_adjusted_gross_income
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 U.S.C. 642(b)(2)(c)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: by applying section 67(e) (without the reference to section 642(b))
+            for purposes of determining the adjusted gross income of the trust.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/67/e#estate_or_trust_adjusted_gross_income
+          output: estate_or_trust_adjusted_gross_income
+          hash: sha256:1d2f326aff41b4a3b2accb8f6965f60a2de063c96efbb11351dd6cf7d8bafbbd
+  versions:
+  - effective_from: '1990-01-01'
+    formula: estate_or_trust_adjusted_gross_income + personal_exemption_deduction_included_in_agi_deductions
+- name: estate_deduction_amount
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: 26 USC 642(b)(1)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: An estate shall be allowed a deduction of $600.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "600"
+- name: general_trust_deduction_amount
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: 26 USC 642(b)(2)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: Except as otherwise provided in this paragraph, a trust shall be
+            allowed a deduction of $100.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "100"
+- name: current_distribution_trust_deduction_amount
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: 26 USC 642(b)(2)(B)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: A trust which, under its governing instrument, is required to distribute
+            all of its income currently shall be allowed a deduction of $300.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "300"
+- name: disability_trust_substitution_base_amount
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: 26 USC 642(b)(2)(C)(iii)(I)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: In the case of any taxable year in which the exemption amount under
+            section 151(d) is zero, clause (i) shall be applied by substituting “$4,150”
+            for “the exemption amount under section 151(d)”.
+  versions:
+  - effective_from: '2018-01-01'
+    formula: "4150"
+- name: qualified_disability_trust
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: 26 USC 642(b)(2)(C)(ii), (ii)(I), (ii)(II)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: definition
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: For purposes of clause (i), the term “qualified disability trust”
+            means any trust if—
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: such trust is a disability trust described in subsection (c)(2)(B)(iv)
+            of section 1917 of the Social Security Act ( 42 U.S.C. 1396p )
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: all of the beneficiaries of the trust as of the close of the taxable
+            year are determined by the Commissioner of Social Security to have been
+            disabled (within the meaning of section 1614(a)(3) of the Social Security
+            Act, 42 U.S.C. 1382c(a)(3) ) for some portion of such year.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/642/b
+          excerpt: A trust shall not fail to meet the requirements of subclause (II)
+            merely because the corpus of the trust may revert to a person who is not
+            so disabled after the trust ceases to have any beneficiary who is so disabled.
+  versions:
+  - effective_from: '2022-01-01'
+    formula: "disability_trust_described_in_section_1917_c_2_B_iv\nand (all_year_end_beneficiaries_determined_disabled_for_some_part_of_year\n\
+      \     or disability_determination_test_fails_solely_due_to_permitted_corpus_reversion)"
+inputs:
+- name: personal_exemption_deduction_included_in_agi_deductions
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: is_estate_or_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: is_estate
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: governing_instrument_requires_current_distribution_of_all_income
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: is_qualified_disability_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: disability_trust_described_in_section_1917_c_2_B_iv
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: all_year_end_beneficiaries_determined_disabled_for_some_part_of_year
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: disability_determination_test_fails_solely_due_to_permitted_corpus_reversion
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year

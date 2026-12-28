@@ -17,7 +17,7 @@ from .compare import compare_versions, load_reference_mix
 from .config import load_config
 from .landings import REPLAY_VERSION, DoneEvent, replay_done_events
 from .projection import first_event_time, project_milestone, project_scope
-from .scope import load_corpus_units, program_scopes
+from .scope import apply_checklist, load_corpus_units, program_scopes
 
 EVENTS_CACHE_SCHEMA = "axiom-encode/delivery-done-events/v1"
 
@@ -116,6 +116,26 @@ def cmd_project(args: argparse.Namespace) -> int:
     at = _when(args.at, head_time)
     corpus = load_corpus_units(args.corpus_units, args.corpus_release)
     scopes = program_scopes(config.programs, args.corpus_repo, corpus, at)
+    checklists = []
+    for value in args.checklist or []:
+        program, sep, path = value.partition("=")
+        if not sep or program not in scopes:
+            raise SystemExit(
+                f"--checklist: expected PROGRAM=PATH with a configured program, got {value!r}"
+            )
+        card = json.loads(Path(path).read_text(encoding="utf-8"))
+        try:
+            apply_checklist(scopes[program], card)
+        except ValueError as error:
+            raise SystemExit(f"--checklist: {error}") from error
+        checklists.append(
+            {
+                "program": program,
+                "checklist_program": card.get("program"),
+                "rulespec_ref": card.get("rulespec_ref"),
+                "corpus_release": card.get("corpus_release"),
+            }
+        )
     rng = random.Random(args.seed)
     start = first_event_time(events)
     enforce = not args.diagnostic
@@ -152,6 +172,7 @@ def cmd_project(args: argparse.Namespace) -> int:
         "rulespec_ref": sha,
         "corpus_units_release": corpus.release,
         "minimums_enforced": enforce,
+        "checklists": checklists,
         "programs": programs,
         "milestones": milestones,
     }
@@ -295,6 +316,11 @@ def build_parser() -> argparse.ArgumentParser:
     common(project)
     project.add_argument(
         "--at", help="as-of time (default: the RuleSpec ref's commit time)"
+    )
+    project.add_argument(
+        "--checklist",
+        action="append",
+        help="PROGRAM=PATH of a program-checklist JSON; its layers replace the bundle scope",
     )
     project.add_argument(
         "--diagnostic",

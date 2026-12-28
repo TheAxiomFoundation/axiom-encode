@@ -474,6 +474,40 @@ def test_transitive_imports_are_resolved_across_jurisdictions(tmp_path: Path):
     assert terminal in "; ".join(selection.reasons[importer])
 
 
+def test_an_imported_modules_companion_is_not_read_by_the_importer(tmp_path: Path):
+    # Validating a module runs its own companion only. Measured on a real
+    # checkout with the real engine: the audit opens no other module's
+    # `.test.yaml`, and seven kinds of change to an imported module's
+    # companion (comment, expected output, input value, new reference,
+    # invalid YAML, deletion, empty file) left the importer's fingerprint
+    # unchanged while breaking the imported module changed it.
+    root = tmp_path / "rulespec-us"
+    importer = "us-ca/statutes/importer.yaml"
+    imported = "us-ny/statutes/imported.yaml"
+    _module(root, importer, imports=("us-ny:statutes/imported#value",))
+    _module(root, imported)
+    imported_companion = "us-ny/statutes/imported.test.yaml"
+    (root / imported_companion).write_text(
+        "- name: own\n  period: 2026-01\n  output:\n"
+        "    us-ny:statutes/imported#value: 1\n",
+        encoding="utf-8",
+    )
+    (root / "us-ca/statutes/importer.test.yaml").write_text(
+        "cases: []\n", encoding="utf-8"
+    )
+
+    read_set = validation_waiver_read_set(importer, root=root)
+    assert imported in read_set
+    assert imported_companion not in read_set
+    selection = select_validation_waiver_scope(
+        [importer, imported], root=root, changed_paths={imported_companion}
+    )
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (imported,)
+    assert selection.reasons[imported] == [f"companion changed: {imported_companion}"]
+
+
 @pytest.mark.parametrize("terminal_present", [True, False])
 def test_transitive_unprefixed_import_uses_imported_module_jurisdiction(
     tmp_path: Path, terminal_present: bool

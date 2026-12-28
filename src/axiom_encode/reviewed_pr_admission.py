@@ -3,6 +3,25 @@
 Selectors and cached JSON are never authority. The trusted provisioner and the
 protected promotion command each fetch GitHub directly. Public repositories
 need no credential, so no repository token enters the signing runtime.
+
+Which reads send a credential (``docs/reviewed-pr-promotion.md``, "Which
+reads send a credential"):
+
+- The preflight admission and the review-record reader of a signing job may
+  read with the job's own read-only workflow token. Their callers take it
+  from one step variable and pass it here explicitly (``read_token``,
+  ``token``); this module never reads the environment. Both steps run before
+  the signing supervisor is provisioned and before the signing key enters the
+  job, and their result is a selector or a record that later steps check
+  again, never a cached authority. The token gives these reads the workflow
+  token's own budget instead of the anonymous budget of the runner address,
+  which other users of that address spend too. With no token they read
+  anonymously, as before.
+- The root provisioner, the revalidations of the promotion command and the
+  publication recheck never send a credential: they read through the
+  default ``github_json``, which sends an ``Authorization`` header only when
+  a caller passes a token. The provisioner builds the root attestation; the
+  other two run in or after the signing steps.
 """
 
 from __future__ import annotations
@@ -57,10 +76,15 @@ _BASIS_EVIDENCE_FIELD: Final = {
 # v2 added ``admission_basis`` and the per-basis evidence field.
 SCHEMA = "axiom-encode/live-reviewed-pr-admission/v2"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_CANDIDATE_FILE_BYTES: Final = 10 * 1024 * 1024
+# GitHub's contents API returns no content for a file over 1 MB (``encoding``
+# is ``none``). A candidate file whose tree entry states more bytes than this
+# is read by its Git blob id instead: one read, as for every other file.
+CONTENTS_API_MAX_BYTES: Final = 1_000_000
 MAX_PAGES = 10
 INDEX_PATH = ".axiom/index/provisions_to_rules.json"
 
-# --- Several units in one candidate ("batch"). ON FOR THE HOSTED CANARY. ------
+# --- Several units in one candidate ("batch"). ON. ----------------------------
 #
 # Issue #2301; ``docs/reviewed-pr-promotion.md``, "Several units in one
 # candidate". With the switch on, one candidate pull request may carry up to
@@ -75,7 +99,7 @@ INDEX_PATH = ".axiom/index/provisions_to_rules.json"
 # they had before the switch existed, and every single-unit read, result and
 # error is unchanged.
 #
-# ``True`` since the hosted canary (docs, "The hosted canary"). Nothing
+# ``True`` since the hosted canary, which passed (docs, same title). Nothing
 # dispatches a batch by itself: a run is a batch only when its dispatch names
 # ``units``. To roll back, set this to ``False`` again; the tests pin the
 # shipped value and the document in one place each.
@@ -96,7 +120,22 @@ MULTI_UNIT_PROMOTION_ENABLED: Final[bool] = True
 # preflight waits for the reset when its last read left fewer than the reads
 # of the rest of the job (``reads_after_preflight``): 23 + 2k, or 24 + 2k
 # when the run reads its review records.
+# The preflight may also read a run object that is not yet complete up to
+# ``_RUN_REREAD_MAX_READS`` more times (below). Those reads come from the
+# preflight's own budget; the reserve is decided after them.
+# When the preflight and the review-record reader read with the job's token
+# (``read_token``, see the module docstring), the anonymous reads of a run
+# are one budget read of the preflight, the root provisioner's 11 + 2k and
+# the revalidations' 12: 24 + 2k (26 for one unit, 36 for six); the
+# preflight's re-reads of the run object then use the token too. The reserve
+# then still counts the review-record read (24 + 2k): one read too many,
+# which only makes the preflight wait sooner. The limit of 6 units stays the
+# bound of a run without the token.
 # ``tests/test_multi_unit_promotion_admission.py`` pins the arithmetic.
+# A cut list replaces the two tree reads with at most 26 per admission.
+# With the job token, six units then cost at most 34 + 26 = 60 anonymous
+# reads. Without it even the usual three extra reads per pass exceed 60
+# for six units. Reserve the same extra reads for the provisioner's pass.
 MAX_PROMOTION_UNITS: Final[int] = 6
 ANONYMOUS_REQUESTS_PER_HOUR: Final = 60
 BATCH_SCHEMA: Final = "axiom-encode/live-reviewed-pr-batch-admission/v1"
@@ -138,7 +177,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 #
 # Bounds: ``_RETRY_MAX_ATTEMPTS`` attempts and ``_RETRY_MAX_TOTAL_WAIT_SECONDS``
 # of sleep for one read, and ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` of sleep for
-# all reads of one process (far below the 240-minute job limit). A wait that
+# all reads of one process (far below the 360-minute job limit). A wait that
 # does not fit a bound is not started. These bounds do NOT wait out the
 # anonymous hourly limit: its reset is waited for only once, and only inside
 # a decision that can start over (see "One wait for the stated reset" below).
@@ -176,8 +215,10 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 
 # --- One wait for the stated reset of the primary limit -----------------------
 #
-# The reads send no credential, so they use the anonymous budget of the runner
-# address: 60 requests an hour, shared with every other user of that address.
+# Reads without a token (all reads except those of the preflight and the
+# review-record reader when their step passes the job's token, see the module
+# docstring) use the anonymous budget of the runner address: 60 requests an
+# hour, shared with every other user of that address.
 # When the budget is used up the answer states its reset, at most one hour
 # away. Inside a decision that can start over (``_read_at_one_moment``) AND
 # that its caller opened with ``may_wait_for_reset`` such an answer is waited
@@ -224,7 +265,8 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 # The preflight also waits BEFORE the budget is used up when its admission
 # passed but the budget left is too small for the reads the rest of the job
 # still takes (``reserve_reads``; ``reads_after_preflight``: ``23 + 2k``, and
-# one more when the run reads its review records): it waits for the
+# one more when the run reads its review records, plus the tree reads
+# beyond two for the provisioner to repeat this walk): it waits for the
 # stated reset, as the one wait of the job, and takes its admission again.
 # The later processes then start with a fresh budget instead of failing in
 # the middle of the job. The budget headers decide only whether to wait: the
@@ -235,8 +277,10 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 # reaches that. One signing job has five reading processes (preflight,
 # review-record reader, root provisioner, promotion command, publication
 # recheck): it sleeps at most 3900 + 5 x 900 = 8400 seconds (140 minutes) of
-# its 240-minute limit, and at most 900 seconds of that in any one later
+# its 360-minute limit, and at most 900 seconds of that in any one later
 # process. ``tests/test_admission_reset_wait.py`` pins the arithmetic.
+# The preflight's re-reads of a run object that is not yet complete (below)
+# sleep inside the same 900 seconds of that process.
 _RESET_WAIT_MAX_SECONDS: Final = 3900.0
 _RESET_WAIT_MARGIN_SECONDS: Final = 10.0
 _RESET_WAIT_MAX_CLOCK_SKEW_SECONDS: Final = 300.0
@@ -245,10 +289,51 @@ SIGNING_JOB_READING_PROCESSES: Final = 5
 # The most passes of one decision: the first, one after a wait for the reset,
 # and (a revalidation only) one after a pass whose short retries waited.
 _ONE_MOMENT_MAX_PASSES: Final = 3
+
+# --- A run object that is not yet complete -----------------------------------
+#
+# The first read of an admission is the live signing run. It binds the
+# admission to that run: id, event, workflow path, branch ``main``, status
+# ``in_progress``, a 40-hex head commit and the triggering actor. A refusal
+# names every condition that failed, with the expected and the observed value
+# (the fields of a workflow run object are public).
+#
+# An anonymous read can answer with an object that is behind the run: a status
+# from before ``in_progress`` (``_RUN_STATUSES_BEFORE_IN_PROGRESS``) or a field
+# that is absent or null. Only in the preflight of a signing job (the decision
+# opened with ``may_wait_for_reset``), and only when EVERY failed condition is
+# of that kind, the run object is read again, at most
+# ``_RUN_REREAD_MAX_READS`` more times in one process, after
+# ``_RETRY_BASE_BACKOFF_SECONDS`` x 2^n plus the jitter (2, 4 and 8 seconds,
+# at most 17 seconds in all). These sleeps share the process's
+# ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` with the short retries
+# (``_short_sleep_seconds``), so the job bound above is unchanged. A present
+# value that differs (id, event, path,
+# branch, a head commit that is not 40 hex, the actor, a ``completed`` or an
+# unknown status, an actor that is not an object) refuses at once, as before.
+# After the last re-read the refusal is the same per-field refusal.
+#
+# Only the run object is read again, before any other read of the pass, and
+# only the newest answer is kept: no read from before the wait is held. The
+# re-reads are not short retries of ``_read_bounded`` and do not count in
+# ``waited``. Each costs one request (anonymous, or with the job's token when
+# the preflight reads with one); the preflight's reserve
+# (``reads_after_preflight``) is decided after them, from the budget its last
+# read left. The root provisioner and the revalidations do not read again: the
+# budget of the rest of the job does not hold extra reads.
+_RUN_STATUSES_BEFORE_IN_PROGRESS: Final = frozenset(
+    {"requested", "queued", "pending", "waiting"}
+)
+_RUN_REREAD_MAX_READS: Final = 3
+_RUN_EXPECTED_PATH: Final = ".github/workflows/targeted-signed-reencode.yml"
+_RUN_OBSERVED_TEXT_CHARS: Final = 80
+
 # ``started``: waits for the reset this process has started. ``thread``: the
 # thread of the decision that is reading and can start over, else None.
-# ``waited``: seconds of short retries this process has slept. ``lock``
-# guards all three. They are kept in one place for the whole process: this
+# ``waited``: seconds of short retries this process has slept.
+# ``run_rereads``: re-reads of a run object that is not yet complete this
+# process has started. ``lock`` guards all four. They are kept in one place
+# for the whole process: this
 # file can be loaded more than once (as the package module and by path), and
 # every copy must see the same counts and the same open decision.
 #
@@ -266,6 +351,7 @@ _reset_waits = sys.__dict__.setdefault(
 _reset_waits.__dict__.setdefault("started", 0)
 _reset_waits.__dict__.setdefault("thread", None)
 _reset_waits.__dict__.setdefault("waited", 0.0)
+_reset_waits.__dict__.setdefault("run_rereads", 0)
 _reset_waits.__dict__.setdefault("lock", threading.RLock())
 # True only while a decision of THIS loaded copy that may wait for the reset
 # is reading: only the copy that will catch ``_ReadsRestart`` may wait.
@@ -279,8 +365,10 @@ _decision_open = False
 # ``X-RateLimit-Reset`` text of its answer for its own thread (sanitized as in
 # the retry log line; nothing when the answer has neither header). An
 # admission and a revalidation each write it to stderr after their first read
-# and after their last read, so a run log shows the anonymous budget the run
-# started with and what its last decision left. It is a log line only: no
+# and after their last read, so a run log shows the budget the run started
+# with and what its last decision left (for a preflight that reads with the
+# job's token: the token's budget, then the anonymous budget of its extra
+# read). It is a log line only: no
 # check reads it. A ``fetch`` that does not go through this copy's
 # ``github_json`` keeps nothing, and nothing is written. ``last`` keeps the
 # same two headers of the newest read as numbers, with the ``Date`` of that
@@ -358,6 +446,22 @@ class _ReadsRestart(BaseException):
 
 def _jitter_seconds() -> float:
     return random.uniform(0.0, _RETRY_MAX_JITTER_SECONDS)
+
+
+def _short_sleep_seconds() -> float:
+    """Seconds of short sleeps this process may have taken, counted high.
+
+    The short retries (``waited``) plus, for each started re-read of a run
+    object, the most that re-read can have slept (its backoff and the whole
+    jitter). Both share ``_RETRY_MAX_PROCESS_WAIT_SECONDS``.
+    """
+    used = _reset_waits.run_rereads
+    if type(used) is not int or used < 0:
+        return math.inf
+    return _reset_waits.waited + sum(
+        _RETRY_BASE_BACKOFF_SECONDS * 2**n + _RETRY_MAX_JITTER_SECONDS
+        for n in range(used)
+    )
 
 
 def _header_text(error: urllib.error.HTTPError, name: str) -> str | None:
@@ -536,14 +640,46 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         if response.status != 200:
             raise AdmissionError("GitHub admission query did not succeed")
         raw = response.read(MAX_RESPONSE_BYTES + 1)
+        _read_budget.size = len(raw)
         headers = getattr(response, "headers", None)
         _read_budget.value = _budget_text(headers)
         _read_budget.last = (*_budget_numbers(headers), _response_time(headers))
         return raw
 
 
-def github_json(path: str) -> object:
-    """Read a bounded response only from the fixed GitHub API origin."""
+# The two token formats a read may send. The first is the older opaque one. The
+# second is the stateless installation token (``ghs_APPID_JWT``), which GitHub
+# also issues as the workflow token: only there, after ``ghs_``, are dots and
+# hyphens allowed. Its characters and its minimum of 36 are GitHub's recommended
+# pattern (changelog of 2026-05-15). GitHub gives a length of about 520 that
+# varies and states no maximum; the bound of 2,048 characters in all is ours.
+_READ_TOKEN_FORMAT = re.compile(
+    r"[A-Za-z0-9_]{20,255}|ghs_[A-Za-z0-9._-]{36,2044}", re.ASCII
+)
+
+
+def _read_token_header(token: object) -> dict[str, str]:
+    """The ``Authorization`` header for a caller's read token, or none.
+
+    ``None`` or an empty string means an anonymous read. Anything else must
+    look like a GitHub token; the refusal does not repeat the value. This is
+    a format check of one header value, not a proof of the token: GitHub
+    decides that.
+    """
+    if token is None or token == "":
+        return {}
+    if not isinstance(token, str) or not _READ_TOKEN_FORMAT.fullmatch(token):
+        raise AdmissionError("the admission read token is not a GitHub token")
+    return {"Authorization": f"Bearer {token}"}
+
+
+def github_json(path: str, *, token: str | None = None) -> object:
+    """Read a bounded response only from the fixed GitHub API origin.
+
+    Anonymous unless the caller passes ``token`` (the preflight and the
+    review-record reader only). Redirects are refused, so the header is
+    sent to ``api.github.com`` alone.
+    """
     if not path.startswith("/repos/TheAxiomFoundation/") or "#" in path:
         raise AdmissionError("invalid admission API path")
     request = urllib.request.Request(
@@ -552,6 +688,7 @@ def github_json(path: str) -> object:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "axiom-encode-reviewed-pr-admission",
+            **_read_token_header(token),
         },
     )
     # Ignore environment proxies: the API origin, TLS trust and redirects are
@@ -570,7 +707,7 @@ def github_json(path: str) -> object:
             primary = wait is not None and _is_primary_limit(error, body)
             fits = wait is not None and (
                 waited + wait <= _RETRY_MAX_TOTAL_WAIT_SECONDS
-                and _reset_waits.waited + wait <= _RETRY_MAX_PROCESS_WAIT_SECONDS
+                and _short_sleep_seconds() + wait <= _RETRY_MAX_PROCESS_WAIT_SECONDS
             )
             # A wait for the reset restarts the decision; it is not another
             # attempt of this read, so it does not need one.
@@ -852,6 +989,193 @@ def _leaf_entries(tree: dict) -> dict[str, dict]:
     return leaves
 
 
+def _git_blob_id(raw: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+
+
+_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+_MAX_TREE_READS = 26
+
+
+def _rebuilt_tree_id(children: list[dict]) -> str:
+    records = []
+    for entry in children:
+        try:
+            name = entry["path"].rpartition("/")[2].encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise AdmissionError("Git name is not UTF-8") from exc
+        key = name + (b"/" if entry["type"] == "tree" else b"")
+        record = (
+            entry["mode"].lstrip("0").encode()
+            + b" "
+            + name
+            + b"\0"
+            + bytes.fromhex(entry["sha"])
+        )
+        records.append((key, record))
+    body = b"".join(record for _, record in sorted(records))
+    return hashlib.sha1(f"tree {len(body)}\0".encode() + body).hexdigest()
+
+
+def _proved_folders(
+    answer: dict, sha: str, prefix: str, recursive: bool
+) -> dict[str, list[dict]]:
+    """Verify each listing against its parent, up to the requested id."""
+    if answer.get("sha") != sha:
+        raise AdmissionError("unexpected Git tree sha")
+    try:
+        _leaf_entries(answer)
+    except TypeError as exc:
+        # A JSON array or object in the type or mode field is unhashable.
+        raise AdmissionError("invalid Git tree entry") from exc
+    ids = {prefix: sha}
+    folders: dict[str, list[dict]] = {prefix: []}
+    for entry in answer["tree"]:
+        if not isinstance(entry["sha"], str) or "\0" in entry["path"]:
+            raise AdmissionError("invalid Git tree entry")
+        if not recursive and "/" in entry["path"]:
+            raise AdmissionError("invalid nested path in one-level tree")
+        if recursive and entry["type"] == "tree":
+            path = prefix + entry["path"] + "/"
+            ids[path] = entry["sha"]
+            folders[path] = []
+    for entry in answer["tree"]:
+        path = prefix + entry["path"]
+        parent = path[: path.rfind("/") + 1]
+        if parent not in folders:
+            raise AdmissionError("Git tree entry lacks a listed parent")
+        folders[parent].append(dict(entry, path=path))
+    for path, children in folders.items():
+        if _rebuilt_tree_id(children) != ids[path]:
+            raise AdmissionError("Git tree entries do not rebuild their id")
+    return folders
+
+
+def read_changed_folders(
+    fetch: Callable[[str], object],
+    root: str,
+    base_tree_id: str,
+    head_tree_id: str,
+    *,
+    max_reads: int,
+) -> tuple[dict, dict, int]:
+    """Return two listings for comparison only and the number of API reads.
+
+    A path absent from these lists may still exist under an equal folder.
+    """
+    reads = opened = 0
+    output = ([], [])
+    # If only one recursive answer is cut, retain the other side's proven
+    # listings. Descend in lockstep so equal folders stay opaque on both sides.
+    cached = ({}, {})
+
+    def read(sha: str, prefix: str, recursive: bool) -> dict | None:
+        nonlocal reads, opened
+        if reads >= max_reads:
+            raise AdmissionError("Git tree read limit exceeded")
+        reads += 1
+        suffix = "?recursive=1" if recursive else ""
+        answer = _object(fetch(f"{root}/git/trees/{sha}{suffix}"), "Git tree")
+        if answer.get("truncated") is True:
+            if recursive:
+                return None
+            raise AdmissionError("one-level Git tree truncated")
+        if answer.get("truncated") is not False:
+            raise AdmissionError("invalid Git tree truncated flag")
+        folders = _proved_folders(answer, sha, prefix, recursive)
+        opened += len(folders)
+        return folders
+
+    pending = [("", base_tree_id, head_tree_id)]
+    while pending:
+        prefix, base, head = pending.pop()
+        children = ({}, {})
+        for side, sha in enumerate((base, head)):
+            if sha is None or sha == _EMPTY_TREE:
+                continue
+            if prefix not in cached[side]:
+                folders = read(sha, prefix, True) if prefix else None
+                if folders is None:
+                    folders = read(sha, prefix, False)
+                cached[side].update(folders)
+            entries = cached[side].pop(prefix)
+            output[side].extend(entries)
+            children[side].update(
+                (e["path"], e["sha"]) for e in entries if e["type"] == "tree"
+            )
+        left, right = children
+        for path in sorted(left.keys() | right.keys(), reverse=True):
+            child = path + "/"
+            # Include all descendants when both complete answers already
+            # supplied them, even if the corresponding child ids match.
+            if left.get(path) != right.get(path) or (
+                child in cached[0] and child in cached[1]
+            ):
+                pending.append((child, left.get(path), right.get(path)))
+    print(f"GitHub tree walk: {reads} reads, {opened} opened folders", file=sys.stderr)
+    return (
+        {"truncated": False, "tree": output[0]},
+        {"truncated": False, "tree": output[1]},
+        reads,
+    )
+
+
+def _comparison_tree_id(item: dict) -> str:
+    commit = _object(item.get("commit"), "comparison commit")
+    sha = _object(commit.get("tree"), "comparison tree").get("sha")
+    if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha):
+        raise AdmissionError("invalid comparison tree id")
+    return sha
+
+
+def _walk_comparison(
+    fetch: Callable[[str], object], root: str, comparison: dict, head: str, spent: int
+) -> tuple[dict, dict]:
+    commits = comparison.get("commits")
+    if not isinstance(commits, list):
+        raise AdmissionError("missing comparison commits")
+    matches = [c for c in commits if isinstance(c, dict) and c.get("sha") == head]
+    if len(matches) != 1:
+        raise AdmissionError("missing or ambiguous comparison head")
+    base_tree, head_tree, reads = read_changed_folders(
+        fetch,
+        root,
+        _comparison_tree_id(comparison["merge_base_commit"]),
+        _comparison_tree_id(matches[0]),
+        max_reads=_MAX_TREE_READS - spent,
+    )
+    _read_budget.extra_tree_reads = spent + reads - 2
+    return base_tree, head_tree
+
+
+def _whole_tree(
+    fetch: Callable[[str], object], root: str, commit: str, side: str
+) -> dict | None:
+    """Return None only for an explicitly cut listing."""
+    _read_budget.size = None
+    answer = _object(fetch(f"{root}/git/trees/{commit}?recursive=1"), f"{side} tree")
+    entries = answer.get("tree")
+    count = len(entries) if isinstance(entries, list) else 0
+    size = _read_budget.size
+    warning = count >= 90_000 or (size is not None and size >= 6_000_000)
+    # GitHub identifies a listing by sha. Keep the quiet contract of
+    # minimal providers that supply only entries and a completeness flag,
+    # except that warnings and cut listings are always reported.
+    if "sha" in answer or warning or answer.get("truncated") is True:
+        print(
+            ("warning: " if warning else "")
+            + f"GitHub {side} tree: {count} entries"
+            + (f", {size} bytes" if size is not None else "")
+            + " (limits: 100000 entries, 7000000 bytes)",
+            file=sys.stderr,
+        )
+    if answer.get("truncated") is True:
+        return None
+    if answer.get("truncated") is not False or not isinstance(entries, list):
+        raise AdmissionError(f"{side} tree cannot be inspected completely")
+    return answer
+
+
 def _require_immutable_delta(
     base_tree: dict, head_tree: dict, files: list[dict], comparison: dict
 ) -> dict[str, dict]:
@@ -873,7 +1197,7 @@ def _require_immutable_delta(
             if new is not None and (new["type"] != "blob" or new["mode"] != "100644"):
                 raise AdmissionError("changed candidate file is not a regular blob")
     # PR files can race or contradict an immutable comparison. Neither can
-    # substitute a permitted index for a workflow changed at the approved SHA.
+    # hide a workflow changed at the approved SHA.
     for evidence in (files, comparison.get("files")):
         if not isinstance(evidence, list):
             raise AdmissionError("immutable comparison lacks its file delta")
@@ -1327,8 +1651,8 @@ def _read_at_one_moment(
       and the decision is refused. An admission passes ``0.0``: any sleep
       between its reads discards the pass.
     - With ``may_wait_for_reset`` and ``reserve_reads``, a pass that decided
-      but whose last read left fewer than ``reserve_reads`` requests in the
-      budget is discarded too: the stated reset is waited for (the one wait
+      but whose last read left fewer requests than the reserve (including
+      extra tree reads) is discarded too: the stated reset is waited for (the one wait
       of the process, within the same bounds) and the next pass reads
       everything again. A budget that is not stated, a reset beyond the
       bound, or a wait that was already used leaves the pass as it is.
@@ -1349,6 +1673,7 @@ def _read_at_one_moment(
         rerun_used = False
         for _ in range(_ONE_MOMENT_MAX_PASSES):
             waited_before = _reset_waits.waited
+            _read_budget.extra_tree_reads = 0
             _read_budget.last = None
             try:
                 result = read_all()
@@ -1370,13 +1695,16 @@ def _read_at_one_moment(
                     file=sys.stderr,
                 )
                 continue
+            reserve = reserve_reads
+            if type(reserve) is int and reserve > 0:
+                reserve += _read_budget.extra_tree_reads
             reserve_wait = (
-                _reserve_wait_seconds(reserve_reads) if _may_wait_for_reset else None
+                _reserve_wait_seconds(reserve) if _may_wait_for_reset else None
             )
             if reserve_wait is None:
                 return result
             print(
-                f"GitHub admission {label}: fewer than {reserve_reads} requests "
+                f"GitHub admission {label}: fewer than {reserve} requests "
                 f"are left for the rest of the job; waiting {reserve_wait:.0f}s "
                 "for the stated reset, then reading all of it again",
                 file=sys.stderr,
@@ -1446,15 +1774,20 @@ def reads_after_preflight(units: int, *, review_records: bool) -> int:
     return (1 if review_records else 0) + (11 + 2 * units) + 3 * 4
 
 
-def github_json_single_read(path: str) -> object:
+def github_json_single_read(path: str, *, token: str | None = None) -> object:
     """One read that is a whole decision.
 
     Only for a caller whose decision is exactly this one read. A caller that
     combines several reads must not use it: each call is its own moment. It
     does not wait for the stated reset of the rate limit: in a signing job
-    only the preflight does.
+    only the preflight does. ``token`` is for the review-record reader only
+    (see the module docstring); without it the read is anonymous.
     """
-    return _read_at_one_moment(lambda: github_json(path), "single read")
+    if token is None or token == "":
+        # Exactly the read of a caller without a token.
+        return _read_at_one_moment(lambda: github_json(path), "single read")
+    _read_token_header(token)
+    return _read_at_one_moment(lambda: github_json(path, token=token), "single read")
 
 
 def _revalidate_admission_once(
@@ -1564,9 +1897,9 @@ def _batch_scope_issue(
     """Name the unit or the file that makes a batch's change set wrong.
 
     The change set of the candidate must be exactly the named units: each
-    unit's primary and companion, both added, and at most the derived index
-    besides. A unit the operator did not name shows as a file of no named
-    unit; a named unit the candidate lacks shows as a missing file.
+    unit's primary and companion, both added, and nothing else. A unit the
+    operator did not name shows as a file of no named unit; a named unit the
+    candidate lacks shows as a missing file.
     """
     status = {}
     for item in files:
@@ -1584,7 +1917,7 @@ def _batch_scope_issue(
             if status[path] != "added":
                 return f"candidate PR does not add {path} of {label}"
     for path in sorted(status):
-        if path not in owned and path != INDEX_PATH:
+        if path not in owned:
             return (
                 f"candidate PR changes {path}, which belongs to no unit named "
                 "in the dispatch"
@@ -1688,6 +2021,7 @@ def verify_reviewed_pr(
     fetch: Callable[[str], object] = github_json,
     may_wait_for_reset: bool = False,
     reserve_reads: int = 0,
+    read_token: str | None = None,
 ) -> dict:
     """Derive a module-bound admission from live GitHub state.
 
@@ -1710,18 +2044,64 @@ def verify_reviewed_pr(
     of the run (``False``) or an independent enrolled owner's approval of the
     exact head (``True``). The admission names its basis.
 
-    New modules only. The exact primary/companion and optional derived index
-    are the only allowed changes. No fork, stacked base, deleted/renamed file,
-    signed-manifest change, workflow change or unrelated candidate is admitted.
+    New modules only. The exact primary and companion are the only allowed
+    changes; the derived index (``INDEX_PATH``) is refused like any other file.
+    No fork, stacked base, deleted/renamed file, signed-manifest change,
+    workflow change or unrelated candidate is admitted.
 
     A ``BatchPromotionSelector`` (``MULTI_UNIT_PROMOTION_ENABLED``) names every
     unit of the candidate. The same reads and rules apply; the change set must
     be exactly the primaries and companions of the named units, and the
     admission carries one record per unit, each equal to the record of a
     single-unit admission of that unit.
+
+    ``read_token`` (the preflight only; see the module docstring) makes every
+    read of the admission send the job's read-only token, with the default
+    ``fetch`` only. Its answers state the token's budget, not the anonymous
+    budget that the rest of the job reads from. So when ``reserve_reads`` is
+    set, a passed admission takes one more read, anonymous, of the run object:
+    its answer decides nothing, and only its budget headers decide whether
+    the preflight waits for the reset (``_reserve_wait_seconds``). When that
+    read meets a used-up budget, the preflight waits for the reset as for any
+    other read, and the whole admission is read again. A short retry of that
+    read discards the pass as for any read of an admission (and a second one
+    refuses it): it fails closed, never open. Without a token nothing
+    changes.
     """
+    reread_stale_run = may_wait_for_reset is True
+    if read_token is None or read_token == "":
+
+        def read_all() -> dict:
+            return _verify_reviewed_pr_once(
+                selector, fetch, reread_stale_run=reread_stale_run
+            )
+
+    else:
+        _read_token_header(read_token)
+        if fetch is not github_json:
+            raise AdmissionError("a read token needs the default GitHub reader")
+
+        def read_all() -> dict:
+            admission = _verify_reviewed_pr_once(
+                selector,
+                lambda path: github_json(path, token=read_token),
+                reread_stale_run=reread_stale_run,
+            )
+            if (
+                may_wait_for_reset is True
+                and type(reserve_reads) is int
+                and reserve_reads > 0
+            ):
+                _forget_read_budget()
+                github_json(
+                    "/repos/TheAxiomFoundation/axiom-encode/actions/runs/"
+                    + selector.run_id
+                )
+                _log_read_budget("admission", "anonymous budget")
+            return admission
+
     return _read_at_one_moment(
-        lambda: _verify_reviewed_pr_once(selector, fetch),
+        read_all,
         "decision",
         rerun_after_retries=True,
         restart_wait_seconds=0.0,
@@ -1730,33 +2110,163 @@ def verify_reviewed_pr(
     )
 
 
+def _observed_text(value: object) -> str:
+    """A log-safe, short text of one public run field, or ``missing``."""
+    if value is None:
+        return "missing"
+    text = re.sub(r"[^ -~]", "?", repr(value))
+    if len(text) > _RUN_OBSERVED_TEXT_CHARS:
+        text = text[: _RUN_OBSERVED_TEXT_CHARS - 3] + "..."
+    return text
+
+
+def _run_binding_issues(
+    run: dict, selector: PromotionSelector | BatchPromotionSelector
+) -> list[tuple[str, bool]]:
+    """Each failed condition of the run binding, and whether a stale read explains it.
+
+    A condition is explained by a stale read only when its field is absent or
+    null, or when the status is one from before ``in_progress``. Every other
+    failure is a present value that differs, and refuses at once.
+    """
+    failures: list[tuple[str, bool]] = []
+
+    def check(name: str, expected: str, observed: object, matches: bool) -> None:
+        if observed is None:
+            failures.append((f"{name} expected {expected}, observed missing", True))
+        elif not matches:
+            failures.append(
+                (
+                    f"{name} expected {expected}, observed {_observed_text(observed)}",
+                    False,
+                )
+            )
+
+    run_id = run.get("id")
+    check("id", repr(selector.run_id), run_id, str(run_id) == selector.run_id)
+    for name, expected in (
+        ("event", "workflow_dispatch"),
+        ("path", _RUN_EXPECTED_PATH),
+        ("head_branch", "main"),
+    ):
+        observed = run.get(name)
+        check(name, repr(expected), observed, observed == expected)
+    status = run.get("status")
+    if isinstance(status, str) and status in _RUN_STATUSES_BEFORE_IN_PROGRESS:
+        failures.append(
+            (f"status expected 'in_progress', observed {_observed_text(status)}", True)
+        )
+    else:
+        check("status", "'in_progress'", status, status == "in_progress")
+    head_sha = run.get("head_sha")
+    check(
+        "head_sha",
+        "40 lowercase hex characters",
+        head_sha,
+        isinstance(head_sha, str)
+        and re.fullmatch(r"[0-9a-f]{40}", head_sha) is not None,
+    )
+    actor = run.get("triggering_actor")
+    if actor is None or isinstance(actor, dict):
+        login = actor.get("login") if isinstance(actor, dict) else None
+        check(
+            "triggering_actor.login",
+            repr(selector.actor),
+            login,
+            login == selector.actor,
+        )
+    else:
+        failures.append(
+            (
+                "triggering_actor expected an object, observed "
+                + _observed_text(actor),
+                False,
+            )
+        )
+    return failures
+
+
+def _run_reread_wait_seconds() -> float | None:
+    """Seconds before the next read of a run object that is not yet complete.
+
+    None when this process has used its ``_RUN_REREAD_MAX_READS`` re-reads, or
+    when the wait does not fit the process's short-sleep bound.
+    """
+    used = _reset_waits.run_rereads
+    if type(used) is not int or not 0 <= used < _RUN_REREAD_MAX_READS:
+        return None
+    wait = _RETRY_BASE_BACKOFF_SECONDS * 2**used + _jitter_seconds()
+    if _short_sleep_seconds() + wait > _RETRY_MAX_PROCESS_WAIT_SECONDS:
+        return None
+    return wait
+
+
+def _live_signing_run(
+    selector: PromotionSelector | BatchPromotionSelector,
+    fetch: Callable[[str], object],
+    *,
+    reread_stale_run: bool,
+) -> dict:
+    """The live signing run, bound to the selector, or refuse naming each field.
+
+    With ``reread_stale_run`` (the preflight only) a run object whose every
+    failed condition a stale read explains is read again, within the bound of
+    the process; only the newest answer is kept.
+    """
+    reads = 0
+    while True:
+        _forget_read_budget()
+        run = _object(
+            fetch(
+                f"/repos/TheAxiomFoundation/axiom-encode/actions/runs/{selector.run_id}"
+            ),
+            "protected run",
+        )
+        reads += 1
+        _log_read_budget("admission", "first")
+        failures = _run_binding_issues(run, selector)
+        if not failures:
+            return run
+        details = "; ".join(text for text, _stale in failures)
+        wait = (
+            _run_reread_wait_seconds()
+            if reread_stale_run is True and all(stale for _text, stale in failures)
+            else None
+        )
+        if wait is None:
+            raise AdmissionError(
+                "admission is not bound to the live central main signing run: "
+                f"{details} (run object read {reads} time{'s' if reads != 1 else ''}"
+                + (
+                    f" in this pass; re-reads used in this process: "
+                    f"{_reset_waits.run_rereads} of {_RUN_REREAD_MAX_READS})"
+                    if reread_stale_run is True
+                    else ")"
+                )
+            )
+        print(
+            "GitHub admission: the run object is not complete or not yet in "
+            f"progress ({details}); reading it again in {wait:.0f}s",
+            file=sys.stderr,
+        )
+        # Counted before the sleep: an interrupted wait is used up.
+        with _reset_waits.lock:
+            _reset_waits.run_rereads += 1
+        time.sleep(wait)
+
+
 def _verify_reviewed_pr_once(
     selector: PromotionSelector | BatchPromotionSelector,
     fetch: Callable[[str], object],
+    *,
+    reread_stale_run: bool = False,
 ) -> dict:
     batch = isinstance(selector, BatchPromotionSelector)
     if batch:
         _require_batch_in_force(selector)
     units = selector.unit_selectors() if batch else (selector,)
-    _forget_read_budget()
-    run = _object(
-        fetch(f"/repos/TheAxiomFoundation/axiom-encode/actions/runs/{selector.run_id}"),
-        "protected run",
-    )
-    _log_read_budget("admission", "first")
-    if (
-        str(run.get("id")) != selector.run_id
-        or run.get("event") != "workflow_dispatch"
-        or run.get("path") != ".github/workflows/targeted-signed-reencode.yml"
-        or run.get("head_branch") != "main"
-        or run.get("status") != "in_progress"
-        or not re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha", "")))
-        or _object(run.get("triggering_actor"), "triggering actor").get("login")
-        != selector.actor
-    ):
-        raise AdmissionError(
-            "admission is not bound to the live central main signing run"
-        )
+    # The first read of the pass: nothing read before a re-read is kept.
+    run = _live_signing_run(selector, fetch, reread_stale_run=reread_stale_run)
     basis = _admission_basis()
     dispatcher = (
         _enrolled_dispatcher(run, selector) if basis == BASIS_OWNER_DISPATCH else None
@@ -1782,11 +2292,10 @@ def _verify_reviewed_pr_once(
         raise AdmissionError("candidate branch moved")
     files = _pages(fetch, pr_path + "/files")
     expected = {path for unit in units for path in (unit.rulespec_path, unit.companion)}
-    base_tree = _object(fetch(f"{root}/git/trees/{base}?recursive=1"), "base tree")
-    if base_tree.get("truncated") is not False or not isinstance(
-        base_tree.get("tree"), list
-    ):
-        raise AdmissionError("base tree cannot be inspected completely")
+    tree = None
+    base_tree = _whole_tree(fetch, root, base, "base")
+    if base_tree is None:
+        base_tree, tree = _walk_comparison(fetch, root, comparison, selector.head, 1)
     if batch:
         on_main = {
             entry.get("path") for entry in base_tree["tree"] if isinstance(entry, dict)
@@ -1812,15 +2321,9 @@ def _verify_reviewed_pr_once(
             raise AdmissionError(issue)
     if (
         len(set(paths)) != len(paths)
-        or not expected.issubset(paths)
-        or not set(paths).issubset(expected | {INDEX_PATH})
+        or set(paths) != expected
         or before.get("changed_files") != len(files)
-        or any(
-            item.get("status") != "added"
-            for item in files
-            if item.get("filename") in expected
-        )
-        or any(item.get("status") not in {"added", "modified"} for item in files)
+        or any(item.get("status") != "added" for item in files)
     ):
         raise AdmissionError("candidate PR changes files outside its new module scope")
 
@@ -1840,25 +2343,35 @@ def _verify_reviewed_pr_once(
 
     digests = {}
     contents = {}
-    tree = _object(
-        fetch(f"{root}/git/trees/{selector.head}?recursive=1"), "candidate tree"
-    )
-    if tree.get("truncated") is not False or not isinstance(tree.get("tree"), list):
-        raise AdmissionError("candidate tree cannot be inspected completely")
+    if tree is None:
+        tree = _whole_tree(fetch, root, selector.head, "candidate")
+        if tree is None:
+            base_tree, tree = _walk_comparison(
+                fetch, root, comparison, selector.head, 2
+            )
     entries = _require_immutable_delta(base_tree, tree, files, comparison)
     for path in sorted(expected):
         entry = entries.get(path, {})
         if entry.get("type") != "blob" or entry.get("mode") != "100644":
             raise AdmissionError("candidate file is not a non-executable regular blob")
+        listed = entry.get("size")
+        by_blob_id = type(listed) is int and listed > CONTENTS_API_MAX_BYTES
+        if by_blob_id and listed > MAX_CANDIDATE_FILE_BYTES:
+            raise AdmissionError("candidate file exceeds its size bound")
         blob = _object(
             fetch(
-                f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
+                f"{root}/git/blobs/{entry['sha']}"
+                if by_blob_id
+                else f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
             ),
             "candidate file",
         )
         if (
-            blob.get("type") != "file"
-            or blob.get("path") != path
+            # A blob answer names no path and no type: both come from the tree.
+            (
+                not by_blob_id
+                and (blob.get("type") != "file" or blob.get("path") != path)
+            )
             or blob.get("encoding") != "base64"
             or blob.get("sha") != entry.get("sha")
         ):
@@ -1867,8 +2380,14 @@ def _verify_reviewed_pr_once(
             raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
         except (KeyError, TypeError, ValueError) as exc:
             raise AdmissionError("candidate content encoding is invalid") from exc
-        if len(raw) != blob.get("size") or len(raw) > 10 * 1024 * 1024:
+        if (
+            len(raw) != blob.get("size")
+            or len(raw) > MAX_CANDIDATE_FILE_BYTES
+            or (by_blob_id and len(raw) != listed)
+        ):
             raise AdmissionError("candidate content size differs")
+        if by_blob_id and _git_blob_id(raw) != entry["sha"]:
+            raise AdmissionError("candidate content does not hash to its Git blob id")
         digests[path] = hashlib.sha256(raw).hexdigest()
         contents[path] = raw
     # Under both admission bases: a candidate without the source pin fails the

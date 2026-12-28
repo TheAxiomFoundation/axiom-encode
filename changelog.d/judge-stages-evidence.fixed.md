@@ -1,0 +1,1 @@
+The judge-stages page, the verifier runbook and the real-defects README no longer give figures or findings from an unpublished pilot. The judge-stages page says that no published result supports the screen's placeholder threshold, quotes the verifier benchmark's published board, and explains why that board can't set the threshold.

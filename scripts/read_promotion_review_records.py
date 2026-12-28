@@ -2,9 +2,11 @@
 
 Runs in the signing job of ``targeted-signed-reencode.yml`` before the
 supervisor is provisioned, and only for a promotion whose dispatch wrapper
-carries ``"require_review_record": true``. It holds no token and signs nothing.
+carries ``"require_review_record": true``. It signs nothing. Its step passes the
+job's read-only workflow token (``AXIOM_ADMISSION_READ_TOKEN``); without it the
+read is anonymous.
 
-One anonymous read of the candidate pull request gives the head commit and the
+One read of the candidate pull request gives the head commit and the
 body in the same response. The body is used only when that head is the exact
 ``rulespec_ref`` of the dispatch. The body is read once: its SHA-256 goes into
 the run summary and into the document this script writes, and the supervised
@@ -38,6 +40,9 @@ sys.path.insert(0, str(ROOT / "src"))
 
 PROMOTION_SCHEMA = "axiom-encode/reviewed-pr-promotion/v1"
 RECORDS_NAME = "candidate-review-records.json"
+# The step variable that holds the job's read-only workflow token for this
+# read. Only this step and the preflight set it.
+READ_TOKEN_VARIABLE = "AXIOM_ADMISSION_READ_TOKEN"
 BODY_NAME = "candidate-pull-request-body.md"
 SUMMARY_NAME = "candidate-review-records.md"
 
@@ -45,7 +50,14 @@ SUMMARY_NAME = "candidate-review-records.md"
 def _committed(repo: Path, path: str) -> bytes:
     return subprocess.check_output(
         ["git", "-C", str(repo), "show", f"HEAD:{path}"],
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+        env={
+            **{
+                name: value
+                for name, value in os.environ.items()
+                if name != READ_TOKEN_VARIABLE
+            },
+            "GIT_OPTIONAL_LOCKS": "0",
+        },
     )
 
 
@@ -177,6 +189,21 @@ def read_records(
     return True, summary
 
 
+def _single_read(module, token: str) -> Callable[[str], object]:
+    """The one read of the reader, with the step's token when it has one.
+
+    A closure, not a ``functools.partial``: its repr does not show the token.
+    Without a token it is the anonymous read of before.
+    """
+    if not token:
+        return module.github_json_single_read
+
+    def read(path: str) -> object:
+        return module.github_json_single_read(path, token=token)
+
+    return read
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["switch", "read"])
@@ -213,7 +240,12 @@ def main() -> int:
             run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
             # The one read of this decision. It does not wait for the reset
             # of the rate limit: in a signing job only the preflight does.
-            fetch=reviewed_pr_admission.github_json_single_read,
+            # It sends the job's read-only workflow token when the step
+            # passes one (docs/reviewed-pr-promotion.md, "Which reads send a
+            # credential"); without it, anonymously as before.
+            fetch=_single_read(
+                reviewed_pr_admission, os.environ.get(READ_TOKEN_VARIABLE, "")
+            ),
         )
         if not required:
             # The step runs only when the switch step said yes.

@@ -103,7 +103,10 @@ _RULESPEC_ROUTING_CACHE: ContextVar[_RuleSpecRoutingCache | None] = ContextVar(
 
 @contextmanager
 def _rulespec_routing_cache_scope() -> Iterator[_RuleSpecRoutingCache]:
-    """Reuse successful identity probes only for one explicit operation."""
+    """Reuse successful identity probes only for one explicit operation.
+
+    ``_has_only_plain_git_inputs`` decides which of them may be kept.
+    """
 
     current = _RULESPEC_ROUTING_CACHE.get()
     if current is not None:
@@ -134,7 +137,8 @@ def _checkout_identity_memo_scope() -> Iterator[None]:
     cache, this also admits the trusted supervisor's fixed Git environment
     (``GIT_CONFIG_GLOBAL=/dev/null``, ``GIT_CONFIG_NOSYSTEM=1``), where the
     only configuration files are the repository's own, and only when those
-    contain no include directive.
+    contain no include directive. ``_has_only_plain_git_inputs`` decides
+    which inspections may be kept.
     """
 
     if _CHECKOUT_IDENTITY_MEMO.get() is not None:
@@ -154,7 +158,12 @@ def _path_mutation_stamp(
 ) -> _PathMutationStamp | None:
     """Return a stable lstat stamp, optionally binding regular-file contents."""
 
-    path = Path(path)
+    # A caller's ``Path`` is used as is: ``Path(path)`` builds a copy that
+    # has to parse its string form again on every lstat, and the RuleSpec
+    # symlink audits stamp the same directories millions of times in one
+    # validation run. The lstat target and the result are the same.
+    if not isinstance(path, Path):
+        path = Path(path)
     try:
         before = path.lstat()
     except OSError:
@@ -316,7 +325,7 @@ def inspect_canonical_rulespec_checkout(
         memo_key[0],
         git_config_inputs=after_inputs,
     )
-    if after is not None and after == before:
+    if after is not None and after == before and _has_only_plain_git_inputs(after):
         memo[memo_key] = _CachedCheckoutInspection(
             inspection=inspection,
             git_config_inputs=after_inputs,
@@ -340,6 +349,8 @@ def _memo_git_config_inputs(checkout: Path) -> tuple[Path, ...] | None:
         return ()
     try:
         return _git_config_input_paths(str(checkout))
+    except UnicodeError:
+        return None
     except _GitProbeError as exc:
         if exc.category != "custom-config-environment":
             return None
@@ -428,7 +439,8 @@ def _inspect_canonical_rulespec_checkout_routed(
             before=before,
         )
         if cached_inspection is not None:
-            cache.checkout_inspections[cache_key] = cached_inspection
+            if _has_only_plain_git_inputs(cached_inspection.fingerprint):
+                cache.checkout_inspections[cache_key] = cached_inspection
             return inspection
 
     return CanonicalRuleSpecCheckoutInspection(
@@ -446,7 +458,7 @@ def _checkout_admission_snapshot(
         git_config_inputs = (
             _git_config_input_paths(str(checkout)) if git_boundary is not None else ()
         )
-    except _GitProbeError:
+    except (_GitProbeError, UnicodeError):
         return None
     fingerprint = _checkout_mutation_fingerprint(
         checkout,
@@ -473,7 +485,7 @@ def _cacheable_checkout_inspection(
         git_config_inputs = (
             _git_config_input_paths(str(checkout)) if git_boundary is not None else ()
         )
-    except _GitProbeError:
+    except (_GitProbeError, UnicodeError):
         return None
     if git_config_inputs != before.git_config_inputs:
         return None
@@ -544,6 +556,51 @@ def _checkout_mutation_fingerprint(
     )
 
 
+# The variable `worktree` where Git reads a name: at the start of a line or
+# after a section header. `extensions.worktreeConfig` is another variable.
+_GIT_WORKTREE_SETTING = re.compile(
+    rb"(?im)(?:^|\])[ \t\r\f\v]*worktree[ \t\r\f\v]*(?:=|$)"
+)
+# Variables that point Git at a place or at settings outside the fingerprint.
+_GIT_LOCATION_VARIABLES = (
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+)
+
+
+def _has_only_plain_git_inputs(fingerprint: _CheckoutMutationFingerprint) -> bool:
+    """Return whether an inspection with this fingerprint may be kept.
+
+    The fingerprint stamps a link by itself, not by the file behind it, and it
+    doesn't hold what a worktree setting, one of ``_GIT_LOCATION_VARIABLES`` or
+    an include among the ``GIT_CONFIG_KEY_*`` names. In a reftable repository
+    ``HEAD`` is a stub that doesn't name the branch.
+    """
+
+    if any(name in os.environ for name in _GIT_LOCATION_VARIABLES) or any(
+        name.startswith("GIT_CONFIG_KEY_") and value.casefold().startswith("include")
+        for name, value in os.environ.items()
+    ):
+        return False
+    for path, stamp in fingerprint.git_input_stamps:
+        if stamp is None or stat.S_ISDIR(stamp.mode):
+            continue
+        if not stat.S_ISREG(stamp.mode):
+            return False
+        try:
+            content = path.read_bytes()
+        except OSError:
+            return False
+        if _GIT_WORKTREE_SETTING.search(content):
+            return False
+        if path.name == "HEAD" and content.startswith(b"ref: refs/heads/.invalid"):
+            return False
+    return True
+
+
 def _git_identity_input_paths(
     checkout: Path,
     *,
@@ -588,7 +645,7 @@ def _git_identity_input_paths(
             )
     home = Path(os.environ.get("HOME", str(Path.home()))).expanduser()
     xdg_config_home = Path(
-        os.environ.get("XDG_CONFIG_HOME", str(home / ".config"))
+        os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")
     ).expanduser()
     paths.update({home / ".gitconfig", xdg_config_home / "git/config"})
     return tuple(sorted((Path(path) for path in paths), key=str))
@@ -944,11 +1001,81 @@ def _run_git_probe(command: list[str]) -> subprocess.CompletedProcess[str]:
         )
 
 
+@dataclass
+class _GitAnswers:
+    """Git's successful answers for one block, by checkout and question."""
+
+    by_checkout: dict[str, dict[tuple[str, ...], subprocess.CompletedProcess[str]]] = (
+        field(default_factory=dict)
+    )
+    closed: bool = False
+
+
+# Git's answers for the length of one ``_one_git_answer_per_checkout`` block.
+_GIT_ANSWERS: ContextVar[_GitAnswers | None] = ContextVar(
+    "axiom_git_answers", default=None
+)
+
+
+@contextmanager
+def _one_git_answer_per_checkout() -> Iterator[None]:
+    """Ask Git once for a checkout's top level and once for its origin.
+
+    For one short pass over the files of a directory. Only Git's own answers
+    are kept, and only until the block ends: every check of a path, link or
+    folder runs each time. So a change of what Git would answer is seen by the
+    next pass, not by this one. A task that inherited the block's context asks
+    Git itself after the block.
+    """
+
+    answers = _GitAnswers()
+    token = _GIT_ANSWERS.set(answers)
+    try:
+        yield
+    finally:
+        answers.closed = True
+        answers.by_checkout.clear()
+        _GIT_ANSWERS.reset(token)
+
+
+def _ask_git(command: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run one of the two identity probes, or return its answer in this block.
+
+    After a failed call nothing is kept for that checkout, so the next look-up
+    asks both questions again. An open routing cache or identity memo outlives
+    the block and compares Git's answers before and after, so it always gets a
+    new one.
+    """
+
+    answers = _GIT_ANSWERS.get()
+    if (
+        answers is None
+        or answers.closed
+        or _RULESPEC_ROUTING_CACHE.get() is not None
+        or _CHECKOUT_IDENTITY_MEMO.get() is not None
+    ):
+        return _run_git_probe(command)
+    checkout, question = command[2], tuple(command[3:])
+    kept = answers.by_checkout.get(checkout, {}).get(question)
+    if kept is not None:
+        return kept
+    try:
+        completed = _run_git_probe(command)
+    except BaseException:
+        answers.by_checkout.pop(checkout, None)
+        raise
+    if completed.returncode == 0:
+        answers.by_checkout.setdefault(checkout, {})[question] = completed
+    else:
+        answers.by_checkout.pop(checkout, None)
+    return completed
+
+
 def _git_top_level(root: str) -> Path | None:
     """Return the exact Git worktree root containing ``root``, when present."""
 
     try:
-        completed = _run_git_probe(
+        completed = _ask_git(
             ["git", "-C", root, "rev-parse", "--show-toplevel"],
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -967,7 +1094,7 @@ def _git_top_level(root: str) -> Path | None:
 def _git_origin_repo_name(root: str) -> str | None:
     """Best-effort repository basename from Git origin."""
     try:
-        completed = _run_git_probe(
+        completed = _ask_git(
             ["git", "-C", root, "remote", "get-url", "origin"],
         )
     except (OSError, subprocess.SubprocessError) as exc:

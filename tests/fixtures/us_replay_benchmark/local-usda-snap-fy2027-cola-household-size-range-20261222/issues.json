@@ -1,0 +1,23 @@
+{
+  "id": "local-usda-snap-fy2027-cola-household-size-range-20261222",
+  "run_id": "local-usda-snap-fy2027-cola-household-size-range-20261222",
+  "citation": "us/guidance/usda/fns/snap-fy2027-cola/page-5",
+  "module": "policies/usda/fns/snap-fy2027-cola/page-5.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 3 at us/guidance/usda/fns/snap-fy2027-cola/page-5 [source unit]. Exact source computation (characters 671:775): `Virgin Islands Alaska (Urban) Alaska (Rural 1) Alaska (Rural 2) Hawaii 1 – 2 $25 $36 $32 $31 $40 $49 $40`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2026-10-01, 2027-03-01, 2027-09-01. The best-effort dependency-corroboration diagnostic scan was capped at 32 rules and 8 cases per rule; additional missing dependency assertions may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:tests": 1
+  },
+  "error": null,
+  "seconds": 2.55
+}

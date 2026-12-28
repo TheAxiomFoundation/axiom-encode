@@ -6,6 +6,8 @@ These records never evaluate an import or grant a source-condition exemption.
 from __future__ import annotations
 
 import ast
+import copy
+import functools
 import hashlib
 import re
 from dataclasses import dataclass
@@ -86,9 +88,16 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+@functools.lru_cache(maxsize=8)
+def _parsed(text: str) -> Any:
+    return yaml.load(text, Loader=_UniqueLoader)
+
+
 def _payload(text: str) -> dict[str, Any] | None:
     try:
-        value = yaml.load(text, Loader=_UniqueLoader)
+        # One analysis reads the same module many times. Each reader gets its
+        # own copy, so what one changes never reaches another.
+        value = copy.deepcopy(_parsed(text))
         return (
             value
             if isinstance(value, dict) and value.get("format") == "rulespec/v1"

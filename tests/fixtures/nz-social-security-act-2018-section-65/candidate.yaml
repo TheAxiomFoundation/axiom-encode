@@ -1,0 +1,135 @@
+format: rulespec/v1
+module:
+  summary: 'A person ( P ) is entitled to an accommodation supplement if—
+
+    a
+
+    P has accommodation costs; and
+
+    b
+
+    P meets the assets requirement (as set out in regulations made under section 423
+    ); and
+
+    c
+
+    P is not excluded on either of the following grounds:
+
+    i
+
+    the social housing exclusion:
+
+    ii
+
+    the other funding exclusion.'
+  source_verification:
+    corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+    source_sha256: dc69e27904e6014d4d68e9abc09a935a5ef9e4b0135fcf517b8b38a0ebce9057
+  proof_validation:
+    required: true
+inputs:
+- name: has_accommodation_costs
+  entity: Person
+  dtype: Boolean
+  period: Day
+- name: meets_assets_requirement_under_section_423
+  entity: Person
+  dtype: Boolean
+  period: Day
+- name: social_housing_exclusion_applies
+  entity: Person
+  dtype: Boolean
+  period: Day
+- name: other_funding_exclusion_applies
+  entity: Person
+  dtype: Boolean
+  period: Day
+rules:
+- name: accommodation_supplement_entitlement
+  kind: derived
+  entity: Person
+  dtype: Judgment
+  period: Day
+  source: nz/statute/act/public/2018/0032/section/65(1)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: A person ( P ) is entitled to an accommodation supplement if—
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: 'A person ( P ) is entitled to an accommodation supplement if—
+
+            a
+
+            P has accommodation costs; and
+
+            b
+
+            P meets the assets requirement (as set out in regulations made under section
+            423 ); and
+
+            c
+
+            P is not excluded on either of the following grounds:
+
+            i
+
+            the social housing exclusion:
+
+            ii
+
+            the other funding exclusion.'
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: P has accommodation costs; and
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: P meets the assets requirement (as set out in regulations made
+            under section 423 ); and
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: 'P is not excluded on either of the following grounds:'
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: 'the social housing exclusion:'
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: the other funding exclusion.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: nz/statute/act/public/2018/0032/section/65
+          excerpt: 'P is not excluded on either of the following grounds:
+
+            i
+
+            the social housing exclusion:
+
+            ii
+
+            the other funding exclusion.'
+  versions:
+  - effective_from: '2018-11-26'
+    formula: 'has_accommodation_costs
+
+      and meets_assets_requirement_under_section_423
+
+      and not social_housing_exclusion_applies
+
+      and not other_funding_exclusion_applies'

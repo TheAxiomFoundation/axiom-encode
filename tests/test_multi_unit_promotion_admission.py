@@ -346,7 +346,7 @@ def test_the_switch_does_not_change_a_single_unit_admission(monkeypatch, name):
         )
         seen.append((result, reads.paths, revalidated, again.paths))
     assert seen[0] == seen[1]
-    assert (seen[0][0][0] == "ok") is (name in {"good", "index"})
+    assert (seen[0][0][0] == "ok") is (name == "good")
 
 
 def test_single_unit_admission_keeps_its_exact_shape(approval_required):
@@ -601,10 +601,14 @@ def test_the_tree_delta_still_decides_the_scope(on):
 
 
 @pytest.mark.parametrize("status", ["added", "modified"])
-def test_the_derived_index_is_allowed_as_for_a_single_unit(on, status):
-    """The index is one repository-wide derived file, not a per-unit file."""
+def test_the_derived_index_is_refused_as_for_a_single_unit(on, status):
+    """RuleSpec builds the index from the modules and does not track it."""
     api = make_api(UNITS3, extra=[(admission.INDEX_PATH, status)])
-    assert len(verify_reviewed_pr(batch(UNITS3), fetch=Reads(api))["records"]) == 3
+    with pytest.raises(
+        AdmissionError,
+        match=f"candidate PR changes {admission.INDEX_PATH}, which belongs to no unit",
+    ):
+        verify_reviewed_pr(batch(UNITS3), fetch=Reads(api))
 
 
 def test_content_that_differs_from_its_tree_entry_is_refused(on):
@@ -852,12 +856,24 @@ def test_a_single_unit_run_reads_38_times(approval_required):
     assert 2 * len(admit.paths) + 3 * len(again.paths) == 38
 
 
-def test_the_admission_sends_no_credential():
-    """The budget is the anonymous one because no token is sent."""
+def test_the_admission_sends_no_credential_by_default():
+    """The budget of the root provisioner and the revalidations is the
+    anonymous one: the default reader sends no token. Only a caller that
+    passes one (the preflight, the review-record reader) adds the header."""
+    import inspect
+
+    assert inspect.signature(admission.github_json).parameters["token"].default is None
+    parameters = inspect.signature(admission.verify_reviewed_pr).parameters
+    assert parameters["read_token"].default is None
+    assert set(inspect.signature(admission.revalidate_admission).parameters) == {
+        "expected",
+        "fetch",
+    }
     source = Path(admission.__file__).read_text()
-    assert "Authorization" not in source and "token" not in source.split(
-        "def github_json"
-    )[1].split("\n\n\n")[0].replace("no repository token", "")
+    header_lines = [
+        line.strip() for line in source.splitlines() if '"Authorization"' in line
+    ]
+    assert header_lines == ['return {"Authorization": f"Bearer {token}"}']
 
 
 def test_the_document_states_the_shipped_switch_and_limit():

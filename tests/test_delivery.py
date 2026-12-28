@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import re
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from axiom_encode.delivery.landings import (
     replay_done_events,
 )
 from axiom_encode.delivery.projection import (
+    FULL_TIER_REASON,
     project_milestone,
     project_scope,
     weekly_landed,
@@ -55,10 +58,53 @@ def _config(**minimums):
 
 def test_packaged_config_holds_the_decided_programs_and_milestones():
     config = load_config()
-    assert len(config.programs) == 13
+    assert len(config.programs) == 15
     ids = {p.id for p in config.programs}
-    assert {"head-start", "housing-assistance", "ui", "snap"} <= ids
-    assert "ssi" not in ids
+    assert {"head-start", "housing-assistance", "ui", "snap", "ssi", "ssp"} <= ids
+    bundles = {p.id: (p.bundle, p.layers) for p in config.programs}
+    assert bundles["head-start"] == ("head_start", "all")
+    assert bundles["housing-assistance"] == ("housing_assistance", "all")
+    # the ssi bundle's `us` layer is SSI, its state layers are SSP
+    assert bundles["ssi"] == ("ssi", "federal")
+    assert bundles["ssp"] == ("ssi", "state")
+    assert all(p.bundle is not None for p in config.programs)
+    dated = {
+        m.id: (m.programs, m.states, m.stage, m.due.isoformat(), m.firmness, m.tier)
+        for m in config.milestones
+    }
+    assert dated["ssi-all-states"] == (
+        ("ssi",),
+        None,
+        "parity",
+        "2027-10-31",
+        "hard",
+        "screener",
+    )
+    assert dated["ssi-full-bundle"] == (
+        ("ssi",),
+        None,
+        "parity",
+        "2027-11-30",
+        "hard",
+        "full",
+    )
+    assert dated["ssp-all-states"] == (
+        ("ssp",),
+        None,
+        "parity",
+        "2028-03-31",
+        "hard",
+        "screener",
+    )
+    assert dated["ssp-full-bundle"] == (
+        ("ssp",),
+        None,
+        "parity",
+        "2028-04-30",
+        "hard",
+        "full",
+    )
+    assert dated["core-programs-all-states"][-1] == "screener"
     first = next(m for m in config.milestones if m.id == "snap-first-states")
     assert (first.states, first.due.isoformat(), first.firmness) == (
         2,
@@ -106,6 +152,7 @@ def test_config_has_no_free_text_so_no_names():
         (lambda d: d.update(owner="someone"), "unknown keys"),
         (lambda d: d["milestones"][0].update(programs=["nope"]), "declared"),
         (lambda d: d["milestones"][0].update(due="end of January"), "ISO date"),
+        (lambda d: d["milestones"][0].update(tier="tier2"), "tier: one of"),
     ],
 )
 def test_config_schema_is_closed(mutate, message):
@@ -338,6 +385,23 @@ def test_milestone_parity_has_no_date_and_landed_part_waits_for_federal():
     assert result["stage_date"]["status"] == "no_date"
     # Arizona is done; the federal layer (8 left at 2 a week) sets the landed part.
     assert result["landed_part"]["p50_weeks"] == 4
+    assert result["tier"] == "screener"
+
+    # The same milestone on the full bundle tier has no measured scope: the
+    # screener-tier date must not be shown for it.
+    full = project_milestone(
+        config,
+        replace(milestone, tier="full"),
+        {"p": scope},
+        events,
+        T0 + 6 * WEEK,
+        T0,
+        rng=random.Random(0),
+        simulations=200,
+    )
+    assert full["tier"] == "full"
+    assert full["landed_part"] == {"status": "no_date", "reason": FULL_TIER_REASON}
+    assert FULL_TIER_REASON in full["stage_date"]["reason"]
 
 
 # --- backtest: it must be able to fail -------------------------------------
@@ -642,3 +706,26 @@ def test_replay_keeps_commit_order_when_a_committer_time_goes_back(tmp_path):
     _git(repo, "commit", "-qam", "remove", when=T0)  # earlier than its parent
     events = replay_done_events(repo, "main")
     assert [(e.delta, e.at) for e in events] == [(1, T0 + WEEK), (-1, T0 + WEEK)]
+
+
+def test_read_attempts_drops_runner_note_records(tmp_path):
+    from axiom_encode.delivery.attempts import ATTEMPT_SCHEMA, read_attempts
+
+    rows = [
+        {
+            "schema": ATTEMPT_SCHEMA,
+            "citation": "us/a",
+            "outcome": "already_cited_on_main",
+        },
+        {
+            "schema": ATTEMPT_SCHEMA,
+            "citation": "us/a",
+            "outcome": "review_retry_not_run",
+        },
+        {"schema": ATTEMPT_SCHEMA, "citation": "us/a", "outcome": "refused"},
+        {"schema": ATTEMPT_SCHEMA, "citation": "us/a", "outcome": "rate_limited"},
+    ]
+    path = tmp_path / "results.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    facts = list(read_attempts([path]))
+    assert [f["outcome"] for f in facts] == ["refused"]

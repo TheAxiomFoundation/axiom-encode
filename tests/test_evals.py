@@ -1,9 +1,12 @@
 """Tests for model comparison eval helpers."""
 
+import errno
+import fcntl
 import hashlib
 import inspect
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -1554,7 +1557,19 @@ def test_repair_candidate_overlay_normalizes_destination_root_deferrals(tmp_path
 def test_run_model_eval_appends_repair_parameters_after_existing_public_parameters():
     signature = inspect.signature(run_model_eval)
     parameters = list(signature.parameters)
-    # Appended last, and off unless a non-apply encode asks for it.
+    # Appended last: the section that a split replaces, none otherwise.
+    assert parameters.pop() == "split_section"
+    assert signature.parameters["split_section"].default is None
+    # Appended before it: the module that a replacement replaces.
+    assert parameters.pop() == "replaced_module"
+    assert signature.parameters["replaced_module"].default is None
+    # Appended before it, and off without --generate-from-repair-candidate.
+    assert parameters.pop() == "generate_from_candidate"
+    assert signature.parameters["generate_from_candidate"].default is None
+    # Appended before it, and empty unless an encode requires an import.
+    assert parameters.pop() == "required_import_paths"
+    assert signature.parameters["required_import_paths"].default == ()
+    # Appended before that, and off unless a non-apply encode asks for it.
     assert parameters.pop() == "bind_source_verification"
     assert signature.parameters["bind_source_verification"].default is False
     assert parameters.pop() == "producer_review_guidance"
@@ -3815,6 +3830,27 @@ def test_verdict_evidence_refuses_an_inconsistent_quote_repair_record(lines, fla
         evals_module._eval_result_verdict_evidence_payload(result, result.admission)
 
 
+def test_retry_trace_for_long_legacy_slug(tmp_path):
+    # The old temporary filename used all 255 bytes for a 212-byte slug.
+    slug = "x" * 212
+    first = evals_module._write_eval_trace(tmp_path, "runner", slug, {"try": 1})
+    second = evals_module._write_eval_trace(tmp_path, "runner", slug, {"try": 2})
+    assert first.name == f"{slug}.json"
+    assert second.name == f"{slug}~2.json"
+    assert json.loads(first.read_text()) == {"try": 1}
+    assert json.loads(second.read_text()) == {"try": 2}
+
+
+def test_retry_trace_on_a_file_system_without_locks(tmp_path, monkeypatch):
+    def refuse(*_args):
+        raise OSError("no locks here")
+
+    monkeypatch.setattr(evals_module.fcntl, "flock", refuse)
+    for name in ("case.json", "case~2.json"):
+        trace = evals_module._write_eval_trace(tmp_path, "runner", "case", {})
+        assert trace.name == name
+
+
 def test_model_eval_marks_each_encode_try_phase_in_order(tmp_path):
     """Inside an encode try, one generation walks prepare -> model call ->
     staging -> validation -> result recording, each a timeline phase."""
@@ -5535,7 +5571,35 @@ class TestCorpusSourceResolution:
         assert result.error == "Generated RuleSpec failed CI validation"
 
 
+def _claude_cli_stdout(text, **fields):
+    """The JSON that the Claude CLI prints for one whole, finished answer."""
+    return json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "num_turns": 1,
+            "stop_reason": "end_turn",
+            "result": text,
+            "usage": {},
+            **fields,
+        }
+    )
+
+
 class TestClaudePromptEval:
+    @pytest.fixture(autouse=True)
+    def _claude_program(self, monkeypatch):
+        # The tests replace the launch; no `claude` program has to be installed.
+        monkeypatch.setattr(
+            evals_module, "_local_reviewer_context_active", lambda: True
+        )
+        monkeypatch.setattr(
+            evals_module,
+            "_resolve_local_reviewer_executable",
+            lambda name: f"/synthetic/bin/{name}",
+        )
+
     def test_prompt_eval_uses_configurable_encoder_timeout_and_records_it(
         self,
         tmp_path,
@@ -5551,7 +5615,7 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps({"result": "review complete", "usage": {}}),
+            stdout=_claude_cli_stdout("review complete"),
             stderr="",
         )
 
@@ -5612,7 +5676,7 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps({"result": "late success", "usage": {}}),
+            stdout=_claude_cli_stdout("late success"),
             stderr="",
         )
 
@@ -5671,7 +5735,7 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps({"result": "review complete", "usage": {}}),
+            stdout=_claude_cli_stdout("review complete"),
             stderr="",
         )
 
@@ -5703,11 +5767,8 @@ class TestClaudePromptEval:
         completed = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout=json.dumps(
-                {
-                    "result": "review complete",
-                    "usage": {"input_tokens": 2, "output_tokens": 3},
-                }
+            stdout=_claude_cli_stdout(
+                "review complete", usage={"input_tokens": 2, "output_tokens": 3}
             ),
             stderr="",
         )
@@ -5900,7 +5961,8 @@ class TestCodexPromptEval:
         stub.chmod(0o700)
         monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(stub))
         monkeypatch.setenv("CODEX_HOME", str(tmp_path / "empty-codex-home"))
-        grace_seconds = 0.25
+        # On a busy runner the stub needs time to record SIGINT before SIGKILL.
+        grace_seconds = 2
         monkeypatch.setattr(codex_cli, "CODEX_SHUTDOWN_GRACE_SECONDS", grace_seconds)
         wall_seconds = 0.15 if stop == "wall" else 5
         idle_seconds = 0.15 if stop == "idle" else 3
@@ -6486,7 +6548,7 @@ def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
     )
     assert "do not invent a predicate fact for an unfiltered sum" in prompt
     assert "Do not write `amount + if condition: extra else: 0`" in prompt
-    assert "Do not emit more than one `versions:` entry for `kind: derived`" in prompt
+    assert "Give a `kind: derived` rule one `versions:` entry." in prompt
     assert (
         "A `kind: table_cell` proof atom must include `source.table.header`" in prompt
     )
@@ -17486,8 +17548,10 @@ class TestEvalPrompt:
         assert "Do not simplify source-stated ratios or fractions" in prompt
         assert "ungrounded decimal such as `0.10`" in prompt
         assert (
-            'If `./source.txt` says someone is "aged 18 or over", "under 25"' in prompt
+            'If the source says someone is "aged 18 or over", "under 25", or similar,'
+            in prompt
         )
+        assert "threshold parameter (`person_age >= <threshold>`)" in prompt
         assert "Do not create scalar variables for citation numbers" in prompt
         assert (
             "Do not invent `dtype: String` variables just to restate the effective date"
@@ -19246,6 +19310,34 @@ class TestEvalSuiteManifest:
                 expected_source_attestation=attestation,
                 source_unit=source,
             )
+
+    def test_routed_amendment_trace_names(self, tmp_path):
+        from tests.test_amending_section_context import (
+            _AMENDING_SECTION,
+            _PRINCIPAL_TARGET,
+        )
+
+        result = _fake_eval_result("openai-gpt-5.4", _PRINCIPAL_TARGET)
+        result.amendment_request = _AMENDING_SECTION
+        result.output_file = result.context_manifest_file = ""
+        case = EvalSuiteCase(
+            kind="citation", name="demo", mode="cold", citation=_AMENDING_SECTION
+        )
+        directory = tmp_path / "01-demo" / "traces" / result.runner
+        slug = _slugify(_PRINCIPAL_TARGET)
+
+        def validate(name):
+            result.trace_file = str(directory / name)
+            evals_module._validate_eval_suite_result_generation_artifact_ownership(
+                result, output_root=tmp_path, case_index=1, case=case, seen_paths=set()
+            )
+
+        validate(f"{slug}.json")
+        validate(f"{slug}~2.json")
+        validate(f"{slug}~10.json")
+        for invalid in ("~1", "~02", "~extra", "-other~2", "/nested~2"):
+            with pytest.raises(ValueError, match="routed principal artifact path"):
+                validate(f"{slug}{invalid}.json")
 
     def test_routed_amendment_suite_rejects_amending_artifact_path(self, tmp_path):
         from tests.test_amending_section_context import (
@@ -24883,6 +24975,11 @@ rules:
                 ),
             ],
             policy_prefix="us-la",
+            context_copy_sha256={
+                Path("context/statutes/47/295.yaml"): hashlib.sha256(
+                    sibling.read_bytes()
+                ).hexdigest()
+            },
         )
         eval_root = tmp_path / "eval-root"
         generated_target = eval_root / "statutes" / "47" / "294.yaml"
@@ -25165,7 +25262,409 @@ rules:
 
         assert "`1998-01-01`" in prompt
         assert "`2018-01-01`" in prompt
-        assert "Prefer the earliest scaffold date" in prompt
+        # A copied date is listed but never offered as a start (#2212).
+        assert "Prefer the earliest scaffold date" not in prompt
+        assert "A date copied from a precedent or a sibling module" in prompt
+
+
+class TestCodexEvalHomeLogin:
+    """A temporary Codex home links the login and its lock, or the run stops."""
+
+    LOGIN_FILES = ("auth.json", "auth.lock")
+    LOGIN = '{"tokens": {"refresh_token": "made-up"}}'
+    # Job runners read these words as a login the provider refused.
+    REFUSED = r"(?i)refresh token|token expired|not logged in|unauthorized|401"
+
+    @pytest.fixture
+    def source_home(self, tmp_path, monkeypatch):
+        home = tmp_path / "source-home"
+        home.mkdir()
+        (home / "auth.json").write_text(self.LOGIN)
+        monkeypatch.setenv("CODEX_HOME", str(home))
+        return home
+
+    @staticmethod
+    def _refuse_links(monkeypatch, *names):
+        """Make linking fail for ``names``, or for every file when none is given."""
+        link = os.symlink
+
+        def refuse(source, target, *args, **kwargs):
+            if not names or Path(target).name in names:
+                raise OSError(errno.EPERM, "links are off here")
+            return link(source, target, *args, **kwargs)
+
+        monkeypatch.setattr(os, "symlink", refuse)
+
+    @staticmethod
+    def _run_and_expect_stop(tmp_path):
+        """Run one Codex eval that must stop; return the error."""
+        workspace = evals_module.EvalWorkspace(
+            root=tmp_path,
+            source_text_file=tmp_path / "source.txt",
+            manifest_file=tmp_path / "manifest.json",
+        )
+        with patch("axiom_encode.harness.evals.subprocess.Popen") as popen:
+            with pytest.raises(evals_module.CodexLoginLinkError) as stopped:
+                _run_codex_prompt_eval(
+                    parse_runner_spec("codex:test-model"), workspace, "prompt"
+                )
+        popen.assert_not_called()
+        return stopped.value
+
+    @pytest.mark.parametrize("lock_exists", [True, False])
+    def test_links_the_login_and_its_lock(self, tmp_path, source_home, lock_exists):
+        if lock_exists:
+            (source_home / "auth.lock").touch()
+        before = sorted(path.name for path in source_home.iterdir())
+
+        eval_home = _prepare_codex_eval_home(tmp_path / "eval-home")
+
+        for name in self.LOGIN_FILES:
+            assert os.readlink(eval_home / name) == str(source_home.resolve() / name)
+        # Nothing is created in the source home on Codex's behalf.
+        assert sorted(path.name for path in source_home.iterdir()) == before
+        # A second call accepts the links the first one made.
+        assert _prepare_codex_eval_home(eval_home) == eval_home
+
+    @pytest.mark.parametrize("lock_exists", [True, False])
+    def test_source_lock_holder_blocks_the_temporary_home(
+        self, tmp_path, source_home, lock_exists
+    ):
+        """Codex opens auth.lock with create and no truncate, then locks it."""
+        if lock_exists:
+            (source_home / "auth.lock").write_text("kept")
+        eval_home = _prepare_codex_eval_home(tmp_path / "eval-home")
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import fcntl, os, sys\n"
+                "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)\n"
+                "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                "print('locked', flush=True)\n"
+                "sys.stdin.read()\n",
+                str(source_home / "auth.lock"),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert holder.stdout.readline() == "locked\n"
+            waiter = os.open(eval_home / "auth.lock", os.O_RDWR | os.O_CREAT)
+            try:
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                holder.communicate(timeout=30)
+                fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(waiter)
+        finally:
+            holder.kill()
+            holder.communicate()
+        assert (source_home / "auth.lock").read_text() == (
+            "kept" if lock_exists else ""
+        )
+
+    def test_missing_source_lock_is_created_there_through_the_link(
+        self, tmp_path, source_home
+    ):
+        eval_home = _prepare_codex_eval_home(tmp_path / "eval-home")
+
+        os.close(os.open(eval_home / "auth.lock", os.O_RDWR | os.O_CREAT))
+
+        assert sorted(path.name for path in source_home.iterdir()) == [
+            "auth.json",
+            "auth.lock",
+        ]
+        assert (eval_home / "auth.lock").is_symlink()
+        assert (eval_home / "auth.lock").samefile(source_home / "auth.lock")
+
+    @pytest.mark.parametrize("name", LOGIN_FILES)
+    def test_failed_link_stops_and_leaves_no_login_behind(
+        self, tmp_path, source_home, monkeypatch, name
+    ):
+        (source_home / "auth.lock").touch()
+        self._refuse_links(monkeypatch, name)
+        eval_home = tmp_path / "eval-home"
+
+        with pytest.raises(evals_module.CodexLoginLinkError) as stopped:
+            _prepare_codex_eval_home(eval_home)
+
+        message = str(stopped.value)
+        assert str(source_home.resolve()) in message
+        assert name in message
+        assert "links are off here" in message
+        assert "\n" not in message
+        assert not re.search(self.REFUSED, message)
+        for left in self.LOGIN_FILES:
+            assert not os.path.lexists(eval_home / left)
+        assert (source_home / "auth.json").read_text() == self.LOGIN
+
+    @pytest.mark.parametrize("name", LOGIN_FILES)
+    def test_failed_link_starts_no_codex_process(
+        self, tmp_path, source_home, monkeypatch, name
+    ):
+        temporary = tmp_path / "temporary"
+        temporary.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+        self._refuse_links(monkeypatch, name)
+
+        self._run_and_expect_stop(tmp_path)
+
+        assert not [path for path in temporary.iterdir() if path.is_dir()]
+
+    @pytest.mark.parametrize("name", LOGIN_FILES)
+    @pytest.mark.parametrize("kind", ["file", "link elsewhere"])
+    @pytest.mark.parametrize("source_has_login", [True, False])
+    def test_another_login_or_lock_already_there_stops_the_run(
+        self, tmp_path, source_home, monkeypatch, name, kind, source_has_login
+    ):
+        if not source_has_login:
+            (source_home / "auth.json").unlink()
+        other = tmp_path / "other"
+        other.write_text("other")
+        homes = []
+
+        class PlantedDirectory(tempfile.TemporaryDirectory):
+            def __enter__(self):
+                home = super().__enter__()
+                if kind == "file":
+                    Path(home, name).write_text("other")
+                else:
+                    Path(home, name).symlink_to(other)
+                homes.append(Path(home))
+                return home
+
+        monkeypatch.setattr(tempfile, "TemporaryDirectory", PlantedDirectory)
+
+        error = self._run_and_expect_stop(tmp_path)
+
+        assert name in str(error)
+        assert str(source_home.resolve()) in str(error)
+        assert len(homes) == 1
+        assert not homes[0].exists()
+        assert other.read_text() == "other"
+
+    def test_never_deletes_a_login_it_did_not_link(self, source_home):
+        """Given the source home itself, it must stop and touch nothing."""
+        (source_home / "auth.lock").touch()
+
+        with pytest.raises(evals_module.CodexLoginLinkError):
+            _prepare_codex_eval_home(source_home)
+
+        assert (source_home / "auth.json").read_text() == self.LOGIN
+        assert (source_home / "auth.lock").is_file()
+
+    def test_relative_codex_home_still_reaches_the_login(
+        self, tmp_path, source_home, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("CODEX_HOME", source_home.name)
+        eval_home = _prepare_codex_eval_home(tmp_path / "nested" / "eval-home")
+
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+
+        assert (eval_home / "auth.json").samefile(source_home / "auth.json")
+        (eval_home / "auth.lock").touch()
+        assert (source_home / "auth.lock").is_file()
+
+    def test_codex_home_that_is_a_link_is_pinned_to_its_folder(
+        self, tmp_path, source_home, monkeypatch
+    ):
+        """Moving the link mid-run must not move the run to another login."""
+        other_home = tmp_path / "other-home"
+        other_home.mkdir()
+        (other_home / "auth.json").write_text("other")
+        current = tmp_path / "current"
+        current.symlink_to(source_home.name)
+        monkeypatch.setenv("CODEX_HOME", str(current))
+
+        eval_home = _prepare_codex_eval_home(tmp_path / "eval-home")
+        current.unlink()
+        current.symlink_to(other_home.name)
+        (eval_home / "auth.lock").touch()
+
+        assert (eval_home / "auth.json").samefile(source_home / "auth.json")
+        assert (source_home / "auth.lock").is_file()
+        assert not (other_home / "auth.lock").exists()
+
+    @pytest.mark.parametrize("home_exists", [True, False])
+    def test_without_a_login_nothing_is_linked_and_nothing_stops(
+        self, tmp_path, source_home, monkeypatch, home_exists
+    ):
+        """A run on an API key has no login to protect."""
+        if home_exists:
+            (source_home / "auth.json").unlink()
+            (source_home / "auth.lock").touch()
+            (source_home / "installation_id").write_text("made-up-id")
+        else:
+            monkeypatch.setenv("CODEX_HOME", str(tmp_path / "absent"))
+        self._refuse_links(monkeypatch)
+
+        eval_home = _prepare_codex_eval_home(tmp_path / "eval-home")
+
+        for name in self.LOGIN_FILES:
+            assert not os.path.lexists(eval_home / name)
+        # installation_id is not a credential, so it may still be copied.
+        if home_exists:
+            assert (eval_home / "installation_id").read_text() == "made-up-id"
+            assert not (eval_home / "installation_id").is_symlink()
+
+    @pytest.mark.parametrize("login", [LOGIN, "not json", "[]", None])
+    def test_source_lock_codex_cannot_open_stops_the_run(
+        self, tmp_path, source_home, login
+    ):
+        """Codex would refresh the token first, then fail to save it.
+
+        A login that can't be read might be one Codex refreshes, so it stops too.
+        """
+        (source_home / "auth.lock").mkdir()
+        if login is None:
+            (source_home / "auth.json").unlink()
+            (source_home / "auth.json").mkdir()
+        else:
+            (source_home / "auth.json").write_text(login)
+
+        message = str(self._run_and_expect_stop(tmp_path))
+
+        assert f"auth.lock in {source_home.resolve()} can't be opened" in message
+        assert "directory" in message
+        assert "linked" not in message
+        assert "made-up" not in message
+        assert not re.search(self.REFUSED, message)
+
+    @pytest.mark.parametrize("fault", ["missing folder", "read-only folder"])
+    def test_source_lock_codex_cannot_create_stops_the_run(
+        self, tmp_path, source_home, request, fault
+    ):
+        """No lock yet is fine only where Codex can make one."""
+        if fault == "missing folder":
+            (source_home / "auth.lock").symlink_to(tmp_path / "gone" / "auth.lock")
+        else:
+            if os.geteuid() == 0:
+                pytest.skip("root can write to a read-only folder")
+            source_home.chmod(0o500)
+            request.addfinalizer(lambda: source_home.chmod(0o700))
+
+        message = str(self._run_and_expect_stop(tmp_path))
+
+        assert f"auth.lock in {source_home.resolve()} can't be opened" in message
+        assert "made-up" not in message
+        assert not (source_home / "auth.lock").exists()
+
+    @pytest.mark.parametrize(
+        "login",
+        [
+            {"auth_mode": "apikey", "OPENAI_API_KEY": "made-up", "tokens": None},
+            {"OPENAI_API_KEY": "made-up"},
+            {"tokens": {"access_token": "made-up", "refresh_token": ""}},
+        ],
+    )
+    @pytest.mark.parametrize(
+        "fault", ["cannot be opened", "cannot be created", "cannot be linked"]
+    )
+    def test_login_codex_never_refreshes_runs_without_the_lock(
+        self, tmp_path, source_home, monkeypatch, login, fault
+    ):
+        """`codex login` saves an API key too, and makes auth.lock as it does."""
+        (source_home / "auth.json").write_text(json.dumps(login))
+        if fault == "cannot be opened":
+            (source_home / "auth.lock").mkdir()
+        elif fault == "cannot be created":
+            (source_home / "auth.lock").symlink_to(tmp_path / "gone" / "auth.lock")
+        else:
+            (source_home / "auth.lock").touch()
+            self._refuse_links(monkeypatch, "auth.lock")
+        seen = tmp_path / "seen"
+        codex = tmp_path / "codex"
+        codex.write_text(
+            "#!/bin/sh\n"
+            # The encoder gives Codex an empty PATH.
+            f"/bin/cat \"$CODEX_HOME/auth.json\" > '{seen}'\n"
+            f"/bin/ls \"$CODEX_HOME\" >> '{seen}'\n"
+            "exit 1\n"
+        )
+        codex.chmod(0o755)
+        monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(codex))
+        workspace = evals_module.EvalWorkspace(
+            root=tmp_path,
+            source_text_file=tmp_path / "source.txt",
+            manifest_file=tmp_path / "manifest.json",
+        )
+
+        _run_codex_prompt_eval(
+            parse_runner_spec("codex:test-model"), workspace, "prompt"
+        )
+
+        assert seen.read_text() == json.dumps(login) + "auth.json\nskills\n"
+
+    def test_unreadable_source_home_stops_the_run(
+        self, tmp_path, source_home, monkeypatch
+    ):
+        """An unknown is not an absent login: say so instead of running without."""
+        stat = os.stat
+
+        def refuse(path, *args, **kwargs):
+            if str(path).endswith("source-home/auth.json"):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", refuse)
+
+        error = self._run_and_expect_stop(tmp_path)
+
+        assert str(source_home.resolve()) in str(error)
+        assert "Permission denied" in str(error)
+
+    def test_suite_stops_instead_of_scoring_or_retrying(self, tmp_path):
+        manifest_file = tmp_path / "suite.yaml"
+        manifest_file.write_text(
+            """
+name: Unlinked login suite
+runners:
+  - codex:test-model
+gates:
+  min_cases: 1
+  min_success_rate: 1.0
+  min_compile_pass_rate: 1.0
+  min_ci_pass_rate: 1.0
+  min_zero_ungrounded_rate: 1.0
+  min_generalist_review_pass_rate: 1.0
+  min_policyengine_pass_rate: 1.0
+cases:
+  - kind: source
+    name: first
+    corpus_citation_path: us/statute/7/2017
+  - kind: source
+    name: second
+    corpus_citation_path: us/statute/7/2017
+            """.strip()
+        )
+        output_root = tmp_path / "out"
+        stopped = evals_module.CodexLoginLinkError("the login could not be linked")
+
+        with patch(
+            "axiom_encode.harness.evals.run_source_eval",
+            side_effect=raising(stopped),
+        ) as mock_source:
+            with pytest.raises(evals_module.CodexLoginLinkError):
+                run_eval_suite(
+                    manifest=load_eval_suite_manifest(manifest_file),
+                    output_root=output_root,
+                    axiom_rules_path=tmp_path / "axiom-rules-engine",
+                    policy_repo_path=tmp_path / "rulespec-us",
+                    corpus_release=_write_test_corpus_provision(tmp_path),
+                )
+
+        assert mock_source.call_count == 1
+        state = json.loads((output_root / "suite-run.json").read_text())
+        assert state["status"] == "failed"
+        assert state["completed_cases"] == 0
+        assert state["result_count"] == 0
+        assert state["error"] == "the login could not be linked"
 
 
 class TestCodexPromptEvalPolicyEngineSkillIsolation:

@@ -218,7 +218,13 @@ backend authenticates through the Codex CLI's `~/.codex/auth.json`
 overrides the directory and `OPENAI_API_KEY` in the environment also satisfies
 the check. When neither is present `encode` stops with a clear error before
 starting a run. Other backends stay available explicitly with
-`--backend claude` or `--backend openai`.
+`--backend claude`, `--backend claude-api` or `--backend openai`. Without
+`--model` and `--escalation-model`, both Claude backends use `claude-opus-5-6`
+for each. Both put every context file whole in the prompt and stop if a copy
+changed after it was prepared; `--backend claude` runs the Claude CLI without
+tools and sends the prompt on standard input. It ends with a clear error when
+there is no `claude` program on the run's `PATH`, or when the CLI returns no
+completed answer.
 
 `encode` verifies the pinned corpus release before it starts a run. A protected
 run gets the trust roots from its attached signing broker. Without a broker,
@@ -265,7 +271,8 @@ your account home and user name, the per-user `TMPDIR`,
 (relative entries made absolute), so an `#!/usr/bin/env node` launcher finds
 the same `node` as in your shell, followed by the reviewer binary's directory
 and the system directories. API keys and other ambient variables are not
-forwarded. Every
+forwarded. `--backend claude` starts the `claude` CLI in the same environment
+under the same conditions. Every
 other run, including a run under the verification supervisor of #1622, keeps
 the sandboxed reviewer environment unchanged. If no reviewer CLI can start,
 the run prints `generalist_review=error reviewer_unavailable: ...` and records
@@ -291,6 +298,85 @@ composition modules and reporting rule-kind totals. It does not discover
 sibling repositories. Use `--json` when feeding the current inventory into
 status reports or dashboards.
 
+### Work review findings into a module that passes the checks
+
+`encode` can start from a repair candidate: a RuleSpec file and its companion
+tests, named by the four `--repair-candidate-*` options. A candidate that passes
+the checks comes back as it is. No model runs, `--review-findings` have no
+effect, and the log prints `review_findings=no_effect`. To have the findings
+worked in, add `--generate-from-repair-candidate`:
+
+```bash
+axiom-encode encode <citation> <usual runtime options> \
+  --review-findings findings.txt \
+  --repair-candidate-root <root> \
+  --repair-candidate-path <path> \
+  --repair-candidate-rulespec-sha256 <sha256> \
+  --repair-candidate-tests-sha256 <sha256> \
+  --generate-from-repair-candidate
+```
+
+The first try then calls the model with both files and the findings. The prompt
+says that the files pass the checks; the run does not check that first, so use
+the switch for such a candidate only. The encoder lays the answer over the
+candidate, validates the result in full, and prints `repair_candidate_changes:`
+with each rule, input, test case or other part that differs. What the answer
+leaves out stays as it was, also a deferred output that is named like a rule;
+only a stated removal takes something away: `repair_remove: true` for a named
+item, null for another key. A candidate that the encoder could not give back
+whole, because names do not tell its parts apart, or whose source block it
+cannot bind, is refused before the model runs. The encoder also refuses an
+answer that equals the candidate. Quotes around a number or a date, white space,
+comments, the order of named items, the source hash, the import hashes and what
+the encoder itself edits in every answer are no difference. After such an
+answer, or after one that it cannot lay over the candidate, the next try starts
+from the candidate again. The encoder can write both files anew, so their
+comments can be lost. The switch is not available with `--apply`,
+`--repair-candidate-tests-only` or `--replace-rulespec-path`.
+
+In such a run, a rule whose start alone changes can come as a short answer:
+
+```yaml
+format: rulespec/v1
+rules:
+- name: first_rate
+  repair_start: '2025-04-01'
+  repair_start_proof:
+    corpus_citation_path: <bound amendment document>
+    excerpt: <the words that date this paragraph>
+```
+
+The encoder keeps every other word of the rule, an old proof of its start
+included. It sets the start of the rule's one version and adds the quote as an
+`effective_period` proof, which the proof check then reads in the cited
+document. A rule that the answer does not name keeps its start. The encoder
+refuses the answer, and names the rule, when the rule has more than one version
+or is not in the candidate, when the proof is missing, when the day is not a real
+one written as `YYYY-MM-DD`, when the answer says anything else about the rule,
+and when `repair_start` comes in any other run.
+
+A short answer is also refused when its own `rules`, or those of the candidate,
+hold a YAML anchor, an alias or a merge key (`<<`), because one line can then
+belong to several rules. For a candidate that an earlier try of the run wrote, the
+text that the model sent decides, not the staged copy with its anchors written
+out. Write the whole rule in that case; the prompt of a try on such a candidate
+doesn't offer the short form.
+
+In such a run the encoder refuses every answer that has two sections for one
+file, every answer that writes its rules as one mapping, without a dash before each
+rule, and every answer whose module writes a key twice in one mapping; for the key
+it names both values. In a short answer a key that a merge brings in counts too.
+Repeated keys in the companion test file are not looked for here.
+
+The log (`repair_start:first_rate:2024-01-01->2025-04-01`) and `repair_starts` in
+the run's `pipeline_repairs` record name each rule that a short answer moved. A
+rule written whole with another start is not among them. When a later try writes
+a moved rule whole, its entry stays; `start_now` or `quote_now` in it says what
+stands there if the start or the quote is no longer the recorded one. A rule that a
+try removes loses its entry. A new short answer for the same rule removes the proof
+entry of the earlier one only if nobody changed it. No check proves that the quote
+dates the rule's own paragraph: read that for each moved rule.
+
 ## Run telemetry and repair manifests
 
 `axiom-encode encode` records each completed eval-backed run in the local
@@ -300,7 +386,8 @@ events, issue events when the final workflow fails, token counts, model, cwd,
 and `axiom-encode` version so the public ops dashboard can show run health and
 session telemetry from the same encode path.
 
-When Supabase write credentials are configured, `encode` syncs both records:
+When Supabase write credentials are configured, `encode` syncs the run and
+checks the session for publication on the public dashboard.
 
 ```bash
 export AXIOM_ENCODE_SUPABASE_URL=...
@@ -316,7 +403,26 @@ The command prints `supabase_sync=run+session` when both records are uploaded.
 If the credentials are missing, a `WARNING: run ... was NOT synced` line goes to
 stderr — the run will not appear on the ops dashboard until reconciled. Use
 `axiom-encode sync-agent-sessions --session encode-<run_id>` to replay a
-single local session sync.
+single local session sync. Without `--session`, the command checks every
+session with a non-empty encoder `run_id`. A folder or version alone never
+qualifies a session.
+
+Both paths [check the complete session](docs/local-run-telemetry-sync.md#encoder-session-uploads)
+before uploading any part of it. They clear the working directory and replace
+local paths and email addresses. If a check fails, `encode` warns and prints
+`supabase_sync=run` when the run row succeeded. Its exit status is unchanged.
+
+The run row goes through the same scrub and the same check, but it is always
+sent, because the dashboard counts runs by it. A text that still fails the check
+is replaced by `<withheld: ...>` with the kind of finding,
+and a module that fails becomes empty. The row lists those
+fields in `outcome.withheld_text`, and `encode` prints a `run_text_withheld=`
+line to stderr. Neither shows the text.
+[Which fields can hold free text](docs/local-run-telemetry-sync.md#run-rows)
+is documented with the check.
+
+`sync-transcripts` and the `sync-agent-sessions --all` option have been removed.
+`transcript-stats` still reads the local transcript database.
 
 Because automation often runs in throwaway checkouts (where the local encoding
 DB is deleted with the workspace), the signed apply manifests committed under
@@ -988,6 +1094,7 @@ changes and current evidence.
   their hypotheses, and the evidence path to justify them later.
 - `docs/judge-stages.md` documents the judge stages, including the TypeSafe
   System One pre-screen ahead of the statutory-fidelity referee and the
-  placeholder threshold the verifier track (#1657) must replace.
+  placeholder threshold that the verifier benchmark (`benchmarks/verifier/`)
+  has yet to replace.
 - `docs/rulespec-proof-validation.md` defines the proof-tree contract that keeps
   immutable corpus evidence and executable RuleSpec separated.

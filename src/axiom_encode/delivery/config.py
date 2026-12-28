@@ -25,6 +25,9 @@ MONTH = re.compile(r"^\d{4}-\d{2}$")
 LAYERS = ("federal", "state", "all")
 STAGES = ("landed", "compiled", "served", "parity")
 FIRMNESS = ("hard", "soft")
+# Bundle tier a milestone is about: the screener tier (the scope that is
+# measured) or the full document bundle (no measured scope yet).
+TIERS = ("screener", "full")
 MINIMUM_KEYS = {
     "regime_weeks": int,
     "regime_nonzero_weeks": int,
@@ -53,6 +56,7 @@ class Milestone:
     stage: str
     due: date
     firmness: str
+    tier: str = "screener"
 
 
 @dataclass(frozen=True)
@@ -142,7 +146,10 @@ def parse_config(document: Any) -> DeliveryConfig:
     for index, raw in enumerate(top["milestones"] or []):
         where = f"milestones[{index}]"
         item = _keys(
-            where, raw, {"id", "programs", "states", "stage", "due", "firmness"}
+            where,
+            raw,
+            {"id", "programs", "states", "stage", "due", "firmness"},
+            {"tier"},
         )
         names = tuple(_slug(f"{where}.programs", p) for p in item["programs"] or [])
         if not names or any(p not in ids for p in names):
@@ -156,6 +163,9 @@ def parse_config(document: Any) -> DeliveryConfig:
             raise ConfigError(f"{where}.stage: one of {STAGES}")
         if item["firmness"] not in FIRMNESS:
             raise ConfigError(f"{where}.firmness: one of {FIRMNESS}")
+        tier = item.get("tier", "screener")
+        if tier not in TIERS:
+            raise ConfigError(f"{where}.tier: one of {TIERS}")
         milestones.append(
             Milestone(
                 _slug(f"{where}.id", item["id"]),
@@ -164,6 +174,7 @@ def parse_config(document: Any) -> DeliveryConfig:
                 item["stage"],
                 _date(f"{where}.due", item["due"], month_ok=True),
                 item["firmness"],
+                tier,
             )
         )
 

@@ -8,7 +8,9 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 6
+import re
+
+__version__ = 14
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -278,6 +280,10 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
   (`corpus_citation_path` and verbatim `excerpt`), adopted `reading`, non-empty
   `alternatives` (`id`, `reading`, optional `effect`), `basis`, and non-empty `affects`
   naming local `rules[].name`; never name deferred outputs.
+- A `reading`, a `basis`, a deferral's `reason`, `module.summary` and a rule's
+  `description` rest on the law's own words. They name no note, instruction,
+  finding or review from the drafting of this file. Where the law itself speaks
+  of a review finding or a note, quote it as printed.
 - Every alternative requires a non-blank string `id` matching
   `^[a-z0-9]+(-[a-z0-9]+)*$`, unique within its interpretation. Its only allowed
   keys are `id`, `reading`, and `effect`; all strings must be non-blank.
@@ -290,6 +296,47 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
 - Interpretation texts document the reading; they do not count as proof atoms
   or source coverage. A publisher-contradicted reading must be repaired: move
   the old reading into `alternatives` and set the new reading's status."""
+
+REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
+- If the page says that nobody gets a benefit without passing a test, write one
+  yes/no rule that holds for whoever passes, and mark it in its own `metadata`,
+  beside `proof`:
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "<the sentence>"
+- `puts_out` is `household` or `person`, as the sentence says. The marked rule is
+  `kind: derived`, `dtype: Judgment` and about that same entity (`Household` or
+  `Person`); a rule that holds for whoever is barred is not that rule. `quote` is
+  the sentence of this page, word for word. The only `benefit` is `snap`, the
+  Supplemental Nutrition Assistance Program under whatever name a State gives it;
+  a page on anything else gets no mark and no extra rule for one.
+- Don't mark a rule that only defines or verifies, or that a State may adopt but
+  need not. An exception on the page belongs in the rule; one from elsewhere is
+  imported or deferred.
+"""
+
+#: The corpus paths of the pages that get the instruction, each with everything below
+#: it. Only the path decides, not the program that the corpus names for the page. Some
+#: pages on SNAP are missing, and some that are on the list are on something else:
+#: docs/validator-checks.md names them.
+_SNAP_PAGE = re.compile(
+    r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
+    r"|us/regulation/7/273"
+    r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
+    r"|us-nh/manual/dhhs/fsm"
+    r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"
+    r"(?:/.*)?"
+)
+
+
+def requirement_mark_guidance(citation_path: str | None) -> str:
+    """The instruction on requirement marks for a page on the list, else ``""``."""
+    return (
+        REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(citation_path or "") else ""
+    )
+
 
 _REPOSITORY_CONTEXT = """
 Repository context:
@@ -559,10 +606,32 @@ _COMPOSITION_AND_DEFERRAL = """- If source text is a broad application, furnishi
 """
 
 _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to restate prose such
-  as "one-time" or "more than one consecutive month" when the number only
-  qualifies a local factual condition. Encode the whole source-stated condition
-  as a fact predicate or derived condition unless the scalar is an independent
-  reusable amount, rate, threshold, cap, or limit.
+  as "one-time" when the number only names or labels something. A number that a
+  positive condition compares a count with is a threshold: when the source says
+  "more than N", "at least N", or "no more than N" of something ("more than one
+  residence", "at least two utility expenses"), declare a `dtype: Count` input
+  for how many of those things there are, name N as a `kind: parameter` with
+  `dtype: Count` whose proof atom quotes that condition, compare the input with
+  it using the source operator ("more than N" gives `> N`, "at least N" gives
+  `>= N`, "no more than N" gives `<= N`), and add companion cases at N and at
+  N+1 ("more than N", "no more than N") or N-1 ("at least N"). Do not restate
+  that comparison as a Boolean input. When the counted things are household
+  members or other related persons with a stated attribute ("at least one
+  member who is age 60 or older"), count them with `count_where` over the
+  relation and a Person rule, as the bullet that starts "Name every number"
+  says, instead of a Count input. This applies to the same three wordings only.
+  For that form, add cases for the Person rule where it holds and where it does
+  not, and household cases at N and across N, in the same period, whose member
+  lists differ only in who meets the rule and whose other inputs are identical;
+  give every member every input that the Person rule reads, and do not let the
+  Person rule compare with N. Make that comparison the whole formula or one
+  part of a top-level `and`, and build the Person rule from comparisons of
+  declared Person inputs only; let the other parts of that `and` read only
+  local rules, parameters and declared inputs, with no calls and no comparison
+  with N. For a negated count condition ("has not paid rent for more than one
+  consecutive month") and for other count wordings ("two or more", "fewer than
+  three"), encode the whole source-stated condition as a fact predicate or
+  derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule
   names; the file path is already the legal ID. Keep names concise and
   semantic unless a copied public interface must be preserved.
@@ -948,6 +1017,9 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
 - Do not put source graph relationships in executable rule metadata. If a
   source `sets`, `amends`, `implements`, or `restates` another source, encode a
   separate `kind: source_relation` record in the same RuleSpec file.
+- When a State, county or city page repeats an amount from a federal rule named in context, import that rule and use it if a computed rule here uses the amount. Keep no second copy.
+- If no rule here uses it (for example, a printed table), give it a local `parameter` with a different name from the federal rule. Take its amounts, dates and proof from this page, and its `dtype`, `unit`, `indexed_by`, `period` and `entity` word for word from the federal parameter, leaving out any that the federal parameter lacks. Add a `restates` record with absolute references in `source_relation.target` (federal parameter) and `source_relation.value` (local parameter). If the page gives no last day and the federal parameter has one, use that last day.
+- Apart from that last day, never change an amount, date or target to make the two agree. If the page prints a different amount, unit or period, keep what it prints and omit the record.
 - If supplied context for this target or a same-program sibling contains a
   `kind: source_relation` record, preserve that legal/provenance edge unless
   the source text proves it wrong; executable formula changes are not a reason
@@ -1282,8 +1354,10 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   This overrides preservation of existing local input names: if a copied
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
-- Do not emit more than one `versions:` entry for `kind: derived`; the runtime
-  does not yet support period-selecting versioned formulas. Use a single
+- Give a `kind: derived` rule one `versions:` entry. The engine's explain mode,
+  which runs the companion tests, picks the version in force on the first day of
+  the case's period, but its dense mode refuses a derived rule with more than
+  one version. Use a single
   source-faithful conditional formula when the provision itself defines a
   temporal branch, or encode only the currently applicable provision after
   resolving the source context.
@@ -1291,6 +1365,10 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   additive adjustment changes over time, put the dated changes on named
   `parameter` or helper rules and keep the consuming `kind: derived` rule to
   one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
+  The only exception: when a law replaces the whole computation from a stated
+  date, so that dated parameters cannot express the change, give the derived
+  rule one version for each computation, dated from the source, and write
+  a companion case for each version whose period starts inside it.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==`, `and`, and `or`.
   Do not write `else if` or `elif`; chain branches as
   `if condition: value else: if next_condition: next_value else: fallback`.
@@ -1472,6 +1550,22 @@ _NUMERIC_GROUNDING = """- If the source states a substitution, higher amount, in
   band selector predicate. Consumers should reference the named concept or an
   indexed table/grid value; only structural keys, sentinels, and algebraic
   identities should remain as formula literals.
+- If the source says someone is "aged 18 or over", "under 25", or similar,
+  model the legal age predicate as a Person rule that compares age with a named
+  threshold parameter (`person_age >= <threshold>`), not as a documentary age
+  input or an unnamed age constant.
+- Name every number that the source states as a rule's range or threshold bound
+  (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a
+  scalar `kind: parameter` with a proof atom, or as an indexed bound column for
+  an interval table. Keep the source operator: `9-17` gives `>= 9`; "more than
+  8" gives `> 8`. For "a member aged 60 or older" use
+  `count_where(member_of_household, <Person rule: age >= that parameter>) >=
+  <Count parameter for one>`, not an input name, a household proxy age, or an
+  unused parameter. For a count condition, the bullet that starts "Do not
+  create standalone small-number parameters" decides the form; it keeps "two or
+  more", "fewer than three" and negated count conditions as a fact predicate.
+  Do not name labels ("48 States"), dates, citations or page numbers as
+  parameters.
 - If the same numeric value appears in separate numbered exceptions,
   subparagraphs, or otherwise materially different legal roles, give those roles
   distinct named scalars; reuse a named scalar only for the same legal role.
@@ -1893,6 +1987,8 @@ affected executable surface.
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
 """
+    if marks := requirement_mark_guidance(corpus_citation_path or citation):
+        corpus_section += f"\n{marks}"
 
     return f"""{ENCODER_PROMPT}
 

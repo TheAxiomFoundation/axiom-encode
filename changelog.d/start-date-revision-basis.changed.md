@@ -1,0 +1,1 @@
+A start that is the revision date of a manual row is recorded as `revision`, also when the page prints that date, and it is no basis for a new candidate while the unit text prints "effective" directly before a full date.

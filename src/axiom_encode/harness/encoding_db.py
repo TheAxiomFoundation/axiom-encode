@@ -211,6 +211,14 @@ class Iteration:
     ``{name, started_at, finished_at, duration_ms[, breakdown_ms]}`` whose
     durations sum to ``wall_duration_ms`` (see :mod:`axiom_encode.encode_timing`).
     ``None`` means the try was not timed (other commands, older runs).
+
+    A failed try of the encode loop also records ``untyped_messages`` (the
+    validator messages that carry no check id, which the errors' typed
+    ``issue_document`` does not cover) and ``rejected_files`` (where its exact
+    module and companion test are kept, with digests); see
+    :mod:`axiom_encode.try_records`. ``None`` means an older run, or a try that
+    did not fail. Both stay in the local database: they can quote source text
+    that is not public, so no sync or export may carry them.
     """
 
     attempt: int
@@ -228,6 +236,12 @@ class Iteration:
     finished_at: Optional[str] = None
     wall_duration_ms: Optional[int] = None
     phases: Optional[list[dict[str, Any]]] = None
+    untyped_messages: Optional[dict[str, Any]] = None
+    rejected_files: Optional[dict[str, Any]] = None
+
+
+#: The fields of a failed try that never leave this machine.
+ITERATION_LOCAL_ONLY_FIELDS = ("untyped_messages", "rejected_files")
 
 
 ITERATION_USAGE_FIELDS = (
@@ -267,6 +281,11 @@ def iteration_payload(iteration: Iteration) -> dict[str, Any]:
             if getattr(iteration, name) is not None
         },
         **iteration_timing_payload(iteration),
+        **{
+            name: getattr(iteration, name)
+            for name in ITERATION_LOCAL_ONLY_FIELDS
+            if getattr(iteration, name) is not None
+        },
     }
 
 
@@ -923,6 +942,11 @@ class EncodingDB:
                         reasoning_output_tokens=it_data.get("reasoning_output_tokens"),
                         estimated_cost_usd=it_data.get("estimated_cost_usd"),
                         **iteration_timing_payload(it_data),
+                        **{
+                            name: it_data[name]
+                            for name in ITERATION_LOCAL_ONLY_FIELDS
+                            if isinstance(it_data.get(name), dict)
+                        },
                     )
                 )
 

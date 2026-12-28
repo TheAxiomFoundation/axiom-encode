@@ -142,7 +142,6 @@ from axiom_encode.harness.validator_pipeline import (
     find_unused_import_issues,
     find_unused_modifier_parameter_issues,
     find_upstream_placement_issues,
-    find_versioned_derived_formula_issues,
     find_zero_branch_test_coverage_issues,
     hebrew_ambiguous_reading_groups,
     numeric_value_is_grounded,
@@ -2869,36 +2868,6 @@ rules:
         "inside a formula. Add that target to `imports:` and reference the "
         "imported rule by bare local name in formula text."
     ]
-
-
-def test_versioned_derived_formula_allows_multiple_formula_versions():
-    content = """format: rulespec/v1
-rules:
-  - name: savers_credit_gross_contributions
-    kind: derived
-    entity: TaxUnit
-    dtype: Money
-    period: Year
-    unit: USD
-    versions:
-      - effective_from: '2026-01-01'
-        formula: qualified_retirement_contributions
-      - effective_from: '2027-01-01'
-        formula: able_account_contributions
-  - name: inflation_adjusted_threshold
-    kind: parameter
-    dtype: Money
-    unit: USD
-    versions:
-      - effective_from: '2026-01-01'
-        formula: '50000'
-      - effective_from: '2027-01-01'
-        formula: '52000'
-"""
-
-    issues = find_versioned_derived_formula_issues(content)
-
-    assert issues == []
 
 
 def test_unbounded_derived_cannot_outlive_direct_finite_local_dependency():
@@ -12212,7 +12181,7 @@ def test_da_unary_sign_scan_stops_at_mask_walls(source_text, expected_span):
 
 
 def test_da_equal_length_heading_mask_cannot_transfer_rate_context():
-    source_text = "CHAPTER x 42 pct.\nx 42\nCHAPTER x 42 pct."
+    source_text = "TABLE 1: 42 pct.\nx 42\nTABLE 1: 42 pct."
     grounding = extract_typed_numeric_occurrences_from_text(
         source_text,
         profile="da-DK",
@@ -12220,7 +12189,7 @@ def test_da_equal_length_heading_mask_cannot_transfer_rate_context():
 
     assert [
         (item.value, item.raw, item.span, item.has_rate_context) for item in grounding
-    ] == [(42.0, "42", (20, 22), False)]
+    ] == [(42.0, "42", (19, 21), False)]
     assert find_ungrounded_numeric_issues(
         _danish_numeric_rulespec(
             "0.42",
@@ -29170,6 +29139,148 @@ def test_rulespec_proof_validator_allows_lone_flat_roman_before_uppercase_child(
 
     assert result.passed is True
     assert result.issues == []
+
+
+_FLAT_UPPERCASE_NOTICES = """Sec. 1.1 Notices.
+(a) Scope. This section applies to notices.
+(b) Notice requirements.
+(1) The agency must send a notice that states:
+(A) For a denial:
+(i) The reason for the decision.
+(ii) The right to appeal.
+(B) For an approval, the effective date."""
+
+
+@pytest.mark.parametrize(
+    ("citation", "accepted"),
+    [
+        ("(b)(1)(A)(i)", True),
+        ("(b)(1)(i)", False),
+        ("(b)(1)(B)(i)", False),
+        ("(a)(i)", False),
+    ],
+)
+def test_flat_uppercase_roman_scope(citation, accepted):
+    content = _proof_scope_fixture(
+        rule_source=f"42 CFR 1.1{citation}",
+        excerpt="(i) The reason for the decision.",
+    )
+    result = validate_rulespec_proofs(
+        content, source_texts={"us-nj/statute/54a:4-7": _FLAT_UPPERCASE_NOTICES}
+    )
+    assert result.passed is accepted
+    if not accepted:
+        assert any(
+            "outside the rule's declared subsection scope" in i for i in result.issues
+        )
+
+
+def _flat_uppercase_excerpt_passes(
+    source, citation, excerpt="(i) The reason for the decision."
+):
+    return not proof_validator._proof_excerpt_subsection_scope_issues(
+        source_text=source,
+        evidence_text=excerpt,
+        rule_source=f"42 CFR 1.1{citation}",
+        label="rule",
+        field="excerpt",
+    )
+
+
+def _flat_uppercase_owners(source):
+    return [
+        ("".join(f"({level})" for level in chain), marker)
+        for chain, marker, _ in (
+            proof_validator._source_flattened_alpha_numeric_roman_coordinate_occurrences(
+                source
+            )
+        )
+    ]
+
+
+def test_flat_uppercase_roman_owners():
+    source = (
+        _FLAT_UPPERCASE_NOTICES
+        + "\n(i) The start date.\n(2) A late notice states:\n(i) The delay."
+    )
+    assert _flat_uppercase_owners(source) == [
+        ("(b)(1)(A)", "i"),
+        ("(b)(1)(A)", "ii"),
+        ("(b)(1)(B)", "i"),
+        ("(b)(2)", "i"),
+    ]
+    # A number under a childless (B) may open a deeper list, not another (1).
+    source = _FLAT_UPPERCASE_NOTICES + "\n(1) By mail:\n(i) The postmark."
+    assert _flat_uppercase_owners(source) == [
+        ("(b)(1)(A)", "i"),
+        ("(b)(1)(A)", "ii"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "upper", ["(B)", "(A) First.\n(C)", "(A) First.\n(A)", "(A) First.\n(1)"]
+)
+def test_flat_uppercase_roman_uncertain_owner(upper):
+    source = _FLAT_UPPERCASE_NOTICES.replace("(A)", upper)
+
+    assert _flat_uppercase_owners(source) == []
+    assert not _flat_uppercase_excerpt_passes(source, "(b)(1)(i)")
+    # The text proves no other paragraph, so a citation of one stands.
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(A)(i)")
+
+
+def test_flat_uppercase_roman_does_not_resume_past_the_next_paragraph():
+    source = _FLAT_UPPERCASE_NOTICES.replace(
+        "(ii) The right to appeal.\n(B) For an approval, the effective date.",
+        "(I) In plain words.\n(II) In full.\n(B) For an approval: (i) the date;\n"
+        "(ii) The amount.",
+    )
+
+    assert _flat_uppercase_owners(source) == [("(b)(1)(A)", "i")]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "(b) Notices.\n  (1) A notice states:\n    (A) For a denial:\n"
+        "      (i) The reason for the decision.\n      (ii) The right to appeal.",
+        "(a) Scope.\n(b) Notices.\n(1)(A) For a denial, a notice states:\n"
+        "(i) The reason for the decision.\n(ii) The right to appeal.",
+        "(A) For a denial, the sum of\u2014 (i) The reason for the decision. "
+        "(ii) The right to appeal.",
+    ],
+    ids=["indented", "two-levels-on-one-line", "inline-from-uppercase"],
+)
+def test_uppercase_roman_citation_passes_where_the_owner_is_unread(source):
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(A)(i)")
+
+
+@pytest.mark.parametrize(
+    ("citation", "excerpt"),
+    [
+        ("(b)(1)(A)(i) and (ii)", "(ii) The right to appeal."),
+        ("(b)(1)(A) and (b)(1)(B)(i)", "(i) The reason for the decision."),
+    ],
+)
+def test_uppercase_roman_citation_of_two_places_passes(citation, excerpt):
+    assert _flat_uppercase_excerpt_passes(_FLAT_UPPERCASE_NOTICES, citation, excerpt)
+
+
+def test_flat_uppercase_paragraph_i_is_a_letter():
+    letters = "".join(f"({letter}) Item {letter}.\n" for letter in "ABCDEFGH")
+    source = _FLAT_UPPERCASE_NOTICES.replace("(A)", f"{letters}(I)")
+
+    assert _flat_uppercase_owners(source) == [("(b)(1)(I)", "i"), ("(b)(1)(I)", "ii")]
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(I)(i)")
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(I)(i) and (b)(1)(I)(ii)")
+    assert not _flat_uppercase_excerpt_passes(source, "(b)(1)(H)(i)")
+    assert not _flat_uppercase_excerpt_passes(source, "(b)(1)(i)")
+
+    childless = source.replace("(I)", "(I) Item I.\n(J)")
+    assert _flat_uppercase_owners(childless) == [
+        ("(b)(1)(J)", "i"),
+        ("(b)(1)(J)", "ii"),
+    ]
 
 
 def test_rulespec_proof_validator_resumes_after_flat_uppercase_children():
@@ -56208,6 +56319,331 @@ def test_composition_owner_without_programs_root_has_no_owner(tmp_path):
     )
 
     assert pipeline._owning_program_specs(rules_file) == ()
+
+
+def _composition_chain_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    """ProgramSpec -> outer -> mid -> composition: two resolves per discovery."""
+
+    policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
+    outer = policy_repo / "policies/example/outer.yaml"
+    mid = policy_repo / "policies/example/mid.yaml"
+    outer.write_text("imports:\n  - us-az:policies/example/mid\n")
+    mid.write_text("imports:\n  - us-az:policies/example/composition\n")
+    program_spec.write_text(
+        program_spec.read_text().replace(
+            "- policies/example/composition", "- policies/example/outer"
+        )
+    )
+    return policy_repo, rules_file, program_spec, mid
+
+
+def _counting_yaml_loads(monkeypatch) -> list[str]:
+    loads: list[str] = []
+    original = validator_pipeline._safe_load_unique_keys
+
+    def counting(content):
+        loads.append(content)
+        return original(content)
+
+    monkeypatch.setattr(validator_pipeline, "_safe_load_unique_keys", counting)
+    return loads
+
+
+def test_composition_owner_memoizes_parsed_facts_by_text(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
+    second_rules = rules_file.with_name("second-composition.yaml")
+    second_rules.write_text(rules_file.read_text())
+    (policy_repo / "policies/example/mid.yaml").write_text(
+        "imports:\n"
+        "  - us-az:policies/example/composition\n"
+        "  - us-az:policies/example/second-composition\n"
+    )
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    loads = _counting_yaml_loads(monkeypatch)
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        assert pipeline._owning_program_specs(rules_file) == (program_spec,)
+        first_loads = len(loads)
+        # ProgramSpec, outer, mid, and second-composition (popped before the
+        # module from mid's imports).
+        assert first_loads == 4
+        # A second composition module: a new discovery, the same texts.
+        assert pipeline._owning_program_specs(second_rules) == (program_spec,)
+        assert len(loads) == first_loads
+        assert len(cache.ownership_text_facts) == 4
+
+
+def test_composition_owner_reparses_a_changed_program_spec(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
+    second_rules = rules_file.with_name("second-composition.yaml")
+    second_rules.write_text(rules_file.read_text())
+    program_spec.write_text(
+        program_spec.read_text() + "    - policies/example/second-composition\n"
+    )
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    loads = _counting_yaml_loads(monkeypatch)
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        assert pipeline._owning_program_specs(rules_file) == (program_spec,)
+        assert len(loads) == 1
+        program_spec.write_text(
+            program_spec.read_text().replace(
+                "    - policies/example/second-composition\n", ""
+            )
+        )
+        assert pipeline._owning_program_specs(second_rules) == ()
+        # The changed ProgramSpec, then the composition module it still names.
+        assert len(loads) == 3
+        assert loads[1] == program_spec.read_text()
+
+
+@pytest.mark.parametrize("swap", ["unrelated_directory", "next_target"])
+def test_composition_owner_refuses_symlink_swapped_in_between_resolves(
+    tmp_path, monkeypatch, swap
+):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, _program_spec, mid = _composition_chain_fixture(tmp_path)
+    unrelated = policy_repo / "statutes/unrelated"
+    unrelated.mkdir(parents=True)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(mid.read_text())
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    original = validator_pipeline._resolve_rulespec_target_file
+    calls: list[object] = []
+
+    def resolve(*args, **kwargs):
+        result = original(*args, **kwargs)
+        calls.append(args[0])
+        if len(calls) == 1:
+            if swap == "unrelated_directory":
+                (unrelated / "link.yaml").symlink_to(outside)
+            else:
+                mid.unlink()
+                mid.symlink_to(outside)
+        return result
+
+    monkeypatch.setattr(validator_pipeline, "_resolve_rulespec_target_file", resolve)
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(validator_pipeline.UnsafeRulespecContextPath):
+            pipeline._owning_program_specs(rules_file)
+    if swap == "unrelated_directory":
+        # Discovery went on to the second resolve; the final re-check refused.
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize("restore_mtime", [False, True])
+def test_composition_owner_refuses_symlink_added_and_removed_during_discovery(
+    tmp_path, monkeypatch, restore_mtime
+):
+    # The deferral skips re-stamps between resolves, so a symlink that is
+    # present only between two resolves is never walked. The final re-check
+    # still sees the directory's changed stamp (ctime changes even when the
+    # mtime is put back) and refuses the discovery.
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, _program_spec, mid = _composition_chain_fixture(tmp_path)
+    unrelated = policy_repo / "statutes/unrelated"
+    unrelated.mkdir(parents=True)
+    before = unrelated.stat()
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(mid.read_text())
+    link = unrelated / "link.yaml"
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    original = validator_pipeline._resolve_rulespec_target_file
+    calls: list[object] = []
+
+    def resolve(*args, **kwargs):
+        result = original(*args, **kwargs)
+        calls.append(args[0])
+        if len(calls) == 1:
+            link.symlink_to(outside)
+        elif len(calls) == 2:
+            link.unlink()
+            if restore_mtime:
+                os.utime(unrelated, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return result
+
+    monkeypatch.setattr(validator_pipeline, "_resolve_rulespec_target_file", resolve)
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(
+            validator_pipeline.UnsafeRulespecContextPath,
+            match="changed during discovery",
+        ):
+            pipeline._owning_program_specs(rules_file)
+    assert len(calls) == 2
+    assert not link.is_symlink()
+    if restore_mtime:
+        assert unrelated.stat().st_mtime_ns == before.st_mtime_ns
+
+
+def test_deferred_symlink_audit_recheck_is_bound_to_its_cache(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo = _canonical_rulespec_content_root(tmp_path, "us")
+    checkout = policy_repo.parent
+    audit = validator_pipeline._reject_rulespec_checkout_symlinks
+    other = validator_pipeline._RuleSpecResolutionCache()
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        audit(checkout, label="checkout")
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(other):
+            audit(checkout, label="checkout")
+            (policy_repo / "link").symlink_to(tmp_path)
+            # The deferral belongs to another cache: this check runs in full.
+            with pytest.raises(
+                validator_pipeline.UnsafeRulespecContextPath,
+                match="contains a symlink",
+            ):
+                audit(checkout, label="checkout")
+    assert cache is not other
+
+
+def test_composition_owner_refuses_a_program_spec_whose_scope_cannot_be_read(
+    tmp_path, monkeypatch
+):
+    # Valid YAML whose scope entry ``policies/..yaml`` makes the target
+    # derivation raise ("Invalid name '.'"). Discovery must refuse, as it
+    # did before the memo, not drop this ProgramSpec and miss a second owner.
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, program_spec = _composition_validation_fixture(tmp_path)
+    twin = program_spec.with_name("twin.yaml")
+    twin.write_text(program_spec.read_text() + "    - policies/..yaml\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(ValueError, match="Invalid name"):
+            pipeline._owning_program_specs(rules_file)
+
+
+def test_composition_owner_refuses_an_import_list_that_cannot_be_read(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, _program_spec, mid = _composition_chain_fixture(tmp_path)
+    mid.write_text(
+        "imports:\n  - us-az:policies/..yaml\n  - us-az:policies/example/composition\n"
+    )
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    with validator_pipeline._rulespec_resolution_cache_scope():
+        with pytest.raises(ValueError, match="Invalid name"):
+            pipeline._owning_program_specs(rules_file)
+
+
+def test_deferred_symlink_audit_recheck_scopes_do_not_nest(monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
+            with pytest.raises(RuntimeError, match="must not be nested"):
+                with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
+                    pass
+
+
+def test_deferred_symlink_audit_rechecks_each_checkout_once(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo = _canonical_rulespec_content_root(tmp_path, "us")
+    (policy_repo / "statutes/1").mkdir(parents=True)
+    checkout = policy_repo.parent
+    directory_count = sum(1 for _ in os.walk(checkout))
+    stamps: list[Path] = []
+    original = validator_pipeline._path_mutation_stamp
+
+    def counting(path, *args, **kwargs):
+        stamps.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(validator_pipeline, "_path_mutation_stamp", counting)
+    audit = validator_pipeline._reject_rulespec_checkout_symlinks
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        audit(checkout, label="checkout")  # walks and caches
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
+            stamps.clear()
+            audit(checkout, label="checkout")
+            assert len(stamps) == directory_count  # first check: full re-stamp
+            stamps.clear()
+            audit(checkout, label="checkout")
+            assert stamps == []  # later checks in the scope: deferred
+            (policy_repo / "statutes/1/link").symlink_to(tmp_path)
+            audit(checkout, label="checkout")  # deferred to the owner's re-check
+        stamps.clear()
+        with pytest.raises(
+            validator_pipeline.UnsafeRulespecContextPath,
+            match="contains a symlink",
+        ):
+            audit(checkout, label="checkout")
+        assert len(stamps) >= directory_count
+
+
+def test_composition_owner_caches_only_immutable_facts(tmp_path, monkeypatch):
+    monkeypatch.delenv("AXIOM_ENCODE_SCAN_CACHE", raising=False)
+    policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
+    twin = program_spec.with_name("twin.yaml")
+    twin.write_text(program_spec.read_text())
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        assert set(pipeline._owning_program_specs(rules_file)) == {program_spec, twin}
+        # Identical texts share one entry; each file is still an owner.
+        assert len(cache.ownership_text_facts) == 3
+        for facts in cache.ownership_text_facts.values():
+            assert isinstance(facts, frozenset | tuple)
+            assert all(isinstance(item, str) for item in facts)
+    scoped = validator_pipeline._program_spec_ownership_scoped_targets(
+        {"program": "us-az/snap", "scope": {"state": ["policies/example/outer"]}}
+    )
+    with pytest.raises(AttributeError):
+        scoped.add("us-az:policies/other")  # type: ignore[union-attr]
+    payload = {"imports": ["us-az:policies/example/mid"]}
+    edges = validator_pipeline._rulespec_ownership_import_edges(payload)
+    payload["imports"].append("us-az:policies/example/other")
+    assert edges == ("us-az:policies/example/mid",)
+
+
+def test_composition_owner_without_scan_cache_parses_every_time(tmp_path, monkeypatch):
+    policy_repo, rules_file, program_spec, _mid = _composition_chain_fixture(tmp_path)
+    second_rules = rules_file.with_name("second-composition.yaml")
+    second_rules.write_text(rules_file.read_text())
+    (policy_repo / "policies/example/mid.yaml").write_text(
+        "imports:\n"
+        "  - us-az:policies/example/composition\n"
+        "  - us-az:policies/example/second-composition\n"
+    )
+    monkeypatch.setenv("AXIOM_ENCODE_SCAN_CACHE", "0")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "engine",
+        enable_oracles=False,
+    )
+    loads = _counting_yaml_loads(monkeypatch)
+    with validator_pipeline._rulespec_resolution_cache_scope() as cache:
+        assert pipeline._owning_program_specs(rules_file) == (program_spec,)
+        assert pipeline._owning_program_specs(second_rules) == (program_spec,)
+        assert len(loads) == 7  # 4 + ProgramSpec, outer, mid again
+        assert cache.ownership_text_facts == {}
+        with validator_pipeline._deferred_symlink_audit_recheck_scope(cache):
+            assert validator_pipeline._DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is None
 
 
 def test_composition_owner_rejects_symlinked_programs_root(tmp_path):

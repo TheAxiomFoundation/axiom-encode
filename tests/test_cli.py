@@ -5,7 +5,9 @@ Tests all CLI commands using subprocess invocation and direct function calls.
 All external dependencies are mocked.
 """
 
+import atexit
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -307,7 +309,6 @@ from axiom_encode.cli import (
     cmd_stage_signed_backfill,
     cmd_stats,
     cmd_sync_agent_sessions,
-    cmd_sync_transcripts,
     cmd_test,
     cmd_transcript_stats,
     cmd_validate,
@@ -364,7 +365,7 @@ from axiom_encode.repo_routing import (
     canonical_rulespec_root_identity,
     monorepo_checkout_name,
 )
-from axiom_encode.signing_broker import get_signing_broker
+from axiom_encode.signing_broker import SigningBrokerError, get_signing_broker
 from axiom_encode.statute import citation_to_citation_path, parse_usc_citation
 from tests.environment_assertions import (
     environment_variable,
@@ -4652,11 +4653,18 @@ class TestMain:
                 main()
                 mock_cmd.assert_called_once()
 
-    def test_sync_transcripts_dispatches(self):
-        with patch("sys.argv", ["axiom_encode", "sync-transcripts"]):
-            with patch("axiom_encode.cli.cmd_sync_transcripts") as mock_cmd:
-                main()
-                mock_cmd.assert_called_once()
+    @pytest.mark.parametrize(
+        "argv", [["sync-transcripts"], ["sync-agent-sessions", "--all"]]
+    )
+    def test_removed_sync_transcripts_and_sync_agent_sessions_all(self, argv):
+        with (
+            patch("sys.argv", ["axiom-encode", *argv]),
+            patch("axiom_encode.cli.cmd_sync_transcripts", create=True),
+            patch("axiom_encode.cli.cmd_sync_agent_sessions"),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            main()
+        assert exc_info.value.code == 2
 
     def test_transcript_stats_dispatches(self):
         with patch("sys.argv", ["axiom_encode", "transcript-stats"]):
@@ -7130,8 +7138,9 @@ class TestCmdValidate:
         assert exc_info.value.code == 0
         assert walked_roots == [tmp_path / "rulespec-us"]
 
+    @pytest.mark.parametrize("module", ["{}", "{a: &v [1], b: *v}"])
     def test_validate_real_pipeline_compiles_from_exact_content_root(
-        self, capsys, tmp_path
+        self, capsys, tmp_path, module
     ):
         from axiom_encode.harness.validator_pipeline import (
             ValidationResult,
@@ -7139,7 +7148,7 @@ class TestCmdValidate:
         )
 
         rulespec_file = self._module(tmp_path, "real-root.yaml")
-        rulespec_file.write_text("format: rulespec/v1\nmodule: {}\nrules: []\n")
+        rulespec_file.write_text(f"format: rulespec/v1\nmodule: {module}\nrules: []\n")
         binary = self.axiom_rules_path / "axiom-rules-engine"
         binary.write_text(
             "#!/bin/sh\n"
@@ -7180,7 +7189,7 @@ class TestCmdValidate:
     def test_validate_reports_interpretation_finding_from_shared_pipeline(
         self, capsys, tmp_path
     ):
-        from axiom_encode.harness import validator_pipeline
+        from axiom_encode.harness import proof_validator, validator_pipeline
 
         rulespec_file = self._module(tmp_path, "interpretations.yaml")
         rulespec_file.write_text(
@@ -7202,7 +7211,7 @@ class TestCmdValidate:
             def _validate_with_authoritative_roots(
                 self, rulespec_file, skip_reviewers=False
             ):
-                issues = validator_pipeline.find_rulespec_proof_issues(
+                issues = proof_validator.find_rulespec_proof_issues(
                     rulespec_file.read_text(), source_texts={}
                 )
                 return validator_pipeline.PipelineResult(
@@ -14465,6 +14474,14 @@ class TestCmdRuns:
 # =========================================================================
 
 
+@functools.cache
+def _result_contexts() -> str:
+    """One folder for all result contexts of this test process, removed at exit."""
+    directory = tempfile.TemporaryDirectory(prefix="axiom-test-context-")
+    atexit.register(directory.cleanup)
+    return directory.name
+
+
 class TestCmdEncode:
     def test_binds_explicit_dependency_roots_for_entire_encode_command(self, tmp_path):
         active_root = tmp_path / "rulespec-us"
@@ -14916,6 +14933,47 @@ rules:
             capsys.readouterr().out
         )
 
+    def test_encode_pre_encode_gate_blocks_a_page_too_long_for_the_input(
+        self, tmp_path, capsys
+    ):
+        from axiom_encode.harness.surrounding_context import (
+            IncompleteContext,
+            SurroundingContext,
+        )
+
+        args = self._make_args(tmp_path)
+        page = "us-tx/manual/hhs/handbook/a-100"
+        with (
+            patch(
+                "axiom_encode.harness.surrounding_context.surrounding_context",
+                return_value=SurroundingContext(
+                    incomplete=IncompleteContext(page, 91_000)
+                ),
+            ) as context_call,
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        model_call.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.generation_attempt_count == 0
+        assert run.outcome["status"] == "pre_encode_blocked"
+        # The gate asks for the unit that the run encodes.
+        [(requested, _release)] = [call.args for call in context_call.call_args_list]
+        assert requested == normalize_corpus_identifier(args.citation)
+        [finding] = run.outcome["pre_encode_gate"]["findings"]
+        assert finding["check"] == "context_incomplete"
+        assert finding["enforce"] is True
+        assert finding["evidence"] == [page]
+        assert "91000 characters (limit 40000)" in run.outcome["primary_error"]
+        assert run.outcome["failure_class"]["class"] == "corpus"
+        assert run.outcome["failure_class"]["subclass"] == "content"
+        output = capsys.readouterr().out
+        assert "pre_encode_gate=block check=context_incomplete" in output
+
     def test_encode_pre_encode_gate_only_reports_a_contents_page(self, tmp_path):
         args = self._make_args(tmp_path, corpus_body=self._GATE_TOC_BODY)
 
@@ -15184,7 +15242,7 @@ rules:
         result.trace_file = "/tmp/trace.json"
         result.context_manifest_file = "/tmp/context.json"
         result.source_attestation = _complete_source_attestation()
-        context_root = Path(tempfile.mkdtemp(prefix="axiom-test-context-"))
+        context_root = Path(tempfile.mkdtemp(dir=_result_contexts()))
         result.context_manifest_file = str(context_root / "context.json")
         self._write_result_context(result, context_root)
         return result
@@ -15807,6 +15865,128 @@ rules:
         # The supervised runtime runs with PYTHONDONTWRITEBYTECODE=1.
         monkeypatch.setattr(sys, "dont_write_bytecode", True)
 
+    def test_encode_passes_required_imports_apart_from_optional_context(self, tmp_path):
+        args = self._make_args(tmp_path, sync=False)
+        args.required_import_rulespec_path = [Path("us/statutes/99/2.yaml")]
+        required = args.policy_repo_path / "us/statutes/99/2.yaml"
+        with (
+            patch(
+                "axiom_encode.cli._resolve_required_import_rulespec_paths",
+                return_value=((required,), ("us:statutes/99/2",)),
+            ),
+            patch(
+                "axiom_encode.cli.run_model_eval",
+                return_value=[self._make_eval_result(True)],
+            ) as run,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+            ),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+        kwargs = run.call_args.kwargs
+        assert kwargs["required_import_paths"] == (required,)
+        assert required not in kwargs["extra_context_paths"]
+
+    def _make_split_args(self, tmp_path, **overrides):
+        args = self._make_args(
+            tmp_path, citation="us/regulation/7/273/5/b/1", sync=False, **overrides
+        )
+        args.split_section_file = tmp_path / "section.yaml"
+        args.split_section_file.write_text(
+            "format: rulespec/v1\n"
+            "module:\n"
+            "  source_verification:\n"
+            "    corpus_citation_path: us/regulation/7/273/5\n"
+            "rules:\n"
+            "  - name: age_exemption\n"
+            "    kind: derived\n"
+            "    source: 7 CFR 273.5(b)(1)\n"
+            "    versions:\n"
+            "      - effective_from: '2019-06-14'\n"
+            "        formula: student_age <= 17\n"
+        )
+        args.split_section_path = Path("us/regulations/7-cfr/273/5.yaml")
+        return args
+
+    def test_encode_gives_every_try_the_same_split_section(self, tmp_path):
+        from axiom_encode.harness.evals import ValidationRetryCandidate
+
+        args = self._make_split_args(
+            tmp_path,
+            escalation_enabled=True,
+            escalation_model="test-model",
+            escalate_after=2,
+        )
+
+        def generate(**_kwargs):
+            # An edit between two tries must not change the section.
+            args.split_section_file.write_text("format: other\n")
+            result = self._make_eval_result(run.call_count > 1)
+            if not result.success:
+                result.error = "Generated RuleSpec failed compile validation"
+            result.citation = args.citation
+            return [result]
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as run,
+            patch(
+                "axiom_encode.cli._capture_validation_retry_candidate",
+                return_value=ValidationRetryCandidate(
+                    "format: rulespec/v1\nrules:\n- name: probe_value\n", "[]\n"
+                ),
+            ),
+            patch("axiom_encode.cli._clear_retry_destination"),
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 0
+        first, second = (call.kwargs["split_section"] for call in run.call_args_list)
+        assert first is second
+        assert first.module.path == "us/regulations/7-cfr/273/5.yaml"
+        assert [item.name for item in first.names] == ["age_exemption"]
+        assert "replaced_module" not in run.call_args.kwargs
+        logged = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert logged.outcome["split_offer"] == first.record()
+
+    def test_a_split_run_that_the_gate_blocks_is_no_production_run(self, tmp_path):
+        from axiom_encode.replacement_trial import is_replacement_trial_run
+
+        args = self._make_split_args(tmp_path, corpus_body=".")
+        with (
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+
+        model_call.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "pre_encode_blocked"
+        assert run.outcome["split_offer"] == {
+            "section": "us/regulations/7-cfr/273/5.yaml"
+        }
+        assert is_replacement_trial_run(run)
+
+    def test_encode_refuses_a_split_section_before_any_model_call(self, tmp_path):
+        args = self._make_split_args(tmp_path)
+        args.apply = True
+        args.require_review = False
+        with (
+            patch("axiom_encode.cli.run_model_eval") as run,
+            patch("axiom_encode.cli.apply_landing_path_refusal", return_value=None),
+            pytest.raises(ValueError, match="cannot be used with --apply"),
+        ):
+            cmd_encode(args)
+        run.assert_not_called()
+
     # A replacement trial (--replace-rulespec-path --replacement-trial, no
     # --apply). The existing module lives at a path that is not the encoder's
     # default target for the citation, and another module reads one name.
@@ -15944,6 +16124,8 @@ rules:
         )
         assert kwargs["target_relative_output"] == Path(self._TRIAL_TARGET)
         assert kwargs["replacement_overlay_scope"] is True
+        assert kwargs["replaced_module"].path == f"us/{self._TRIAL_TARGET}"
+        assert "synthetic_maximum_amount" in kwargs["replaced_module"].content
         assert checkout / "us" / self._TRIAL_TARGET in kwargs["extra_context_paths"]
         (workspace,) = workspaces
         interface = workspace.root / "importer-interface.txt"
@@ -18273,6 +18455,16 @@ rules:
             cli_module._validate_tests_only_repair_contract(args, candidate)
         args.legacy_exact_dependent_rulespec_path = []
 
+        # The repair may not change the module, so a module without a review
+        # content digest stops it before the first model call.
+        aliased = cli_module.ValidationRetryCandidate(
+            rulespec="a: &v [1]\nb: *v\n", tests="[]\n"
+        )
+        with pytest.raises(
+            ValueError, match=r"us/regulations/7/273/4\.yaml line 2, column 4: YAML"
+        ):
+            cli_module._validate_tests_only_repair_contract(args, aliased)
+
         args.apply = False
         with pytest.raises(ValueError, match="requires encode --apply"):
             cli_module._validate_tests_only_repair_contract(args, candidate)
@@ -18991,6 +19183,69 @@ rules:
         assert "Codex backend requires authentication" in out
         assert "auth.json" in out
 
+    @pytest.mark.parametrize("name", ["auth.json", "auth.lock"])
+    def test_encode_stops_when_the_codex_login_cannot_be_linked(
+        self, capsys, tmp_path, monkeypatch, name
+    ):
+        """One plain line and exit 1: no Codex start, retry, escalation or run row."""
+        source_home = tmp_path / "source-home"
+        source_home.mkdir()
+        (source_home / "auth.json").write_text(
+            '{"tokens": {"refresh_token": "made-up"}}'
+        )
+        started = tmp_path / "codex-started"
+        codex = tmp_path / "codex"
+        codex.write_text(f"#!/bin/sh\necho start >> '{started}'\nexit 1\n")
+        codex.chmod(0o755)
+        monkeypatch.setenv("CODEX_HOME", str(source_home))
+        monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(codex))
+        monkeypatch.setenv("AXIOM_CORPUS_RELEASE_PUBLIC_KEY", TEST_RELEASE_PUBLIC_KEY)
+        args = self._make_args(
+            tmp_path, backend="codex", sync=False, escalation_enabled=True
+        )
+        link = os.symlink
+        refused = []
+
+        def refuse(source, target, *rest, **options):
+            if Path(target).name == name:
+                refused.append(target)
+                raise OSError(1, "links are off here")
+            return link(source, target, *rest, **options)
+
+        monkeypatch.setattr(os, "symlink", refuse)
+        argv = [
+            "axiom_encode",
+            "encode",
+            args.citation,
+            "--corpus-path",
+            str(args.corpus_path),
+            "--axiom-rules-engine-path",
+            str(args.axiom_rules_path),
+            "--policy-repo-path",
+            str(args.policy_repo_path),
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch(
+                "axiom_encode.cli.cmd_encode",
+                side_effect=lambda _parsed: cmd_encode(args),
+            ),
+            pytest.raises(SystemExit) as stopped,
+        ):
+            main()
+
+        # A text code is printed on stderr and exits 1.
+        message = stopped.value.code
+        assert isinstance(message, str)
+        assert "\n" not in message
+        assert str(source_home.resolve()) in message
+        assert name in message
+        assert "links are off here" in message
+        assert len(refused) == 1
+        assert not started.exists()
+        assert "success=" not in capsys.readouterr().out
+        assert EncodingDB(args.db).get_recent_runs(limit=5) == []
+
     def test_encode_apply_without_signer_fails_preflight_before_backend(self, tmp_path):
         args = self._make_args(tmp_path, apply=True)
         signing_error = (
@@ -19276,12 +19531,12 @@ rules:
                 {
                     "AXIOM_ENCODE_SUPABASE_URL": "https://example.supabase.co",
                     "AXIOM_ENCODE_SUPABASE_SECRET_KEY": "secret",
-                    # Deliberate opt-in past in-test suppression: both sync
-                    # transports below are mocked.
+                    # Both sync transports and the live client are mocked.
                     "AXIOM_ENCODE_TELEMETRY": "on",
                 },
                 clear=True,
             ),
+            patch("axiom_encode.supabase_sync.get_supabase_client"),
             patch(
                 "axiom_encode.supabase_sync.sync_run_to_supabase",
                 return_value=True,
@@ -19304,6 +19559,41 @@ rules:
             session_id=synced_run.session_id,
             db_path=args.db,
         )
+
+    def test_encode_sync_refused_session_keeps_run(self, tmp_path, capsys):
+        args = self._make_args(tmp_path, backend="codex")
+        result = self._make_eval_result(True)
+        # A trace path appears in the session result event.
+        result.trace_file = "sk" + "-" + "a" * 24
+        with (
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch.dict(
+                os.environ,
+                {
+                    "AXIOM_ENCODE_SUPABASE_URL": "https://example.invalid",
+                    "AXIOM_ENCODE_SUPABASE_SECRET_KEY": "fake",
+                    "AXIOM_ENCODE_TELEMETRY": "on",
+                },
+                clear=True,
+            ),
+            patch("axiom_encode.supabase_sync.get_supabase_client") as get_client,
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            table = get_client.return_value.schema.return_value.table
+            table.return_value.upsert.return_value.execute.return_value.data = [
+                {"id": "ok"}
+            ]
+            cmd_encode(args)
+
+        assert exc_info.value.code == 0
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert table.return_value.upsert.call_count == 1
+        assert table.return_value.upsert.call_args.args[0]["id"] == run.id
+        captured = capsys.readouterr()
+        assert "supabase_sync=run" in captured.out.split()
+        assert "WARNING" in captured.err and run.session_id in captured.err
+        assert "auth_material:api_key" in captured.err
+        assert result.trace_file not in captured.err
 
     def test_encode_sync_records_the_github_actions_run(self, tmp_path):
         args = self._make_args(tmp_path, backend="codex")
@@ -47965,6 +48255,303 @@ class TestGuardGenerated:
             "us/regulations/example.yaml is missing a matching .axiom/encoding-manifests manifest"
         ]
 
+    def test_all_mode_reports_module_issues_beside_a_standing_manifest_issue(
+        self, tmp_path
+    ):
+        """The table of #2796: a base and a head result can be compared."""
+
+        def module(relative):
+            self._source_backed_rule(tmp_path / relative)
+
+        def manifest(relative, text):
+            path = tmp_path / ".axiom/encoding-manifests" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            path.chmod(0o644)
+            return path
+
+        def guard(**kwargs):
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                return guard_generated_change_issues(
+                    tmp_path, corpus_path=self.corpus_path, **kwargs
+                )
+
+        missing = "{} is missing a matching .axiom/encoding-manifests manifest"
+        unverified = (
+            ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
+            "so us/policies/held.yaml has no verified manifest"
+        )
+        hand = "us-az/policies/hand.yaml"
+
+        # Rows 1 and 2: modules without manifests, then one more by hand.
+        module("us/policies/plain.yaml")
+        module("us/policies/held.yaml")
+        row_1 = guard(all_files=True)
+        module(hand)
+        row_2 = guard(all_files=True)
+        assert row_1 == [
+            missing.format("us/policies/held.yaml"),
+            missing.format("us/policies/plain.yaml"),
+        ]
+        assert set(row_2) - set(row_1) == {missing.format(hand)}
+
+        # Rows 3 and 4: the same with a manifest that cannot be verified.
+        (tmp_path / hand).unlink()
+        broken = manifest(
+            "us/policies/other.json",
+            json.dumps({"applied_files": [{"path": "us/policies/held.yaml"}]}),
+        )
+        row_3 = guard(all_files=True)
+        module(hand)
+        row_4 = guard(all_files=True)
+        standing = ".axiom/encoding-manifests/us/policies/other.json is not an "
+        assert row_3 == [
+            standing + "encoder apply manifest",
+            unverified.format("other"),
+            missing.format("us/policies/plain.yaml"),
+        ]
+        assert row_3[1].check == "guard:owner/unverified"
+        assert set(row_4) - set(row_3) == {missing.format(hand)}
+        assert set(row_3) <= set(row_4)
+
+        # Another reason of the same manifest gives the module the same text.
+        broken.write_text(
+            json.dumps(
+                {
+                    "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
+                    "applied_files": [{"path": "us/policies/held.yaml"}],
+                }
+            )
+        )
+        reworded = guard(all_files=True)
+        assert standing + "encoder apply manifest" not in reworded
+        assert reworded[1:] == row_4[1:]
+
+        # A manifest that cannot be read names the module at its position.
+        broken.unlink()
+        manifest("us/policies/held.json", "not json")
+        assert unverified.format("held") in guard(all_files=True)
+
+        # Taking the bad manifest away does not read as a standing issue.
+        (tmp_path / ".axiom/encoding-manifests/us/policies/held.json").unlink()
+        assert missing.format("us/policies/held.yaml") in set(
+            guard(all_files=True)
+        ) - set(row_4)
+
+        # The changed-file mode still stops at its manifest issues.
+        manifest("us/policies/held.json", "not json")
+        assert guard(
+            changed_files=[hand, ".axiom/encoding-manifests/us/policies/held.json"]
+        ) == [".axiom/encoding-manifests/us/policies/held.json is not valid JSON"]
+
+    def test_all_mode_reports_overlapping_owners_beside_a_manifest_issue(
+        self, tmp_path
+    ):
+        """A verified manifest keeps its module clean beside a standing issue."""
+
+        for name in ("clean", "twice"):
+            relative = f"us/policies/{name}.yaml"
+            self._source_backed_rule(tmp_path / relative)
+            for label in (name, f"{name}_2")[: 2 if name == "twice" else 1]:
+                path = tmp_path / f".axiom/encoding-manifests/us/policies/{label}.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                payload = self._model_manifest(
+                    [{"path": relative, "sha256": _sha256_file(tmp_path / relative)}]
+                )
+                path.write_text(json.dumps(payload) + "\n")
+                path.chmod(0o644)
+        bad = tmp_path / ".axiom/encoding-manifests/us/policies/bad.json"
+        bad.write_text("not json")
+        # A companion that the verified manifest of its module does not list.
+        (tmp_path / "us/policies/clean.test.yaml").write_text("[]\n")
+        with patch.dict(
+            os.environ,
+            {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+        ):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, all_files=True
+            )
+        assert issues[0] == (
+            ".axiom/encoding-manifests/us/policies/bad.json is not valid JSON"
+        )
+        assert [issue.split(":")[0] for issue in issues[1:]] == [
+            "us/policies/clean.test.yaml is missing a matching "
+            ".axiom/encoding-manifests manifest",
+            "us/policies/twice.yaml has overlapping apply-manifest ownership",
+        ]
+
+    def test_all_mode_names_each_manifest_that_names_the_module(self, tmp_path):
+        """Taking one of several broken manifests away adds no line."""
+
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifests = tmp_path / ".axiom/encoding-manifests/us/policies"
+        manifests.mkdir(parents=True)
+
+        def write(name, *paths):
+            path = manifests / f"{name}.json"
+            path.write_text(json.dumps({"applied_files": [{"path": p} for p in paths]}))
+            path.chmod(0o644)
+
+        def lines():
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                issues = guard_generated_change_issues(
+                    tmp_path, corpus_path=self.corpus_path, all_files=True
+                )
+            return [i for i in issues if " is not an encoder apply" not in i]
+
+        line = (
+            ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
+            "so us/policies/held.yaml has no verified manifest"
+        )
+        write("a", relative)
+        write("z", relative, relative)
+        # The manifest at the module's position names no file. It does not
+        # count beside manifests that name the module.
+        write("held")
+        assert lines() == [line.format("a"), line.format("z")]
+        (manifests / "a.json").unlink()
+        assert lines() == [line.format("z")]
+        # Alone it stands for the module, whatever unusable paths it holds.
+        (manifests / "z.json").unlink()
+        for unusable in (
+            *("", ".", "/" + relative, "us//policies/x.yaml", relative + ".bak"),
+            *("us/policies/../policies/held.yaml", "us/policies/a\0b.yaml"),
+            *("us/policies/\ud800.yaml", f"us/policies/{'x' * 251}.yaml"),
+        ):
+            write("held", unusable)
+            assert lines() == [line.format("held")], ascii(unusable)
+        # Nor does a claim of another shape count, or stop the guard.
+        for claims in ([], "x", 5, {"path": relative}, ["x"], [{"path": 5}], [None]):
+            (manifests / "held.json").write_text(json.dumps({"applied_files": claims}))
+            assert lines() == [line.format("held")], claims
+        write("held")
+        (tmp_path / "us/policies/held.test.yaml").write_text("[]\n")
+        assert lines() == [
+            line.format("held").replace("held.yaml", "held.test.yaml"),
+            line.format("held"),
+        ]
+        # A validly signed owner that is refused stands before the others.
+        write("a", relative)
+        payload = self._model_manifest([{"path": relative, "sha256": "0" * 64}])
+        (manifests / "z.json").write_text(json.dumps(payload))
+        (manifests / "z.json").chmod(0o644)
+        (tmp_path / "us/policies/held.test.yaml").unlink()
+        assert [i for i in lines() if "could not be verified, so" in i] == [
+            line.format("z")
+        ]
+        # An admitted schema with a signature of other bytes is not signed.
+        payload["applied_files"][0]["sha256"] = "1" * 64
+        (manifests / "z.json").write_text(json.dumps(payload))
+        assert [i for i in lines() if "could not be verified, so" in i] == [
+            line.format("a"),
+            line.format("z"),
+        ]
+        # A signature under a schema that the guard no longer admits is none.
+        payload = {"schema_version": "axiom-encode/applied-rulespec/v1"}
+        payload["applied_files"] = [{"path": relative, "sha256": "0" * 64}]
+        _sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+        (manifests / "z.json").write_text(json.dumps(payload))
+        assert lines() == [line.format("a"), line.format("z")]
+
+    @pytest.mark.parametrize("broker", ["none", "broken"])
+    def test_all_mode_names_the_module_without_a_trust_root(self, tmp_path, broker):
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifest = tmp_path / ".axiom/encoding-manifests/us/policies/held.json"
+        manifest.parent.mkdir(parents=True)
+        entry = {"path": relative, "sha256": _sha256_file(tmp_path / relative)}
+        manifest.write_text(json.dumps(self._model_manifest([entry])))
+        manifest.chmod(0o644)
+        outcome = (
+            {"return_value": None}
+            if broker == "none"
+            else {"side_effect": SigningBrokerError("no broker")}
+        )
+        with patch("axiom_encode.cli._applied_encoding_manifest_verifier", **outcome):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, all_files=True
+            )
+        assert issues[-1] == (
+            ".axiom/encoding-manifests/us/policies/held.json could not be verified, "
+            f"so {relative} has no verified manifest"
+        )
+        assert len(issues) == 2
+
+    def test_all_mode_states_each_issue_of_a_replaced_owner_once(self, tmp_path):
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifest = tmp_path / ".axiom/encoding-manifests/us/policies/held.json"
+        manifest.parent.mkdir(parents=True)
+        entry = {"path": relative, "sha256": _sha256_file(tmp_path / relative)}
+        manifest.write_text(json.dumps(self._model_manifest([entry])) + "\n")
+        manifest.chmod(0o644)
+        _git(tmp_path, "add", ".axiom", "us", "known-validation-gaps.yaml")
+        _git(tmp_path, "commit", "-m", "base")
+        base = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+        manifest.write_text(json.dumps({"applied_files": [entry]}))
+        _git(tmp_path, "add", ".axiom")
+        _git(tmp_path, "commit", "-m", "replace the owner")
+        with patch.dict(
+            os.environ,
+            {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+        ):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, base_ref=base, all_files=True
+            )
+        assert len(issues) == len(set(issues))
+        assert len([i for i in issues if "is not an encoder apply manifest" in i]) == 1
+        assert [
+            i for i in issues if "has no verified manifest" in i or "missing" in i
+        ] == [f"{relative} is missing a matching .axiom/encoding-manifests manifest"]
+
+    def test_all_mode_accepts_a_moved_manifest_beside_standing_issues(self, tmp_path):
+        self._source_backed_rule(tmp_path / "us/policies/plain.yaml")
+        moved = "us/policies/moved.yaml"
+        self._source_backed_rule(tmp_path / moved)
+        manifests = tmp_path / ".axiom/encoding-manifests/us/policies"
+        manifests.mkdir(parents=True)
+        payload = self._model_manifest(
+            [{"path": moved, "sha256": _sha256_file(tmp_path / moved)}]
+        )
+        (manifests / "alias.json").write_text(json.dumps(payload) + "\n")
+        (manifests / "bad.json").write_text("{}\n")
+        for path in manifests.iterdir():
+            path.chmod(0o644)
+        _git(tmp_path, "add", ".axiom", "us", "known-validation-gaps.yaml")
+        _git(tmp_path, "commit", "-m", "base")
+        base = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+
+        def guard():
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                return guard_generated_change_issues(
+                    tmp_path,
+                    corpus_path=self.corpus_path,
+                    base_ref=base,
+                    all_files=True,
+                )
+
+        before = guard()
+        assert before == [
+            ".axiom/encoding-manifests/us/policies/bad.json is not an "
+            "encoder apply manifest",
+            "us/policies/plain.yaml is missing a matching "
+            ".axiom/encoding-manifests manifest",
+        ]
+        (manifests / "alias.json").rename(manifests / "moved.json")
+        _git(tmp_path, "add", "-A", ".axiom")
+        _git(tmp_path, "commit", "-m", "move the manifest")
+        assert guard() == before
+
     def test_all_mode_rejects_empty_rulespec_corpus(self, tmp_path):
         issues = guard_generated_change_issues(
             tmp_path,
@@ -48281,7 +48868,10 @@ class TestGuardGenerated:
 
         assert issues == []
 
-    def test_rejects_pending_waiver_retirement_with_symlinked_module(self, tmp_path):
+    @pytest.mark.parametrize("tracked", [False, True])
+    def test_rejects_pending_waiver_retirement_with_symlinked_module(
+        self, tmp_path, tracked
+    ):
         relative = "us/regulations/example.yaml"
         repo, base_ref = self._waiver_retirement_repo(
             tmp_path,
@@ -48292,8 +48882,9 @@ class TestGuardGenerated:
             delete_rule=True,
         )
         (repo / relative).symlink_to("missing.yaml")
-        _git(repo, "add", relative)
-        _git(repo, "commit", "--amend", "--no-edit")
+        if tracked:
+            _git(repo, "add", relative)
+            _git(repo, "commit", "--amend", "--no-edit")
 
         issues = guard_generated_change_issues(
             repo,
@@ -48302,13 +48893,18 @@ class TestGuardGenerated:
             head_ref="HEAD",
         )
 
-        assert any(
-            "pending state may be removed only with its deleted protected "
-            "RuleSpec module" in issue
-            for issue in issues
+        expected = (
+            "is a symbolic link in the head"
+            if tracked
+            else "pending state may be removed only with its deleted protected "
+            "RuleSpec module"
         )
+        assert any(expected in issue for issue in issues)
 
-    def test_rejects_pending_waiver_retirement_with_symlinked_ancestor(self, tmp_path):
+    @pytest.mark.parametrize("tracked", [False, True])
+    def test_rejects_pending_waiver_retirement_with_symlinked_ancestor(
+        self, tmp_path, tracked
+    ):
         relative = "us/regulations/example.yaml"
         repo, base_ref = self._waiver_retirement_repo(
             tmp_path,
@@ -48321,8 +48917,9 @@ class TestGuardGenerated:
         parent = (repo / relative).parent
         parent.rmdir()
         parent.symlink_to("missing-regulations")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "--amend", "--no-edit")
+        if tracked:
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--amend", "--no-edit")
 
         issues = guard_generated_change_issues(
             repo,
@@ -48331,11 +48928,13 @@ class TestGuardGenerated:
             head_ref="HEAD",
         )
 
-        assert any(
-            "pending state may be removed only with its deleted protected "
-            "RuleSpec module" in issue
-            for issue in issues
+        expected = (
+            "is a symbolic link in the head"
+            if tracked
+            else "pending state may be removed only with its deleted protected "
+            "RuleSpec module"
         )
+        assert any(expected in issue for issue in issues)
 
     def test_preexisting_guard_accepts_post_apply_waiver_retirement(self, tmp_path):
         relative = "us/regulations/example.yaml"
@@ -56219,42 +56818,6 @@ class TestSessionCommands:
 
 
 class TestTranscriptSyncCommands:
-    def test_sync_transcripts_success(self, capsys):
-        args = MagicMock()
-        args.session = None
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            return_value={"total": 5, "synced": 5, "failed": 0},
-        ):
-            cmd_sync_transcripts(args)
-        captured = capsys.readouterr()
-        assert "5 synced" in captured.out
-
-    def test_sync_transcripts_with_session(self, capsys):
-        args = MagicMock()
-        args.session = "test-session"
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            return_value={"total": 1, "synced": 1, "failed": 0},
-        ):
-            cmd_sync_transcripts(args)
-        captured = capsys.readouterr()
-        assert "test-session" in captured.out
-
-    def test_sync_transcripts_error(self, capsys):
-        args = MagicMock()
-        args.session = None
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            side_effect=ValueError("Missing credentials"),
-        ):
-            with pytest.raises(SystemExit) as exc_info:
-                cmd_sync_transcripts(args)
-            assert exc_info.value.code == 1
-
     def test_transcript_stats_exists(self, capsys):
         args = MagicMock()
         with patch(
@@ -56297,26 +56860,25 @@ class TestTranscriptSyncCommands:
     def test_sync_agent_sessions_success(self, capsys):
         args = MagicMock()
         args.session = None
-        args.all = False
 
         with patch(
             "axiom_encode.supabase_sync.sync_agent_sessions_to_supabase",
             return_value={"total": 2, "synced": 2, "failed": 0},
         ) as mock_sync:
             cmd_sync_agent_sessions(args)
-        mock_sync.assert_called_once_with(session_id=None, include_all=False)
+        mock_sync.assert_called_once_with(session_id=None)
         captured = capsys.readouterr()
         assert "2 synced" in captured.out
 
-    def test_sync_agent_sessions_include_all(self, capsys):
-        args = SimpleNamespace(session=None, all=True)
+    def test_sync_agent_sessions_with_session(self, capsys):
+        args = SimpleNamespace(session="encode-123")
 
         with patch(
             "axiom_encode.supabase_sync.sync_agent_sessions_to_supabase",
             return_value={"total": 3, "synced": 3, "failed": 0},
         ) as mock_sync:
             cmd_sync_agent_sessions(args)
-        mock_sync.assert_called_once_with(session_id=None, include_all=True)
+        mock_sync.assert_called_once_with(session_id="encode-123")
         captured = capsys.readouterr()
         assert "3 synced" in captured.out
 
@@ -57306,7 +57868,7 @@ rules: []
 
         badge = json.loads(capsys.readouterr().out)
         assert badge["schemaVersion"] == 1
-        assert badge["label"] == "encoder-generated"
+        assert badge["label"] == "encoder-lane owners"
         assert badge["message"].startswith("100.0%")
         assert badge["color"] == "brightgreen"
 

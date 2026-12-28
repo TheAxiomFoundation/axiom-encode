@@ -58,12 +58,22 @@ RECEIPT_SCHEMA_V2: Final = "axiom-encode/retired-source-metadata-migration-recei
 PLAN_SCHEMA_V3: Final = "axiom-encode/retired-source-metadata-migration-plan/v3"
 RECEIPT_SCHEMA_V3: Final = "axiom-encode/retired-source-metadata-migration-receipt/v3"
 PLAN_SCHEMAS: Final = (PLAN_SCHEMA, PLAN_SCHEMA_V2, PLAN_SCHEMA_V3)
+# The plan of ``migrate-rule-end-date`` (``rule_end_date``): it adds
+# ``effective_to`` to named rules of one module and removes no metadata. It
+# shares this module's receipt, hash pins and replay.
+PLAN_SCHEMA_END_DATE: Final = "axiom-encode/rule-end-date-migration-plan/v1"
+RECEIPT_SCHEMA_END_DATE: Final = "axiom-encode/rule-end-date-migration-receipt/v1"
+END_DATE_KEY: Final = "end_date"
 _URL_PLAN_SCHEMAS: Final = (PLAN_SCHEMA_V2, PLAN_SCHEMA_V3)
 RECEIPT_SCHEMA_BY_PLAN: Final = {
     PLAN_SCHEMA: RECEIPT_SCHEMA,
     PLAN_SCHEMA_V2: RECEIPT_SCHEMA_V2,
     PLAN_SCHEMA_V3: RECEIPT_SCHEMA_V3,
+    PLAN_SCHEMA_END_DATE: RECEIPT_SCHEMA_END_DATE,
 }
+# These plans may change a module without a verified v5 generator owner, and
+# their receipts bind the corpus rows that they rest on.
+CORPUS_BOUND_PLAN_SCHEMAS: Final = frozenset({PLAN_SCHEMA_V3, PLAN_SCHEMA_END_DATE})
 # The record written when a plural list is migrated and the module has no
 # ``upstream_source_check`` of its own. The engine requires all three fields.
 PLURAL_HISTORY_STATUS: Final = "plural_citation_history"
@@ -312,14 +322,23 @@ def load_plan_bytes(raw: bytes) -> RetiredSourceMetadataPlan:
     """Parse exact-schema authority bound to a full RuleSpec base commit."""
 
     payload = _load_json(raw, label="migration plan", limit=1024 * 1024)
-    required = {"schema_version", "base_commit", "modules"}
+    end_date = (
+        isinstance(payload, dict)
+        and payload.get("schema_version") == PLAN_SCHEMA_END_DATE
+    )
+    required = [
+        "schema_version",
+        "base_commit",
+        "modules",
+        *([END_DATE_KEY] if end_date else []),
+    ]
     if not isinstance(payload, dict) or set(payload) - {WAIVER_TRANSITION_KEY} != (
-        required
+        set(required)
     ):
         raise RetiredSourceMetadataError(
-            "migration plan must contain exactly schema_version, base_commit, modules"
+            f"migration plan must contain exactly {', '.join(required)}"
         )
-    if payload["schema_version"] not in PLAN_SCHEMAS:
+    if payload["schema_version"] not in tuple(RECEIPT_SCHEMA_BY_PLAN):
         raise RetiredSourceMetadataError("migration plan schema_version is unsupported")
     if WAIVER_TRANSITION_KEY in payload:
         # Only the v3 plan may carry the waiver ledger transition, and its
@@ -352,6 +371,12 @@ def load_plan_bytes(raw: bytes) -> RetiredSourceMetadataPlan:
         raise RetiredSourceMetadataError(
             "migration plan modules contains a duplicated path"
         )
+    if end_date:
+        if len(modules) != 1:
+            raise RetiredSourceMetadataError("an end date plan names one module")
+        from .rule_end_date import load_end_date
+
+        load_end_date(payload, modules[0])
     canonical = canonical_json_bytes(payload)
     return RetiredSourceMetadataPlan(
         base, modules, payload, canonical, _sha256(canonical)
@@ -1100,12 +1125,20 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 def _promoted_primaries(
     primary_records: list[dict[str, object]],
 ) -> list[tuple[str, str]]:
-    """Return ``(module path, citation)`` for each primary a plural list gave."""
+    """Return ``(module path, citation)`` for each source that needs a binding.
+
+    That is each primary that a plural list gave, and each source that an end
+    date plan quotes.
+    """
 
     return [
         (record["path"], record["corpus_citation_path"])
         for record in primary_records
         if record.get("removed_corpus_citation_paths") is not None
+    ] + [
+        (record["path"], citation)
+        for record in primary_records
+        for citation in record.get("cited_sources", ())
     ]
 
 
@@ -1358,6 +1391,122 @@ _NUMERIC_FINDING: Final = re.compile(
 )
 
 
+# The validator's finding for a proof import whose declared hash is not the
+# hash of the target module. The validator has no typed check for it; a test
+# pins this text against the validator's own output.
+_PROOF_IMPORT_HASH_FINDING: Final = re.compile(
+    r"Proof import hash mismatch: `(?P<rule>[^`]+)` proof atom (?P<atom>\d+) "
+    r"imports `(?P<target>[^`]+)` with `hash: (?P<declared>[^`]+)`, "
+    r"expected `(?P<expected>sha256:[0-9a-f]{64})`\."
+)
+_MASKED_TARGET_HASH: Final = "<target module hash>"
+CASCADE_REKEYED_REASON: Final = "cascade-rekeyed-stale-pin"
+
+
+def cascade_rekeyed_findings(
+    before: "Sequence[Mapping[str, object]]",
+    after: "Sequence[Mapping[str, object]]",
+    cascade_rewrites: "Sequence[Mapping[str, object]]",
+) -> list[Mapping[str, object]] | None:
+    """Return the base findings that the cascade only re-keyed, or ``None``.
+
+    A proof import that pins a target module at a hash that is already stale
+    on the base keeps that pin: the cascade rewrites only current pins. When
+    the migration changes the target module, the validator's finding for the
+    stale pin names the new hash of the target as the expected value. That is
+    the same finding with a new key. It is accepted only when all three hold:
+
+    1. the declared hash is unchanged: the finding text, with only the
+       expected hash masked, is byte-identical on both sides;
+    2. the expected hash moves exactly from the base hash to the replacement
+       hash of the one cascade pair that the migration's own receipt records
+       for the same target module (every rewrite of that module carries the
+       same pair);
+    3. with the expected hash masked, the base and after finding sets of the
+       module are the same multiset.
+
+    Anything else returns ``None``, and the caller refuses as before. The
+    result lists the base findings whose expected hash moved.
+    """
+
+    pairs: dict[str, set[tuple[object, object]]] = {}
+    for record in cascade_rewrites:
+        pairs.setdefault(str(record.get("target_path")), set()).add(
+            (record.get("base_target_hash"), record.get("replacement_hash"))
+        )
+
+    def keyed(findings):
+        groups: dict[tuple[str, str], list[tuple[str | None, str | None]]] = {}
+        for finding in findings:
+            message = str(finding.get("message"))
+            match = (
+                None
+                if finding.get("check")
+                else _PROOF_IMPORT_HASH_FINDING.fullmatch(message)
+            )
+            if match is None:
+                identity = finding_identity(finding)
+                groups.setdefault(identity, []).append((None, None))
+                continue
+            masked = (
+                message[: match.start("expected")]
+                + _MASKED_TARGET_HASH
+                + message[match.end("expected") :]
+            )
+            identity = finding_identity({**finding, "message": masked})
+            groups.setdefault(identity, []).append((match["target"], match["expected"]))
+        return groups
+
+    base_groups, after_groups = keyed(before), keyed(after)
+    if {key: len(value) for key, value in base_groups.items()} != {
+        key: len(value) for key, value in after_groups.items()
+    }:
+        return None
+    moved: set[tuple[str, str]] = set()
+    for key, base_items in base_groups.items():
+        after_items = after_groups[key]
+        if sorted(base_items, key=str) == sorted(after_items, key=str):
+            continue
+        target = base_items[0][0]
+        if target is None:
+            return None
+        reference = _parse_rulespec_target(target)
+        if reference is None:
+            return None
+        target_path = (Path(reference.prefix) / reference.relative_path).as_posix()
+        recorded = pairs.get(target_path, set())
+        if len(recorded) != 1:
+            return None
+        ((old, new),) = recorded
+        if not isinstance(old, str) or not isinstance(new, str) or old == new:
+            return None
+        if any(expected != old for _, expected in base_items) or any(
+            expected != new for _, expected in after_items
+        ):
+            return None
+        moved.add(key)
+    if not moved:
+        return None
+    result = []
+    for finding in before:
+        message = str(finding.get("message"))
+        match = (
+            None
+            if finding.get("check")
+            else _PROOF_IMPORT_HASH_FINDING.fullmatch(message)
+        )
+        if match is None:
+            continue
+        masked = (
+            message[: match.start("expected")]
+            + _MASKED_TARGET_HASH
+            + message[match.end("expected") :]
+        )
+        if finding_identity({**finding, "message": masked}) in moved:
+            result.append(finding)
+    return result
+
+
 def _has_evidence_atom_without_citation(content: bytes) -> bool:
     """Say whether a proof atom carries evidence text and cites no unit."""
 
@@ -1527,6 +1676,12 @@ def require_no_new_finding(
     unseen: every one is returned with its explanation, and the command
     prints the list.
 
+    One more case, only on a changed file that is no primary (owner decision
+    of 2026-12-18): a stale proof pin that the cascade keeps, whose finding
+    only names the target module's new hash (``cascade_rekeyed_findings``).
+    Its gained and gone findings are one finding with the reason
+    ``cascade-rekeyed-stale-pin``.
+
     No model, oracle or engine is called.
     """
 
@@ -1590,6 +1745,26 @@ def require_no_new_finding(
             ) from exc
         explained = [(record, explanation(path, record)) for record in removed]
         unexplained = [record for record, reason in explained if reason is None]
+        rekeyed = (
+            cascade_rekeyed_findings(
+                before, after, migration.receipt.get("cascade_rewrites") or ()
+            )
+            if (gained or unexplained) and path not in primaries
+            else None
+        )
+        if rekeyed is not None:
+            # A stale pin of an importer that the cascade does not rewrite:
+            # the same findings, keyed by the target module's new hash.
+            moved = {str(finding.get("message")) for finding in rekeyed}
+            explained = [
+                (
+                    record,
+                    CASCADE_REKEYED_REASON if record["message"] in moved else reason,
+                )
+                for record, reason in explained
+            ]
+            gained = []
+            unexplained = [record for record, reason in explained if reason is None]
         if gained or unexplained:
             changed = gained or unexplained
             raise RetiredSourceMetadataError(
@@ -1615,10 +1790,10 @@ def require_no_new_finding(
 
 
 def require_corpus_binding(migration: "RetiredSourceMetadataMigration") -> None:
-    """Refuse a v3 receipt that a signed manifest binds with no corpus binding."""
+    """Refuse a receipt that a signed manifest binds with no corpus binding."""
 
     if (
-        migration.receipt["schema_version"] == RECEIPT_SCHEMA_V3
+        migration.plan.payload["schema_version"] in CORPUS_BOUND_PLAN_SCHEMAS
         and migration.receipt.get("corpus_binding") is None
     ):
         raise RetiredSourceMetadataError(
@@ -1824,6 +1999,17 @@ def build_migration(
             raise RetiredSourceMetadataError(
                 f"primary is absent from authenticated base: {relative}"
             )
+        if plan.payload["schema_version"] == PLAN_SCHEMA_END_DATE:
+            from .rule_end_date import build_end_dates
+
+            try:
+                rewritten[relative], record = build_end_dates(
+                    plan.payload, path, base_files
+                )
+            except RetiredSourceMetadataError as exc:
+                raise RetiredSourceMetadataError(f"{relative}: {exc}") from exc
+            primary_records.append(record)
+            continue
         try:
             rewrite = rewrite_source_metadata(
                 base_files[relative], plan_schema=plan.payload["schema_version"]
@@ -1928,7 +2114,7 @@ def build_migration(
         ],
         "cascade_rewrites": list(cascade),
     }
-    if plan.payload["schema_version"] == PLAN_SCHEMA_V3:
+    if plan.payload["schema_version"] in CORPUS_BOUND_PLAN_SCHEMAS:
         receipt["corpus_binding"] = (
             _validated_corpus_binding(corpus_binding, primary_records)
             if corpus_binding is not None
@@ -1977,7 +2163,10 @@ def verify_migration_replay(
         "files",
         "cascade_rewrites",
     }
-    if isinstance(receipt, dict) and receipt.get("schema_version") == RECEIPT_SCHEMA_V3:
+    if isinstance(receipt, dict) and receipt.get("schema_version") in (
+        RECEIPT_SCHEMA_V3,
+        RECEIPT_SCHEMA_END_DATE,
+    ):
         keys.add("corpus_binding")
     if (
         not isinstance(receipt, dict)

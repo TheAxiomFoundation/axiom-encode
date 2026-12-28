@@ -1,0 +1,22 @@
+{
+  "id": "local-usc-26-661-imported-gate-20261222",
+  "run_id": "local-usc-26-661-imported-gate-20261222",
+  "citation": "us/statute/26/661",
+  "module": "statutes/26/661.yaml",
+  "imports_resolved": 3,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (b) formula clause 6 at provision (b) of us/statute/26/661. Exact source computation (characters 1079:1383): `In the application of the preceding sentence, the items of deduction entering into the computation of distributable net income (including the deduction allowed under section 642(c)) shall be allocated among the items of distributable net income in accordance with regulations prescribed by the Secretary.`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2022-01-01, 2027-01-01. Asserted principal formula(s) already execute this computation but are excluded from source-bound evidence: `estate_or_trust_eligible_for_distribution_deduction`, `proportional_character_applies`. To bind each named rule unambiguously, add a `versions[N].formula` proof atom whose `source.corpus_citation_path` is exactly `us/statute/26/661` and whose short `source.excerpt` quotes this computation. A citation-only proof atom, human-readable rule-level `source:`, or self-import does not distinguish one internal formula clause from another. The best-effort unbound-formula diagnostic scan was capped at 32 rules and 8 cases per rule; additional matching principal formulas may exist beyond the reported names. The best-effort dependency-corroboration diagnostic scan was capped at 32 rules and 8 cases per rule; additional missing dependency assertions may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:tests": 1
+  },
+  "error": null
+}

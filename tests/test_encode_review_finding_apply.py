@@ -30,6 +30,11 @@ from axiom_encode.harness.evals import (
 )
 from axiom_encode.signing_broker import SigningBroker
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.reviewed_entry_fixtures import entry, list_of, places
+from tests.surrounding_context_fixtures import (
+    ancestor_text_of,
+    stub_surrounding_context,
+)
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER, _bind_test_corpus_release
 
 CITATION_PATH = "us/statute/26/1/j/2"
@@ -1161,6 +1166,40 @@ def test_finding_noop_feedback_survives_retries_until_exhaustion(run_encode_appl
     ]
     attempt.apply.assert_not_called()
     attempt.signer.apply_ed25519_sign.assert_not_called()
+
+
+def test_the_apply_review_reads_the_text_around_the_unit_and_its_entries(
+    run_encode_apply, monkeypatch
+):
+    body = "authoritative test source"
+    list_of(monkeypatch, entry(CITATION_PATH, body, "test source"))
+    shown = []
+
+    def review(path, *, review_source, cwd):
+        shown.append(review_source)
+        return validator_pipeline.ValidationResult(
+            validator_name="generalist-reviewer", passed=False, score=3.0
+        )
+
+    monkeypatch.setattr(validator_pipeline, "run_generalist_review", review)
+    with stub_surrounding_context():
+        attempt = run_encode_apply(
+            _rulespec_with_summary("One. Two.", changed=True),
+            BASE_CASES,
+            replaced_rulespec=_rulespec_with_summary("One.\n\nTwo."),
+            replaced_tests=BASE_CASES,
+            canonical_baseline=True,
+            finding=True,
+            signed=True,
+            require_review=True,
+        )
+    assert attempt.run.outcome["summary_whitespace_restored"] is True
+    [source] = shown
+    text = ancestor_text_of(CITATION_PATH)
+    assert text in source.single_call_context()
+    assert text not in source.text
+    [place] = places(source.single_call_context())
+    assert place["reviewer_must_verify"] == [f"Is it a class of {CITATION_PATH}?"]
 
 
 def _rulespec_with_summary(summary, *, changed=False):

@@ -1,0 +1,1 @@
+Write out the YAML anchors of a companion test of up to 10 MiB, as was done up to 512 KiB. A larger file kept an alias for a date that rows or cases share, and for a shared row under `tables:`, which the review digest refuses on every try.

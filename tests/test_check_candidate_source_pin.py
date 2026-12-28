@@ -344,7 +344,10 @@ def test_the_step_cannot_be_skipped_and_gets_only_dispatch_inputs_and_the_read_t
         "COUNTRY": "${{ inputs.country }}",
         "RULESPEC_REF": "${{ inputs.rulespec_ref }}",
         "REPLACE_RULESPEC_PATH": "${{ inputs.replace_rulespec_path }}",
-        "SOURCE_BUNDLE_JSON": "${{ inputs.source_bundle_json }}",
+        "ATOMIC_SOURCE_JSON_FILE": "${{ steps.source_bundle_input.outputs.path }}",
+        "ATOMIC_SOURCE_JSON_SHA256": (
+            "${{ steps.source_bundle_input.outputs.sha256 }}"
+        ),
     }
     assert step["run"].strip() == (
         'python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/'

@@ -1,0 +1,56 @@
+- name: estates and trusts use both capital gains thresholds
+  period:
+    period_kind: tax_year
+    start: '2022-01-01'
+    end: '2022-12-31'
+  input:
+    us:policies/irs/rev-proc-2021-45/page-9#input.is_estate_or_trust: true
+  output:
+    us:policies/irs/rev-proc-2021-45/page-9#capital_gains_zero_rate_threshold: 2800
+    us:policies/irs/rev-proc-2021-45/page-9#capital_gains_fifteen_percent_threshold: 13700
+- name: expenses below the cap and income at the phaseout start
+  period:
+    period_kind: tax_year
+    start: '2022-01-01'
+    end: '2022-12-31'
+  input:
+    us:policies/irs/rev-proc-2021-45/page-9#input.qualified_adoption_expenses: 10000
+    us:policies/irs/rev-proc-2021-45/page-9#input.modified_adjusted_gross_income_under_section_23_b_2: 223410
+  output:
+    us:policies/irs/rev-proc-2021-45/page-9#other_adoption_credit_before_income_phaseout: 10000
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_income_phaseout_applies: not_holds
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_completely_phased_out: not_holds
+- name: expenses at the cap and income immediately above the phaseout start
+  period:
+    period_kind: tax_year
+    start: '2022-01-01'
+    end: '2022-12-31'
+  input:
+    us:policies/irs/rev-proc-2021-45/page-9#input.qualified_adoption_expenses: 14890
+    us:policies/irs/rev-proc-2021-45/page-9#input.modified_adjusted_gross_income_under_section_23_b_2: 223411
+  output:
+    us:policies/irs/rev-proc-2021-45/page-9#other_adoption_credit_before_income_phaseout: 14890
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_income_phaseout_applies: holds
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_completely_phased_out: not_holds
+- name: expenses above the cap and income immediately below full phaseout
+  period:
+    period_kind: tax_year
+    start: '2022-01-01'
+    end: '2022-12-31'
+  input:
+    us:policies/irs/rev-proc-2021-45/page-9#input.qualified_adoption_expenses: 20000
+    us:policies/irs/rev-proc-2021-45/page-9#input.modified_adjusted_gross_income_under_section_23_b_2: 263409
+  output:
+    us:policies/irs/rev-proc-2021-45/page-9#other_adoption_credit_before_income_phaseout: 14890
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_income_phaseout_applies: holds
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_completely_phased_out: not_holds
+- name: income at the full phaseout threshold
+  period:
+    period_kind: tax_year
+    start: '2022-01-01'
+    end: '2022-12-31'
+  input:
+    us:policies/irs/rev-proc-2021-45/page-9#input.modified_adjusted_gross_income_under_section_23_b_2: 263410
+  output:
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_income_phaseout_applies: holds
+    us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_completely_phased_out: holds

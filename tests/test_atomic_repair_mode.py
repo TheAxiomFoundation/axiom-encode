@@ -1,6 +1,7 @@
 """Explicit repair execution is separate from the immutable source contract."""
 
 import copy
+import hashlib
 import json
 import os
 import subprocess
@@ -174,6 +175,17 @@ def workflow_steps():
     }
 
 
+def _source_bundle_env(directory, raw: str) -> dict[str, str]:
+    """The expanded input file and its sha256, as the workflow passes them."""
+    data = raw.encode("utf-8")
+    path = directory / "source-bundle-input.json"
+    path.write_bytes(data)
+    return {
+        "ATOMIC_SOURCE_JSON_FILE": str(path),
+        "ATOMIC_SOURCE_JSON_SHA256": hashlib.sha256(data).hexdigest(),
+    }
+
+
 @pytest.mark.parametrize("mode", [None, "tests_only", "full_artifact"])
 def test_actual_resolve_shell_selects_mode_before_artifact_access(tmp_path, mode):
     # Execute the actual Resolve prefix, using the real helper and interpreter.
@@ -192,7 +204,7 @@ def test_actual_resolve_shell_selects_mode_before_artifact_access(tmp_path, mode
     env = {
         **os.environ,
         **DISPATCH,
-        "ATOMIC_SOURCE_JSON": raw,
+        **_source_bundle_env(tmp_path, raw),
         "GITHUB_OUTPUT": str(output),
     }
     result = subprocess.run(
@@ -299,7 +311,7 @@ def test_actual_early_failure_package_needs_no_installed_encoder(
         "GITHUB_RUN_ID": "67890",
         "GITHUB_RUN_ATTEMPT": "1",
         "PROVISION_SIGNING_SUPERVISOR_CONCLUSION": "failure",
-        "ATOMIC_SOURCE_JSON": raw,
+        **_source_bundle_env(tmp_path, raw),
         "REPAIR_EXECUTION_JSON": selection,
         "REPAIR_RUN_ID": "12345",
     }
@@ -344,7 +356,7 @@ def test_actual_always_run_or_resolve_rejects_v6_before_artifact_access(
         **os.environ,
         **DISPATCH,
         "REPAIR_RUN_ID": run_id,
-        "ATOMIC_SOURCE_JSON": json.dumps(envelope()),
+        **_source_bundle_env(tmp_path, json.dumps(envelope())),
         "GITHUB_OUTPUT": str(tmp_path / "output"),
     }
     result = subprocess.run(
