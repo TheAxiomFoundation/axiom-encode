@@ -1,0 +1,2731 @@
+{
+ "jurisdiction": "us-oh",
+ "list": "holds",
+ "part": 0,
+ "rows": [
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/guidance/bwc/comprates/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/guidance/lsc/hb96/final-analysis/tax/document-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/guidance/odjfs/how-ohio-uc-benefits-are-calculated/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-14-0011/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-14-0012/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-64",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-17-0038/approval-package/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-100",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-101",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-102",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-103",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-105",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-107",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-109",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-111",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-112",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-113",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-114",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-115",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-116",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-118",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-119",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-123",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-124",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-137",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-138",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-150",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-151",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-152",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-153",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-154",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-155",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-156",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-157",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-158",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-159",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-160",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-161",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-162",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-163",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-164",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-165",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-166",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-167",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-168",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-169",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-170",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-171",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-172",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-173",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-174",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-175",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-176",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-177",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-178",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-179",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-180",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-181",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-182",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-183",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-184",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-185",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-186",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-187",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-188",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-189",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-190",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-191",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-192",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-193",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-194",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-195",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-196",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-197",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-198",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-199",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-200",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-201",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-206",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-208",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-209",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-210",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-211",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-212",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-213",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-214",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-215",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-216",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-217",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-218",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-219",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-220",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-221",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-222",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-223",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-224",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-225",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-226",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-227",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-228",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-229",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-230",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-231",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-233",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-235",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-237",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-239",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-240",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-241",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-242",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-243",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-244",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-246",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-247",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-251",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-252",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-64",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-67",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-71",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-72",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-73",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-78",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-80",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-81",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-82",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-83",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-84",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-85",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-86",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-87",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-88",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-89",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-90",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-91",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-92",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-93",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-94",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-95",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-96",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-97",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-98",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-21-0037/approval-package/page-99",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/chip-state-plan/spa/oh-26-0006/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-18-026/approval-document/page-1",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0002/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0002/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0002/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0002/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0005/approval-document/page-2",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0005/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-64",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-20-0015/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0018/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0018/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0018/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0039/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-22-0040/approval-document/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0006/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0006/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0013/approval-document/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0014/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-23-0014/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-25-0008/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-25-0008/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-25-0008/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-25-0008/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/cms/medicaid-state-plan/spa/oh-25-0008/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-100",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-101",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-102",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-103",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-104",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-105",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-106",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-107",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-108",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-109",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-110",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-111",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-112",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-121",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-67",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-71",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-73",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-75",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-77",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-78",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-79",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-81",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-82",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-83",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-84",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-85",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-86",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-87",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-88",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-89",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-90",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-92",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-93",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-94",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-95",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-96",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-97",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-98",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-oh/policy/snap-et-state-plan/ffy2026/page-99",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
