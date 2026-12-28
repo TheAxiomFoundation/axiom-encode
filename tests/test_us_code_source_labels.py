@@ -53,6 +53,7 @@ WITH_A_REMARK = [
 ]
 # Labels of stored encodes that also name a provision outside the unit.
 OUTSIDE = [
+    ("us/statute/26/911/a", "26 USC 911(a), 42 USC 1320d"),
     (
         "us/statute/7/2017/a",
         "7 USC 2017(a), income determined under section 2014(d) and (e)",
@@ -155,6 +156,15 @@ def test_a_label_with_two_possible_places_is_still_refused(unit, source):
 )
 def test_other_forms_are_left_to_the_reading_before(unit, source):
     assert read_unit_source_label(source, unit) is None
+
+
+@pytest.mark.parametrize("law", ["45 cfr 164.502", "hipaa section 264"])
+def test_the_reading_before_misses_other_law_in_lower_case(law):
+    # A known gap of the older reading: this reader leaves the label to it.
+    source, unit = f"26 USC 911(a), {law}", "us/statute/26/911/a"
+
+    assert read_unit_source_label(source, unit) is None
+    assert _issues(source, unit) == []
 
 
 def _cited(source: str, unit: str, *, principal: bool = True):
