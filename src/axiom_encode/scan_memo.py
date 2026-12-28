@@ -23,8 +23,8 @@ used before. libyaml (``yaml.CSafeLoader``) is not used: it accepts text that
 caller cannot tell those cases apart without the pure-Python parse.
 
 The concept and duplicate scans first check whether the text can contribute.
-An uncaught parse error such as ``RecursionError`` now stops these scans only
-when the module is parsed.
+An error in a module, such as ``RecursionError``, stops these scans only when
+they parse the module.
 
 Nothing is written to disk and nothing outlives the process. When a fact
 function raises, nothing is stored for it and the caller runs its unmemoized

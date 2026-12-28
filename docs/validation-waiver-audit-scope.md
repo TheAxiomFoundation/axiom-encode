@@ -266,11 +266,13 @@ scope computes the pairs with the function the index itself runs
 
 ### A changed module must be plain
 
-The placement index parses every module of a search root at its own call
-stack, deeper than the scope's. A module nested 472 levels parsed in the
-scope ("no rules") and raised `RecursionError` in the index, which changed
-the result of every waiver that searches the module: a miss. The rule is for
-the class, not for that depth. Nothing is concluded from a changed module
+The placement check reads every module of a search root and parses each one
+whose text can hold the name of a rule of the waived module, at its own call
+stack, deeper than the scope's. (With the scan memos off it parses every
+module.) A module nested 472 levels parsed in the scope ("no rules") and
+raised `RecursionError` in the check, which changed the result of the waivers
+that it was parsed for: a miss. The rule is for the class, not for that
+depth. Nothing is concluded from a changed module
 unless its parse cannot depend on the call depth, the memory, the reader or
 the loader. A changed module (its head bytes, and its base bytes) that is not
 plain forces the **full audit**, before the scope parses it at all:

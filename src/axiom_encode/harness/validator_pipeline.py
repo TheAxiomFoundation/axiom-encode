@@ -24255,10 +24255,12 @@ def _rulespec_executable_index_for_roots(
                     root=root,
                 ):
                     continue
-                # The unmemoized scan stays in this function, exactly as it
-                # was before the memo, so the parse runs at the same stack
-                # depth and a deeply nested module raises ``RecursionError``
-                # in the same cases with the memo on, off or absent.
+                # The unmemoized scan stays in this function, as it was before
+                # the memo, so this index parses at the same stack depth with
+                # the memo on or off. With the memo on, a check reads the
+                # listed texts first (``_matching_executable_rules``) and
+                # parses only the modules that can matter to it, at another
+                # depth, so ``RecursionError`` can differ from the memo off.
                 try:
                     payload = yaml.safe_load(rules_file.read_text())
                 except (OSError, yaml.YAMLError, ValueError):
