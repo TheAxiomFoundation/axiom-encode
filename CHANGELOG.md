@@ -1,3 +1,15 @@
+## 0.2.2581
+
+- Release numbers that only point to a section, form or code (#3069)
+- Block only its own unit for a landed module with zero rules (#3446)
+- Read two exact New Zealand sentences without their label numbers (#2933)
+- Cost summary: count cached Claude input, leave long calls unpriced (#3456)
+- Parse only the modules that can matter in two repository scans (#3459)
+- Read four printed references as references, and allow one more word and one phrase in joined-words entries (#3458)
+- Compare each rule of a program with the engine's reading (#3440)
+- Read "greater than zero" in a condition as a comparison, not as a zero (#3417)
+- Add reviewed entries for four arithmetic steps of 26 U.S.C. 32 (#3431)
+
 ## 0.2.2580
 
 - Let encode write a new module for a register page (#3414)
