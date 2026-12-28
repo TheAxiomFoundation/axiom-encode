@@ -19,7 +19,8 @@ RETURNS = "rulespec:version/older-returns"
 OTHER_DAY = "rulespec:version/other-day"
 ADVICE = (
     "If the source says that the earlier amount applies again, give it a version from "
-    "the day that the source states. If the source states no day, stop and say so. If "
+    "the day that the source states. If that leaves days before it, the earlier "
+    "version needs its last day too. If the source states no day, stop and say so. If "
     "the amount doesn't apply again, the earlier version needs its last day, as the "
     "law gives it. If the law gives none and a newer version replaces the amount, "
     "that's the day before the newer one begins. If nothing replaces it, stop and say "
@@ -481,6 +482,17 @@ SHARED = {
             name="other",
         ),
         [],
+    ),
+    "a relation of another type sets nothing": (
+        _fee(OPEN, FOR_A_YEAR.format(21)) + SETS.replace("sets", "delegates"),
+        OTHER,
+        [_said(*BACK)],
+    ),
+    "a relation with the rule's own address sets nothing": (
+        _fee(OPEN, FOR_A_YEAR.format(21))
+        + SETS.replace(VALUE, ", value: 'us-zz:policies/snap/page-1#fee'"),
+        OTHER,
+        [_said(*BACK)],
     ),
     "a relation without a value sets nothing": (
         _fee(OPEN, FOR_A_YEAR.format(21)) + SETS.replace(VALUE, ""),

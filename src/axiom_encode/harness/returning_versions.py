@@ -29,7 +29,8 @@ from .start_date_evidence import version_bound
 
 _WHAT_TO_DO = (
     "If the source says that the earlier amount applies again, give it a version from "
-    "the day that the source states. If the source states no day, stop and say so. If "
+    "the day that the source states. If that leaves days before it, the earlier "
+    "version needs its last day too. If the source states no day, stop and say so. If "
     "the amount doesn't apply again, the earlier version needs its last day, as the "
     "law gives it. If the law gives none and a newer version replaces the amount, "
     "that's the day before the newer one begins. If nothing replaces it, stop and say "
