@@ -1,26 +1,24 @@
 """The forms that a file may have if a program loads it: a closed list.
 
-The engine reads more forms than the assembler follows. A form that isn't here is
-refused with its file and its rule, so nothing that the assembler passes over can change
-an answer. Each form here is one that the files of a program on rulespec-us main have.
+The engine reads more than the assembler follows. This list says what a file may hold
+without understanding any of it: which keys, which kind of value under each, and one body
+for each version. A form that isn't here is refused with its file and its rule. What a
+formula reads, and on which days, the engine is asked itself (``program_readings``).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import yaml
-
-from axiom_encode.program_formula_use import _tree
 
 FILE = frozenset("format module imports inputs rules".split())
 #: ``kind`` says that a file is a composition, which has a refusal of its own.
 MODULE = frozenset(
     "source_verification summary proof_validation status deferred_outputs "
-    "deferred_reason source_claims unsupported_reason interpretations "
-    "status_reason kind".split()
+    "deferred_reason source_claims unsupported_reason status_reason kind".split()
 )
 #: The keys of a rule of each kind.
 RULES = {
@@ -43,23 +41,18 @@ BODIES = {
 #: What a file may say about its sources. The engine changes no result for these.
 SOURCES = frozenset({"delegates", "restates"})
 VERSION = frozenset("effective_from effective_to formula values".split())
+_BODY = ("formula", "values")
 #: What the assembler reads as text.
 _TEXTS = ("entity", "dtype", "period", "unit", "indexed_by")
 _NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
-_NO_CODE = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|#[^\n]*")
 #: The formulas without quotes that PyYAML and the engine read alike.
 _BARE = re.compile(r"true|false|0|[1-9][0-9]*", re.ASCII)
-_PATH = re.compile(r"\b[A-Za-z_]\w*/+[A-Za-z_]\w*", re.ASCII)
-#: Words of the formula language that are not rule names.
-FORMULA_WORDS = frozenset(
-    "and or not if elif else in is true false True False None null match case entity "
-    "amend from to period_start period_end".split()
-)
+_TEXT = "tag:yaml.org,2002:str"
 
 
 class _RuleFile(yaml.SafeLoader):
-    """A YAML file as PyYAML reads it, and the signs that the engine reads in another way."""
+    """A YAML file as PyYAML reads it, and what in it the engine reads in another way."""
 
     def __init__(self, text: bytes) -> None:
         super().__init__(text)
@@ -82,17 +75,45 @@ class _RuleFile(yaml.SafeLoader):
         return node
 
 
-def load_rule_file(text: bytes) -> tuple[Any, list[str]]:
-    """What a file says, and the signs in it that no program's file may have."""
+def _under(node: Any, key: str) -> list[Any]:
+    if not isinstance(node, yaml.MappingNode):
+        return []
+    return [value for name, value in node.value if name.value == key]
+
+
+def _items(node: Any, key: str) -> list[Any]:
+    lists = (one for one in _under(node, key) if isinstance(one, yaml.SequenceNode))
+    return [item for one in lists for item in one.value]
+
+
+def _bare_formulas(file: Any) -> Iterator[tuple[str, str]]:
+    """The formulas that aren't text. Only the nodes say how a word is written."""
+
+    for rule in _items(file, "rules"):
+        for version in _items(rule, "versions"):
+            for formula in _under(version, "formula"):
+                word = formula.value if isinstance(formula, yaml.ScalarNode) else None
+                if word is None or formula.tag != _TEXT and not _BARE.fullmatch(word):
+                    name = "".join(str(one.value) for one in _under(rule, "name"))
+                    said = "a list or a table" if word is None else word
+                    yield name, f"a formula that isn't text ({said})"
+
+
+def load_rule_file(text: bytes) -> tuple[Any, list[tuple[str, str]]]:
+    """What a file says, and what only its text shows: (rule, form) as in the other list."""
 
     file = _RuleFile(text)
     try:
-        return file.get_single_data(), file.signs
+        if (node := file.get_single_node()) is None:
+            return None, []
+        # Before PyYAML makes values of the nodes: it follows a merge key there.
+        shown = [*(("", sign) for sign in file.signs), *_bare_formulas(node)]
+        return file.construct_document(node), shown
     finally:
         file.dispose()
 
 
-def other_forms(data: Mapping[Any, Any], text: bytes) -> Iterator[tuple[str, str]]:
+def other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
     """(rule, form) of each form of a file that isn't on the list; the file: no rule."""
 
     module, rules = data.get("module") or {}, data.get("rules") or []
@@ -103,28 +124,11 @@ def other_forms(data: Mapping[Any, Any], text: bytes) -> Iterator[tuple[str, str
         )
     else:
         yield "", "a module that isn't a mapping"
-    for rule in rules:
+    for rule in rules if isinstance(rules, list) else ():
         if isinstance(rule, Mapping):
             yield from ((str(rule.get("name")), form) for form in _of_a_rule(rule))
         else:
             yield "", "a rule that isn't a mapping"
-    yield from _bare_formulas(rules, text)
-
-
-def _bare_formulas(rules: Sequence[Any], text: bytes) -> Iterator[tuple[str, str]]:
-    found = [
-        (rule, place, one)
-        for rule, stated in enumerate(rules)
-        if isinstance(stated, Mapping) and isinstance(stated.get("versions"), list)
-        for place, one in enumerate(stated["versions"])
-        if isinstance(one, Mapping) and not isinstance(one.get("formula", ""), str)
-    ]
-    # Only the text says how a word is written.
-    written = yaml.load(text, Loader=yaml.BaseLoader)["rules"] if found else []
-    for rule, place, _ in found:
-        word = written[rule]["versions"][place]["formula"]
-        if not isinstance(word, str) or not _BARE.fullmatch(word):
-            yield str(rules[rule].get("name")), f"a formula that isn't text ({word})"
 
 
 def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
@@ -133,8 +137,6 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
         yield "a name that isn't text"
     elif not _NAME.fullmatch(name):
         yield "a name that isn't one word"
-    elif name in FORMULA_WORDS:
-        yield "a word of the formula language as its name"
     if not isinstance(kind, str) or kind not in RULES:
         yield f"the kind {kind}"
         return
@@ -150,6 +152,16 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
     yield from (f"the key {kind}.{key}" for key in body if key not in keys)
     if kind == "source_relation" and said not in SOURCES:
         yield f"a source_relation of the type {said}"
+    pair = body.get("arguments", [])
+    if not isinstance(pair, list) or not all(isinstance(one, str) for one in pair):
+        yield f"a value of {kind}.arguments that isn't a list of texts"
+    if "versions" not in RULES[kind]:
+        return
+    if not versions:
+        yield "no version"
+    stated = [key for one in versions if isinstance(one, Mapping) for key in one]
+    if all(body in stated for body in _BODY):
+        yield "a formula and a table in one rule"
     for version in versions:
         if isinstance(version, Mapping):
             yield from _of_a_version(version)
@@ -163,26 +175,8 @@ def _of_a_version(version: Mapping[Any, Any]) -> Iterator[str]:
         day = version.get(key, "0001-01-01")
         if not isinstance(day, str) or not _DAY.fullmatch(day):
             yield f"a value of {key} that isn't a day in quotes"
-    if "formula" in version and "values" in version:
-        yield "a version with a formula and a table"
     if not isinstance(version.get("values", {}), Mapping):
         yield "values that aren't a table"
-    if isinstance(version.get("formula"), str):
-        yield from _of_a_formula(version["formula"])
-
-
-def _of_a_formula(formula: str) -> Iterator[str]:
-    code = _NO_CODE.sub(" ", formula)
-    # The engine takes "a/b" for one name, and the assembler for a division.
-    for path in sorted(set(_PATH.findall(code))):
-        yield f"a path in a formula ({path})"
-    if re.search(r"\bmatch\b", code) is None:
-        return
-    from axiom_encode.harness import formula_nodes as fn
-
-    tree = _tree(formula)
-    for node in fn.walk(tree) if tree is not None else ():
-        for pattern in node.patterns if isinstance(node, fn.Match) else ():
-            word = pattern.strip()
-            if _NAME.fullmatch(word) and word not in {"_", "true", "false"}:
-                yield f"a name as a pattern of match ({word})"
+    # False and 0 are formulas.
+    if all(version.get(key) in (None, "", {}) for key in _BODY):
+        yield "a version without a formula or a table"
