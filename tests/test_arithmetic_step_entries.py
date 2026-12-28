@@ -1,8 +1,9 @@
 """The reviewed entries for arithmetic steps, in 26 USC 32(a)(2) and (i)(2).
 
 The texts are the stored ones from paragraph (2) on. A made-up
-paragraph (1) stands in front of them, and the entries are bound to the result. The rules
-and cases are made up.
+paragraph (1) stands in front of them, and the entries are bound to the result. One case
+reads the whole stored text of 32(i) with the entries as they are. The rules and cases
+are made up.
 """
 
 import functools
@@ -15,6 +16,7 @@ import yaml
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from tests.test_source_completeness_us_bibliographic_recall import EITC_REPEAL_NOTES
 
 PAGES_OF_EVIDENCE = {
     "32": "docs/review-evidence/reviewed-readings/steps-26-usc-32.md",
@@ -105,6 +107,19 @@ PLACES = [
     ),
     ("32/i", 912, ANY, PASSIVE, "(2)(E)", "aggregate_income_from_passive_activities"),
 ]
+# The two amounts of each step in the order of its evidence.
+AMOUNTS = {
+    LIMIT: ["eitc_maximum", "eitc_reduction"],
+    INCOME: ["adjusted_gross_income", "earned_income_of_taxpayer"],
+    RENTS: [
+        "gross_rents_and_royalties_outside_trade_or_business",
+        "deductions_allocable_to_rents_and_royalties",
+    ],
+    PASSIVE: [
+        "aggregate_income_from_passive_activities",
+        "aggregate_losses_from_passive_activities",
+    ],
+}
 
 
 def _entries():
@@ -132,7 +147,7 @@ def _bound_to_these_texts():
     )
 
 
-def _pairs(monkeypatch, path, entries, **formulas):
+def _pairs(monkeypatch, path, entries, text=None, **formulas):
     """The findings on pairs, and all other findings, for one file and one case."""
 
     cite = f"us/statute/26/{path}"
@@ -182,7 +197,7 @@ def _pairs(monkeypatch, path, entries, **formulas):
     }
     issues = sc.analyze_complete_source_unit(
         yaml.safe_dump(module, sort_keys=False),
-        _text(PAGES[cite])[0],
+        text or _text(PAGES[cite])[0],
         corpus_citation_path=cite,
         test_cases=[case],
         extract_numeric_occurrences=functools.partial(
@@ -210,8 +225,7 @@ def test_the_entries_stand_at_these_places():
         start = row["physical_start"]
         assert row["source_text_sha256"] == page["sha256"]
         assert page["text"].startswith(row["text"], start - page["begins_at"])
-        formula = FILES[path][row["step"]["rule"]][1]
-        assert all(amount in formula for amount in row["step"]["amounts"])
+        assert row["step"]["amounts"] == AMOUNTS[row["step"]["rule"]]
         assert row["review_evidence"] == PAGES_OF_EVIDENCE[path[:2]]
         evidence = (rr.ROOT / row["review_evidence"]).read_text("utf8")
         place = f"characters {start}–{start + len(row['text'])}."
@@ -232,6 +246,23 @@ def test_the_named_steps_answer_their_condition_words(monkeypatch, path):
         if own == path:
             assert f"provision {place} of" in asked
             assert f"provision {place} of" not in settled
+
+
+def test_the_limit_of_32_i_1_keeps_its_pair(monkeypatch):
+    """In the whole stored text, the entries free their own two places and no other."""
+
+    page = PAGES["us/statute/26/32/i"]
+    first = EITC_REPEAL_NOTES[EITC_REPEAL_NOTES.index("(1) In general ") :]
+    text = f"{first}\n\n{page['text']}"
+    assert rr.text_sha256(text) == page["sha256"]
+    entries = _entries()
+    asked, others = _pairs(monkeypatch, "32/i", (), text)
+    settled, same = _pairs(monkeypatch, "32/i", entries, text)
+    assert same == others
+    for place in ("(1)", "(2)(C)", "(2)(E)"):
+        assert f"provision {place} of" in asked
+    assert "provision (1) of" in settled
+    assert "provision (2)" not in settled
 
 
 @pytest.mark.parametrize("place", PLACES, ids=lambda place: f"{place[0]}, {place[4]}")
