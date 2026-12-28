@@ -1,0 +1,43 @@
+# Compares the refusal of links in a checkout at the commit named below with main's. This branch is never merged.
+# Read rights only, no secrets, nothing is signed.
+name: Symlink refusal
+on:
+  push:
+    branches: [hub/symlink-refusal-1228]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Go to the commit under test
+        run: |
+          set -euo pipefail
+          cp -R hubcheck "$RUNNER_TEMP/hubcheck"
+          git fetch -q --no-tags origin 06cdce019da11f14ac01aac7e50b3f707caa5ff6
+          git checkout -q --detach 06cdce019da11f14ac01aac7e50b3f707caa5ff6
+          test -z "$(git status --porcelain)"
+          test ! -e hubcheck
+          git cat-file -t 030acba0d3ec446ad74348f9e5683a379d2acae2
+          echo "commit under test: $(git rev-parse HEAD)"
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+      - run: uv sync --locked --python 3.13 --extra dev
+      - run: echo /usr/bin >> "$GITHUB_PATH"
+      - name: The new tests and the tests of the memory
+        run: .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_workspace_symlink_audit.py tests/test_scan_memo.py
+      - name: Each condition undone once
+        if: always()
+        run: .venv/bin/python -B -u "$RUNNER_TEMP/hubcheck/rows.py"
+      - name: The refusal against main's
+        if: always()
+        run: .venv/bin/python -B -u "$RUNNER_TEMP/hubcheck/refuse.py"
