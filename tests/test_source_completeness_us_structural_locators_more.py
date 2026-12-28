@@ -134,6 +134,8 @@ def _main(patch):
         "inline_list_ordinal_discharges",
         lambda text, **_: (),
     )
+    # So do the rules of `numeric_recall_document_labels` for a list label and a CFR part.
+    patch.setattr(sc, "document_label_discharges", lambda *_, **__: ())
 
 
 def _main_readings(monkeypatch, source: str, citation: str):

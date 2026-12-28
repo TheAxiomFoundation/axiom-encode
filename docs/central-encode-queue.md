@@ -554,7 +554,9 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
   one commit; no commit when nothing changed. A publish is refused when it
   leaves out a published source (`--drop-source LABEL`), when it loses a
   published attempt of a unit that is still in the queue, makes one less
-  blocking (for example `candidate` to `refused`), or a source shrinks by
+  blocking (for example `candidate` to `refused`, or an entry that moves
+  from the tree rule to its own unit only; see "Landed modules"), or a
+  source shrinks by
   more than 20 percent (`--allow-shrink`), and when it has no file
   (`--clear`). An entry is judged by all of its sources: dropping a source
   excuses a lost or less blocking entry only when every source of the
@@ -563,7 +565,9 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
 - **The tree rule.** An attempt applies to its own unit and to every unit
   above or below the attempted citation (the tree rule of the corpus hold
   format), for every outcome: the text of those units overlaps, so an
-  encode of one encodes the text of the other (fail closed). The version
+  encode of one encodes the text of the other (fail closed). The one
+  exception is an entry of a `rulespec-main-empty` source, which blocks
+  its own unit only (see "Landed modules"). The version
   rule below is the same for a tree match. The answer of a publish counts
   the units of the queue that only the tree rule blocks (`held_by_tree`,
   with the first units in `held_by_tree_units`); `status` gives the count
@@ -626,9 +630,10 @@ uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository>
   --dry-run                                    # the counts only; writes nothing
 uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
   --ref origin/main --allow-uncited us/statutes/42/1437l.yaml \
-  --output landed.jsonl
+  --output landed.jsonl --empty-output landed-empty.jsonl
 axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
-  --results rulespec-main=landed.jsonl --person <login>
+  --results rulespec-main=landed.jsonl \
+  --results rulespec-main-empty=landed-empty.jsonl --person <login>
 ```
 
 - **Git only.** The script reads one commit with `git rev-parse`,
@@ -674,6 +679,57 @@ axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
 - A module removed from main (for example by a replacement) drops its
   citations. If the list loses an entry that applies to a unit of the queue,
   the shrink guard asks for `--allow-shrink`.
+- **Zero-rule modules block their own unit only.** A module has zero rules
+  when its top-level `rules` is missing, `null` or `[]`; `status`
+  (`deferred` too), `module.deferred_outputs`, `inputs` and `imports` are
+  not rules, and any other `rules` value counts as rules (fail closed). A
+  zero-rule module counts as empty only when its file is the target path
+  of every citation it names (`build.at_own_target`). One that cites a
+  broader citation than its file (`.../275/24/a/3.yaml` citing
+  `us/regulation/7/275/24`) or a narrower one keeps the tree rule: its file
+  blocks the unit at its own path in the build and the kit, so the attempt
+  list must block it too. A citation that only such empty modules name (no
+  module with rules names it, also not in the source of a rule) goes to
+  `--empty-output`. Its source `rulespec-main-empty`
+  (`model.ATTEMPT_UNIT_ONLY_SOURCES`) blocks the citation's own unit, for
+  every version, and never the units above or below it: such a module
+  encodes nothing, so the text around it is not encoded. A new encode of
+  the empty unit itself goes through the replacement lane. Only a
+  version-less `blocked` entry that no other source names is unit-only;
+  every other entry keeps the tree rule.
+- **The label takes only the landed import.** The publish refuses a line
+  under `rulespec-main-empty` that is not `already_cited_on_main` with no
+  version, that lacks `rulespec_commit` or `modules`, or that has
+  `runner_version` or `citing_modules` (a runner's skip line).
+- **The build uses the same rule** (`build.scan_rulespec_landed`, in
+  `build`, `seed` and the kit's `units_on_main`). Its citation regex stops
+  at a space, so a citation with a space (4 New Hampshire `He-W` rows on
+  2026-12-27) is not empty there: 706 empty paths against the import's
+  710, fail closed. The scan now reads every module as YAML: about 3.8 s
+  against 0.5 s on `rulespec-us`, once per kit screen batch and per build
+  or seed.
+- **Without `--empty-output`**, every citation goes to `--output` and
+  blocks the tree, as before. The label is a plain `local-runner` source:
+  code without this rule reads the list and blocks the tree for it (more,
+  never less).
+- **The first split publish needs `--allow-shrink` once, after a list
+  without the split.** It moves entries from `rulespec-main` to
+  `rulespec-main-empty`. No entry is lost, but an entry that moves from the
+  tree rule to its own unit blocks less: the publish counts it as a
+  downgrade, as a weaker outcome. So a wrong split (a citation with rules in
+  the empty file) is refused the same way. On `rulespec-us` main of
+  2026-12-27 (scope all): 710 of 18,897 citations.
+- **The guard sees only entries published before with the tree rule.** On
+  a first publish of the landed import (no `rulespec-main` source in the
+  list yet), and for a citation that lands for the first time, a wrong
+  split is not caught and no flag is needed. So publish the landed import
+  once without `--empty-output` first, then the split publish with
+  `--allow-shrink`.
+- **Keep the runner files the same for the split publish.** Make the first
+  split publish with the same runner files as the previous publish, so
+  that `--allow-shrink` excuses only the move from the tree rule to
+  unit-only. The refusal message lists everything the flag would excuse;
+  read it before you pass the flag.
 - **Known wording.** The `unblock` text of such a unit says "attempted on
   machine 1 at an unknown version (blocked, rulespec-main, ...)". A source
   kind of its own (for example `rulespec-main`) would fix the wording, but

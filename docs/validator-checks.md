@@ -1779,6 +1779,33 @@ When a rule reads imported values in a condition or as a plain result, the findi
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.
 
+## Source labels inside a U.S. Code unit
+
+The Code numbers the parts of a section in one order: (a), (1), (A), (i), (I),
+(aa), (AA). So the form of a label says at which level it stands. For a unit
+`us/statute/...`, a rule's `source:` is read as a whole
+(`harness/us_code_source_labels.py`) when it begins with a full citation of the
+unit or of a part of it, and then holds only:
+
+- **labels with one possible place:** in `42 USC 18795a(c)(4), (A)(i)-(ii)` the
+  part is (c)(4)(A), because (A) is a subparagraph. A label can stand at most one
+  level below the last citation. `(p)(1)` after `170(p)` restates its parent.
+- **the name of the level, `including` and `chapeau`:** `including paragraphs (1)
+  and (2)`, `chapeau and (B)`. After `including`, a label stands below the
+  provision before that word.
+- **at the end, a remark in lower case:** `proviso`, `second sentence, security`. It
+  holds no number, no label and no usual word for a part of the law, so
+  `subsection b` and `and note` are no remarks. The words come from a short list, so
+  `hipaa`, `cfr` or `appendix` still counts as a remark.
+
+If every part lies in the unit, the scope check doesn't refuse the label. The
+complete-source check counts the parts for a derived output, but not when a remark
+follows, because the remark may narrow them. Everything else keeps the reading that
+it had: another section or subsection, an exclusion (`except paragraph (2)`), a
+label with two possible places (`152(b)(3)(B), (i)`), a word with a capital letter.
+
+A label in the unit says nothing about the content of the rule.
+
 ## Printed columns by household size
 
 On a page that holds only complete income tables by household size, the
@@ -1993,6 +2020,34 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## A unit's result that rests on a test of one member
+
+"A budgetary unit gets the deduction if at least one member is 60 years or older or has
+a verified disability" gives a unit the result and tests a member. The source scope
+check accepts such an excerpt for a rule on `Person` with the dtype `Judgment`, when all
+of this is true:
+
+- A rule about the unit in the same file asks for at least one member that passes this
+  rule: `count_where(relation, rule) >= 1` or `> 0`. The 1 can be a parameter of the
+  file. Another count, a sum, or a count of a rule that reads this one is not enough.
+- The excerpt is one sentence of a closed form (`_ONE_MEMBER_CONDITION`): the unit; its
+  result, which is "eligible", or a deduction, credit, allowance or benefit with the
+  words "standard", "excess", "medical" and "shelter" only; "if", "when" or "that has";
+  "at least one member"; and an age, a disability or the receipt of a named benefit,
+  joined by "or".
+- Each other excerpt is a piece of that sentence, or it is one sentence that names a
+  person with a state ("participants who have medical expenses") and holds no unit and no
+  word of a fixed list, such as income, resources or limit (`_CAN_TEST_THE_UNIT`).
+
+Every other rule and excerpt is read as before. Limits, still refused: a true judgment
+about the member in a file without a rule that counts it, a member test in other words
+("is a fleeing felon"), and a result in other words ("is disqualified"). Not seen, as
+before: the check reads the excerpts and not the formula, so a formula of such a
+judgment that also reads an income of the unit gives no finding here. Another excerpt can
+test the unit in words that the list does not hold ("Medical expenses of persons who are
+elderly must exceed $35 a month"). The words around the count are not read either, so
+`not (count_where(relation, rule) >= 1)` is a count.
+
 ## Roman numerals in U.S. Code units
 
 For `complete-source-unit:structure/branch-unencoded`, a clause ending in
@@ -2196,6 +2251,37 @@ four ways:
   over" and "and over". An adjective that only names an amount ("total
   instalments", "average cost") doesn't count, and neither does "at least" before
   a share or a count ("at least 35% of the care").
+- Two exact sentences are read although they state operations on that list
+  (`harness/nz_formula_shapes.py`): "Income Test N means that the applicable
+  rate of benefit must be reduced by N cents for every $1 of the total income of
+  the beneficiary and the beneficiary's spouse or partner that is more than $X a
+  week", and "The amount of the tax credit is an amount equal to quarter of a
+  person's total member credit contributions ... up to a maximum amount of $Y".
+  The reduction must be the whole row and the quarter a whole subsection, with
+  the publisher's mark on the next one, so any other word closes the reading.
+  The rule's whole formula must be written in one of a few forms. The check
+  compares how it is written and computes nothing, so it promises nothing about
+  other formulas, right or wrong. For the reduction, the forms are the rate
+  times `max(0, income - X)`, the same with the rate inside the `max`, and one
+  comparison of the income with X, with 0 in the other arm. The rate is 0.35, or
+  35 divided by 100, and a division by the printed $1 may stand beside it. For
+  the quarter, they are `min` of the quarter and Y, also inside `max(0, ...)`,
+  and one comparison of the quarter with Y. The quarter is a product with 0.25
+  or a division by 4. A constant or another rule of the module may stand for any
+  part. A constant counts with every digit of the formula that applies to the
+  case, so 0.34999999999999999 isn't 0.35. Where that text gives no exact
+  number, the formula is refused: an import, two versions that could both
+  apply, an expression such as `35 / 100` in a parameter, or a number without
+  quotes that YAML reads as a float. Any other number or
+  operation refuses the formula, also in an arm that no case reaches. The
+  unknown amount has "income" or "contributions" in its name, and only an
+  income may be the sum of two, one of them the spouse's or partner's. A rule
+  that takes the reduction off a rate isn't read, and neither is a sentence
+  with a limit for each kind of benefit. A later rule isn't compared with the
+  sentence, so one that adds the reduction to a rate passes, as it does for
+  other clauses. The check doesn't know whether the input is the right income,
+  it sees a dated parameter only at the dates of the test cases, and it
+  doesn't read another subsection that changes the quarter.
 - A clause that divides by a number the check can't place or read whole has no
   second reading either. The number must directly follow the first "by" after
   "dividing" (not so in "dividing the levy by the weeks and reducing the result
@@ -2755,6 +2841,58 @@ country is read as before.
 
 An amount passes in both directions, as it does for every other exception. One right output
 answers the clause, so a second output that ignores the exception isn't refused by it.
+
+## A condition that compares an amount with zero
+
+`complete-source-unit:tests/exception-pair-missing` reads from each clause what its pair
+of cases has to show. For "If the worker is blind, the award is zero" that is an award of
+zero, and the finding says `[zero]`. "If the claim is more than zero, the credit is $10"
+compares an amount with zero and makes nothing zero. The check reads such a comparison as
+if it said "more than five". If nothing else in the clause asks for a zero, the finding
+then says `[change]` or `[enable]`.
+
+It knows two forms, "greater than zero" and "more than zero", with small or capital
+letters. They count only if one of these follows, with or without "(0)" in between:
+
+- the end of the clause;
+- one of `, . ; : ? )`;
+- a blank and then the word "and" or "but".
+
+A form directly behind "or" doesn't count: "equal to or greater than zero" can be a floor.
+
+If the word "zero", or a number that the check reads as 0, also stands in the clause in
+another way, the clause is read as before. Examples:
+
+- "above zero" and "exceeds zero". The zero can belong to what follows: "charge the buyer
+  named above zero per cent", "charge on each limit that the price exceeds zero per cent";
+- "not zero", also in "if the rent is not zero, the award is $20". It can belong to other
+  words: "must not zero out the balance", "they are not zero income cases", "$20 for a
+  parent who is blind, and for one who is not zero";
+- "less than zero" and "greater than 0";
+- "greater than zero" before a dash, "per cent", "in June" or "rather";
+- "zero-rated", with a hyphen or a blank.
+
+The check looks for the forms only in a clause that it takes for an effect of zero as it is
+printed. It does that, for example, if "is", "equal", "become" or "set to" has a zero
+behind it.
+
+In such a clause the check takes the comparisons out and reads what is left. The pair still
+has to show a zero if one of these holds:
+
+- There is another zero, as the word or as a number: "If the rent is more than zero, the
+  award shall be zero", "... is reduced to $0."
+- The check's reader for negative effects finds one, such as "not", "no", "unless",
+  "denied" or "forfeited". "... more than zero but less than $10, ... will not receive a
+  payment" gives nothing in other words.
+- One of these words stands there: "nil", "none", "nothing", "cease", "cessation", "end",
+  "termination", "loss", "disallowance" or "forfeiture", also as "ceases", "ended" or
+  "losses". They are an extra on the safe side and count whatever they mean there. The list
+  isn't meant to be complete.
+- The clause would take something away with "five" in place of "zero".
+
+A relation between two amounts is read as before. For "If the credit exceeds the tax
+liability, the refund is greater than zero" the pair on that relation still has to show a
+refund of zero.
 
 ## A companion period that begins before the start
 

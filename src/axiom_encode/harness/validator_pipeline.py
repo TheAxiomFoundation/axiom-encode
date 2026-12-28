@@ -308,6 +308,7 @@ from .start_date_evidence import (
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
+from .us_code_source_labels import read_unit_source_label
 
 logger = logging.getLogger(__name__)
 
@@ -23987,8 +23988,10 @@ def _find_duplicate_upstream_executable_issues(
         repo_root,
         rulespec_dependency_roots=rulespec_dependency_roots,
     )
-    index = _rulespec_executable_index_for_roots(
-        tuple(str(root.resolve()) for root in candidate_roots)
+    index = _matching_executable_rules(
+        tuple(str(root.resolve()) for root in candidate_roots),
+        rules,
+        candidate=(prefix, repo_root, current_file),
     )
     if not index:
         return []
@@ -24114,10 +24117,105 @@ def _candidate_upstream_rulespec_roots(
     return tuple(unique)
 
 
+class _ExecutableText(NamedTuple):
+    content: str
+    words: frozenset[str]
+    escaped: bool
+
+
+@functools.cache
+def _executable_words(content: str) -> _ExecutableText:
+    """Share identical text and its ASCII words across overlapping root lists."""
+    words = frozenset(re.findall(r"[A-Za-z0-9_]+", content))
+    return _ExecutableText(content, words, "\\" in content)
+
+
+@dataclass(frozen=True)
+class _ListedModule:
+    root: Path
+    prefix: str
+    path: Path
+    symlink: bool
+    text: _ExecutableText
+
+    @functools.cached_property
+    def records(self) -> tuple[_IndexedExecutableRule, ...]:
+        """Resolve targets once per listing, even for frequently shared names."""
+        content = self.text.content
+        try:
+            facts = text_facts(content, _EXECUTABLE_RULE_FACTS)
+        except TextFactsUnavailable:
+            try:
+                payload = yaml.safe_load(content)
+            except (OSError, yaml.YAMLError, ValueError):
+                return ()
+            facts = _executable_rule_facts(content, ParseOutcome(payload, None))
+        return tuple(
+            _IndexedExecutableRule(
+                target=_canonical_rulespec_target(
+                    prefix=self.prefix,
+                    repo_root=self.root,
+                    rules_file=self.path,
+                    symbol=symbol,
+                ),
+                symbol=symbol,
+                signature=signature,
+                source_file=str(self.path.resolve()),
+            )
+            for symbol, signature in facts
+        )
+
+
+def _matching_executable_rules(
+    root_paths: tuple[str, ...],
+    rules: list[Any],
+    *,
+    candidate: tuple[str, Path, Path] | None = None,
+) -> tuple[_IndexedExecutableRule, ...]:
+    if not scan_cache_enabled():
+        return _rulespec_executable_index_for_roots(root_paths)
+
+    names = {
+        _rulespec_rule_name(rule)
+        for rule in rules
+        if _is_executable_rulespec_rule(rule)
+        and _rulespec_executable_signature(rule) is not None
+    }
+    if names and candidate is not None:
+        prefix, root, path = candidate
+        try:
+            _canonical_rulespec_target(
+                prefix=prefix, repo_root=root, rules_file=path, symbol=next(iter(names))
+            )
+        except ValueError:
+            # The caller rejects this path only when the full index has rules.
+            return _rulespec_executable_index_for_roots(root_paths)
+
+    # YAML scalar conversion can produce a name absent from the source.
+    parse_all = any(
+        name in {"True", "False", "nan", "inf"}
+        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+        for name in names
+    )
+    records = []
+    for module in _rulespec_executable_index_for_roots(root_paths, texts_only=True):
+        if (
+            not parse_all
+            and not module.symlink
+            and not module.text.escaped
+            and names.isdisjoint(module.text.words)
+        ):
+            continue
+        records.extend(rule for rule in module.records if rule.symbol in names)
+    return tuple(records)
+
+
 @functools.lru_cache(maxsize=64)
 def _rulespec_executable_index_for_roots(
     root_paths: tuple[str, ...],
-) -> tuple[_IndexedExecutableRule, ...]:
+    texts_only: bool = False,
+) -> tuple[_IndexedExecutableRule, ...] | tuple[_ListedModule, ...]:
+    modules: list[_ListedModule] = []
     records: list[_IndexedExecutableRule] = []
     for root_path in root_paths:
         root = Path(root_path)
@@ -24135,6 +24233,22 @@ def _rulespec_executable_index_for_roots(
             for rules_file in sorted(source_root.rglob("*.yaml")):
                 if rules_file.name.endswith(".test.yaml"):
                     continue
+                if texts_only:
+                    symlink = rules_file.is_symlink()
+                    try:
+                        content = rules_file.read_text()
+                    except (OSError, ValueError):
+                        continue
+                    modules.append(
+                        _ListedModule(
+                            root,
+                            prefix,
+                            rules_file,
+                            symlink,
+                            _executable_words(content),
+                        )
+                    )
+                    continue
                 if memoized and _index_executable_rules_in_file_memoized(
                     records,
                     rules_file=rules_file,
@@ -24142,10 +24256,12 @@ def _rulespec_executable_index_for_roots(
                     root=root,
                 ):
                     continue
-                # The unmemoized scan stays in this function, exactly as it
-                # was before the memo, so the parse runs at the same stack
-                # depth and a deeply nested module raises ``RecursionError``
-                # in the same cases with the memo on, off or absent.
+                # The unmemoized scan stays in this function, as it was before
+                # the memo, so this index parses at the same stack depth with
+                # the memo on or off. With the memo on, a check reads the
+                # listed texts first (``_matching_executable_rules``) and
+                # parses only the modules that can matter to it, at another
+                # depth, so ``RecursionError`` can differ from the memo off.
                 try:
                     payload = yaml.safe_load(rules_file.read_text())
                 except (OSError, yaml.YAMLError, ValueError):
@@ -24178,7 +24294,7 @@ def _rulespec_executable_index_for_roots(
                             source_file=str(rules_file.resolve()),
                         )
                     )
-    return tuple(records)
+    return tuple(modules) if texts_only else tuple(records)
 
 
 _EXECUTABLE_RULE_FACTS = "rulespec-executable-rule-facts"
@@ -26063,6 +26179,121 @@ def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
     )
 
 
+# A sentence that gives a unit a result because of one of its members, with a test of
+# that member and of nothing else: "A SNAP budgetary unit gets a standard medical
+# deduction if at least one member is 60 years or older or has a verified disability",
+# "The deduction is given to an assistance unit that has at least one eligible member
+# who is elderly or disabled". Each part is a closed form, so a word that no form names
+# keeps the refusal:
+# - the unit with its article, directly in front of its result, and the result: a
+#   deduction, credit, allowance or benefit with the words of `_ONE_MEMBER_RESULT`
+#   only, or eligible;
+# - "if", "when" or "that has", directly in front of "at least one" and a member noun;
+# - the test up to the end of the sentence: an age, a disability or the receipt of a
+#   named benefit, joined by "or".
+_ONE_MEMBER_UNIT = (
+    r"(?:snap\s+|mixed\s+|eligible\s+)?"
+    r"(?:households?|(?:budgetary|assistance)\s+units?)(?:\s?\(\w{1,3}\))?"
+)
+_ONE_MEMBER_RESULT = (
+    r"(?:(?:the|an?)\s+)?(?:(?:standard|excess|medical|shelter)\s+){0,3}"
+    r"(?:deduction|credit|allowance|benefit)"
+)
+_ONE_MEMBER_NOUN = (
+    r"at\s+least\s+one\s+(?:eligible\s+)?(?:household\s+)?"
+    r"(?:member|person|individual|participant)"
+)
+_ONE_MEMBER_TEST = (
+    r"(?:is\s+(?:age\s+)?\d{2}\s+(?:years\s+)?(?:of\s+age\s+)?or\s+older"
+    r"|(?:is\s+)?(?:elderly|disabled)(?:\s+\(\d{2}\s+years\s+of\s+age\s+or\s+older\))?"
+    r"|has\s+a\s+(?:verified\s+)?disability"
+    r"|receives\s+(?:a\s+)?(?-i:SSI|TANF|TEA)(?:\s+benefits?)?)"
+)
+_ONE_MEMBER_CONDITION = re.compile(
+    rf"\s*(?:(?:the\s+|an?\s+|any\s+)?{_ONE_MEMBER_UNIT}\s+"
+    rf"(?:gets\s+{_ONE_MEMBER_RESULT}"
+    r"|(?:is|are)\s+(?:considered\s+to\s+be\s+)?"
+    r"[\"\u201c]?(?:categorically\s+)?eligible[\"\u201d]?"
+    rf"(?:\s+for\s+{_ONE_MEMBER_RESULT})?)"
+    rf"\s+(?:if|when)\s+{_ONE_MEMBER_NOUN}\s+"
+    rf"|{_ONE_MEMBER_RESULT}\s+is\s+given\s+to\s+an?\s+"
+    rf"{_ONE_MEMBER_UNIT}\s+that\s+has\s+{_ONE_MEMBER_NOUN}\s+who\s+)"
+    rf"{_ONE_MEMBER_TEST}(?:\s+or\s+{_ONE_MEMBER_TEST}){{0,2}}"
+    # "as defined by Supplemental Nutrition Assistance Program (SNAP) policy",
+    # "as described in SNAP 1920", on one line.
+    r"(?: as (?:defined|described) (?:by|in) "
+    r"(?-i:Supplemental Nutrition Assistance Program \(SNAP\)|SNAP) (?:policy|\d+))?"
+    r"\s*(?:\.\s*)?",
+    re.IGNORECASE,
+)
+# Another excerpt beside such a sentence is one sentence and has a person with a state as its subject or
+# object: "participants who have medical expenses", "a person with a disability has".
+_STATES_A_PERSON_TEST = re.compile(
+    r"\b(?:persons?|individuals?|participants?|members?)\s+"
+    r"(?:who|with|is|are|has|have|receives?)\b",
+    re.IGNORECASE,
+)
+# What it may not hold, because it can be a test of the unit that
+# `_classify_source_scope` finds unclear.
+_CAN_TEST_THE_UNIT = re.compile(
+    r"\b(?:incomes?|earnings|resources?|assets?|limits?|poverty|combined|total|size"
+    r"|units?|aus?|bus?|hhs?|cases?|group|together)\b",
+    re.IGNORECASE,
+)
+# "At least one", as a rule about the unit writes it: the count of the members that pass
+# the judgment, and nothing between the count and the comparison.
+_COUNTS_AT_LEAST_ONE = re.compile(
+    r"\bcount_where\(\s*\w+\s*,\s*(?P<judgment>[A-Za-z_]\w*)\s*\)\s*"
+    r"(?:>\s*0\b|>=\s*(?P<least>\w+)\b)(?!\s*[.+\-*/=<>!])"
+)
+
+
+def _states_one_member_condition_only(text: str) -> bool:
+    """Whether the text is one sentence that tests a member for a result of the unit."""
+
+    return _ONE_MEMBER_CONDITION.fullmatch(text) is not None
+
+
+def _rests_on_one_member_conditions(texts: Sequence[str]) -> bool:
+    """Whether some texts are such sentences and each other one tests a person only."""
+
+    sentences = [text for text in texts if _states_one_member_condition_only(text)]
+    return bool(sentences) and all(
+        any(text.strip() in sentence for sentence in sentences)
+        or (
+            _STATES_A_PERSON_TEST.search(text)
+            and not re.search(r"[.;!?]\s+\S", text)
+            and not _ANY_UNIT_NOUN_PATTERN.search(text)
+            and not _CAN_TEST_THE_UNIT.search(text)
+        )
+        for text in texts
+    )
+
+
+def _judgments_counted_at_least_once(payload: dict[str, Any]) -> set[str]:
+    """Names that a rule about a unit counts by `count_where(relation, name) >= 1`.
+
+    The 1 may be a parameter of the same file, if each of its versions is 1.
+    """
+
+    records = _rulespec_rule_formula_rule_records(payload)
+    formulas: dict[str, set[str]] = defaultdict(set)
+    for name, kind, formula, _source, _rule in records:
+        if kind == "parameter":
+            formulas[name].add(formula.strip())
+    ones = {"1"} | {name for name, values in formulas.items() if values == {"1"}}
+    return {
+        match["judgment"]
+        for _name, kind, formula, _source, rule in records
+        if kind == "derived"
+        and str(rule.get("entity") or "").strip().lower() in _UNIT_SCOPED_ENTITY_NAMES
+        for match in _COUNTS_AT_LEAST_ONE.finditer(
+            _blank_formula_strings_and_comments(formula)
+        )
+        if match["least"] is None or match["least"] in ones
+    }
+
+
 def _person_rule_unit_scope_rests_on_person_subject_sentences(
     rule: dict[str, Any],
     fallback_source_text: str,
@@ -26654,17 +26885,24 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     unit_relation_aggregate_helper_names = (
         _unit_relation_aggregate_helper_names_by_rule(payload, source_text)
     )
+    counted_judgments = _judgments_counted_at_least_once(payload)
     issues: list[str] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
         found = _source_scope_mismatch_issues(
-            [rule], source_text, unit_relation_aggregate_helper_names
+            [rule],
+            source_text,
+            unit_relation_aggregate_helper_names,
+            counted_judgments,
         )
         if not found and (respelled := _rule_with_usual_proof_spelling(rule)) != rule:
             # Only a second look: another spelling never releases a rule.
             found = _source_scope_mismatch_issues(
-                [respelled], source_text, unit_relation_aggregate_helper_names
+                [respelled],
+                source_text,
+                unit_relation_aggregate_helper_names,
+                counted_judgments,
             )
         issues.extend(found)
     return issues
@@ -26713,6 +26951,7 @@ def _source_scope_mismatch_issues(
     rules: list[dict[str, Any]],
     source_text: str,
     unit_relation_aggregate_helper_names: set[str],
+    counted_judgments: set[str],
 ) -> list[str]:
     issues: list[str] = []
     for rule in rules:
@@ -26762,6 +27001,16 @@ def _source_scope_mismatch_issues(
             ):
                 # The only unit reading is the object that a person subject
                 # is left out of: a person-level effect on a unit count.
+                continue
+            if (
+                name in counted_judgments
+                and str(rule.get("dtype") or "").strip().lower() == "judgment"
+                and _rests_on_one_member_conditions(
+                    _rule_proof_source_excerpts(rule) or [source_text]
+                )
+            ):
+                # "At least one member is elderly": a rule about the unit counts the
+                # members, and this judgment is the test of each member.
                 continue
             if source_unit_entity is not None:
                 issues.append(
@@ -28090,6 +28339,8 @@ def find_out_of_scope_rule_source_issues(
             _normalized_target_within(source_target, requested_target)
             for source_target in source_targets
         ):
+            continue
+        if read_unit_source_label(source, requested_source) is not None:
             continue
         name = str(rule.get("name") or f"rules[{index}]")
         issues.append(
