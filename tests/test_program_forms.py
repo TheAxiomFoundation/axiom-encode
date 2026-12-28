@@ -323,6 +323,8 @@ ODD = (
     _VERSIONS + "[]}]",
     _VERSIONS + "[{formula: {a: 1}}]}]",
     "rules: [{name: odd, kind: source_relation, source_relation: {type: cites}}]",
+    "rules: [{name: odd, kind: parameter, indexed_by: size, versions: [5]}]",
+    "rules: [{name: odd, kind: parameter, indexed_by: size, versions: [~]}]",
     "module: a word",
 )
 
@@ -441,6 +443,28 @@ def test_such_a_file_counts_also_if_a_later_one_has_the_name(program: Program) -
         f"open pay: read by {ROOT}#out, and not only us-xx:regulations/far#pay answers "
         f"it: {MANUAL}/one may work it out, and nobody can tell, because {MANUAL}/one has "
     )
+
+
+def test_a_file_beneath_a_root_is_in_the_pool_too(program: Program) -> None:
+    page = "us-xx/manual/one-page"
+    program.file("one", _usd("pay", "5"), page=page)
+    program.file("root", _usd("out", "pay"), page=page)
+    program.map(pool=[f"{MANUAL}/one"])
+    assert program.reasons() == []
+    program.file("root/below", _usd("pay", "9"), page=page)
+    [reason] = program.reasons()
+    assert f"{MANUAL}/one and {MANUAL}/root/below both work it out" in reason
+
+
+def test_a_file_outside_the_pool_stops_nothing(program: Program) -> None:
+    """Also if it has the name of a fact that is asked."""
+
+    program.file("root", _usd("out", "asked"))
+    path = program.file("aside", _usd("asked", "1"))
+    program.map(pool=[f"{MANUAL}/root"])
+    for text in (*ODD, PAGE.replace("name: pay", "name: on")):
+        path.write_text(text.replace("name: odd", "name: asked"))
+        assert program.reasons() == []
 
 
 def test_a_word_of_the_formulas_is_no_output(program: Program) -> None:

@@ -181,9 +181,9 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
         return
     if not versions:
         yield "no version"
-    if "indexed_by" in rule and not any("values" in one for one in versions):
-        yield "an index without a table"
     stated = [key for one in versions if isinstance(one, Mapping) for key in one]
+    if "indexed_by" in rule and "values" not in stated:
+        yield "an index without a table"
     if all(body in stated for body in _BODY):
         yield "a formula and a table in one rule"
     for version in versions:
