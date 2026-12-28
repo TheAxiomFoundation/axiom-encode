@@ -396,7 +396,8 @@ rules:
 - {name: again, kind: parameter, dtype: *money, unit: *usd,
    versions: [{effective_from: *day, formula: *five}]}
 - {name: out, kind: derived, entity: Household, dtype: *money, period: Month,
-   unit: *usd, versions: [{effective_from: *day, formula: "again + more[2]"}]}
+   unit: *usd, versions: [{effective_from: *day, effective_to: '2026-12-31',
+   formula: "again + more[2]"}]}
 """
 
 
@@ -431,7 +432,7 @@ def test_an_open_version_is_read_alike(
 ) -> None:
     """This engine drops the first day of each of these, but not that of ``cap``."""
 
-    double = _rule("double", None, "Money", "cap * 2", kind="parameter", unit="USD")
+    double = _rule("double", None, "Money", "cap + cap", kind="parameter", unit="USD")
     grown = _yes("grown", "adult", entity="Person")
     pay = _usd("pay", "sum(member_of_home.counted_pay)")
     out = _usd("out", "if count_where(member_of_home, grown) > 0: double else: pay")
