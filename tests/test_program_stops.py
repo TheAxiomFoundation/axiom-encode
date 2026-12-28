@@ -340,6 +340,7 @@ SAYS_NOTHING = "is a list, and its file doesn't say which two it relates"
         {"arity": 2, "arguments": ["Person", "Household"], "predicate": "other"},
     ],
 )
+@pytest.mark.usefixtures("with_filters")
 def test_a_list_that_does_not_say_whom_it_relates_is_refused(
     program: Program, body: dict
 ) -> None:

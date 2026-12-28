@@ -240,5 +240,5 @@ def with_filters(monkeypatch) -> None:
 
     keys = frozenset("name kind derived_relation source versions".split())
     monkeypatch.setitem(program_forms.RULES, "derived_relation", keys)
-    keys = frozenset("arity source_relation slot_entities".split())
+    keys = frozenset("arity arguments predicate source_relation slot_entities".split())
     monkeypatch.setitem(program_forms.BODIES, "derived_relation", keys)
