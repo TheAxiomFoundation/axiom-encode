@@ -5,6 +5,8 @@ trial_readings.py <checkout of rulespec-us> <composer> <engine>
 
 import re
 import sys
+import time
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -61,13 +63,28 @@ def stated_by_the_program(reason: str, own: set[str]) -> bool:
     )
 
 
+def kind_of(slot: str, reason: str, every: pa.Loaded) -> str:
+    """The form of a difference, without a name and without a day."""
+
+    form = re.sub(r"\d{4}-\d{2}-\d{2}", "DAY", reason)
+    form = re.sub(r"[\w/:.#-]+ \((asked|a rule|a relation)( of each \w+)?\)", r"NAME (\1)", form)
+    form = re.sub(r"(NAME \([a-z ]+\))(, \1)+", r"\1, more", form)
+    form = re.sub(r"address \S+", "address NAME", form)
+    names = {rule.ref: rule for file in every.modules.values() for rule in file.rules}
+    rule = names.get(slot)
+    shape = f"{rule.kind}, {len(rule.days)} versions" if rule else "no rule of a file"
+    return f"{shape}: {form}"
+
+
+kinds: Counter = Counter()
 total = dict.fromkeys(("programs", "rules", "stated", "added", "set", "other", "refused"), 0)
 for file in sorted((root / "programs").rglob("*.yaml")):
     spec = yaml.safe_load(file.read_bytes())
     if not isinstance(spec, dict) or "program" not in spec or "tariff" in str(file):
         continue
-    if "scope" not in spec:
+    if "scope" not in spec or spec["program"] not in (sys.argv[4:] or [spec["program"]]):
         continue
+    began = time.monotonic()
     count = dict.fromkeys(total, 0) | {"programs": 1}
     files = loaded(spec)
     sets = {
@@ -82,6 +99,7 @@ for file in sorted((root / "programs").rglob("*.yaml")):
     except CompileError:
         count["refused"] = 1
     else:
+        print(f"{time.monotonic() - began:.0f} s until it was built")
         # Only the files that the program loads.
         modules = {
             one: pa._read_module(root, file_of(one), one, {}) for one in files
@@ -102,6 +120,10 @@ for file in sorted((root / "programs").rglob("*.yaml")):
                 count["set"] += 1
             else:
                 count["other"] += 1
+                kinds[kind_of(one.slot, one.reason, every)] += 1
     total = {key: total[key] + count[key] for key in total}
+    print(f"{time.monotonic() - began:.0f} s in all")
     print(spec["program"], spec["period"], *(f"{key} {n}" for key, n in count.items()), flush=True)
 print("ALL", *(f"{key} {n}" for key, n in total.items()))
+for form, n in kinds.most_common():
+    print("KIND", n, form)
