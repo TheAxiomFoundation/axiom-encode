@@ -29,9 +29,9 @@ from .start_date_evidence import version_bound
 
 _WHAT_TO_DO = (
     "Give the amount that came back its own version if the source says that it "
-    "applies again; otherwise the earlier version needs its last day. If a newer "
-    "version replaces the amount, that's the day before the newer one begins. If the "
-    "law gives no day and nothing replaces the amount, stop and say so."
+    "applies again; otherwise the earlier version needs its last day, as the law "
+    "gives it. If the law gives none and a newer version replaces the amount, that's "
+    "the day before the newer one begins. If nothing replaces it, stop and say so."
 )
 _YEAR_0 = re.compile(r"0000-\d{2}-\d{2}", re.ASCII)
 _NONE = frozenset({"", "~", "null", "Null", "NULL"})
@@ -81,10 +81,11 @@ def _order(day: str) -> tuple[int, ...]:
 
 
 def _return(
-    versions: Sequence[Mapping[str, Any]],
+    versions: Sequence[Mapping[str, Any]], own: set[str]
 ) -> tuple[str, str, str, str] | None:
     """The first time that an earlier version is in force again: its own first day, the
-    day on which it's back, and the first and the last day of the version that ended."""
+    day on which it's back, and the first and the last day of the version that ended.
+    Both first days have to be among ``own``, those that the file itself writes."""
 
     days = [_days(version) for version in versions]
 
@@ -105,7 +106,8 @@ def _return(
             continue  # Python has no day after 9999-12-31, and no year 0.
         ended, back = in_force(last_day), in_force(day)
         if back is not None and back != ended and days[back][0] != day:
-            return days[back][0], day, days[ended][0], last_day
+            if {days[back][0], days[ended][0]} <= own:
+                return days[back][0], day, days[ended][0], last_day
     return None
 
 
@@ -170,8 +172,7 @@ def find_returning_version_issues(
                     subject=IssueSubject(rule=name),
                 )
             )
-        found = _return(rule.get("versions") or ())
-        if found and {found[0], found[2]} <= set(map(str, days)):
+        if found := _return(rule.get("versions") or (), set(map(str, days))):
             earlier, day, later, last_day = found
             issues.append(
                 ValidationIssue(

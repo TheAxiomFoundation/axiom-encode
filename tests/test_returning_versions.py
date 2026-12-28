@@ -19,9 +19,9 @@ RETURNS = "rulespec:version/older-returns"
 OTHER_DAY = "rulespec:version/other-day"
 ADVICE = (
     "Give the amount that came back its own version if the source says that it applies "
-    "again; otherwise the earlier version needs its last day. If a newer version "
-    "replaces the amount, that's the day before the newer one begins. If the law gives "
-    "no day and nothing replaces the amount, stop and say so."
+    "again; otherwise the earlier version needs its last day, as the law gives it. If "
+    "the law gives none and a newer version replaces the amount, that's the day before "
+    "the newer one begins. If nothing replaces it, stop and say so."
 )
 
 
@@ -387,23 +387,27 @@ SETS = (
 OTHER = _fee("from: 2019-01-01, formula: 3", name="other")
 USES = _fee("from: 2019-01-01, formula: other * 1", name="uses", about=COMPUTED)
 
-#: The file's own rules, and those of the file that it imports.
+#: The file's own rules, those of the file that it imports, and what is said.
 SHARED = {
     "the imported file has the later years": (
         _fee("from: 2019-01-01, to: 2021-12-31, formula: 9") + USES,
         _fee("from: 2022-01-01, formula: 17") + OTHER,
+        [],
     ),
     "the imported file has the amount since an earlier day": (
         _fee("from: 2024-10-01, formula: 17") + USES,
         _fee("from: 2008-01-01, formula: 17") + OTHER,
+        [],
     ),
     "only the version of the imported file is open": (
         _fee("from: 2024-10-01, to: 2025-09-30, formula: 17") + USES,
         _fee("from: 2008-01-01, formula: 17") + OTHER,
+        [],
     ),
     "a rule of the imported file is set for it": (
         _fee("from: 2024-10-01, formula: 17") + SETS,
         OTHER,
+        [],
     ),
     "a rule that comes back is set for it": (
         _fee("from: 2024-10-01, formula: 17") + SETS,
@@ -412,19 +416,38 @@ SHARED = {
             "from: 2020-01-01, to: 2020-12-31, formula: 4",
             name="other",
         ),
+        [],
+    ),
+    "only the later version stands in the imported file": (
+        _fee("from: 2020-01-01, formula: 17") + USES,
+        _fee("from: 2021-01-01, to: 2021-12-31, formula: 17") + OTHER,
+        [],
+    ),
+    "the file's own return comes after one of the imported file": (
+        _fee(
+            "from: 2018-01-01, to: 2018-12-31, formula: 17",
+            "from: 2020-01-01, formula: 17",
+            "from: 2021-01-01, to: 2021-12-31, formula: 21",
+        )
+        + USES,
+        _fee("from: 2010-01-01, to: 2019-12-31, formula: 17") + OTHER,
+        [_said("2020-01-01", "2022-01-01", "2021-01-01", "2021-12-31")],
     ),
 }
 
 
-@pytest.mark.parametrize(("rules", "imported"), SHARED.values(), ids=SHARED)
-def test_versions_that_the_engine_takes_from_an_imported_file_are_not_the_files_own(
-    real_engine, tmp_path, rules, imported
+@pytest.mark.parametrize(("rules", "imported", "said"), SHARED.values(), ids=SHARED)
+def test_a_return_is_named_if_both_versions_stand_in_the_file(
+    real_engine, tmp_path, rules, imported, said
 ):
+    """The engine joins the versions of one name, also those of an imported file."""
     page = tmp_path / "rulespec-us/us/regulations/7-cfr/900/2.yaml"
     page.parent.mkdir(parents=True)
     page.write_text(f"format: rulespec/v1\nrules:\n{imported}")
     head = "imports: ['us:regulations/7-cfr/900/2#other']\n"
-    assert _step(tmp_path, real_engine)(rules, head=head) == ([], True)
+    found, compiled = _step(tmp_path, real_engine)(rules, head=head)
+    assert compiled
+    assert [issue for _check, issue in found] == said
 
 
 @pytest.mark.parametrize(("code", "said"), [(0, ["older-returns"]), (1, [])])

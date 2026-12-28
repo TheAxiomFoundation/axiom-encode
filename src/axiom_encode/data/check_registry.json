@@ -2444,7 +2444,7 @@
     {
       "category": "rulespec:version",
       "cause": "encoder_output",
-      "fix": "Give the amount that came back its own version if the source says that it applies again; otherwise the earlier version needs its last day. If a newer version replaces the amount, that's the day before the newer one begins. If the law gives no day and nothing replaces the amount, stop and say so.",
+      "fix": "Give the amount that came back its own version if the source says that it applies again; otherwise the earlier version needs its last day, as the law gives it. If the law gives none and a newer version replaces the amount, that's the day before the newer one begins. If nothing replaces it, stop and say so.",
       "gate": "ci",
       "id": "rulespec:version/older-returns",
       "requires": "On the day after a version ends, no version that began before it is in force.",
