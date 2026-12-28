@@ -546,7 +546,7 @@ def test_comparison_shows_dropped_settings(repo: Path, tmp_path: Path) -> None:
     assert node["replaced_by"] == "unfilled"
 
 
-def test_the_report_lists_imports_outside_the_pool(tmp_path: Path) -> None:
+def test_an_import_outside_the_pool_is_refused(tmp_path: Path) -> None:
     root = tmp_path / "rulespec-us"
     _probe_tree(
         root,
@@ -561,3 +561,6 @@ def test_the_report_lists_imports_outside_the_pool(tmp_path: Path) -> None:
     result = _assemble(root, _probe_slots(tmp_path / "s.yaml"))
 
     assert result.report["imports_outside_pool"] == ["us:statutes/26/1/a"]
+    [outside] = [item for item in result.refusals if item.op == "form"]
+    assert outside.slot == "us:statutes/26/1/a"
+    assert "an import outside the request's pool" in outside.reason

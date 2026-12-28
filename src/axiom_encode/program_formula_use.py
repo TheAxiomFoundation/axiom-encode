@@ -107,7 +107,8 @@ def formula_names(formula: str) -> frozenset[str] | None:
     """Every name that ``formula`` reads, from its tree; ``None``: it does not parse.
 
     A called function is no read, and neither is anything in a comment or a
-    text. ``members.pay`` reads the relation and the value.
+    text. ``members.pay`` reads the relation and the value. ``len(members.pay)`` counts
+    the members and reads no value, as in the engine.
     """
 
     from axiom_encode.harness import formula_nodes as fn
@@ -125,6 +126,11 @@ def formula_names(formula: str) -> frozenset[str] | None:
             found.add(node.id)
         elif isinstance(node, fn.Attribute):
             found.add(node.attr)
+        elif isinstance(node, fn.Call) and node.func == "len" and len(node.args) == 1:
+            [counted] = node.args
+            if isinstance(counted, fn.Attribute) and isinstance(counted.value, fn.Name):
+                node = counted.value
+                found.add(node.id)
         nodes.extend(fn.children(node))
     return frozenset(found)
 

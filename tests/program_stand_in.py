@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode import program_build
+from axiom_encode import program_build, program_forms
 from axiom_encode.harness import formula_nodes as fn
 from axiom_encode.program_assemble import program_scope_targets
 from axiom_encode.program_build import Means
@@ -174,8 +174,7 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
             mark = "relation." if kind in _RELATIONS else ""
             address = f"{target}#{mark}{rule['name']}"
             if kind == "source_relation":
-                # Any other relation between two rules changes neither.
-                if rule[kind].get("type") == "sets":
+                if rule[kind]["type"] == "sets":
                     sets[rule[kind]["target"]] = rule[kind]["value"]
                 continue
             if mark:
@@ -233,3 +232,14 @@ def without_the_tools(monkeypatch) -> None:
     """A test file that imports this builds its programs with the stand-in."""
 
     monkeypatch.setattr(program_build, "compile_program", stand_in)
+
+
+@pytest.fixture
+def with_filters(monkeypatch) -> None:
+    """No page's own filter is on the list of forms. What the assembler makes of one is
+    tested all the same."""
+
+    keys = frozenset("name kind derived_relation source versions".split())
+    monkeypatch.setitem(program_forms.RULES, "derived_relation", keys)
+    keys = frozenset("arity arguments predicate source_relation slot_entities".split())
+    monkeypatch.setitem(program_forms.BODIES, "derived_relation", keys)

@@ -1,7 +1,9 @@
 """Exact source readings and their replacement case obligations."""
 
 import json
+import logging
 import re
+import threading
 import unicodedata
 from datetime import date
 from decimal import Decimal
@@ -12,10 +14,14 @@ from pathlib import Path
 import yaml
 
 from ..generalist_review_chunks import _marked_block
-from . import decided_elsewhere, proven_readings
+from . import arithmetic_step, decided_elsewhere, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
+
+logger = logging.getLogger(__name__)
+_warning_lock = threading.Lock()
+_warned = False
 
 ROOT = Path(__file__).resolve().parents[3]
 EFFECTS = ("raises", "lowers")
@@ -25,6 +31,7 @@ FIELDS = set(
 EXTRA = {
     "names_a_class": "",
     "hypothetical": "",
+    "arithmetic_step": "step",
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
@@ -33,8 +40,8 @@ EXTRA = {
     "amount_row": "signs",
     "no_amount": "numbers",
 }
-# These settle one whole condition and hold a question for the reviewer.
-ASKS = {"decided_by": decided_elsewhere}
+# These settle one condition and hold questions for the reviewer.
+ASKS = {"decided_by": decided_elsewhere, "step": arithmetic_step}
 
 
 def require(ok):
@@ -57,6 +64,45 @@ def words(groups):
         require(isinstance(group, list) and len(group) >= 2)
         for word in group:
             require(isinstance(word, str) and word.isascii() and word.isalnum())
+
+
+def _name(row, field):
+    """A name without its spaces, ``@`` and capitals: ``X`` and ``@x`` are one name."""
+    return " ".join(row[field].split()).removeprefix("@").casefold()
+
+
+def reviews_itself(row):
+    """Whether the reviewer is the author."""
+    return _name(row, "author") == _name(row, "reviewer")
+
+
+def pending(row):
+    """Whether no one has reviewed the entry yet."""
+    return _name(row, "reviewer") == registry.PENDING_REVIEWER
+
+
+def check_review(row):
+    """The review fields that every reviewed reading has: who, when, evidence."""
+    registry._literal(row["review_evidence"], "review_evidence")
+    require(row["review_evidence"].strip())
+    for field in ("author", "reviewer"):
+        registry._one_line(row[field], field)
+    require(not reviews_itself(row))
+    path = Path(row["review_evidence"])
+    require(not path.is_absolute() and ".." not in path.parts)
+    if in_checkout():
+        require((ROOT / path).resolve().is_relative_to(ROOT))
+        if not (ROOT / path).is_file():
+            raise ValueError(
+                f"invalid reviewed reading: no evidence file at {row['review_evidence']}"
+            )
+    if pending(row):
+        require(row["reviewed_at"] is None and not registry.owner_review_is_required())
+    else:
+        require(
+            registry._review_date(registry._one_line(row["reviewed_at"], "date"))
+            <= registry.utc_today()
+        )
 
 
 # The one form of clause that an entry for a fixed fact can stand for, whole:
@@ -406,9 +452,8 @@ def parse(raw):
                 require(set(questions) <= set(row["reviewer_must_verify"]))
             else:
                 words(row["operand_words"])
-        for key in ("citation_path", "review_evidence"):
-            registry._literal(row[key], key)
-            require(row[key].strip())
+        registry._literal(row["citation_path"], "citation_path")
+        require(row["citation_path"].strip())
         registry._digest(row["source_text_sha256"], "digest")
         start = row["physical_start"]
         require(type(start) is int and start >= 0)
@@ -421,35 +466,12 @@ def parse(raw):
             key = (*key, "no_amount")
         require(key not in entries)
         entries[key] = row
-        for field in ("author", "reviewer", "reason"):
-            registry._one_line(row[field], field)
+        registry._one_line(row["reason"], "reason")
+        check_review(row)
         for field in ("not_examined", "reviewer_must_verify"):
             require(isinstance(row[field], list) and row[field])
             for item in row[field]:
                 registry._one_line(item, field)
-        author, reviewer = (
-            " ".join(row[field].split()).casefold() for field in ("author", "reviewer")
-        )
-        require(author != reviewer)
-        path = Path(row["review_evidence"])
-        require(
-            not path.is_absolute()
-            and ".." not in path.parts
-            and (
-                not in_checkout()
-                or (ROOT / path).resolve().is_relative_to(ROOT)
-                and (ROOT / path).is_file()
-            )
-        )
-        if reviewer == registry.PENDING_REVIEWER:
-            require(
-                row["reviewed_at"] is None and not registry.owner_review_is_required()
-            )
-        else:
-            require(
-                registry._review_date(registry._one_line(row["reviewed_at"], "date"))
-                <= registry.utc_today()
-            )
         if extra == "pair":
             pair = row[extra]
             require(
@@ -494,7 +516,12 @@ def on_path(cite):
     """The entries for a path, whatever its text; none when the list isn't valid."""
     try:
         return tuple(r for r in load() if cite and cite == r["citation_path"])
-    except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
+    except (OSError, ValueError, TypeError, RecursionError, RuntimeError) as exc:
+        global _warned
+        with _warning_lock:
+            if not _warned:
+                _warned = True
+                logger.warning("Refused reviewed readings: %s", exc)
         return ()
 
 
@@ -616,7 +643,11 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
+        [
+            span(r)
+            for r in rows
+            if r["reading"] in ("arithmetic_step", "hypothetical", "joint_condition")
+        ],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -1006,8 +1037,12 @@ def evaluate(
 ):
     from . import source_completeness as sc
 
-    accepted = []
-    for row in lookup(cite, text):
+    found = lookup(cite, text)
+    steps = [row for row in found if row["reading"] == "arithmetic_step"]
+    accepted = arithmetic_step.settled(steps, text, branches, payload)
+    for row in found:
+        if row in steps:
+            continue
         if "fixed_by" in row and not stands_alone(row, text):
             # No evidence can meet such an entry, so it gives no steps either.
             continue
@@ -1211,6 +1246,8 @@ def needs_pair(branch, text, rows):
         # that a reviewer named for it.
         return False
     remaining = residual(branch, text, rows)
-    return remaining == branch.text or bool(
-        sc._source_exception_or_applicability_matches(remaining)
+    return (
+        remaining == branch.text
+        or arithmetic_step.leaves_more(rows, text, branch.start, branch.text)
+        or bool(sc._source_exception_or_applicability_matches(remaining))
     )

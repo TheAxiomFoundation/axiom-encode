@@ -25,6 +25,7 @@ from axiom_encode.program_facts import (
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_stand_in import (
     MEANS,
+    with_filters,  # noqa: F401
     without_the_tools,  # noqa: F401
 )
 from tests.test_program_assemble import STATE, _module, _rule, write_facts
@@ -649,14 +650,14 @@ def _of(relation: str, *pair: str, **more) -> dict:
 
 
 def test_the_relation_of_the_readers_own_file_counts(program: Program) -> None:
-    # Another file has a relation of that name, about cars. Its name sorts first.
+    # Another file has a relation of that name, about tax units. Its name sorts first.
     page = "us-xx/manual/one-page"
     counted = _usd("out", "count_where(member_of_home, passes) * 10")
     program.file(
-        "cars", _of("member_of_home", "Asset", "Household"), _usd("cars", "asked")
+        "units", _of("member_of_home", "TaxUnit", "Household"), _usd("units", "asked")
     )
     program.file("passes", _yes("passes", "adult", entity="Person"), page=page)
-    program.map(roots=("root", "cars"), outputs=("out", "cars"))
+    program.map(roots=("root", "units"), outputs=("out", "units"))
 
     program.file("root", RELATION, counted, page=page)
     result = program.assemble()
@@ -664,9 +665,9 @@ def test_the_relation_of_the_readers_own_file_counts(program: Program) -> None:
     assert result.report["fills"]["by_name"] == {"passes": f"{MANUAL}/passes"}
 
     program.file(
-        "root", _of("member_of_home", "Asset", "Household"), counted, page=page
+        "root", _of("member_of_home", "TaxUnit", "Household"), counted, page=page
     )
-    program.file("cars", RELATION, _usd("cars", "asked"))
+    program.file("units", RELATION, _usd("units", "asked"))
     result = program.assemble()
     assert result.report["fills"]["by_name"] == {}
     assert "(Person)" in program.slot("passes")["same_name_other_entity"][0]
@@ -802,6 +803,7 @@ def test_what_a_parameter_reads_is_read_too(program: Program) -> None:
 
 def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program: Program,
+    with_filters,  # noqa: F811
 ) -> None:
     def filtered(test: str) -> dict:
         return {

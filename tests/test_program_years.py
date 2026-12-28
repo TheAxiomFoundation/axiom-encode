@@ -19,6 +19,7 @@ from axiom_encode.program_year_join import CHECKOUT_RULE_PATH, stage_joined_chec
 from axiom_encode.program_years import Years, load_years
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.program_stand_in import (
+    with_filters,  # noqa: F401
     without_the_tools,  # noqa: F401
 )
 from tests.test_program_assemble import _rule, write_facts
@@ -420,7 +421,9 @@ def test_a_later_version_reads_nothing_that_begins_after_it(
 
 @pytest.mark.parametrize("through", ["out", "between"])
 def test_what_an_older_version_reads_has_begun_when_it_applies_again(
-    program: Program, through: str
+    program: Program,
+    with_filters,  # noqa: F811
+    through: str,
 ) -> None:
     # From April the older version applies again. The engine drops the first day of
     # a filter, so it would count in it three months too early.

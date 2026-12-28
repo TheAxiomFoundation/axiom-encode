@@ -174,13 +174,14 @@ def test_an_import_that_isnt_there_gives_no_program(
     program.file("root", out, imports=("gone",))
     program.map()
     tools = real_assembled_composer, real_program_tools.program_engine
-    [refusal] = _assemble(program, *tools).refusals
+    own, refusal = _assemble(program, *tools).refusals
+    assert (own.op, own.slot) == ("form", f"{MANUAL}/gone")
     assert refusal.op == pa.NOT_BUILT
     assert "gone" in refusal.reason
 
 
 def test_last_years_amount_is_refused_by_its_page(
-    program: Program, real_engine, real_assembled_composer
+    program: Program, real_program_tools, real_assembled_composer
 ) -> None:
     """The real two build the program, and what they built says what an output reads."""
 
@@ -194,7 +195,8 @@ def test_last_years_amount_is_refused_by_its_page(
         part | {"versions": [old]},
     )
     program.map(outputs=("lives", "help"))
-    [refusal] = _assemble(program, real_assembled_composer, real_engine.binary).refusals
+    engine = real_program_tools.program_engine
+    [refusal] = _assemble(program, real_assembled_composer, engine).refusals
     assert (refusal.op, refusal.slot) == ("amount", "help")
     assert refusal.reason == (
         f"reads 2200 (the whole value) of {MANUAL}/root#part until 2026-12-31, a number "

@@ -358,9 +358,9 @@ def test_an_edited_attempt_list_is_refused(github, mutate, message):
     queue = make_queue(base.github_store(github))
     seed(queue, {"snap-us-az": [A, B]})
     publish(queue, [entry(A)])
-    document = github.document("lists/attempts.json")
+    document = github.list_document("attempts")
     mutate(document)
-    github.put("lists/attempts.json", json.dumps(document))
+    github.put_list("attempts", document)
     with pytest.raises(model.DamagedAttemptsError, match=message):
         claim(queue)
     with pytest.raises(model.DamagedAttemptsError, match=message):
@@ -757,7 +757,7 @@ def test_the_export_reads_the_state_branch_with_git_fetch(tmp_path, capsys, cloc
     assert f"# revision: {head}" in fetched.splitlines()
     # The leases are read with this machine's clock: the test's reserved
     # lease has expired (not an attempt), its encoding lease counts as one.
-    rows = {x.split("\t")[0]: x.split("\t")[1] for x in fetched.splitlines()[7:]}
+    rows = {x.split("\t")[0]: x.split("\t")[1] for x in fetched.splitlines()[8:]}
     assert rows == {
         base.cite("b"): "central-attempted",
         base.cite("c"): "central-candidate",
@@ -794,7 +794,7 @@ def test_the_export_over_a_local_store_writes_nothing(tmp_path, capsys, clock):
     )
     # The CLI reads with this machine's clock: the reserved lease expired.
     assert code == 0 and result["rows"] == 4
-    assert out.read_text().count("\n") == 7 + 4
+    assert out.read_text().count("\n") == 8 + 4  # 7 comment lines, the header
     assert (store_dir / ".revision").read_text() == revision
 
 

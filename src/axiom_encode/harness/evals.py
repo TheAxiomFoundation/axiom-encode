@@ -7,6 +7,7 @@ import bisect
 import contextlib
 import copy
 import ctypes
+import fcntl
 import functools
 import hashlib
 import io
@@ -2490,6 +2491,20 @@ def _with_recorded_heading(
     if "heading" in provision_metadata:
         return provision_metadata, None
     return {**provision_metadata, "heading": publisher_heading}, publisher_heading
+
+
+def _heading_in_rendered_metadata(
+    publisher_heading: str | None, provision_metadata_text: str | None
+) -> str | None:
+    """The heading when ``provision-metadata.txt`` shows it, or ``None``.
+
+    The metadata render is bounded and can be truncated.
+    """
+
+    if publisher_heading is None:
+        return None
+    shown = json.dumps(publisher_heading, ensure_ascii=False)
+    return publisher_heading if shown in (provision_metadata_text or "") else None
 
 
 def _drop_mechanical_metadata(value: object) -> object:
@@ -5792,7 +5807,13 @@ def _validate_eval_suite_result_generation_artifact_ownership(
         if not raw_path:
             continue
         artifact_path = Path(os.path.abspath(raw_path))
-        if field_name in routed_paths and artifact_path != routed_paths[field_name]:
+        principal_path = artifact_path
+        if field_name == "trace_file" and result.amendment_request:
+            # Only strip a retry suffix from the filename, never the directory.
+            principal_path = artifact_path.with_name(
+                re.sub(r"~(?:[2-9]|[1-9][0-9]+)\.json\Z", ".json", artifact_path.name)
+            )
+        if field_name in routed_paths and principal_path != routed_paths[field_name]:
             raise ValueError(
                 f"Eval suite result for case '{case.name}' uses {field_name} "
                 "outside its routed principal artifact path"
@@ -8127,14 +8148,9 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
-        # Named by the start-date rule only when the written file shows it
-        # (the metadata render is bounded and can be truncated).
-        publisher_heading=(
-            publisher_heading
-            if publisher_heading is not None
-            and json.dumps(publisher_heading, ensure_ascii=False)
-            in (provision_metadata_text or "")
-            else None
+        # Named by the start-date rule only when the written file shows it.
+        publisher_heading=_heading_in_rendered_metadata(
+            publisher_heading, provision_metadata_text
         ),
         witnessed_heading=(
             witnessed_heading if witnessed_heading is not None else publisher_heading
@@ -11634,9 +11650,7 @@ def _evaluate_artifact_in_scope(
             source_text,
             advisory_context=advisory_context,
             surrounding_context=(
-                _surrounding_context.surrounding_context(
-                    source_citation_path, local_corpus_release
-                )
+                review_surrounding_context(source_citation_path, local_corpus_release)
                 if reviewer_runs
                 else None
             ),
@@ -12033,6 +12047,38 @@ GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
 GENERALIST_REVIEW_RESULT_ATTR = "_axiom_generalist_review_result"
 GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
 GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
+
+
+def encoder_shown_heading(
+    citation_path: str, release: _corpus_resolver.LocalCorpusRelease
+) -> str | None:
+    """The unit's witnessed heading, when the encoder input shows it.
+
+    It comes from the resolver and the bounded render of the encoder input
+    itself, so a reviewer never judges a heading that the input does not show.
+    """
+
+    unit = resolve_corpus_source_unit(citation_path, release)
+    if unit.publisher_heading is None:
+        return None
+    rendered = _render_injected_context(
+        unit.provision_metadata, unit.amendment_documents
+    )
+    return _heading_in_rendered_metadata(
+        unit.publisher_heading, rendered.provision_text
+    )
+
+
+def review_surrounding_context(
+    citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
+) -> _surrounding_context.SurroundingContext:
+    """The text around a unit, for the reviewer, and its heading beside its page."""
+
+    context = _surrounding_context.surrounding_context(citation_path, release)
+    if citation_path is None or not context.shows_whole_page:
+        return context
+    heading = encoder_shown_heading(citation_path, release)
+    return replace(context, unit_heading=heading) if heading else context
 
 
 def generalist_review_source(
@@ -13968,13 +14014,7 @@ def _run_single_eval_once(
             protected_paths.append(_rulespec_test_path(relative_output))
         _hydrate_eval_root(eval_root, workspace, protected_paths=protected_paths)
 
-    trace_relative = Path("traces") / runner.name / f"{_slugify(citation)}.json"
-    trace_file = Path(output_root).resolve() / trace_relative
-    _secure_atomic_eval_write(
-        Path(output_root).resolve(),
-        trace_relative,
-        json.dumps(response.trace or {}, indent=2, sort_keys=True).encode("utf-8"),
-    )
+    trace_file = _write_eval_trace(output_root, runner.name, citation, response.trace)
 
     metrics = retained_candidate_metrics if retained_candidate_accepted else None
     eval_repairs: list[str] = []
@@ -14349,14 +14389,8 @@ def _run_single_source_eval(
             protected_paths.append(_rulespec_test_path(relative_output))
         _hydrate_eval_root(eval_root, workspace, protected_paths=protected_paths)
 
-    trace_relative = (
-        Path("traces") / runner.name / f"{_slugify(source_identifier)}.json"
-    )
-    trace_file = Path(output_root).resolve() / trace_relative
-    _secure_atomic_eval_write(
-        Path(output_root).resolve(),
-        trace_relative,
-        json.dumps(response.trace or {}, indent=2, sort_keys=True).encode("utf-8"),
+    trace_file = _write_eval_trace(
+        output_root, runner.name, source_identifier, response.trace
     )
 
     metrics = None
@@ -14529,6 +14563,29 @@ def _open_secure_eval_parent(
             os.close(descriptor)
 
 
+def _write_eval_trace(
+    output_root: Path, runner: str, citation: str, trace: dict | None
+) -> Path:
+    """Keep the legacy first filename and a distinct trace for each later try."""
+    root = Path(output_root).resolve()
+    slug = _slugify(citation)
+    relative = Path("traces") / runner / f"{slug}.json"
+    raw = json.dumps(trace or {}, indent=2, sort_keys=True).encode("utf-8")
+    _ensure_secure_eval_root(root)
+    with _open_secure_eval_parent(root, relative, create=True) as (parent_fd, _):
+        # Serialize name selection and publication. Closing the fd releases the lock.
+        # A file system without locks must not cost the run its trace.
+        with contextlib.suppress(OSError):
+            fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        attempt = 1
+        while os.path.lexists(root / relative):
+            # A slug cannot contain "~", so retries cannot shadow another citation.
+            attempt += 1
+            relative = relative.with_name(f"{slug}~{attempt}.json")
+        _secure_atomic_eval_write(root, relative, raw)
+        return root / relative
+
+
 def _secure_atomic_eval_write(root: Path, relative_path: Path, raw: bytes) -> None:
     """Atomically write bytes beneath an eval root without following symlinks."""
 
@@ -14544,7 +14601,9 @@ def _secure_atomic_eval_write(root: Path, relative_path: Path, raw: bytes) -> No
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW
         try:
             for _attempt in range(100):
-                candidate = f".{target_name}.{os.urandom(16).hex()}.tmp"
+                # Reserve 38 bytes for the random suffix and punctuation on
+                # filesystems with a 255-byte limit, even for numbered traces.
+                candidate = f".{target_name[:217]}.{os.urandom(16).hex()}.tmp"
                 try:
                     temporary_fd = os.open(candidate, flags, 0o600, dir_fd=parent_fd)
                 except FileExistsError:
@@ -16276,7 +16335,17 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
+        # The title-month, server-date and printed-revision checks are not in this
+        # text, in the first prompt and in a retry: a change needs a measurement.
+        # The finding of a refused start in the retry feedback names them.
+        start_date_evidence = replace(
+            start_date_evidence,
+            title_months=(),
+            server_dates=frozenset(),
+            unprinted_revision_dates=frozenset(),
+        )
         snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
+        unchanged_since = start_date_evidence.unchanged_since_start(source_text)
         guidance_parts.append(
             render_start_basis_guidance(
                 source_as_of=start_date_evidence.source_as_of,
@@ -16293,6 +16362,7 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
+                unchanged_since=unchanged_since,
                 refused_dates_note=(
                     refused_revision_dates_text(
                         start_date_evidence.refused_revision_dates
@@ -16302,6 +16372,7 @@ Preferred principal output:
                 ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
+                    or unchanged_since
                     or (
                         start_date_evidence.evidence_floor
                         if not snapshot_barriers

@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from axiom_encode.encode_queue import build as queue_build
-from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue import model, shards
 from axiom_encode.encode_queue.cli import _holds_warning, run_queue
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
@@ -135,6 +135,24 @@ class FakeGitHub:
         tree = self.trees[self.commits[self.refs[branch]]["tree"]]
         return json.loads(self.blobs[tree[f"central-queue/{path}"]])
 
+    def text(self, path: str, branch: str = BRANCH) -> str | None:
+        tree = self.trees[self.commits[self.refs[branch]]["tree"]]
+        sha = tree.get(f"central-queue/{path}")
+        return None if sha is None else self.blobs[sha].decode()
+
+    def list_document(self, name: str) -> dict:
+        """A published list as a reader sees it (its shards joined)."""
+
+        return shards.join(name, self.document(f"lists/{name}.json"), name, self.text)
+
+    def put_list(self, name: str, document: dict) -> None:
+        """Edit a published list by hand: new shards, then the index."""
+
+        index, files = shards.split(name, document, name)
+        for path, shard in files.items():
+            self.put(path, model.document_text(shard))
+        self.put(f"lists/{name}.json", model.document_text(index))
+
     def put(self, path: str, text: str, branch: str = BRANCH) -> None:
         """Edit the branch by hand, as anyone with write access can."""
 
@@ -220,6 +238,26 @@ def states(queue: EncodeQueue, **kwargs) -> dict[str, str]:
         for package in queue.status(**kwargs)["packages"]
         for unit in package["units"]
     }
+
+
+def read_list(store, name: str) -> dict | None:
+    """A published list as a reader sees it (its shards joined)."""
+
+    snapshot = store.snapshot()
+    index = snapshot.read(model.list_doc(name))
+    if index is None:
+        return None
+    return shards.join(
+        name, index, name, lambda p: model.document_text(snapshot.read(p))
+    )
+
+
+def write_list(store, name: str, document: dict, message: str = "hand") -> None:
+    """Edit a published list by hand: its shards and its index, one commit."""
+
+    index, files = shards.split(name, document, name)
+    snapshot = store.snapshot()
+    store.commit(snapshot.revision, {**files, model.list_doc(name): index}, message)
 
 
 def ledger(queue: EncodeQueue, package: str = "snap-us-az") -> dict:
@@ -2022,7 +2060,7 @@ def test_a_tree_hold_holds_the_row_and_the_units_below_and_above(store):
         match=model.HOLD_MATCH_TREE,
     )
     assert (result["holds"], result["outside_queue"]) == (2, {"corpus-holds": 1})
-    # A unit hold names one unit only.
+    # A unit hold holds its unit and the units below it, never a unit above.
     index = model.HoldIndex(
         model.validate_holds(
             {
@@ -2040,7 +2078,7 @@ def test_a_tree_hold_holds_the_row_and_the_units_below_and_above(store):
             }
         )
     )
-    assert [bool(index.holds_for(c)) for c in units] == [False, False, False, True]
+    assert [bool(index.holds_for(c)) for c in units] == [False, True, False, True]
 
 
 def test_a_hold_after_the_claim_blocks_the_unit_and_frees_the_lease(store):
@@ -2220,9 +2258,9 @@ def test_an_edited_hold_list_is_refused(github, mutate, message):
     queue = make_queue(github_store(github))
     seed(queue, {"snap-us-az": [A]})
     publish(queue, [A], source="s")
-    document = github.document("lists/holds.json")
+    document = github.list_document("holds")
     mutate(document)
-    github.put("lists/holds.json", json.dumps(document))
+    github.put_list("holds", document)
     with pytest.raises(QueueError, match=message):
         claim(queue)
 

@@ -17,6 +17,7 @@ from axiom_encode.program_facts import FACTS_FILE, FactsError, load_lists
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_stand_in import (
     TOOLS,
+    with_filters,  # noqa: F401
     without_the_tools,  # noqa: F401
 )
 from tests.test_program_assemble import STATE, write_facts
@@ -204,7 +205,10 @@ def test_somebody_who_was_counted_in_a_household_has_one(program: Program) -> No
     assert reason.startswith(f"people member_of_home: {MANUAL}/kin#passes asks for the")
 
 
-def test_a_filter_that_asks_another_relation_is_refused(program: Program) -> None:
+def test_a_filter_that_asks_another_relation_is_refused(
+    program: Program,
+    with_filters,  # noqa: F811
+) -> None:
     grown = {
         "name": "grown_people",
         "kind": "derived_relation",
@@ -235,10 +239,7 @@ def test_people_under_another_word_have_no_stop(program: Program) -> None:
     program.file("root", other, _yes("out", "len(member_of_home) == 0"))
     program.map()
     [reason] = program.reasons()
-    assert "asks for the Individual of a Household" in reason
-    assert reason.endswith(
-        "if Individual means a person, the page has to call it Person"
-    )
+    assert "root#member_of_home is a list with Individual: a program is only" in reason
 
 
 def test_a_count_in_a_relation_of_somebody_else_is_refused(program: Program) -> None:

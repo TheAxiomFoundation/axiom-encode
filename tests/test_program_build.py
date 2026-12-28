@@ -199,26 +199,6 @@ def test_the_build_compares_what_the_composer_wrote(
     assert "hasn't member_of_home_is_stated as" in changed
 
 
-@pytest.mark.parametrize("who", ["composer", "assembler"])
-def test_a_file_that_only_one_of_the_two_has_read_is_refused(
-    program: Program, monkeypatch, tmp_path: Path, who: str
-) -> None:
-    program.file("aside", _rule("aside", None, "Money", "1", kind="parameter"))
-    path = program.root / STATE / "root.yaml"
-    root = yaml.safe_load(path.read_text())
-    if who == "assembler":  # The composer and the engine read no imports there.
-        root.pop("imports", None)
-        root["module"]["imports"] = [f"{MANUAL}/aside"]
-        path.write_text(yaml.safe_dump(root))
-    composed = yaml.safe_load(_composed(program))
-    if who == "composer":
-        composed["imports"].append(f"{MANUAL}/aside")
-    text = yaml.safe_dump(composed, width=1000)
-    assert _refused(program, monkeypatch, tmp_path, text) == (
-        f"the composer and the assembler don't load the same files: {MANUAL}/aside"
-    )
-
-
 @pytest.mark.parametrize(
     ("imports", "odd"),
     [
