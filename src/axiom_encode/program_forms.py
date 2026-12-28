@@ -14,6 +14,7 @@ its rule. What a formula reads, and on which days, the engine is asked itself
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from datetime import date
 from typing import Any
@@ -52,8 +53,9 @@ BODIES = {
     "data_relation": frozenset("arity predicate arguments".split()),
     "source_relation": frozenset("type target authority".split()),
 }
-#: What a file may say about its sources. For ``sets`` the engine puts a rule of this file
-#: in the place of another one, and so does the assembler. The others change no result.
+#: What a file may say about its sources. For ``sets`` the engine puts one rule in the
+#: place of another. The assembler follows that for a rule of this file only (``_set``).
+#: The others change no result.
 SOURCES = {
     "delegates": frozenset(),
     "restates": frozenset(),
@@ -158,7 +160,14 @@ def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
                 raise NotRead(sign + _quotes(path))
     else:
         yield "", "a module that isn't a mapping"
-    for rule in rules if isinstance(rules, list) else ():
+    rules = rules if isinstance(rules, list) else []
+    names = Counter(
+        str(rule.get("name")) for rule in rules if isinstance(rule, Mapping)
+    )
+    for name in names:
+        if names[name] > 1:  # The assembler finds a rule by its name.
+            yield name, "a name that two entries of the file have"
+    for rule in rules:
         if isinstance(rule, Mapping):
             yield from ((str(rule.get("name")), form) for form in _of_a_rule(rule))
         else:

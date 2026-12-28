@@ -635,6 +635,25 @@ def test_what_a_page_sets_is_read_in_the_place_of_the_law(program: Program) -> N
     assert program.assemble().report["unfilled_slots"] == []
 
 
+@pytest.mark.parametrize(
+    "second",
+    [
+        _says("restates", f"{MANUAL}/law#out"),
+        _sets(f"{MANUAL}/page#other", f"{MANUAL}/page#amount"),
+        RELATION | {"name": "says"},
+    ],
+)
+def test_no_second_entry_of_the_name_hides_what_a_page_sets(
+    program: Program, second: dict
+) -> None:
+    amount = _since(_usd("amount", "asked"), "2026-06-01")
+    entries = [_sets(f"{MANUAL}/page#amount"), second, amount, _usd("other", "6")]
+    for one, other in ((0, 1), (1, 0)):
+        _state(program, entries[one], entries[other], *entries[2:])
+        why = f"form {MANUAL}/page#says: a name that two entries of the file have"
+        assert any(reason.startswith(why) for reason in program.reasons())
+
+
 def test_the_pages_rule_counts_the_list_of_its_own_file(program: Program) -> None:
     pay = _usd("amount", "sum(member_of_home.counted_pay)")
     _state(program, RELATION, _sets(f"{MANUAL}/page#amount"), pay)
@@ -704,6 +723,7 @@ def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
         ([_sets(f"{MANUAL}/page#person")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#year")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#count")], "another kind of value"),
+        ([_sets(f"{MANUAL}/page#twice")], "two versions of that begin on one day"),
     ],
 )
 def test_no_other_set_is_carried_out(
@@ -717,7 +737,10 @@ def test_no_other_set_is_carried_out(
         _usd("person", "5", entity="Person"),
         _usd("year", "5", period="Year"),
         _rule("count", "Household", "Integer", "5"),
+        _usd("twice", "5"),
     ]
+    [older] = amounts[-1]["versions"]
+    amounts[-1]["versions"].append(older | {"effective_to": "2026-06-30"})
     _state(program, *rules, *amounts)
     refused = [reason for reason in program.reasons() if reason.startswith("set ")]
     assert len(refused) == 1 and why in refused[0]
