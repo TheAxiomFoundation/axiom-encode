@@ -40,7 +40,9 @@ def payload(target: str) -> dict:
 def loaded(spec: dict) -> dict[str, dict]:
     state = spec["program"].split("/")[0]
     left = [
-        page if ":" in page else f"{ {'federal': 'us', 'state': state}.get(place, place) }:{page.strip('/')}"
+        page
+        if ":" in page
+        else f"{ {'federal': 'us', 'state': state}.get(place, place) }:{page.strip('/')}"
         for place, pages in (spec.get("scope") or {}).items()
         for page in pages or ()
     ]
@@ -49,7 +51,9 @@ def loaded(spec: dict) -> dict[str, dict]:
         target = left.pop().partition("#")[0].strip()
         if target not in found and (data := payload(target)):
             found[target] = data
-            left += data.get("imports") or (data.get("module") or {}).get("imports") or []
+            left += (
+                data.get("imports") or (data.get("module") or {}).get("imports") or []
+            )
     return found
 
 
@@ -70,25 +74,16 @@ def stated_by_the_program(reason: str, own: set[str]) -> bool:
     )
 
 
-def kind_of(slot: str, reason: str, every: pa.Loaded) -> str:
-    """The form of a difference, without a name and without a day."""
-
-    form = re.sub(r"\d{4}-\d{2}-\d{2}", "DAY", reason)
-    form = re.sub(r"[\w/:.#-]+ \((asked|a rule|a relation)( of each [\w/:.#-]+)?\)", r"NAME (\1)", form)
-    form = re.sub(r"(NAME \([a-z ]+\))(, \1)+", r"\1, more", form)
-    form = re.sub(r"address \S+", "address NAME", form)
-    names = {rule.ref: rule for file in every.modules.values() for rule in file.rules}
-    rule = names.get(slot)
-    shape = f"{rule.kind}, {len(rule.days)} versions" if rule else "no rule of a file"
-    return f"{shape}: {form}"
-
-
-kinds: Counter = Counter()
 forms: Counter = Counter()
-sides: Counter = Counter()
-total = dict.fromkeys(("programs", "rules", "stated", "added", "set", "side", "other", "refused"), 0)
+total = dict.fromkeys(
+    ("programs", "rules", "stated", "added", "set", "side", "other", "refused"), 0
+)
 piece, pieces = map(int, (sys.argv[4] if len(sys.argv) > 4 else "0/1").split("/"))
-given = [one for one in sorted((root / "programs").rglob("*.yaml")) if "tariff" not in str(one)]
+given = [
+    one
+    for one in sorted((root / "programs").rglob("*.yaml"))
+    if "tariff" not in str(one)
+]
 for file in given[piece::pieces]:
     spec = yaml.safe_load(file.read_bytes())
     if not isinstance(spec, dict) or "program" not in spec or "scope" not in spec:
@@ -110,9 +105,7 @@ for file in given[piece::pieces]:
     else:
         print(f"{time.monotonic() - began:.0f} s until it was built")
         # Only the files that the program loads.
-        modules = {
-            one: pa._read_module(root, file_of(one), one, {}) for one in files
-        }
+        modules = {one: pa._read_module(root, file_of(one), one, {}) for one in files}
         # An assembled program names every declared year. One of these files may load only
         # the first year, and then nothing is joined.
         years = load_years(root)
@@ -128,7 +121,9 @@ for file in given[piece::pieces]:
         for file_ in every.scoped:
             for _, form in modules[file_].other_forms if file_ in modules else ():
                 forms[form] += 1
-        items = {(table, name) for table in (PARAMETER, DERIVED, RELATION) for name in own}
+        items = {
+            (table, name) for table in (PARAMETER, DERIVED, RELATION) for name in own
+        }
         for one in other_readings(program, every, items):
             if stated_by_the_program(one.reason, own):
                 count["stated"] += 1
@@ -136,19 +131,18 @@ for file in given[piece::pieces]:
                 count["added"] += 1
             elif "and the engine looks for that among the" in one.reason:
                 count["side"] += 1
-                sides[one.slot] += 1
             elif one.slot in sets:
                 count["set"] += 1
             else:
                 count["other"] += 1
-                kinds[kind_of(one.slot, one.reason, every)] += 1
     total = {key: total[key] + count[key] for key in total}
     print(f"{time.monotonic() - began:.0f} s in all")
-    print(spec["program"], spec["period"], *(f"{key} {n}" for key, n in count.items()), flush=True)
+    print(
+        spec["program"],
+        spec["period"],
+        *(f"{key} {n}" for key, n in count.items()),
+        flush=True,
+    )
 print("ALL", *(f"{key} {n}" for key, n in total.items()))
-for form, n in kinds.most_common():
-    print("KIND", n, form)
-for rule, n in sorted(sides.items()):
-    print("SIDE", n, rule)
 for form, n in forms.most_common():
     print("FORM", n, form)
