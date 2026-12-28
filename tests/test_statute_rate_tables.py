@@ -213,6 +213,8 @@ def lines(*edits):
         LAW + "(b)half of it for a spouse",
         LAW.rstrip("\n") + "*(b) Potters",
         LAW + "; half of it for a spouse",
+        # No other check asks for the text of a lone `(ii)`.
+        LAW + "(ii) half of it for a spouse",
         LAW + "a. less the credit under section 27",
         LAW + " | Widows | none |",
         LAW + "\n| Widows | none |",
@@ -233,9 +235,7 @@ def test_no_other_table_is_read(text):
     assert len(schedules(LAW)) == 1 and not schedules(text)
 
 
-@pytest.mark.parametrize(
-    "after", ["", "\n(b) Potters", "\n(ii) Potters", "\n(12) Potters"]
-)
+@pytest.mark.parametrize("after", ["", "\n(b) Potters", "\n(12) Potters"])
 def test_what_may_follow(after):
     assert len(schedules(LAW + after)) == len(schedules(LAW.rstrip("\n") + after)) == 1
 

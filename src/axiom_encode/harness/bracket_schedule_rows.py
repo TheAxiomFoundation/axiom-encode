@@ -31,7 +31,7 @@ _LAW_ROW = re.compile(
     rf"(\d{{1,3}})% of the excess over ({_M}))(?=\. \|(?:\n|\Z))"
 )
 # After it the page ends or a new paragraph starts. Other words can change the tax.
-_LAW_END = re.compile(r"\s*(?:\Z|\((?:[A-Za-z]|[ivx]+|\d{1,2})\) )")
+_LAW_END = re.compile(r"\s*(?:\Z|\((?:[A-Za-z]|\d{1,2})\) )")
 # Words such as `, but not more than $5,000` belong to the row before them.
 _RUNS_ON = re.compile(r"\s*(?:,|[a-z]+(?![a-z.)])|\((?!\w{1,5}\)))")
 _TITLE = re.compile(r"\bTABLE\s+\d+\b")
