@@ -48,6 +48,7 @@ Earlier work that this plan builds on, and does not repeat:
 | #2238, #2269, #2289, #2309, v6 writer | parked on 2026-11-24 | Not needed. |
 | #2360, candidate on an older `main` base | draft, off | Removes the one-candidate-for-each-`main`-head limit. |
 | #2508, #2509, #2520, #2521 | merged on 2026-12-11 | Condition 3 and the zero-rule rule. |
+| #2912, candidate validation before the approval | open on 2026-12-23 | A filter in front of the signing job; see the wiring step below. |
 
 ## The three conditions
 
@@ -243,8 +244,11 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   forged dispatch is refused inside the run.
 - **Admission.** A third basis, `harness`, beside `owner_approval` and
   `owner_dispatch`: the actor and triggering actor are both the Actions bot on
-  attempt 1, and the gate decides `dispatch` from live facts. A manual run by
-  an account that is not enrolled stays refused.
+  attempt 1, and the gate decides `dispatch` from live facts. The bot as
+  actor selects the basis and carries no trust (a write account can make the
+  bot dispatch): only the facts admit. A run that an account dispatched
+  itself stays on the owner basis, and an account that is not enrolled
+  stays refused.
 - **Environment.** The automatic lane signs in an environment that has no
   required reviewer, allows the branch `main` only and that no revision of
   the workflow on `main` names. `apply-signing` meets this: a draft branch
@@ -265,7 +269,8 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   also changes the index file is refused, which is stricter than the
   owner-dispatch admission); the citation has the form that the signing
   selector takes, starts with the repository's country and is the citation
-  of no other unit, also by letter case; every module has an executable rule; a well-formed `passed`
+  of no other unit, also by letter case; the module path is the one path of
+  its citation (`citation_rulespec_path`); every module has an executable rule; a well-formed `passed`
   record, judged and digested as one plain JSON copy, for the unit's citation, path and exact digests, checked by the
   record reader of #2362, from an encoder version between the floor and the
   signing version; exactly one trusted `success` status whose description is
@@ -273,8 +278,47 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   outstanding changes-requested review; the encoder `main` head is covered
   by a version bump; the RuleSpec merge queue is empty; no earlier automatic
   run for this head (a signing run that decides again counts the other runs,
-  not itself). A fact that is missing, of another type or not
+  not itself); no ready pull request changes the corpus pin, and no other
+  signed unit waits to land (next point). A fact that is missing, of another type or not
   completely read refuses.
+- **Sign at landing time.** A manifest binds the corpus release, so a new pin
+  makes every signature that has not landed stale. The lane signs a unit only
+  when that unit can land next (`auto_promotion_facts.read_landing_state`,
+  every open pull request of the RuleSpec repository with its files):
+  - It refuses while an open pull request that is not a draft changes
+    `.axiom/toolchain.toml` or `.axiom/workflow-toolchain.toml`. A queued pull
+    request is not a draft, so it counts. Any change of these files counts:
+    the first one also holds the digest of the waiver set.
+  - It refuses while any open pull request, draft or not and into any branch,
+    holds a new or changed file under `.axiom/encoding-manifests/` that can
+    land on the pin of `main` (`manifest_can_land`). Drafts count, because the
+    signing lane opens its pull requests as drafts. The rule is positive: a
+    manifest counts unless the merge guard must refuse it by an exact
+    comparison, that is when it attests another corpus release, binds another
+    waiver set (a manifest with a binding for each file does not depend on
+    it), or has the retired v1 form. A stale manifest needs a new signature
+    in any case, so nothing waits for it. What cannot be read counts, and so
+    does the manifest of a pull request that changes the pin itself or is
+    stacked on one that does, because it binds that pin. The refusal names at
+    most five pull requests. A signed pull request that is abandoned stops
+    the lane until somebody closes it or its manifest becomes stale: at the
+    next corpus release, or at the next waiver set when it has no binding for
+    each file. One that counts without a look at its manifest stops the lane
+    until it is closed.
+  - A branch that moves the pin but has no open pull request is not seen. A
+    manifest stacked on it is judged by the pin of `main`. It cannot reach
+    `main` without a new pull request, and that one is read.
+  - GitHub lists at most 3,000 files of a pull request. One with more counts
+    as a signed unit and, when it is not a draft, as a pin change, because its
+    list cannot show what it changes.
+  - A signing run that has not opened its pull request yet is not in this
+    list. The dispatcher starts nothing while such a run is unfinished; a run
+    that another account starts at the same time is not seen. The wiring must
+    give the automatic runs one concurrency group: the group of the workflow
+    falls back to the run id, so two runs can sign at the same time today.
+  - Both are read once, at admission. A pin change that becomes ready later
+    makes that signature stale: merge `main` into the candidate, publish the
+    stored review for the new head (same bytes, no new review), sign again.
 - **Validation** stays where it is: in the signing run, on the signing encoder
   version, before the signature.
 
@@ -287,9 +331,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
 | Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module (same path in any letter case, or same citation). Every review is counted before the publisher reads the candidate, so a refusal does not leave a shown review uncounted. A review is counted only when the machine runs the publisher for it. |
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
-| A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
+| A pull request from a fork | Head and base repository must both be the RuleSpec repository. An open fork pull request that touches a manifest, or a ready one that touches a pin file, also stops the lane until it is closed (denial only; the refusal names it). |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
-| A manual dispatch with chosen inputs | The `harness` basis requires the bot as actor; other accounts need the `owner_dispatch` basis. The bot is not an identity: any workflow with `GITHUB_TOKEN` and `actions: write`, also on a branch of a write account, dispatches as the bot. So the run trusts no input: the inputs name a candidate, every fact is read live and the same gate decides. A forged early dispatch counts as an earlier automatic run of the head and blocks it (denial only; a new head clears it). |
+| A manual dispatch with chosen inputs | An account's own dispatch needs the `owner_dispatch` basis; the `harness` basis requires the bot as actor. The bot is not an identity: any workflow with `GITHUB_TOKEN` and `actions: write`, also on a branch of a write account, dispatches as the bot. So the run trusts no input: the inputs name a candidate, every fact is read live and the same gate decides. A forged early dispatch counts as an earlier automatic run of the head and blocks it (denial only; a new head clears it). |
 | A re-run of a run from before the change | The new environment is named by no earlier workflow revision. A re-run is attempt 2 and is refused. |
 | Secrets read by a branch workflow | The environment allows `main` only. RuleSpec repository secrets stay readable by branch workflows of write collaborators: revoke the unused ones (checklist). |
 | **A write account changes the signing code on encoder `main`** | **Open. Encoder `main` requires no approving review today.** With an environment that has no reviewer, whoever can merge a change of the workflow or of the code that the signing job runs controls what is signed. Checklist step 2 is a hard precondition. |
@@ -297,27 +341,121 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 
 ### Rate and cost
 
-- Since #2675 the preflight and the record reader of a signing run use the job
-  token, and `24 + 2k` anonymous reads remain, of 60 requests an hour for one
-  address (`docs/reviewed-pr-promotion.md`). Without the token it is
-  `35 + 4k`. The status read adds one page in the normal case; the reader
-  stops at a fixed number of pages and refuses beyond it. The automatic lane
-  keeps `k` at most 5 (`MAX_AUTO_UNITS`). The facts that the signing run adds for the `harness`
-  basis are not in this count: the RuleSpec merge queue is read through the
-  GraphQL API, which needs a token, and the earlier automatic runs of the
-  head through the Actions API of the encoder repository. Pull request 3
-  names the token for each read; a fact it cannot read refuses.
+- A harness admission reads `18 + 4k` times (the owner admission `11 + 2k`,
+  and the read of the facts `7 + 2k`: the pull request, `main`, the
+  comparison, the files, the reviews, the statuses, the merge queue and two
+  files for each unit); a harness revalidation reads 5 times. One run admits
+  twice (preflight and root provisioner) and revalidates three times:
+  `51 + 8k` reads, 59 for one unit. The count holds when the reviews and the
+  statuses of the head each fit one page of 100.
+- Since #2675 the preflight and the record reader of a signing run may use the
+  job token. Then the provisioner, the revalidations and one read of the
+  budget stay anonymous: `34 + 4k` of 60 requests an hour for one address, 38
+  for one unit (an owner run: `24 + 2k`, `docs/reviewed-pr-promotion.md`).
+  Without the token every read is anonymous, and one unit leaves one read. So
+  the automatic lane holds one unit (`HARNESS_MAX_UNITS = 1`; a test pins the
+  count). A higher limit is its own reviewed change. The gate's own cap
+  (`MAX_AUTO_UNITS`) is 5. Every list reader stops at a fixed number of pages
+  and refuses beyond it.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
   pass reads one list of pull requests and about six requests for each
   candidate that it inspects; it inspects at most five and dispatches at most
   one. It runs every 30 minutes.
-- Only one candidate can be signed for one `main` head, because the admission
-  requires the current head. A landing moves `main`; every other candidate
+- The admission requires the current `main` head, so signing takes one
+  candidate for each landing ("Sign at landing time" says what keeps a second
+  signature from being made on the same head). A landing moves `main`; every other candidate
   then needs a merge of `main` and its status again (published from the
   ledger, with no new review). Batches of up to five units and #2360 are the
   two ways to raise the rate.
 - One review for each unit and each set of bytes. No API cost under R2.
+
+### GitHub read budget at automatic-signing volume
+
+Analysis and a recommendation of 16 December, before #2675. No pull request
+of this plan builds it. #2675 then gave the preflight and the record reader
+the job token (step 3 below, inside the signing job): the table counts a run
+without that token.
+
+**The reads of one run.** The signing job reads GitHub with no token
+(`reviewed_pr_admission.github_json`), so it has 60 requests an hour for one
+address.
+
+| Run | Reads | Of 60 |
+| --- | --- | --- |
+| owner basis, one unit | `34 + 4k` = 38 | 22 left |
+| owner basis, six units | 58 | 2 left |
+| harness basis, one unit | `51 + 8k` = 59 | 1 left |
+| harness basis, two units | 67 | over |
+
+**The volume.** The dispatcher starts at most one run in 30 minutes, so at
+most two runs an hour and 48 a day. A landing moves `main`, so the real rate
+is lower. The number of runs is not the limit. The limit is one run against
+one address: a hosted runner shares its address with other jobs, and a
+harness run with one read left fails on the first read that another job
+spends. Four of 63 owner-basis runs of two recent batches failed on HTTP 403.
+Not measured: the number of units of those four runs, and the value of
+`x-ratelimit-remaining` on their first read. Log that value in each run; it
+tells whether a run spent its own budget or the address started below 60.
+
+**Is a bounded retry with groups of up to six units enough?** For the owner
+basis, mostly: a group of six spends 58 reads for six units in place of 228,
+and the retry covers an address that starts low. For the automatic lane, no:
+
+- a harness run cannot be grouped (two units need 67 reads);
+- a retry that waits for the reset must then fit a whole pass in one window,
+  and a 59-read pass does so only on an address that nobody else uses;
+- a wait of up to one hour inside the signing job holds the signing
+  environment and the `main` head; a landing in that hour makes the run
+  stale.
+
+**Recommendation, in order. Each step is its own reviewed change.**
+
+1. **Fewer reads, no new trust.** The facts reader takes the responses that
+   the admission already read (the pull request, `main`, the comparison, the
+   files, the reviews). It then adds only the statuses and the merge queue.
+   Estimate, not built: a harness admission falls from `18 + 4k` to about
+   `13 + 2k`, a run from `51 + 8k` to about `41 + 4k` (45 for one unit, 57
+   for four).
+2. **Immutable facts from git objects, not from the API.** The comparison,
+   the two trees and the two files of each unit are facts of commits. The
+   signer can fetch the exact commits over the git protocol and check
+   ancestry, modes and bytes against hashes that it computes itself. The git
+   protocol does not spend the API budget and needs no token. Only facts that
+   can change stay API reads: the run, the pull request, `main`, the
+   candidate branch, the reviews, the statuses, the merge queue. Estimate: a
+   run becomes about 30 reads, with no term in `k`, so the harness basis can
+   take groups too. To verify first: the fetch of one commit by hash works
+   from the root provisioner with no credential helper and no redirect, and
+   the tree comparison gives the refusals of today (a test of the same
+   known-bad trees against both readers).
+3. **Authenticated reads in the preflight job only.** The preflight job is
+   unprivileged: it holds no signing key and no environment. Give its reader
+   the job token with read-only permissions. A valid token moves the reads of
+   a public repository from the address budget to the budget of the token.
+   The preflight then refuses a bad candidate with no cost to the address.
+   No new secret, App or setting. To verify in a canary: the rate that a job
+   token of this repository gets on reads of the RuleSpec repository.
+4. **Only if the log of step 0 shows addresses that start near zero.** Then
+   steps 1 to 3 do not save the signer, because its mutable reads still use
+   the address. The smallest answer is a token that can do nothing: an
+   installation token of a GitHub App that has no repository permission
+   beyond metadata, made by an earlier unprivileged job, given only to the
+   reader, sent only to the fixed API origin that the reader already pins
+   (no proxy, no redirect). It adds identity for the rate and no authority:
+   it reads what an anonymous caller reads. This step changes the rule "no
+   token in the signing runtime" to "no token with authority", so it needs
+   an owner decision and a code-owner review. Creating the App is an owner
+   step.
+
+**Not recommended:** a signer that trusts mutable facts (the state of the
+pull request, the reviews, the statuses) from an earlier job. The signer
+cannot check them against a hash, and the second admission by the root
+provisioner exists so that no earlier job is trusted for them.
+
+**Step 0, with the retry change:** log `x-ratelimit-remaining` and
+`x-ratelimit-reset` of the first and the last read of each admission. The
+data decides whether step 4 is needed.
 
 ### Rollback
 
@@ -338,12 +476,96 @@ review-fix cycle.
 2. The trusted review status: the reader of the status list, the
    publication plan, the ledger and the publisher script
    (`candidate_review_status.py`, `scripts/publish_candidate_review.py`).
-3. The reader that turns live GitHub responses into `Facts`, the `harness`
-   admission basis in `reviewed_pr_admission.py` and the environment
-   selection in the workflow. The last two are signing-lane files: the
-   merge closes signing until the next version bump, so it is planned with
-   one.
-4. The dispatcher workflow and script.
+3. The reader that turns live GitHub responses into `Facts`
+   (`auto_promotion_facts.py`), the `harness` admission basis in
+   `reviewed_pr_admission.py` behind its own switch
+   (`HARNESS_ADMISSION_ENABLED`), and the rule that names the environment of
+   a run (`signing_environment_name`, a pure function with no caller). The
+   admission is a signing-lane file: the merge closes signing until the next
+   version bump, so it is planned with one. With the switch off the
+   admission gives the same results, the same refusals and the same reads as
+   before, and it still loads alone, as the root provisioner loads it.
+   The admission imports no module of the package: the merge guard bundle
+   runs it under `python -I -S` with five files, and a gate import would
+   put the gate, a YAML parser and the review record reader into that
+   bundle. The caller passes the gate side
+   (`auto_promotion_admission.py`: `decide` and `status_unchanged`) as
+   `harness_gate`. Without it the `harness` basis refuses.
+4. The dispatcher workflow and script, and the wiring of the signing
+   workflow: a job with no secret that calls `signing_environment_name` and gives
+   the name to the signing job; the callers of the admission supply the
+   `HarnessContext` (encoder head covered by a bump, signing version, earlier
+   automatic runs for the head). Three things pin the literal
+   `production-signing` today and change with that wiring: the test of the
+   signing job's environment (`tests/test_signing_supervisor.py`), the
+   identity that the notary design expects, and the key-environment check of
+   the merge guard. Wiring notes:
+   - The root provisioner loads the admission alone, from the attested
+     encoder. The callers of the admission (the preflight script, the
+     provisioner, the two revalidations in the command line) must import
+     `auto_promotion_admission` and pass it as `harness_gate`. The
+     admission refuses a gate module that is not
+     `auto_promotion_admission.py` in its own directory, and the gate side
+     refuses a gate, reader or status module that is not in its own
+     directory. This is a guard against another version, not a boundary:
+     it runs after the import, it checks only the modules that it names
+     (not the modules that they import), and it follows links. So the
+     provisioner must put the attested package first on its import path.
+     Loading the five gate modules by path, as it loads the admission, is
+     possible only after they stop importing each other by package name;
+     the review record reader also imports two generalist review modules,
+     so that set is larger than five.
+     The import also runs the package's `__init__` as root, which is a
+     reason to move the five gate modules out of the package's import chain
+     first.
+   - The merge guard bundle has no gate. The guard retarget (step 5) must
+     decide how the guard judges a `harness` admission: with the gate
+     modules in the bundle (the reader of the facts needs a YAML parser,
+     which `-S` excludes), or from the signed admission record alone.
+   - The gate modules decide an admission once the switch is on:
+     `auto_promotion_admission.py`, `auto_promotion_gate.py`,
+     `auto_promotion_facts.py`, `candidate_review_status.py` and
+     `candidate_review_record.py`. Add them
+     to the signing-lane file lists (`version_provenance.SIGNING_LANE_FILES`
+     and the provisioner's list) in the wiring change, so that a change of
+     them, such as the removal of a publisher, closes signing until its
+     version bump.
+   - `HarnessContext` must be the class of the loaded admission module, not
+     the class of the package: another class is read as no context.
+   - `signing_environment_name` takes the run attempt as an integer;
+     `github.run_attempt` is text in a workflow expression.
+   - The bot as actor carries no trust. Any account with write access can
+     push a branch workflow that dispatches the signing workflow on `main`
+     with the workflow token: a first-attempt bot run with chosen inputs.
+     Only the facts admit. Such a dispatch can spend the one automatic run
+     of a head (denial only), so the count of earlier runs must not be a
+     count that a branch workflow can raise without a refusal being
+     recorded.
+   - The merge queue fact is a proxy, read once at admission: GitHub makes a
+     queue branch only for an entry that it builds. An entry that lands
+     moves `main`, which every revalidation reads. An authenticated read of
+     the queue entries replaces the proxy when one exists.
+   - `read_landing_state` asks the GraphQL API, which needs a token, so the
+     caller supplies a `query` for it, as it supplies `fetch`. On 2026-12-23 it
+     took 13 requests for the open pull requests of `rulespec-us`: one for
+     each 100 pull requests, one for each further 100 files of one, and one
+     for each 50 manifests. The
+     root provisioner has no token. It must take the two facts from the step
+     that read them, which is weaker than a fact that it reads itself. A wrong
+     value there costs a signature that is stale at landing; it admits no
+     other bytes.
+   - `reads_after_preflight` counts the reads of an owner run. A harness run
+     makes more, so the wiring must reserve its own number.
+   - #2912 adds the job `candidate_validation` before the signing approval.
+     For a harness run the encode job must keep it in `needs` and must keep
+     the condition on its result in `if`: that `if` starts with
+     `!cancelled()`, so `needs` alone stops nothing. The output
+     `reviewed_candidate_promotion` of the budget job must be `true` for such
+     a run, because `false` skips the validation and still admits the encode
+     job. Then a candidate that the present encoder refuses never reaches the
+     signing key. Its result is a filter and not evidence: the job is
+     unprotected, and the harness admission must not read it. The signing job
+     validates again on its own checkouts.
 5. The merge guard, retargeted to harness evidence (on #2286).
 
 ## Activation checklist
@@ -367,11 +589,18 @@ request does them.
    changes after 0.2.2436 need a higher `REVIEW_MIN_ENCODER_VERSION`.
 6. The automatic environment: branch `main` only, no required reviewer, the
    signing key and a token that can open the lane pull request.
+   Run `read_landing_state` once and close what it names and what will not
+   land. On 2026-12-23, 75 open pull requests of `rulespec-us` changed a
+   manifest. None of the 74 with a complete file list held one that could
+   still land. The last one (911) has more files than GitHub lists, so it
+   counts until it is closed.
 7. Canaries on the hosted runner, switch still off for everything else:
    first a candidate with a forged status (must be refused before the
    supervisor is provisioned), then a candidate with a failed review, then one
    real unit.
-8. Turn the switch in a reviewed change. Watch the first ten runs.
+8. Turn the switches in one reviewed change: `AUTO_PROMOTION_ENABLED` in the
+   gate and `HARNESS_ADMISSION_ENABLED` in the admission (a signing-lane
+   file, so with a version bump). Watch the first ten runs.
 
 ## The trigger case: rulespec-us#3556
 
