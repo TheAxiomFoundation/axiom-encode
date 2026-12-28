@@ -23,6 +23,7 @@ from axiom_encode.harness.pricing import (
     estimate_usage_cost_breakdown,
     estimate_usage_cost_usd,
     get_model_pricing,
+    get_pricing_rates,
 )
 from scripts.summarize_run_cost import (
     DEFAULT_PRICING_PATH,
@@ -318,13 +319,13 @@ class TestRendering:
             "openai",
             "a",
             model="gpt-5.6-terra",
-            input_tokens=1_000_000,
+            input_tokens=100_000,
             output_tokens=0,
         )
         models, meta = load_rates(DEFAULT_PRICING_PATH)
         markdown, total = render_markdown(collect_attempts([tmp_path]), models, meta)
-        assert total == pytest.approx(2.0)
-        assert "Priced total: $2.0000" in markdown
+        assert total == pytest.approx(0.2)
+        assert "Priced total: $0.2000" in markdown
         assert f"Rates v{meta['version']}" in markdown
 
     def test_render_flags_unpriced_model(self, tmp_path: Path) -> None:
@@ -558,3 +559,130 @@ def test_summary_outputs(tmp_path, monkeypatch):
     text = summary.read_text()
     assert output.read_text() == "run_cost_usd=0.0012\n"
     assert "**Priced total: $0.0012**\n" + _MISSING.format(1) in text
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "usage", "tokens", "expected"),
+    [
+        (
+            "anthropic",
+            "claude-opus-5-6",
+            {"input_tokens": 100_000, "cache_read_input_tokens": 900_000},
+            TokenUsage(input_tokens=1_000_000, cache_read_tokens=900_000),
+            0.5800,
+        ),
+        (
+            "anthropic",
+            "claude-opus-5-6",
+            {
+                "input_tokens": 10_000,
+                "cache_creation_input_tokens": 50_000,
+                "output_tokens": 1_000,
+            },
+            TokenUsage(
+                input_tokens=60_000, cache_creation_tokens=50_000, output_tokens=1_000
+            ),
+            0.3100,
+        ),
+        (
+            "openai",
+            "gpt-6-sol",
+            {
+                "input_tokens": 100_000,
+                "input_tokens_details": {"cached_tokens": 90_000},
+            },
+            TokenUsage(input_tokens=100_000, cache_read_tokens=90_000),
+            0.0380,
+        ),
+        (
+            "openai",
+            "gpt-6-sol",
+            {"input_tokens": 272_000},
+            TokenUsage(input_tokens=272_000),
+            0.5440,
+        ),
+        (
+            "openai",
+            "gpt-6-sol",
+            {"input_tokens": 300_000},
+            TokenUsage(input_tokens=300_000),
+            None,
+        ),
+    ],
+    ids=["claude-read", "claude-write", "openai-read", "at-limit", "over-limit"],
+)
+def test_trace_cost(tmp_path, provider, model, usage, tokens, expected):
+    trace = {"provider": provider, "model": model, "json_result": {"usage": usage}}
+    evals._write_eval_trace(tmp_path, "runner", "call", trace)
+    [attempt] = collect_attempts([tmp_path])
+    assert attempt.input_tokens == tokens.input_tokens
+    models, meta = load_rates(DEFAULT_PRICING_PATH)
+    cost = attempt_cost_usd(attempt, rates_for_model(models, model))
+    harness = estimate_usage_cost_usd(model, tokens)
+    text, total = render_markdown([attempt], models, meta)
+    if expected is None:
+        assert cost is harness is None
+        assert "| over priced range |" in text
+        assert total == 0
+    else:
+        assert cost == pytest.approx(harness)
+        assert total == pytest.approx(expected)
+        assert f"| {expected:.4f} |" in text
+        assert "over priced range" not in text
+    assert "Unpriced model(s)" not in text
+
+
+def test_provider_per_call(tmp_path):
+    usage = {"input_tokens": 100, "cache_read_input_tokens": 20}
+    claude = {"provider": "anthropic", "model": "claude-opus-5-6"}
+    calls = [
+        {**claude, "usage": usage},
+        {"provider": "openai", "model": "gpt-6-sol", "usage": usage},
+        {**claude, "usage": {"input_tokens": 100}},
+        {"model": "claude-opus-5-6", "usage": usage},
+    ]
+    trace = {**claude, "attempts": [{"trace": call} for call in calls]}
+    evals._write_eval_trace(tmp_path, "runner", "mixed", trace)
+    attempts = collect_attempts([tmp_path])
+    assert [a.input_tokens for a in attempts] == [120, 100, 100, 100]
+    assert [a.cache_read_tokens for a in attempts] == [20, 20, 0, 20]
+
+
+def test_total_excludes_long_call(tmp_path):
+    for count in (100_000, 300_000):
+        _write_trace(
+            tmp_path, "openai", str(count), model="gpt-6-sol", input_tokens=count
+        )
+    text, total = _summary(tmp_path)
+    assert total == pytest.approx(0.2)
+    assert (
+        "**Priced total: $0.2000**\n"
+        "Calls over priced range: 1. Their cost isn't in the total."
+    ) in text
+    assert "Unpriced model(s)" not in text
+
+
+@pytest.mark.parametrize(
+    ("model", "limit"),
+    [
+        (model, rates.max_input_tokens)
+        for model, rates in get_pricing_rates().models.items()
+        if rates.max_input_tokens is not None
+    ],
+)
+@pytest.mark.parametrize("extra", [0, 1])
+def test_model_input_limit(tmp_path, model, limit, extra):
+    count = limit + extra
+    _write_trace(tmp_path, "openai", "call", model=model, input_tokens=count)
+    [attempt] = collect_attempts([tmp_path])
+    models, meta = load_rates(DEFAULT_PRICING_PATH)
+    cost = attempt_cost_usd(attempt, rates_for_model(models, model))
+    harness = estimate_usage_cost_usd(model, TokenUsage(input_tokens=count))
+    if harness is None:
+        assert cost is None
+    else:
+        assert cost == pytest.approx(harness)
+    if get_model_pricing(model).source_url.startswith("UNVERIFIED:"):
+        text, _ = render_markdown([attempt], models, meta)
+        assert f"Unpriced model(s): {model}" in text
+        assert "over priced range" not in text

@@ -488,13 +488,14 @@ module clears it.
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
 case pair. Copy the entire formula clause, including punctuation and literal
 square brackets. List each occurrence in order and in its printed case, omitting
-a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
-`emergency/proposed` qualify. Leave out `and/or`.
+a line break after the slash. Only `heating/cooling`, `elderly/disabled`,
+`emergency/proposed` and `works/temporary` qualify. Leave out `and/or`.
 An item below a heading that ends in “computed as follows:” gets no entry.
 
 The parser rejects percentages and digits except for parenthesized labels,
-§ 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
-such as “is [$1,062] $1,100;”.
+§ 387.12, Title 18, the listed October dates, FFY 2026, the exact phrase
+“one additional time thereafter during each 12-month period” and one stated amount such as
+“is [$1,062] $1,100;”.
 
 One clause with a table qualifies too, New York's notice of its SNAP utility allowances
 (`_ALLOWANCE_NOTICE` in `reviewed_readings.py`). Its title, its column headings, its three
@@ -588,10 +589,12 @@ the entry:
   it and has no rule and no input with that name. Two amounts don't hand on the same
   result.
 * **The quotes.** Every quote in a proof of the file names the path of its text. No quote
-  holds a part of the entry's words, "excess", "if any" and "of" or "if greater", but for
-  the step's own, and these hold all of them. A quote with the path of this source, of a
-  text above it or of a part of it stands in the source. The check compares letters and
-  digits; the source and the quotes hold no letters but Latin ones.
+  that stands in the source holds a part of the entry's words, "excess", "if any" and "of"
+  or "if greater", but for the step's own, and these hold all of them. A quote with the
+  path of this source, of a text above it or of a part of it stands in the source. A quote
+  from another text that doesn't stand in the source holds neither "if any" nor "if
+  greater", and the reviewer looks whether it stands in the text that it names. The check
+  compares letters and digits; the source and the quotes hold no letters but Latin ones.
 * **Every other amount of the provision** reads the step or is read by it, itself or
   through other rules. An amount belongs to the provision if it cites the provision or a
   part of it, or quotes from it. A printed number, a yes or no, and a number of people
@@ -605,8 +608,9 @@ the entry:
   step's, and `formula`.
 * **Their formulas** are ones that the check can parse, and hold only names, numbers, `+`,
   `-`, `*`, `/` between two blanks, comparisons, `min`, `max` and branches. A yes or no
-  can also be `not` and the name of one other yes or no. A rule that the step reads can
-  also hold `and`, `or`, `not`, `floor` and a number looked up in a table.
+  can also be `not` and one name, and the reviewer looks whether that name is a yes or no.
+  A rule that the step reads can also hold `and`, `or`, `not`, `floor` and a number looked
+  up in a table.
 * **The file.** Every rule has a version and cites in full, such as "26 U.S.C. 24(d)(1);
   26 U.S.C. 24(d)(2)": no abbreviated list, no range, and a section number of digits with
   up to two letters and one decimal part. The file has no top-level field but `format`,

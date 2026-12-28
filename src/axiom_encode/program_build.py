@@ -9,8 +9,8 @@ So each program that the assembler writes is built once. The composed file has t
 the assembler's own rules and lists as a whole, as it wrote them, and no other ones. It
 has to load the files that the assembler has read, and it may have only four keys at its
 top, each once. In the compiled program, only the days of these rules are compared, that a
-stop is still the stop, and that the formula of an answer still names its checks and that
-of a check its stops. Nobody asks whether the engine gets as far as that name. For this
+stop is still the stop, and that the formula of an answer still names its page's rule and
+its checks, and that of a check its stops. Nobody asks whether the engine gets as far as that name. For this
 and for the rest of a compiled formula, the engine's pinned commit has to be right.
 """
 
@@ -34,20 +34,25 @@ from axiom_encode.program_assemble import (
     Module,
     Refusal,
     SlotMap,
+    _load,
     assemble,
     input_modules,
     is_inside,
 )
 from axiom_encode.program_compiled import (
     DERIVED,
+    RELATION,
     CompileError,
     Program,
     Tools,
     compile_program,
 )
+from axiom_encode.program_forms import FORM
 from axiom_encode.program_formula_use import formula_names
-from axiom_encode.program_stops import _NEVER
+from axiom_encode.program_readings import other_readings
+from axiom_encode.program_stops import _NEVER, ANSWER
 from axiom_encode.program_year_join import imported_files
+from axiom_encode.program_years import Years
 from axiom_encode.yaml_serialization import is_yaml12_core_non_string, safe_dump_yaml
 
 
@@ -83,10 +88,12 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
         if as_written and entry["effective_from"] == _NEVER:
             as_written = _is_a_stop(program, item)
         elif as_written:
-            # An answer names its checks, and each check its stops.
+            # An answer names its page's rule and its checks, and each check its stops.
             reads = formula_names(entry["formula"])
             own = {(DERIVED, read) for read in reads or ()}
             own &= {(DERIVED, other) for other in entries}
+            if name in assembly.spec["outputs"]:
+                own.add((DERIVED, name.removeprefix(ANSWER)))
             as_written = reads is not None and own <= set(
                 program.versions(item)[0].reads
             )
@@ -241,6 +248,14 @@ def build(
     return program
 
 
+def refuse(assembly: Assembly, more: Sequence[Refusal]) -> Assembly:
+    """The assembly with refusals more, after its own."""
+
+    refusals = [*assembly.refusals, *more]
+    report = {**assembly.report, "refusals": [item.to_dict() for item in refusals]}
+    return replace(assembly, refusals=refusals, report=report)
+
+
 def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
     """The assembly with one refusal more: it can't be built, after what may be why."""
 
@@ -250,9 +265,7 @@ def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
         for sign in str(error)
     )
     failed = Refusal(str(assembly.report["program"]), NOT_BUILT, why)
-    refusals = [*assembly.refusals, failed]
-    report = {**assembly.report, "refusals": [item.to_dict() for item in refusals]}
-    return replace(assembly, refusals=refusals, report=report)
+    return refuse(assembly, [failed])
 
 
 def assemble_and_build(
@@ -265,8 +278,17 @@ def assemble_and_build(
     """
 
     assembly = assemble(slot_map, *inputs)
+    if any(item.op == FORM for item in assembly.refusals):
+        return assembly
     try:
-        build(root, assembly, inputs[0], means)
+        program = build(root, assembly, inputs[0], means)
     except CompileError as error:
         return unbuilt(assembly, error)
-    return assembly
+    years = next((one for one in inputs[1:] if isinstance(one, Years)), Years())
+    loaded = _load(assembly.report["scope"], inputs[0], years)
+    own = {
+        (RELATION if entry["pattern"] == "derived_relation" else DERIVED, entry["name"])
+        for entry in assembly.spec["transformations"]
+    }
+    more = other_readings(program, loaded, own)
+    return refuse(assembly, more) if more else assembly
