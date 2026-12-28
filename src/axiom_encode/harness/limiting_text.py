@@ -480,7 +480,8 @@ def _pages_above_and_other_part(citation_path: str, pages: _Pages) -> list[str]:
 #: The pages by words that ``subject_pages`` adds at its end.
 _NEAREST_PAGES = 12
 _CITED_PAGE = re.compile(
-    r"(?<![\w-])(?:PM|WAG)\s*(?P<number>\d+(?:-\d+)+(?:-[a-z]+)?)(?![\w-])"
+    r"(?<![\w-])(?:PM|WAG)(?:\s*:\s*|\s*|-)"
+    r"(?P<number>\d+-\d+(?:-(?:\d+|[a-z]+))*)(?![\w-])"
 )
 
 

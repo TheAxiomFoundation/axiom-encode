@@ -8161,12 +8161,17 @@ def prepare_eval_workspace(
         if role == "required"
     ]
     withheld_context_root = workspace_root.parent / "withheld-context"
-    context_files, withheld_context_files, context_budget_record = (
-        _enforce_eval_context_budget(
+
+    def enforce_budget(
+        files: list[EvalContextFile],
+        priorities: list[tuple[ContextPriority, int | None]],
+        plan_only: bool = False,
+    ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
+        return _enforce_eval_context_budget(
             workspace_root=workspace_root,
             withheld_root=withheld_context_root,
-            context_files=context_files,
-            context_priorities=context_priorities,
+            context_files=files,
+            context_priorities=priorities,
             citation=citation,
             source_text=source_text,
             # Review findings and producer guidance are required inputs: the
@@ -8175,7 +8180,36 @@ def prepare_eval_workspace(
             required_input_files=len(required_inputs),
             required_inputs=required_inputs,
             manifest_size=lambda visible, record: len(manifest_text(visible, record)),
+            plan_only=plan_only,
         )
+
+    # The modules of the shown text also make the manifest longer. When any other
+    # file would change for them, they all stay out. They stand last in the list,
+    # so the indexes in the priorities of the other files stay right.
+    others = [
+        index
+        for index, (priority, _module) in enumerate(context_priorities)
+        if priority != ContextPriority.LIMITING
+    ]
+    if len(others) < len(context_files):
+        other_files = [context_files[index] for index in others]
+        other_priorities = [context_priorities[index] for index in others]
+        added = {item.source_path for item in context_files} - {
+            item.source_path for item in other_files
+        }
+        with_added, _withheld, _record = enforce_budget(
+            context_files, context_priorities, plan_only=True
+        )
+        without, _withheld, _record = enforce_budget(
+            other_files, other_priorities, plan_only=True
+        )
+        if [item for item in with_added if item.source_path not in added] != without:
+            for item in context_files:
+                if item.source_path in added:
+                    (workspace_root / item.workspace_path).unlink()
+            context_files, context_priorities = other_files, other_priorities
+    context_files, withheld_context_files, context_budget_record = enforce_budget(
+        context_files, context_priorities
     )
 
     if required_paths:
@@ -9201,8 +9235,11 @@ def _enforce_eval_context_budget(
     manifest_size: (
         Callable[[list[EvalContextFile], dict[str, object] | None], int] | None
     ) = None,
+    plan_only: bool = False,
 ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
     """Own the final context set: enforce the total context budget.
+
+    With ``plan_only`` it returns the same three values and moves no file.
 
     ``manifest_size(visible_context, budget_record)`` returns the size of the
     `context-manifest.json` a plan would write; when given, the manifest's
@@ -9549,6 +9586,8 @@ def _enforce_eval_context_budget(
                 decisions, visible, withheld, record_payload = outcome(manifest_chars)
     if record_payload is None:
         return context_files, [], None
+    if plan_only:
+        return visible, withheld, record_payload
 
     # Only the final plan accounts for the manifest and any interface records.
     consumers = list(required_inputs)
@@ -10470,17 +10509,25 @@ def _limiting_modules(
 ) -> list[Path]:
     """The live modules of one shown part, else of the nearest unit that contains it.
 
+    Modules below the shown part encode a piece of it. Modules below a unit that
+    contains it can encode other text, so of that unit only its own module counts.
     A unit that also contains the unit to encode is not looked at: its module
     already encodes this unit.
     """
 
+    shown = path
     while path and not f"{unit_path}/".startswith(f"{path}/"):
         try:
             relative = _source_identifier_to_relative_rulespec_path(path)
         except ValueError:
             return []
         live, _provision = _cfr_provision_context_modules(policy_root, relative)
-        live = [module for module in live if module.resolve() != target]
+        live = [
+            module
+            for module in live
+            if module.resolve() != target
+            and (path == shown or module == policy_root / relative)
+        ]
         if live:
             return live
         path = path.rpartition("/")[0]
@@ -10499,9 +10546,9 @@ def _select_limiting_context_files(
     """The context files that only the text shown beside the unit brings in.
 
     The shown parts are taken in their order: the other blocks of the page, then
-    the limiting text. A module whose imports reach the unit's own module is left
-    out, because an import of it would close a circle. Companion tests are not
-    given.
+    the limiting text. A module whose imports reach the unit's own module, or a
+    module that contains it, is left out: an import of it would close a circle.
+    Companion tests are not given.
     """
 
     if not surrounding_context or not _looks_like_corpus_citation_path(citation):
@@ -10520,7 +10567,9 @@ def _select_limiting_context_files(
         pending, seen = [module], set()
         while pending:
             path = pending.pop().resolve()
-            if path == target:
+            if target is not None and target.with_suffix("").is_relative_to(
+                path.with_suffix("")
+            ):
                 return True
             if path not in seen:
                 seen.add(path)

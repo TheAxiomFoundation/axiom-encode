@@ -1130,7 +1130,8 @@ _REFER_TO_LIMITS = """\
   - its name says the outcome in the text's own words and then the place as the
     text prints it (a paragraph, a page number or a heading), for example
     `late_filing_excused_under_paragraph_c_2` or
-    `interview_waived_under_wag_04_07_02`;
+    `interview_waived_under_wag_04_07_02`. When the note on modules that are not
+    import targets lists a name for exactly this outcome, the input has that name;
   - its type follows the limit. A limit that takes a case out or lets a case in is
     a Boolean: `and not` it, `and` it, or `or` it. A limit that is an amount, a
     period or a defined quantity is an input of that type;
@@ -1143,6 +1144,11 @@ _REFER_TO_LIMITS = """\
 - Use the outcome in every output that the limit governs. When the limit takes a
   case out of an amount, give the amount before the limit, with a name that says
   so, and one Judgment output that says whether the amount applies.
+- When this unit's text cites the limiting paragraph of its own section and there
+  is no output of it to import, also give the result before the limit as its own
+  output. Its name ends with the paragraph, as in
+  `credit_allowed_before_subsection_c_limit` or
+  `household_may_appeal_before_paragraph_h_2_limit`.
 - When this unit itself cites the limiting paragraph or provision, and another
   rule of this prompt gives an import or input form for it, use that form; it is a
   reference too. In every other case use the form above, also where a later rule
@@ -1348,6 +1354,6 @@ Surrounding context: {what}, each part under its corpus citation path. It is aut
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
 - For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
-- A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
+- A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit, or is the name that a module outside the import targets gives to that outcome. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
 {given}{left_out}"""

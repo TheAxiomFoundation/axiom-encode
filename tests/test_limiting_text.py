@@ -436,15 +436,15 @@ def test_a_page_with_a_printed_number_gets_more_pages_in_a_fixed_order(tmp_path)
     """Known bad: 11 held Illinois units; the page with the limit was not shown."""
 
     rows = [
-        *_page("11", "PM 07-02-18-a: Meals", "Meals are exempt. See WAG 03-05-00."),
-        *_page("13", "WAG 07-02-18-a: Meals", "Ask as in PM 09-01-02."),
+        *_page("11", "PM 07-02-18-a: Meals", "Meals are exempt. See WAG: 03-05-00."),
+        *_page("13", "WAG 07-02-18-a: Meals", "Ask as in PM 09-01-02-a-1."),
         *_page("10", "PM 07-02-18: Funds", "Separate."),
         *_page("12", "PM 07-02-18-b: Loans", "Loans."),
         *_page("16", "PM 07-02-18-c: Boarders", "Meals of boarders count."),
         *_page("17", "PM 07-02-05: Cars", "Cars."),
         *_page("18", "WAG 03-05-00: Caretaker", "Section."),
         *_page("19", "WAG 03-05-03: Child", "At school."),
-        *_page("22", "PM 09-01-02: Letters", "Letters."),
+        *_page("22", "PM 09-01-02-a-1: Letters", "Letters."),
         *_page("23", "MR 26.1: News", "Exempt meals changed."),
         *_page("24", "PM 11-01-01: Rent", "Rent."),
     ]
@@ -496,6 +496,22 @@ def test_pages_on_the_subject_are_whole_or_named_with_their_heading(
     context = _context(tmp_path / "off", rows, unit, IL)
     assert [path.split("/")[-2] for path in _given(context)] == ["10"]
     assert context.left_out == ()
+
+
+def test_the_pages_of_the_other_groups_count_and_twelve_come_by_words(
+    tmp_path, monkeypatch
+):
+    words = [
+        row
+        for number in range(40, 60)
+        for row in _page(str(number), f"PM 11-{number}-01: Meals", "Meals.")
+    ]
+    rows = [*ILLINOIS[2:4], *_page("13", "WAG 07-02-18-a: Food", "x" * 190), *words]
+    unit = f"{MANUAL}/11/block-1"
+    assert len(_given(_context(tmp_path / "all", rows, unit, IL))) == 1 + 12
+    # "Meals." has 6 characters: with the 190 of the other part, one page fits.
+    monkeypatch.setattr(sc, "SUBJECT_TEXT_LIMIT", 200)
+    assert len(_given(_context(tmp_path / "cap", rows, unit, IL))) == 1 + 1
 
 
 def test_a_manual_without_printed_page_numbers_gets_no_pages_on_the_subject(tmp_path):
@@ -723,6 +739,8 @@ def test_the_encoder_refers_to_a_limit_and_does_not_restate_it(tmp_path):
         "No fact, amount, comparison, list item or step of the other rule comes",
         "One input never stands for this unit's own rule",
         "or is encoded without an output for this limit",
+        "lists a name for exactly this outcome, the input has that name",
+        "`credit_allowed_before_subsection_c_limit`",
         "a duty of staff, a later calculation that uses this unit's result",
     ):
         assert words in guidance
@@ -736,6 +754,7 @@ def test_the_reviewer_does_not_ask_for_the_content_of_the_other_rule(tmp_path):
     context = _context(tmp_path, _section(SECTION, PARAGRAPHS), UNIT_PATH)
     guidance = sc.reviewer_guidance(context)
     assert "whose name gives the outcome and the place of the limit" in guidance
+    assert "or is the name that a module outside the import targets gives" in guidance
     assert "Do not ask for the facts, amounts or steps of that other rule" in guidance
 
 

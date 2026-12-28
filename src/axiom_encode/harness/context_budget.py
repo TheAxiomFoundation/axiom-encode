@@ -89,7 +89,8 @@ class ContextPriority(IntEnum):
     # Companion tests of any context module.
     TEST = 5
     # Modules of the other text shown beside a unit, and what they import. They
-    # come after every other file, so none of those drops out for them.
+    # come after every other file. `prepare_eval_workspace` leaves them all out when
+    # the plan for the other files would change.
     LIMITING = 6
 
 
