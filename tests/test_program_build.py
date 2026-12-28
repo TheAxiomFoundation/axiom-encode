@@ -585,6 +585,16 @@ def _anywhere(rule: dict, **change) -> None:
             lambda rule: rule["derivation"].update(source_relation=rule["name"]),
         ),
         ("stated_in_member_of_home", lambda rule: rule.pop("derivation")),
+        # It's read from the other side, or a judgment is about somebody else.
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"].update(current_slot=1, related_slot=0),
+        ),
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"]["slot_entities"].reverse(),
+        ),
+        ("stated_in_member_of_home_once", lambda rule: rule.update(entity="Household")),
     ],
 )
 def test_no_tool_may_change_the_scripts_own_rules(

@@ -31,6 +31,7 @@ _OPS = {"==": "eq", "!=": "ne", "<": "lt", "<=": "lte", ">": "gt", ">=": "gte"}
 _RELATIONS = ("data_relation", "derived_relation")
 _FIRST_ROW = {"kind": "literal", "value": {"kind": "integer", "value": 0}}
 _SLOTS = {"current_slot": 1, "related_slot": 0}
+_DERIVED = ("source_relation", *_SLOTS, "slot_entities")
 _SAYS = ("versions", "semantics", "expr")
 
 
@@ -227,7 +228,7 @@ def _own(entry: Mapping) -> dict:
     fields = ("name", "entity", "dtype", "period", "unit", "source")
     rule = {key: entry[key] for key in fields if key in entry} | {"kind": "derived"}
     if entry["pattern"] == "derived_relation":
-        relation = {"source_relation": entry["source_relation"]}
+        relation = {key: entry[key] for key in _DERIVED if key in entry}
         rule |= {"kind": "derived_relation", "derived_relation": relation}
     return rule | {"versions": [version]}
 
@@ -307,7 +308,10 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
                 raise CompileError(f"{address} filters {source}, which isn't there")
             [version] = rule["versions"]
             predicate = _asked_for_yes(names.tree(_tree(str(version["formula"]))))
-            made["derivation"] = {"source_relation": source, **_SLOTS}
+            stated = rule["derived_relation"]
+            made["derivation"] = _SLOTS | {
+                k: stated[k] for k in _DERIVED if k in stated
+            }
             made["derivation"]["predicate"] = predicate
         compiled["relations"].append(made)
     compiled["relations"] += [{"name": name, "arity": 2} for name in sorted(made_up)]
