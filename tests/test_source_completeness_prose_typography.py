@@ -246,3 +246,34 @@ def test_one_list_bullet_in_the_text_admits_the_article_item():
 )
 def test_german_formulas_stay_a_computation(source: str):
     assert _computations(source, "de/statute/estg/32a")
+
+
+_POLICY_LIMITS = "The household is not eligible until it meets the limits (See Policy 800 - Asset Limits)."
+
+
+@pytest.mark.parametrize(
+    "source", [_POLICY_LIMITS, "See Policy 1205 – Lump Sums for the treatment."]
+)
+def test_see_policy_title_in_manual(source):
+    assert not _computations(source, MANUAL)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "The amount is See Policy 800 - Deductions 300.",
+        "The value of Policy 5000 - Loan Balance is counted.",
+        "See Policy value 800 - Deductions.",
+        "See Policy 800 - Asset 5.",
+        "See Policy 800 - 300.",
+        "See Policy 1,200 - Asset Limits.",
+        "Net income = See Policy 800 - Asset Limits.",
+    ],
+)
+def test_policy_arithmetic_stays(source):
+    assert _computations(source, MANUAL)
+
+
+@pytest.mark.parametrize("citation", [STATUTE, REGULATION])
+def test_see_policy_outside_manual(citation):
+    assert _computations(_POLICY_LIMITS, citation)

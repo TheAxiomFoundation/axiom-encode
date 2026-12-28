@@ -23988,8 +23988,10 @@ def _find_duplicate_upstream_executable_issues(
         repo_root,
         rulespec_dependency_roots=rulespec_dependency_roots,
     )
-    index = _rulespec_executable_index_for_roots(
-        tuple(str(root.resolve()) for root in candidate_roots)
+    index = _matching_executable_rules(
+        tuple(str(root.resolve()) for root in candidate_roots),
+        rules,
+        candidate=(prefix, repo_root, current_file),
     )
     if not index:
         return []
@@ -24115,10 +24117,105 @@ def _candidate_upstream_rulespec_roots(
     return tuple(unique)
 
 
+class _ExecutableText(NamedTuple):
+    content: str
+    words: frozenset[str]
+    escaped: bool
+
+
+@functools.cache
+def _executable_words(content: str) -> _ExecutableText:
+    """Share identical text and its ASCII words across overlapping root lists."""
+    words = frozenset(re.findall(r"[A-Za-z0-9_]+", content))
+    return _ExecutableText(content, words, "\\" in content)
+
+
+@dataclass(frozen=True)
+class _ListedModule:
+    root: Path
+    prefix: str
+    path: Path
+    symlink: bool
+    text: _ExecutableText
+
+    @functools.cached_property
+    def records(self) -> tuple[_IndexedExecutableRule, ...]:
+        """Resolve targets once per listing, even for frequently shared names."""
+        content = self.text.content
+        try:
+            facts = text_facts(content, _EXECUTABLE_RULE_FACTS)
+        except TextFactsUnavailable:
+            try:
+                payload = yaml.safe_load(content)
+            except (OSError, yaml.YAMLError, ValueError):
+                return ()
+            facts = _executable_rule_facts(content, ParseOutcome(payload, None))
+        return tuple(
+            _IndexedExecutableRule(
+                target=_canonical_rulespec_target(
+                    prefix=self.prefix,
+                    repo_root=self.root,
+                    rules_file=self.path,
+                    symbol=symbol,
+                ),
+                symbol=symbol,
+                signature=signature,
+                source_file=str(self.path.resolve()),
+            )
+            for symbol, signature in facts
+        )
+
+
+def _matching_executable_rules(
+    root_paths: tuple[str, ...],
+    rules: list[Any],
+    *,
+    candidate: tuple[str, Path, Path] | None = None,
+) -> tuple[_IndexedExecutableRule, ...]:
+    if not scan_cache_enabled():
+        return _rulespec_executable_index_for_roots(root_paths)
+
+    names = {
+        _rulespec_rule_name(rule)
+        for rule in rules
+        if _is_executable_rulespec_rule(rule)
+        and _rulespec_executable_signature(rule) is not None
+    }
+    if names and candidate is not None:
+        prefix, root, path = candidate
+        try:
+            _canonical_rulespec_target(
+                prefix=prefix, repo_root=root, rules_file=path, symbol=next(iter(names))
+            )
+        except ValueError:
+            # The caller rejects this path only when the full index has rules.
+            return _rulespec_executable_index_for_roots(root_paths)
+
+    # YAML scalar conversion can produce a name absent from the source.
+    parse_all = any(
+        name in {"True", "False", "nan", "inf"}
+        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+        for name in names
+    )
+    records = []
+    for module in _rulespec_executable_index_for_roots(root_paths, texts_only=True):
+        if (
+            not parse_all
+            and not module.symlink
+            and not module.text.escaped
+            and names.isdisjoint(module.text.words)
+        ):
+            continue
+        records.extend(rule for rule in module.records if rule.symbol in names)
+    return tuple(records)
+
+
 @functools.lru_cache(maxsize=64)
 def _rulespec_executable_index_for_roots(
     root_paths: tuple[str, ...],
-) -> tuple[_IndexedExecutableRule, ...]:
+    texts_only: bool = False,
+) -> tuple[_IndexedExecutableRule, ...] | tuple[_ListedModule, ...]:
+    modules: list[_ListedModule] = []
     records: list[_IndexedExecutableRule] = []
     for root_path in root_paths:
         root = Path(root_path)
@@ -24136,6 +24233,22 @@ def _rulespec_executable_index_for_roots(
             for rules_file in sorted(source_root.rglob("*.yaml")):
                 if rules_file.name.endswith(".test.yaml"):
                     continue
+                if texts_only:
+                    symlink = rules_file.is_symlink()
+                    try:
+                        content = rules_file.read_text()
+                    except (OSError, ValueError):
+                        continue
+                    modules.append(
+                        _ListedModule(
+                            root,
+                            prefix,
+                            rules_file,
+                            symlink,
+                            _executable_words(content),
+                        )
+                    )
+                    continue
                 if memoized and _index_executable_rules_in_file_memoized(
                     records,
                     rules_file=rules_file,
@@ -24143,10 +24256,12 @@ def _rulespec_executable_index_for_roots(
                     root=root,
                 ):
                     continue
-                # The unmemoized scan stays in this function, exactly as it
-                # was before the memo, so the parse runs at the same stack
-                # depth and a deeply nested module raises ``RecursionError``
-                # in the same cases with the memo on, off or absent.
+                # The unmemoized scan stays in this function, as it was before
+                # the memo, so this index parses at the same stack depth with
+                # the memo on or off. With the memo on, a check reads the
+                # listed texts first (``_matching_executable_rules``) and
+                # parses only the modules that can matter to it, at another
+                # depth, so ``RecursionError`` can differ from the memo off.
                 try:
                     payload = yaml.safe_load(rules_file.read_text())
                 except (OSError, yaml.YAMLError, ValueError):
@@ -24179,7 +24294,7 @@ def _rulespec_executable_index_for_roots(
                             source_file=str(rules_file.resolve()),
                         )
                     )
-    return tuple(records)
+    return tuple(modules) if texts_only else tuple(records)
 
 
 _EXECUTABLE_RULE_FACTS = "rulespec-executable-rule-facts"

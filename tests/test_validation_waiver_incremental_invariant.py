@@ -311,6 +311,7 @@ _FAR_EDITS = ("far_unrelated", "far_same_name", "far_duplicate", "far_drop_dupli
 # depths. The selector must never conclude "no pairs" from one of these.
 _ODD_EDITS = (
     "odd_deep",
+    "odd_deep_same_rules",
     "odd_nested_over_bound",
     "odd_huge",
     "odd_aliases",
@@ -326,18 +327,25 @@ def _odd_bytes(case: _RepositoryCase, edit: str) -> bytes:
     empty = b"format: rulespec/v1\nrules: []\n"
     copy = yaml.safe_dump(_far_payload(case, "copy"), sort_keys=False).encode()
 
-    def nested(levels: int) -> bytes:
+    def nested(levels: int, rules: bytes = b"rules: []\n") -> bytes:
         return (
             b"format: rulespec/v1\nmodule: {x: "
             + b"[" * (levels - 2)
             + b"]" * (levels - 2)
-            + b"}\nrules: []\n"
+            + b"}\n"
+            + rules
         )
 
     if edit == "odd_deep":
-        # Known-bad: the placement index parses this at a deeper stack than
-        # the selector and raises RecursionError for every waived module.
+        # Known-bad for a reader at a deeper stack than the selector. The
+        # text names no rule of a waived module, so the placement check does
+        # not parse it for any of them.
         return nested(472)
+    if edit == "odd_deep_same_rules":
+        # The same nesting with the rules of module 1, so the placement
+        # check parses it, at its deeper stack, for module 1.
+        rules = {"rules": _far_payload(case, "copy")["rules"]}
+        return nested(472, yaml.safe_dump(rules, sort_keys=False).encode())
     if edit == "odd_nested_over_bound":
         return nested(40)
     if edit == "odd_huge":
@@ -697,9 +705,11 @@ def _check_invariant(
             )
             _ODD_RESULTS[case.edit] = sorted(changed_verdicts)
             if case.edit == "odd_deep":
-                # The real index fails on it for every waiver that searches
-                # the federal jurisdiction.
-                assert changed_verdicts == set(waived_paths)
+                # The real check parses it for no waived module.
+                assert changed_verdicts == set()
+            if case.edit == "odd_deep_same_rules":
+                # The real check parses it for module 1 alone.
+                assert changed_verdicts == {case.module_path(1)}
         if case.edit in _FAR_EDITS:
             copied = case.module_path(1)
             assert selection.scope == with_base.scope == "incremental"

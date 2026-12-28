@@ -1279,5 +1279,13 @@ def test_the_reviewer_reads_the_form_and_its_questions(monkeypatch, step):
     assert place["reviewer_must_verify"] == QUESTIONS[step]
 
 
-def test_the_list_has_no_entry_of_this_kind_yet():
-    assert not [row for row in rr.load() if row["reading"] == "arithmetic_step"]
+def test_the_list_has_entries_of_this_kind_at_four_places_only():
+    """An entry for any other place needs a decision of its own."""
+
+    steps = [row for row in rr.load() if row["reading"] == "arithmetic_step"]
+    assert [(row["citation_path"], row["physical_start"]) for row in steps] == [
+        ("us/statute/26/32/a", 428),
+        ("us/statute/26/32/a", 576),
+        ("us/statute/26/32/i", 483),
+        ("us/statute/26/32/i", 912),
+    ]

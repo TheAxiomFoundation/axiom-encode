@@ -28,17 +28,18 @@ and assignment and each test runs in exactly one of them.
 That argument needs every shard to see the same collection and the same
 table, and each shard to run what it kept. So a shard publishes a report only
 when pytest exits 0 having run every test it kept. The report carries a
-digest of the collection and of the assignment computed from it. The
-``test (3.13)`` job in ``ci.yml`` runs ``check_reports``: it fails unless every
-shard published a report, the digests and totals agree, and the kept counts add
-up to the collected ones.
+digest of the collection and assignment, and one of the node ids that ran.
+The gates check the shard reports against a separate unfiltered collection.
+That collection assigns every node id by its real_engine marker first, then
+by time within its group. Even if all shards miss the same file, or two tests
+trade places across the marker boundary, the digests won't match.
 
-``ci_shard_seconds.json`` holds seconds per test file, and per test function
-for the slow ones. It only balances the shards; a stale or missing entry never
-drops a test. To refresh it, save the "Run tests" logs of a green run's shards
-and run::
+``ci_shard_seconds.json`` holds separate timings for ordinary and real_engine
+tests, which can share a file. A stale or missing entry never drops a test.
+To refresh each section, save that matrix's pytest step logs from a green
+run and replace the section with the output of::
 
-    python -m tests.ci_shards seconds shard-1.log shard-2.log ... > tests/ci_shard_seconds.json
+    python -m tests.ci_shards seconds shard-1.log shard-2.log ...
 
 No shard can be shorter than the slowest unit.
 """
@@ -52,11 +53,14 @@ import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
 SHARD_ENV = "AXIOM_ENCODE_TEST_SHARD"
 REPORT_ENV = "AXIOM_ENCODE_TEST_SHARD_REPORT"
+PLAN_ENV = "AXIOM_ENCODE_TEST_PLAN"
+JOBS = {"ordinary": "test", "real_engine": "real-engine"}
 SECONDS_PATH = Path(__file__).with_name("ci_shard_seconds.json")
 # Weight of a file the seconds table does not name yet. Most files take about a second.
 DEFAULT_FILE_MILLISECONDS = 1_000
@@ -69,6 +73,7 @@ SPLIT_FUNCTION_SECONDS = 180
 _SHARD = re.compile(r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2})")
 _REPORT = re.compile(
     r"([0-9]+)/([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9a-f]{64})"
+    r"(?::([0-9a-f]{64}):([0-9a-f]+))?"
 )
 _LOG_FILE_LINE = re.compile(r"(tests/\S+\.py) ([.sxXFE]+)\s*(?:\[\s*\d+%\])?")
 _LOG_MORE_LINE = re.compile(r"([.sxXFE]+)\s*(?:\[\s*\d+%\])?")
@@ -113,11 +118,18 @@ class Collected(NamedTuple):
     if it uses a module-scoped fixture, else ``"class"`` if it is a method that
     uses a class-scoped fixture, else ``None``. pytest builds one fixture
     closure per function, so all of a function's cases have the same scope.
+
+    ``whole`` keeps a function's cases together however slow it is. Every
+    real-engine function has it: two runners that list its values in another
+    order could otherwise give one case id to different values, run the same
+    value twice and never run the other, with equal digests. Ordinary functions
+    split only after a review (``REVIEWED_SPLITS`` in ``test_ci_shards.py``).
     """
 
     nodeid: str
     function: str
     scope: str | None = None
+    whole: bool = False
 
 
 def collected(item: Any) -> Collected:
@@ -139,12 +151,13 @@ def collected(item: Any) -> Collected:
         for name in getattr(callspec, "params", {})
         if name in arg_scopes
     }
+    whole = item.get_closest_marker("real_engine") is not None
     if "module" in scopes:
-        return Collected(item.nodeid, function, "module")
+        return Collected(item.nodeid, function, "module", whole)
     # A class-scoped fixture serves a function outside a class once per test.
     if "class" in scopes and getattr(item, "cls", None) is not None:
-        return Collected(item.nodeid, function, "class")
-    return Collected(item.nodeid, function)
+        return Collected(item.nodeid, function, "class", whole)
+    return Collected(item.nodeid, function, None, whole)
 
 
 def _file_of(unit: str) -> str:
@@ -175,8 +188,8 @@ def unit_for(
     is in the module's unit, since one of its class's tests may also use the
     module's fixture. One that uses a class-scoped fixture elsewhere is in its
     class's unit (``tests/x.py::TestK``). Otherwise the test is its own unit if
-    its function is parametrized and its entry reaches
-    ``SPLIT_FUNCTION_SECONDS``, and else its function is.
+    its function is parametrized, its entry reaches ``SPLIT_FUNCTION_SECONDS``
+    and it isn't kept ``whole``, and else its function is.
     """
     module = _file_of(test.nodeid)
     if test.scope == "module" or (test.scope == "class" and module in fixture_modules):
@@ -185,6 +198,7 @@ def unit_for(
         return test.function.rsplit("::", 1)[0]
     if (
         cases > 1
+        and not test.whole
         and _has_entry(test.function, seconds)
         and seconds[test.function] >= SPLIT_FUNCTION_SECONDS
     ):
@@ -277,8 +291,13 @@ def digest(
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()
 
 
-def load_seconds(path: Path = SECONDS_PATH) -> dict[str, float]:
-    table = json.loads(path.read_text(encoding="utf-8"))
+def load_seconds(
+    path: Path = SECONDS_PATH, *, group: str = "ordinary"
+) -> dict[str, float]:
+    try:
+        table = json.loads(path.read_text(encoding="utf-8"))[group]
+    except FileNotFoundError:
+        return {}  # The table only balances the shards; every test still has one.
     if not isinstance(table, dict) or not all(
         isinstance(key, str)
         and isinstance(value, int | float)
@@ -332,6 +351,136 @@ def report(
 ) -> str:
     """``k/N:units:kept units:tests:kept tests:collection digest``."""
     return f"{shard}/{shards}:{units}:{kept_units}:{cases}:{kept_cases}:{collection}"
+
+
+def stable_nodeid(nodeid: str) -> str:
+    # An ids=str parameter in test_reviewed_pr_admission includes a sentinel's
+    # address. It changes in each process, even for the same case.
+    return re.sub(r"<object object at 0x[0-9a-f]+>", "<object object>", nodeid)
+
+
+def node_digest(nodeids: Iterable[str]) -> str:
+    """Order doesn't matter, but replacing a test with a repeat must change the digest."""
+    result = hashlib.sha256()
+    for nodeid in sorted(map(stable_nodeid, nodeids)):
+        result.update((json.dumps(nodeid) + "\n").encode())
+    return result.hexdigest()
+
+
+@cache
+def suite_files() -> tuple[str, ...]:
+    """Every test file in the checkout, by the names pytest collects."""
+    return files_under(Path(__file__).resolve().parent)
+
+
+def files_under(tests: Path) -> tuple[str, ...]:
+    found = {*tests.rglob("test_*.py"), *tests.rglob("*_test.py")}
+    return tuple(sorted(path.relative_to(tests.parent).as_posix() for path in found))
+
+
+def files_mask(nodeids: Iterable[str]) -> str:
+    """The suite files these tests are in, as one hex number: bit i is file i.
+
+    A job output has little room, and the gate has the same checkout, so it can
+    turn the bits back into names.
+    """
+    held = {_file_of(nodeid) for nodeid in nodeids}
+    return f"{sum(1 << i for i, file in enumerate(suite_files()) if file in held):x}"
+
+
+def _held(files: Mapping[str, str], group: str) -> set[str]:
+    mask = int(files[group], 16)
+    return {file for i, file in enumerate(suite_files()) if mask >> i & 1}
+
+
+def plan_for(
+    tests: Sequence[Collected], shards: int, seconds: Mapping[str, float]
+) -> list[str]:
+    """Each shard's expected node ids, computed without the shard's keep filter."""
+    assignment = assign(tests, seconds, shards)
+    by_shard: list[list[str]] = [[] for _ in range(shards)]
+    for test, unit in zip(tests, units_for(tests, seconds), strict=True):
+        by_shard[assignment[unit] - 1].append(test.nodeid)
+    return [node_digest(nodes) for nodes in by_shard]
+
+
+def collection_plan(items: Sequence[Any], jobs: Mapping[str, Any]) -> dict[str, Any]:
+    """The workflow matrices determine the number of reports each gate needs."""
+    groups: dict[str, list[Collected]] = {group: [] for group in JOBS}
+    seen = set()
+    for item in items:
+        nodeid = stable_nodeid(item.nodeid)
+        if nodeid in seen:
+            raise ValueError(f"collected twice: {item.nodeid}")
+        seen.add(nodeid)
+        marked = item.get_closest_marker("real_engine") is not None
+        groups["real_engine" if marked else "ordinary"].append(collected(item))
+
+    plan: dict[str, Any] = {
+        "files": {
+            group: files_mask(test.nodeid for test in tests)
+            for group, tests in groups.items()
+        }
+    }
+    for group, job_id in JOBS.items():
+        job = jobs[job_id]
+        shards = job["strategy"]["matrix"]["shard"]
+        # GitHub requires static output names even for a matrix.
+        outputs = {
+            f"shard_{i}": f"${{{{ steps.tests.outputs.shard_{i} }}}}" for i in shards
+        }
+        if shards != list(range(1, len(shards) + 1)) or job["outputs"] != outputs:
+            raise ValueError(f"{group} matrix and shard outputs must agree")
+        plan[group] = plan_for(groups[group], len(shards), load_seconds(group=group))
+    return plan
+
+
+def check_gate(group: str, plan: str, outputs: str) -> list[str]:
+    """Match each completed shard to the independent collection, including its marker."""
+    try:
+        expected = json.loads(plan)[group]
+        files = {job: json.loads(plan)["files"][job] for job in JOBS}
+        held = {job: _held(files, job) for job in JOBS}
+    except (ValueError, KeyError, TypeError):
+        return [f"{group} has no valid collection plan"]
+    if not isinstance(expected, list) or not expected:
+        return [f"{group} has no valid collection plan"]
+    # The plan alone shows these, so a missing report can't hide them.
+    problems = [
+        f"has no test in any group from {file}"
+        for file in suite_files()
+        if not any(file in names for names in held.values())
+    ]
+    problems += _report_problems(expected, held[group], outputs)
+    return [f"{group} {problem}" for problem in problems]
+
+
+def _report_problems(expected: list[str], held: set[str], outputs: str) -> list[str]:
+    try:
+        reports = json.loads(outputs)
+    except (ValueError, TypeError):
+        return ["has no valid reports"]
+    if not isinstance(reports, dict):
+        return ["has no valid reports"]
+    keys = [f"shard_{i}" for i in range(1, len(expected) + 1)]
+    if reports.keys() != set(keys):
+        return [f"expected {keys}, got {sorted(reports)}"]
+    if not all(isinstance(value, str) for value in reports.values()):
+        return ["published an invalid report"]
+    problems = check_reports([reports[key] for key in keys])
+    matches = [_REPORT.fullmatch(reports[key]) for key in keys]
+    # A shard without a report is named above, and its files can't be told apart.
+    if all(match and match[9] for match in matches):
+        ran = set().union(
+            *(_held({"ran": match[9]}, "ran") for match in matches if match)
+        )
+        problems += [f"shards ran no test from {file}" for file in sorted(held - ran)]
+    for key, match, wanted in zip(keys, matches, expected, strict=True):
+        if match and (not match[8] or match[8] != wanted):
+            problems.append(
+                f"{key} ran different tests than the unfiltered collection assigned"
+            )
+    return problems
 
 
 def check_reports(reports: Sequence[str]) -> list[str]:
@@ -427,6 +576,13 @@ def seconds_from_logs(logs: Iterable[str]) -> dict[str, float]:
 
 
 def main(argv: Sequence[str]) -> int:
+    if len(argv) == 4 and argv[0] == "gate" and argv[1] in JOBS:
+        problems = check_gate(argv[1], argv[2], argv[3])
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        if not problems:
+            print(f"all {argv[1]} shards matched the unfiltered collection")
+        return 1 if problems else 0
     if len(argv) >= 2 and argv[0] == "seconds":
         logs = [
             Path(name).read_text(encoding="utf-8", errors="replace")
@@ -445,7 +601,7 @@ def main(argv: Sequence[str]) -> int:
             )
         return 1 if problems else 0
     print(
-        "usage: python -m tests.ci_shards (seconds LOG... | check REPORT...)",
+        "usage: python -m tests.ci_shards (seconds LOG... | check REPORT... | gate GROUP PLAN OUTPUTS)",
         file=sys.stderr,
     )
     return 2

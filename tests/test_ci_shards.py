@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import random
 import re
 import subprocess
 import sys
 from collections import Counter
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -430,6 +432,21 @@ def test_gate_rejects_no_shards_and_an_empty_suite():
     ]
     assert ci_shards.check_reports([f"1/1:1:2:1:1:{empty}"]) != []
 
+    # A process-local address can change, but a different case or a collision
+    # must never look like the same test running once.
+    first = "tests/a.py::test_x[event-<object object at 0x123>]"
+    other = first.replace("0x123", "0x456")
+    assert ci_shards.node_digest([first]) == ci_shards.node_digest([other])
+    assert ci_shards.node_digest([first]) != ci_shards.node_digest(
+        [other.replace("event", "status")]
+    )
+    assert ci_shards.stable_nodeid("test_x[0x123]") == "test_x[0x123]"
+    with pytest.raises(ValueError, match="collected twice"):
+        ci_shards.collection_plan(
+            [_Item(node, node.split("::")[1], "test_x", []) for node in (first, other)],
+            CI["jobs"],
+        )
+
 
 @pytest.mark.parametrize(
     "value,expected",
@@ -506,7 +523,7 @@ def test_this_sessions_real_tests_split_without_loss(request):
     # pytest builds one fixture closure per function: its cases share a scope.
     scopes = {(test.function, test.scope) for test in tests}
     assert len(scopes) == len({test.function for test in tests})
-    for shards in (1, 2, 8):
+    for shards in (1, 2, 8, len(CI["jobs"]["test"]["strategy"]["matrix"]["shard"])):
         selections = [
             ci_shards.select(tests, shard, shards, seconds)
             for shard in range(1, shards + 1)
@@ -514,6 +531,12 @@ def test_this_sessions_real_tests_split_without_loss(request):
         kept_by = [sum(keep[i] for keep, _ in selections) for i in range(len(tests))]
         assert kept_by == [1] * len(tests)
         assert ci_shards.check_reports([report for _, report in selections]) == []
+        assert ci_shards.plan_for(tests, shards, seconds) == [
+            ci_shards.node_digest(
+                test.nodeid for test, kept in zip(tests, keep, strict=True) if kept
+            )
+            for keep, _ in selections
+        ]
 
 
 # Functions the committed table splits into their cases. A case is known by its
@@ -552,6 +575,13 @@ class _Scope:
 class _Item:
     """What ``collected`` reads from a pytest item."""
 
+    marked = False
+
+    def get_closest_marker(self, name):
+        return (
+            pytest.mark.real_engine if name == "real_engine" and self.marked else None
+        )
+
     def __init__(self, nodeid, name, originalname, scopes, cls=None) -> None:
         self.nodeid = nodeid
         self.name = name
@@ -565,6 +595,30 @@ class _Item:
             }
 
         self._fixtureinfo = _Info()
+
+
+@pytest.mark.parametrize("engine", [True, False])
+def test_an_engine_function_is_never_split_across_groups(engine):
+    # Two runners list the same two values in opposite order, so the case ids
+    # by position swap. Split, each runner could run value A, and none value B.
+    function = "tests/test_engine.py::test_slow"
+    seconds = {"tests/test_engine.py": 400, function: 400}
+
+    def values_run(shard, order):
+        items = []
+        for case_id, value in zip(("first", "second"), order, strict=True):
+            item = _Item(
+                f"{function}[{case_id}]", f"test_slow[{case_id}]", "test_slow", []
+            )
+            item.marked = engine
+            items.append((item, value))
+        tests = [ci_shards.collected(item) for item, _ in items]
+        keep, _ = ci_shards.select(tests, shard, 2, seconds)
+        return [value for (_, value), kept in zip(items, keep, strict=True) if kept]
+
+    ran = values_run(1, "AB") + values_run(2, "BA")
+    # An ordinary function shows the danger, so only reviewed ones may split.
+    assert sorted(ran) == (["A", "B"] if engine else ["A", "A"])
 
 
 @pytest.mark.parametrize(
@@ -889,12 +943,12 @@ def test_conftest_refuses_a_malformed_shard(tmp_path):
 
 
 def test_seconds_table_names_test_files_and_functions():
-    table = ci_shards.load_seconds()
-
-    assert table
-    assert all(re.fullmatch(r"tests/[\w/]+\.py(::\S+)?", entry) for entry in table)
-    # Every function entry sits beside its file's entry, which bounds it.
-    assert all(entry.split("::", 1)[0] in table for entry in table)
+    for group in ("ordinary", "real_engine"):
+        table = ci_shards.load_seconds(group=group)
+        assert table
+        assert all(re.fullmatch(r"tests/[\w/]+\.py(::\S+)?", entry) for entry in table)
+        # Every function entry sits beside its file's entry, which bounds it.
+        assert all(entry.split("::", 1)[0] in table for entry in table)
 
 
 def test_seconds_come_from_a_run_tests_log():
@@ -968,10 +1022,13 @@ _DRAFT_MESSAGE = (
 def _rendered_names(job_id: str, job: dict) -> set[str]:
     """Every check name a job can produce, over all its matrix combinations."""
     matrix = job.get("strategy", {}).get("matrix", {})
+    combinations = list(itertools.product(*matrix.values()))
     names = set()
-    for values in itertools.product(*matrix.values()):
+    for values in combinations:
         if "name" in job:
-            name = job["name"]
+            name = job["name"].replace(
+                "${{ strategy.job-total }}", str(len(combinations))
+            )
             for key, value in zip(matrix, values, strict=True):
                 name = name.replace(f"${{{{ matrix.{key} }}}}", str(value))
         elif values:
@@ -991,24 +1048,30 @@ def test_rendered_names_follow_github():
     assert _rendered_names(
         "test", {**matrix, "name": "t ${{ matrix.os }} (${{ matrix.python-version }})"}
     ) == {"t a (3.13)", "t b (3.13)"}
+    assert _rendered_names(
+        "test", {**matrix, "name": "t ${{ matrix.os }} of ${{ strategy.job-total }}"}
+    ) == {"t a of 2", "t b of 2"}
     # What this workflow's serial test job was called, and the gate is called now.
     assert _rendered_names(
         "test", {"strategy": {"matrix": {"python-version": ["3.13"]}}}
     ) == {_GATE_NAME}
 
 
-def test_workflow_runs_every_shard_and_reports_each():
-    job = CI["jobs"]["test"]
+def _check_matrix(job_id: str) -> dict:
+    job = CI["jobs"][job_id]
     shards = job["strategy"]["matrix"]["shard"]
     (run_tests,) = [step for step in job["steps"] if step.get("id") == "tests"]
 
     assert shards == list(range(1, len(shards) + 1)) and len(shards) >= 2
     # No include or exclude that could drop a shard, and no way to pass on failure.
+    matrix = {"shard": shards}
+    if job_id == "test":
+        matrix["python-version"] = ["3.13"]
     assert job["strategy"] == {
         "fail-fast": False,
-        "matrix": {"python-version": ["3.13"], "shard": shards},
+        "matrix": matrix,
     }
-    assert job.keys() == {
+    keys = {
         "name",
         "needs",
         "if",
@@ -1018,13 +1081,49 @@ def test_workflow_runs_every_shard_and_reports_each():
         "outputs",
         "steps",
     }
+    if job_id == "real-engine":
+        keys.update({"env", "timeout-minutes"})
+        assert job["timeout-minutes"] == 75
+        assert job["env"].keys() == {
+            "AXIOM_RULES_ENGINE_REF",
+            "AXIOM_PROGRAM_RULES_ENGINE_REF",
+            "AXIOM_COMPOSE_REF",
+            "AXIOM_ASSEMBLED_COMPOSE_REF",
+        }
+        assert all(re.fullmatch("[0-9a-f]{40}", pin) for pin in job["env"].values())
+    assert job.keys() == keys
     assert job["needs"] == ["bump-proof"]
     assert job["if"] == _SUITE_RUN
+    assert job["outputs"] == {
+        f"shard_{shard}": f"${{{{ steps.tests.outputs.shard_{shard} }}}}"
+        for shard in shards
+    }
+    # A stalled fetch gives up after two minutes, and checkout fetches again.
+    checkout = job["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["env"] == {
+        "GIT_HTTP_LOW_SPEED_LIMIT": 1000,
+        "GIT_HTTP_LOW_SPEED_TIME": 120,
+    }
+    # No other step may see the variable: a pytest run there would be cut down too.
+    assert all(
+        "env" not in step
+        for step in job["steps"]
+        if step is not run_tests and step is not checkout
+    )
+    assert "env" not in CI
+    assert run_tests is job["steps"][-1]
+    return run_tests
+
+
+def test_workflow_runs_every_shard_and_reports_each():
+    run_tests = _check_matrix("test")
+    spec = "${{ matrix.shard }}/${{ strategy.job-total }}"
     assert run_tests == {
         "name": "Run tests",
         "id": "tests",
         "env": {
-            ci_shards.SHARD_ENV: f"${{{{ matrix.shard }}}}/{len(shards)}",
+            ci_shards.SHARD_ENV: spec,
             # Only a bump pull request runs the version guard test (#2048).
             "AXIOM_ENCODE_REQUIRE_VERSION_BUMP": (
                 "${{ startsWith(github.head_ref, 'automation/encoder-version-') "
@@ -1040,35 +1139,68 @@ def test_workflow_runs_every_shard_and_reports_each():
             'cat "$RUNNER_TEMP/shard-report" >> "$GITHUB_OUTPUT"\n'
         ),
     }
-    assert job["outputs"] == {
-        f"shard_{shard}": f"${{{{ steps.tests.outputs.shard_{shard} }}}}"
-        for shard in shards
+    assert _check_matrix("real-engine") == {
+        "name": "Run real-engine tests",
+        "id": "tests",
+        "env": {
+            ci_shards.SHARD_ENV: spec,
+            "AXIOM_REQUIRE_REAL_ENGINE": "1",
+            "AXIOM_RULES_ENGINE_ROOT": "${{ runner.temp }}/axiom-rules-engine",
+            "AXIOM_PROGRAM_RULES_ENGINE_ROOT": "${{ runner.temp }}/axiom-program-rules-engine",
+            "AXIOM_COMPOSE_EXECUTABLE": "${{ runner.temp }}/axiom-compose-launcher",
+            "AXIOM_COMPOSE_CHECKOUT": "${{ runner.temp }}/axiom-compose",
+            "AXIOM_ASSEMBLED_COMPOSE_EXECUTABLE": "${{ runner.temp }}/axiom-assembled-compose-launcher",
+            "AXIOM_ASSEMBLED_COMPOSE_CHECKOUT": "${{ runner.temp }}/axiom-assembled-compose",
+        },
+        "run": (
+            "set -e\n"
+            f'export {ci_shards.REPORT_ENV}="$RUNNER_TEMP/shard-report"\n'
+            ".venv/bin/pytest --durations=200 --durations-min=5 -m real_engine tests/\n"
+            'cat "$RUNNER_TEMP/shard-report" >> "$GITHUB_OUTPUT"\n'
+        ),
     }
-    # No other step may see the variable: a pytest run there would be cut down too.
-    assert all("env" not in step for step in job["steps"] if step is not run_tests)
-    assert "env" not in CI
+
+
+_ENGINE_GATE_RUN = f"${{{{ always() && ({_FULL_RUN}) && !({_PROVEN_BUMP}) }}}}"
 
 
 def test_required_check_is_the_gate_over_all_shards():
     shards = CI["jobs"]["test"]["strategy"]["matrix"]["shard"]
+    groups = CI["jobs"]["real-engine"]["strategy"]["matrix"]["shard"]
     gate = CI["jobs"]["test-gate"]
+    engine_gate = CI["jobs"]["real-engine-gate"]
 
-    # Branch protection requires this exact name, and only the gate may carry it.
+    # Branch protection requires these exact names, and only the gates may carry them.
     assert gate["name"] == _GATE_NAME
+    assert engine_gate["name"] == "real-engine"
     for key, job in CI["jobs"].items():
         if key != "test-gate":
             assert _GATE_NAME not in _rendered_names(key, job), key
+        if key != "real-engine-gate":
+            assert "real-engine" not in _rendered_names(key, job), key
     assert _rendered_names("test", CI["jobs"]["test"]) == {
         f"test shard {shard} of {len(shards)} (3.13)" for shard in shards
+    }
+    assert _rendered_names("real-engine", CI["jobs"]["real-engine"]) == {
+        f"real-engine group {group} of {len(groups)}" for group in groups
     }
     # A job whose needs failed is skipped, and a skipped required check passes.
     # Nothing here may let the gate pass after a failure either.
     assert gate.keys() == {"name", "if", "needs", "runs-on", "steps"}
     assert gate["if"] == "always()"
+    assert engine_gate.keys() == gate.keys()
+    assert engine_gate["if"] == _ENGINE_GATE_RUN
+    assert engine_gate["needs"] == ["bump-proof", "real-engine", "locked-builds"]
     # real-engine and locked-builds too, so a passing gate means both passed in
     # its run. locked-builds (scripts/check_locked_builds.py) is one result for
     # both of its Python legs.
-    assert gate["needs"] == ["bump-proof", "test", "real-engine", "locked-builds"]
+    assert gate["needs"] == [
+        "bump-proof",
+        "test",
+        "real-engine",
+        "real-engine-gate",
+        "locked-builds",
+    ]
     locked_builds = CI["jobs"]["locked-builds"]
     assert _rendered_names("locked-builds", locked_builds) == {
         "locked builds (3.13)",
@@ -1082,49 +1214,94 @@ def test_required_check_is_the_gate_over_all_shards():
     assert [
         step["id"] for step in locked_builds["steps"] if "continue-on-error" in step
     ] == ["uv-try-1", "uv-try-2"]
+    assert locked_builds["outputs"] == {"plan": "${{ steps.collect.outputs.plan }}"}
+    assert (
+        locked_builds["steps"][-3]["name"] == "Check the environment is the locked set"
+    )
+    assert locked_builds["steps"][-2] == {
+        "name": "Collect the full suite before marker selection",
+        "id": "collect",
+        "if": "matrix.python-version == '3.13'",
+        "run": (
+            f'export {ci_shards.PLAN_ENV}="$GITHUB_OUTPUT"\n'
+            "if ! .venv/bin/pytest --collect-only -q -o addopts='' tests/ "
+            '> "$RUNNER_TEMP/collection.txt"; then\n'
+            '  tail -100 "$RUNNER_TEMP/collection.txt"\n'
+            "  exit 1\n"
+            "fi\n"
+        ),
+    }
     assert locked_builds["steps"][-1] == {
         "name": "Build every locked source against the locked build backends",
         "run": ".venv/bin/python scripts/check_locked_builds.py",
     }
     checkout, check = gate["steps"]
     assert checkout.keys() == {"uses"}
+    engine_checkout, engine_check = engine_gate["steps"]
+    assert engine_checkout == checkout
+    assert engine_check == {
+        "name": "Check every engine group passed and every marked test ran once",
+        "env": {
+            "REAL_ENGINE_RESULT": "${{ needs.real-engine.result }}",
+            "PLAN": "${{ needs.locked-builds.outputs.plan }}",
+            "REPORTS": "${{ toJSON(needs.real-engine.outputs) }}",
+        },
+        "run": (
+            "failed=0\n"
+            'if [ "$REAL_ENGINE_RESULT" != "success" ]; then\n'
+            "  echo \"error: the real-engine groups finished as '$REAL_ENGINE_RESULT'\" >&2\n"
+            "  failed=1\n"
+            "fi\n"
+            'python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$REPORTS" || failed=1\n'
+            'exit "$failed"\n'
+        ),
+    }
     assert check.keys() == {"name", "env", "run"}
+    assert check["name"] == "Check the suite passed and every test ran once"
     assert check["env"] == {
         "SHARDS_RESULT": "${{ needs.test.result }}",
         "REAL_ENGINE_RESULT": "${{ needs.real-engine.result }}",
+        "ENGINE_GATE_RESULT": "${{ needs.real-engine-gate.result }}",
         "LOCKED_BUILDS_RESULT": "${{ needs.locked-builds.result }}",
         "BUMP_PROOF_RESULT": "${{ needs.bump-proof.result }}",
         "BUMP_PROOF_SHORT": "${{ needs.bump-proof.outputs.short }}",
         "DRAFT_PULL_REQUEST": f"${{{{ {_DRAFT_RUN} }}}}",
-        **{
-            f"SHARD_{shard}": f"${{{{ needs.test.outputs.shard_{shard} }}}}"
-            for shard in shards
-        },
+        "PLAN": "${{ needs.locked-builds.outputs.plan }}",
+        "REPORTS": "${{ toJSON(needs.test.outputs) }}",
+        "ENGINE_REPORTS": "${{ toJSON(needs.real-engine.outputs) }}",
     }
-    arguments = " ".join(f'"$SHARD_{shard}"' for shard in shards)
     # DRAFT_PULL_REQUEST only adds a message: the gate fails either way.
     assert " ".join(check["run"].replace("\\\n", " ").split()) == (
         "# A proven version bump pull request: the suite jobs must all have "
         "# skipped, and the merge queue runs them on the tree that lands. "
         'if [ "$BUMP_PROOF_RESULT" = "success" ] && [ "$BUMP_PROOF_SHORT" = "true" ]; then '
         'if [ "$SHARDS_RESULT" = "skipped" ] && [ "$REAL_ENGINE_RESULT" = "skipped" ] '
+        '&& [ "$ENGINE_GATE_RESULT" = "skipped" ] '
         '&& [ "$LOCKED_BUILDS_RESULT" = "skipped" ]; then '
         'echo "::notice::version bump pull request proven; the merge queue runs the full suite" '
         "exit 0 fi "
         'echo "error: a proven bump pull request ran suite jobs '
-        "('$SHARDS_RESULT', '$REAL_ENGINE_RESULT', '$LOCKED_BUILDS_RESULT')\" >&2 "
+        "('$SHARDS_RESULT', '$REAL_ENGINE_RESULT', '$ENGINE_GATE_RESULT', "
+        "'$LOCKED_BUILDS_RESULT')\" >&2 "
         "exit 1 fi "
+        "failed=0 "
         'if [ "$SHARDS_RESULT" != "success" ] || '
         '[ "$REAL_ENGINE_RESULT" != "success" ] || '
+        '[ "$ENGINE_GATE_RESULT" != "success" ] || '
         '[ "$LOCKED_BUILDS_RESULT" != "success" ]; then '
         'if [ "$DRAFT_PULL_REQUEST" = "true" ]; then '
         f'echo "::error::{_DRAFT_MESSAGE}" '
         "fi "
         "echo \"error: the test shards finished as '$SHARDS_RESULT', "
-        "real-engine as '$REAL_ENGINE_RESULT' and the locked builds as "
+        "real-engine as '$REAL_ENGINE_RESULT', its gate as '$ENGINE_GATE_RESULT' "
+        "and the locked builds as "
         "'$LOCKED_BUILDS_RESULT'\" >&2 "
-        "exit 1 fi "
-        f"python3 -I tests/ci_shards.py check {arguments}"
+        "failed=1 fi "
+        "# Compare even after a failed job, so that one failure can't hide "
+        "# another. locked-builds can publish its plan and then fail. "
+        'python3 -I tests/ci_shards.py gate ordinary "$PLAN" "$REPORTS" || failed=1 '
+        'python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$ENGINE_REPORTS" || failed=1 '
+        'exit "$failed"'
     )
 
 
@@ -1142,8 +1319,11 @@ def test_concurrency_groups_sit_on_the_jobs_that_do_the_work():
     legs = "${{ matrix.python-version }}-${{ matrix.shard }}"
     assert "concurrency" not in CI
     assert "concurrency" not in CI["jobs"]["test-gate"]
+    assert "concurrency" not in CI["jobs"]["real-engine-gate"]
     assert all(
-        "concurrency" in job for key, job in CI["jobs"].items() if key != "test-gate"
+        "concurrency" in job
+        for key, job in CI["jobs"].items()
+        if key not in {"test-gate", "real-engine-gate"}
     )
     assert {
         key: job["concurrency"]
@@ -1157,7 +1337,7 @@ def test_concurrency_groups_sit_on_the_jobs_that_do_the_work():
         for key, group in {
             "bump-proof": "bump-proof",
             "test": f"test-{legs}",
-            "real-engine": "real-engine",
+            "real-engine": "real-engine-${{ matrix.shard }}",
             "locked-builds": "locked-builds-${{ matrix.python-version }}",
             "quick-tests": "quick-tests",
             "lint": "lint",
@@ -1208,7 +1388,7 @@ _EVENTS = {
 
 def _evaluate(expression: str, context: dict) -> object:
     """A GitHub expression made of ``==``, ``!=``, ``!``, ``&&``, ``||``,
-    parentheses, ``cancelled()``, ``startsWith(a, b)``, context names and string
+    parentheses, ``cancelled()``, ``always()``, ``startsWith(a, b)``, names and string
     literals, optionally inside ``${{ }}``, evaluated as GitHub does for these
     operators (a missing context value is null; ``==``, ``!=`` and
     ``startsWith`` ignore case, so every string is compared in lower case)."""
@@ -1220,12 +1400,15 @@ def _evaluate(expression: str, context: dict) -> object:
         for name, value in {**_NO_BUMP_PROOF, **context}.items()
     }
     tokens = re.findall(
-        r"'[^']*'|cancelled\(\)|[A-Za-z_][\w.\-]*[\w]|==|!=|&&|\|\||!|\S", expression
+        r"'[^']*'|(?:always|cancelled)\(\)|[A-Za-z_][\w.\-]*[\w]|==|!=|&&|\|\||!|\S",
+        expression,
     )
     python = []
     for token in tokens:
         if token == "cancelled()":
             python.append("context['cancelled']")
+        elif token == "always()":
+            python.append("True")
         elif token == "startsWith":
             python.append("starts_with")
         elif token in context:
@@ -1298,11 +1481,13 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
     assert "if" not in jobs["replay-benchmark"]
     # The gate runs on every event; nothing about drafts may skip it.
     assert jobs["test-gate"]["if"] == "always()"
+    assert jobs["real-engine-gate"]["if"] == _ENGINE_GATE_RUN
     assert jobs.keys() == {
         "bump-proof",
         "test",
         "test-gate",
         "real-engine",
+        "real-engine-gate",
         "locked-builds",
         "quick-tests",
         "lint",
@@ -1314,6 +1499,7 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
             "shards, real-engine and locked builds": bool(
                 _evaluate(_SUITE_RUN, context)
             ),
+            "real-engine gate": bool(_evaluate(_ENGINE_GATE_RUN, context)),
             "bump proof": bool(_evaluate(_BUMP_PROOF_RUN, context)),
             "quick tests": bool(_evaluate(_DRAFT_RUN, context)),
             "gate says draft": _evaluate(_DRAFT_RUN, context) is True,
@@ -1322,6 +1508,7 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
     }
     full = {
         "shards, real-engine and locked builds": True,
+        "real-engine gate": True,
         "bump proof": False,
         "quick tests": False,
         "gate says draft": False,
@@ -1332,6 +1519,7 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
         "merge queue": full,
         "draft pull request": {
             "shards, real-engine and locked builds": False,
+            "real-engine gate": False,
             "bump proof": False,
             "quick tests": True,
             "gate says draft": True,
@@ -1349,20 +1537,32 @@ def _run_gate(
     shards_result,
     real_engine_result,
     draft,
-    reports=("",) * 8,
+    reports=(),
     locked_builds_result="success",
     bump_proof_result="skipped",
     bump_proof_short="",
+    engine_reports=None,
+    engine_gate_result=None,
+    plan=None,
 ):
     environment = {
         "PATH": environment_variable("PATH"),
         "SHARDS_RESULT": shards_result,
         "REAL_ENGINE_RESULT": real_engine_result,
+        "ENGINE_GATE_RESULT": real_engine_result
+        if engine_gate_result is None
+        else engine_gate_result,
         "LOCKED_BUILDS_RESULT": locked_builds_result,
         "BUMP_PROOF_RESULT": bump_proof_result,
         "BUMP_PROOF_SHORT": bump_proof_short,
         "DRAFT_PULL_REQUEST": draft,
-        **{f"SHARD_{shard}": report for shard, report in enumerate(reports, 1)},
+        "PLAN": json.dumps(_gate_plan() if plan is None else plan),
+        "REPORTS": _outputs(reports),
+        "ENGINE_REPORTS": _outputs(
+            _agreeing_reports("real_engine")
+            if engine_reports is None
+            else engine_reports
+        ),
     }
     return subprocess.run(
         ["bash", "-e", "-c", _gate_script()],
@@ -1374,11 +1574,70 @@ def _run_gate(
     )
 
 
-def _agreeing_reports() -> list[str]:
-    tests = _tests(
-        {"tests/test_a.py::test_x": (3, ""), "tests/test_b.py::test_y": (9, "")}
+def _outputs(reports):
+    return json.dumps(
+        {f"shard_{shard}": report for shard, report in enumerate(reports, 1)}
     )
-    return [ci_shards.select(tests, shard, 8, {})[1] for shard in range(1, 9)]
+
+
+def _gate_tests(group):
+    # Leave enough work for every shard even if a whole file goes missing.
+    # Real files, because the gate looks for every test file in the checkout.
+    count = len(CI["jobs"][ci_shards.JOBS[group]]["strategy"]["matrix"]["shard"])
+    first, second, third, *rest = _gate_files(group)
+    return _tests(
+        {
+            f"{first}::test_x": (3, ""),
+            f"{second}::test_y": (9, ""),
+            **{f"{third}::test_{i}": (1, "") for i in range(count)},
+            **{f"{file}::test_z": (1, "") for file in rest},
+        }
+    )
+
+
+def _gate_files(group):
+    files = ci_shards.suite_files()
+    return files[:3] if group == "real_engine" else files[3:]
+
+
+@cache
+def _gate_plan(without=None):
+    items = []
+    for group in ("ordinary", "real_engine"):
+        for test in _gate_tests(group):
+            if without is not None and test.nodeid.startswith(f"{without}::"):
+                continue
+            item = _Item(
+                test.nodeid,
+                test.nodeid.split("::")[1],
+                test.function.split("::")[1],
+                [],
+            )
+            item.marked = group == "real_engine"
+            items.append(item)
+    with pytest.raises(ValueError, match="collected twice"):
+        ci_shards.collection_plan([*items, items[0]], CI["jobs"])
+    for job_id in ci_shards.JOBS.values():
+        jobs = CI["jobs"]
+        job = {**jobs[job_id], "outputs": {"shard_1": "wrong"}}
+        with pytest.raises(ValueError, match="matrix and shard outputs"):
+            ci_shards.collection_plan(items, {**jobs, job_id: job})
+    return ci_shards.collection_plan(items, CI["jobs"])
+
+
+def _agreeing_reports(group="ordinary", tests=None):
+    tests = _gate_tests(group) if tests is None else tests
+    shards = CI["jobs"][ci_shards.JOBS[group]]["strategy"]["matrix"]["shard"]
+    reports = []
+    for shard in shards:
+        keep, summary = ci_shards.select(
+            tests, shard, len(shards), ci_shards.load_seconds(group=group)
+        )
+        ran = [test.nodeid for test, kept in zip(tests, keep, strict=True) if kept]
+        reports.append(
+            f"{summary}:{ci_shards.node_digest(ran)}:{ci_shards.files_mask(ran)}"
+        )
+    return reports
 
 
 @pytest.mark.parametrize(
@@ -1408,7 +1667,7 @@ def test_gate_fails_unless_every_job_passed_and_reported(
     # Agreeing reports, so only the job results can fail the gate, except in
     # the last case, which has none.
     reports = (
-        ("",) * 8
+        ("",) * len(_agreeing_reports())
         if (shards_result, real_engine_result, locked_builds_result) == ("success",) * 3
         else _agreeing_reports()
     )
@@ -1433,6 +1692,227 @@ def test_gate_passes_when_every_job_passed_and_the_reports_agree():
     result = _run_gate("success", "success", "false", _agreeing_reports())
 
     assert result.returncode == 0, result.stderr
+    assert _run_engine_gate("success", _agreeing_reports("real_engine")).returncode == 0
+    assert (
+        _run_gate(
+            "success", "success", "false", _agreeing_reports(), plan={}
+        ).returncode
+        == 1
+    )
+    for group in ("ordinary", "real_engine"):
+        _check_incomplete_reports(group)
+        _check_file_missing_from_every_shard(group)
+    for status in ("failure", "cancelled", "skipped", ""):
+        for key in ("shards_result", "real_engine_result", "engine_gate_result"):
+            results = dict(
+                shards_result="success",
+                real_engine_result="success",
+                engine_gate_result="success",
+            )
+            results[key] = status
+            refused = _run_gate(**results, draft="false", reports=_agreeing_reports())
+            assert refused.returncode == 1, (key, status)
+        assert (
+            _run_engine_gate(status, _agreeing_reports("real_engine")).returncode == 1
+        )
+
+
+def _run_engine_gate(status, reports, plan=None):
+    return subprocess.run(
+        ["bash", "-e", "-c", CI["jobs"]["real-engine-gate"]["steps"][-1]["run"]],
+        cwd=ROOT,
+        env=Names(
+            {
+                "PATH": environment_variable("PATH"),
+                "REAL_ENGINE_RESULT": status,
+                "PLAN": json.dumps(_gate_plan() if plan is None else plan),
+                "REPORTS": _outputs(reports),
+            }
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _check_incomplete_reports(group):
+    good = _agreeing_reports(group)
+    tests = _gate_tests(group)
+    plan = json.dumps(_gate_plan())
+    # Missing, duplicated, crashed (no output), or a mismatched denominator.
+    for reports in (
+        good[1:],
+        good + good[:1],
+        [good[1], *good[1:]],
+        ["", *good[1:]],
+        [good[0].replace(f"/{len(good)}:", "/99:"), *good[1:]],
+        _agreeing_reports(group, tests[:-1]),
+        _agreeing_reports(group, tests + tests[:1]),
+        _agreeing_reports(group, tests[:-1] + tests[:1]),
+    ):
+        assert ci_shards.check_gate(group, plan, _outputs(reports))
+    # Trading one marked and one unmarked test preserves both totals.
+    other = "ordinary" if group == "real_engine" else "real_engine"
+    switched = _agreeing_reports(group, tests[:-1] + _gate_tests(other)[:1])
+    assert ci_shards.check_gate(group, plan, _outputs(switched))
+
+
+def _check_file_missing_from_every_shard(group):
+    missing = _gate_files(group)[1]
+    tests = _gate_tests(group)
+    reduced = [test for test in tests if not test.nodeid.startswith(f"{missing}::")]
+    assert len(tests) - len(reduced) == 9
+    reports = _agreeing_reports(group, reduced)
+    # All reports agree with each other. Only the separate collection sees the gap.
+    assert ci_shards.check_reports(reports) == []
+    if group == "ordinary":
+        result = _run_gate("success", "success", "false", reports)
+    else:
+        assert _run_engine_gate("success", reports).returncode == 1
+        result = _run_gate(
+            "success", "success", "false", _agreeing_reports(), engine_reports=reports
+        )
+    assert result.returncode == 1, result
+    assert group in result.stderr and "unfiltered collection" in result.stderr
+    assert f"{group} shards ran no test from {missing}\n" in result.stderr
+    assert result.stderr.count("ran no test from") == 1
+
+
+@pytest.mark.parametrize("table", ["current", "old", "missing"])
+@pytest.mark.parametrize("group", ["ordinary", "real_engine"])
+def test_gate_names_a_test_file_that_no_group_has(group, table, monkeypatch, tmp_path):
+    # pytest never collected the file, so the plan and every report agree.
+    lost = _gate_files(group)[1]
+    if table != "current":
+        path = tmp_path / "ci_shard_seconds.json"
+        if table == "old":
+            old = {"tests/test_since_deleted.py": 900, _gate_files(group)[0]: 1}
+            path.write_text(json.dumps({"ordinary": old, "real_engine": old}))
+        load = ci_shards.load_seconds
+        monkeypatch.setattr(
+            ci_shards, "load_seconds", lambda *, group: load(path, group=group)
+        )
+    whole = _gate_plan.__wrapped__()
+    assert (
+        ci_shards.check_gate(
+            group, json.dumps(whole), _outputs(_agreeing_reports(group))
+        )
+        == []
+    )
+    plan = _gate_plan.__wrapped__(without=lost)
+    kept = [
+        test for test in _gate_tests(group) if not test.nodeid.startswith(f"{lost}::")
+    ]
+    problems = ci_shards.check_gate(
+        group, json.dumps(plan), _outputs(_agreeing_reports(group, kept))
+    )
+    assert problems == [f"{group} has no test in any group from {lost}"]
+
+
+def test_the_gates_name_a_lost_file_even_when_a_group_failed():
+    lost = [_gate_files(group)[1] for group in ("ordinary", "real_engine")]
+    plan = _gate_plan.__wrapped__()
+    for group, file in zip(("ordinary", "real_engine"), lost, strict=True):
+        reduced = _gate_plan.__wrapped__(without=file)
+        plan[group] = reduced[group]
+        plan["files"][group] = reduced["files"][group]
+    named = [f"has no test in any group from {file}\n" for file in lost]
+    # One ordinary group and one engine group sent no report.
+    result = _run_gate(
+        "failure",
+        "failure",
+        "false",
+        ["", *_agreeing_reports()[1:]],
+        engine_reports=["", *_agreeing_reports("real_engine")[1:]],
+        plan=plan,
+    )
+
+    assert result.returncode == 1
+    assert "error: the test shards finished as 'failure'" in result.stderr
+    for group in ("ordinary", "real_engine"):
+        assert all(f"{group} {line}" in result.stderr for line in named)
+        assert f"{group} shard 1 published no valid report" in result.stderr
+    # A failed locked build comes after the plan. Every group passed here, so
+    # the build's failure and the lost files are all there is to report.
+    result = _run_gate(
+        "success",
+        "success",
+        "false",
+        _agreeing_reports(),
+        locked_builds_result="failure",
+        plan=plan,
+    )
+    assert result.returncode == 1
+    assert "and the locked builds as 'failure'" in result.stderr
+    for group in ("ordinary", "real_engine"):
+        assert all(f"{group} {line}" in result.stderr for line in named)
+    engine = _run_engine_gate(
+        "failure", ["", *_agreeing_reports("real_engine")[1:]], plan
+    )
+    assert engine.returncode == 1
+    assert "error: the real-engine groups finished as 'failure'" in engine.stderr
+    assert all(line in engine.stderr for line in named)
+
+
+@pytest.mark.parametrize("group", ["ordinary", "real_engine"])
+@pytest.mark.parametrize(
+    "outputs,problem",
+    [
+        ("", "has no valid reports"),
+        ("{", "has no valid reports"),
+        ("[]", "has no valid reports"),
+        ("null", "has no valid reports"),
+        ("{}", "expected"),
+        (None, "published an invalid report"),
+    ],
+)
+def test_a_malformed_report_fails_and_still_names_a_lost_file(group, outputs, problem):
+    lost = _gate_files(group)[1]
+    plan = json.dumps(_gate_plan.__wrapped__(without=lost))
+    if outputs is None:  # The right keys, but one value isn't a string.
+        reports = json.loads(_outputs(_agreeing_reports(group)))
+        outputs = json.dumps({**reports, "shard_1": 1})
+
+    problems = ci_shards.check_gate(group, plan, outputs)
+
+    assert problems[0] == f"{group} has no test in any group from {lost}"
+    assert len(problems) == 2 and problems[1].startswith(f"{group} {problem}")
+    # Without a plan nothing can pass, whatever the reports say.
+    for missing in ("", "{", "{}", "null"):
+        assert ci_shards.check_gate(
+            group, missing, _outputs(_agreeing_reports(group))
+        ) == [f"{group} has no valid collection plan"]
+
+
+def test_the_file_list_has_nested_files_and_both_name_patterns(tmp_path):
+    tests = tmp_path / "tests"
+    for name in (
+        "test_a.py",
+        "deep/er/test_b.py",
+        "deep/c_test.py",
+        "conftest.py",
+        "helper.py",
+        "test_data.json",
+    ):
+        path = tests / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    assert ci_shards.files_under(tests) == (
+        "tests/deep/c_test.py",
+        "tests/deep/er/test_b.py",
+        "tests/test_a.py",
+    )
+
+
+def test_every_test_file_is_named_in_the_gates_list():
+    files = ci_shards.suite_files()
+    assert "tests/test_ci_shards.py" in files and files == tuple(sorted(set(files)))
+    # A bit for each file, and none for a name the checkout doesn't have.
+    assert int(ci_shards.files_mask(f"{file}::test_x" for file in files), 16) == (
+        (1 << len(files)) - 1
+    )
+    assert ci_shards.files_mask(["tests/test_not_there.py::test_x"]) == "0"
 
 
 # --- a proven version bump pull request skips the suite until the merge queue ------
@@ -1495,6 +1975,11 @@ def test_the_suite_skips_only_after_a_proven_bump(event, result, short, suite_ru
     assert bool(_evaluate(_SUITE_RUN, context)) is (suite_runs and full_run)
     # A cancelled run starts no suite job.
     assert not _evaluate(_SUITE_RUN, {**context, "cancelled": True})
+    # Cancellation must still let the engine gate report the missing groups.
+    assert bool(_evaluate(_ENGINE_GATE_RUN, context)) is (suite_runs and full_run)
+    assert bool(_evaluate(_ENGINE_GATE_RUN, {**context, "cancelled": True})) is (
+        suite_runs and full_run
+    )
 
 
 def test_the_gate_passes_a_proven_bump_only_when_every_suite_job_skipped():
@@ -1505,6 +1990,17 @@ def test_the_gate_passes_a_proven_bump_only_when_every_suite_job_skipped():
     )
     assert passed.returncode == 0, passed.stderr
     assert "::notice::version bump pull request proven" in passed.stdout
+    assert (
+        _run_gate(
+            "skipped",
+            "skipped",
+            "false",
+            locked_builds_result="skipped",
+            engine_gate_result="success",
+            **proven,
+        ).returncode
+        == 1
+    )
     for results in [
         ("success", "skipped", "skipped"),
         ("skipped", "success", "skipped"),
