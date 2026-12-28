@@ -117,7 +117,6 @@ def _two_bodies() -> dict:
 @pytest.mark.parametrize(
     ("rule", "form"),
     [
-        ({**_usd("odd", "1"), "name": False}, "a name that isn't text"),
         ({**_usd("odd", "1"), "name": "a/b"}, "a name that isn't one word"),
         ({**_usd("odd", "1"), "kind": "amount"}, "the kind amount"),
         ({"name": "odd", "dtype": "Money"}, "the kind None"),
@@ -161,8 +160,7 @@ def _two_bodies() -> dict:
             for day in (20260101, "+2026-01-01", "2026-1-1", "2026-02-30", "")
         ),
         (_version(to="2026-12-31"), "the key versions.to"),
-        (_version(formula=1.5), "a formula that isn't text"),
-        (_version(formula=["1"]), "a formula that isn't text"),
+        (_version(formula=["1"]), "a formula that is neither text nor a number"),
         (_version(formula=""), "a version without a formula or a table"),
         (_version(values={1: 5}), "a formula and a table in one rule"),
         (_two_bodies(), "a formula and a table in one rule"),
@@ -226,6 +224,16 @@ rules:
         ("formula: 5", "? !!merge other\n   : {formula: 5}", "the tag tag:yaml.org,2"),
         ("name: pay", "name: !!str pay", "the tag tag:yaml.org,2002:str in line 4"),
         ("name: pay", "name: on", "on without quotes in line 4"),
+        # A report would say True or None here, and not what the file says.
+        ("name: pay", "name: true", "the name of a rule is True for PyYAML, and no "),
+        ("name: pay", "name: 5", "the name of a rule is 5 for PyYAML, and no text"),
+        ("name: pay", "name: ", "the name of a rule is None for PyYAML, and no text"),
+        (
+            "us-xx/manual/other",
+            "123",
+            "corpus_citation_path is 123 for PyYAML, and no ",
+        ),
+        ("{here: 1}", "{2026-01-01: 1}", "a key that is a day without quotes, in the "),
         ("name: pay", "name: pay, name: other", "a key that is there twice, in the "),
         ("{here: 1}", "{here: 1, 1: a, true: b}", "a key that is there twice, in the "),
         # PyYAML reads 8 here, and the engine 10.
@@ -273,7 +281,7 @@ def test_a_file_that_two_readers_may_take_in_two_ways_is_not_read(
     assert pa.run_programs(["assemble", *TOOLS, *options, "--dry-run"]) == 2
     said = capsys.readouterr().err
     assert f"other.yaml: {sign}" in said
-    assert said.endswith(": PyYAML and the engine may read it in two ways\n")
+    assert "in quotes" in said
     # Outside the pool it stops nothing.
     program.map(pool=[f"{MANUAL}/root"])
     assert program.reasons() == []
@@ -288,6 +296,9 @@ def test_a_file_that_two_readers_may_take_in_two_ways_is_not_read(
             "{one: &it {a: [1.50, -0]}, two: *it, three: *it, four: ~, five: }",
         ),
         ("formula: 5", "formula: -5 + 1e3x"),
+        ("formula: 5", "formula: 0.0506"),
+        ("formula: 5", "formula: -0.5"),
+        ("formula: 5", "formula: 5."),
         ("-7.25", "123456789.012345"),
         ("-7.25", "7."),
         ("-7.25", ".5"),
@@ -300,6 +311,33 @@ def test_what_both_readers_take_alike_is_read(written: str, instead: str) -> Non
     assert written in PAGE
     text = PAGE.replace(written, instead, 1).replace("no: ~", "'no': ~")
     assert forms.load_law_file(text.encode()) == (yaml.safe_load(text), ())
+
+
+@pytest.mark.parametrize(
+    ("version", "form"),
+    [
+        (
+            "effective_from: 2026-01-01, formula: 5",
+            "a value of effective_from that isn't a day in quotes",
+        ),
+        *(
+            (
+                f"effective_from: '2026-01-01', effective_to: {nothing}, formula: 5",
+                "a value of effective_to that isn't a day in quotes; without a last day, "
+                "leave the line out",
+            )
+            for nothing in ("~", "")
+        ),
+        (
+            "effective_from: '2026-01-01', formula: 0.00001",
+            "a formula that is 1e-05 for Python: write it in quotes",
+        ),
+    ],
+)
+def test_the_form_says_what_to_write_instead(version: str, form: str) -> None:
+    text = PAGE.replace("effective_from: '2026-01-01', formula: 5", version)
+    assert text != PAGE
+    assert forms.load_law_file(text.encode())[1] == (("pay", form),)
 
 
 def test_without_the_reader_of_the_engine_no_file_is_read(

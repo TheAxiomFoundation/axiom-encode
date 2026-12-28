@@ -80,7 +80,9 @@ class NotRead(ValueError):
 def _not_read(sign: str, at: yaml.Event | yaml.Node) -> NotRead:
     line = at.start_mark.line + 1
     return NotRead(
-        f"{sign} in line {line}: PyYAML and the engine may read it in two ways"
+        f"{sign} in line {line}: PyYAML and the engine may read it in two ways. Write "
+        "text and days in quotes, numbers like 1000 or 0.5, and leave out what has no "
+        "value"
     )
 
 
@@ -89,6 +91,8 @@ class _LawFile(_LIBYAML or yaml.SafeLoader):
         made = super().construct_mapping(node, deep)
         if len(made) < len(node.value):
             raise _not_read("a key that is there twice, in the table", node)
+        if any(isinstance(key, date) for key in made):  # For the engine it's text.
+            raise _not_read("a key that is a day without quotes, in the table", node)
         return made
 
 
@@ -132,6 +136,14 @@ def load_law_file(text: bytes) -> tuple[Any, tuple[tuple[str, str], ...]]:
     return data, tuple(dict.fromkeys(shown))
 
 
+def _text(value: Any, what: str) -> str:
+    """``value``, if PyYAML takes it for text: a report has to say what the file says."""
+
+    if not isinstance(value, str):
+        raise NotRead(f"{what} is {value} for PyYAML, and no text: write it in quotes")
+    return value
+
+
 def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
     module, rules = data.get("module") or {}, data.get("rules") or []
     yield from (("", f"the key {key}") for key in data if key not in FILE)
@@ -139,6 +151,9 @@ def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
         yield from (
             ("", f"the key module.{key}") for key in module if key not in MODULE
         )
+        source = module.get("source_verification")
+        if isinstance(source, Mapping):
+            _text(source.get("corpus_citation_path", ""), "corpus_citation_path")
     else:
         yield "", "a module that isn't a mapping"
     for rule in rules if isinstance(rules, list) else ():
@@ -149,10 +164,8 @@ def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
 
 
 def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
-    name, kind = rule.get("name"), rule.get("kind")
-    if not isinstance(name, str):
-        yield "a name that isn't text"
-    elif not _NAME.fullmatch(name):
+    name, kind = _text(rule.get("name", ""), "the name of a rule"), rule.get("kind")
+    if not _NAME.fullmatch(name):
         yield "a name that isn't one word"
     if not isinstance(kind, str) or kind not in RULES:
         yield f"the kind {kind}"
@@ -198,9 +211,14 @@ def _of_a_version(version: Mapping[Any, Any]) -> Iterator[str]:
     for key in ("effective_from", "effective_to"):
         day = version.get(key, "0001-01-01")
         if not isinstance(day, str) or not is_a_day(day):
-            yield f"a value of {key} that isn't a day in quotes"
-    if not isinstance(version.get("formula", ""), str | int):
-        yield "a formula that isn't text"
+            none = "; without a last day, leave the line out" * (day is None)
+            yield f"a value of {key} that isn't a day in quotes{none}"
+    formula = version.get("formula", "")
+    if not isinstance(formula, str | int | float):
+        yield "a formula that is neither text nor a number"
+    elif isinstance(formula, float) and "e" in str(formula):
+        # The assembler takes a number as Python writes it.
+        yield f"a formula that is {formula} for Python: write it in quotes"
     if not isinstance(version.get("values", {}), Mapping):
         yield "values that aren't a table"
     # False and 0 are formulas.
