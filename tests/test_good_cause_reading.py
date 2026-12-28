@@ -24,31 +24,49 @@ QUOTE = "The individual's failure to cooperate is deemed to be for \u201cgood ca
 # The condition that the entry settles, by its first words.
 OWN = "(i) Circumstances under which "
 VERIFIED = "evidence_verifies_the_claim"
-CRITERIA = "meets_good_cause_criteria_of_tanf_program"
-VIOLENCE = "parent_or_child_faces_domestic_violence"
-ESCAPE = "cooperating_makes_escape_from_domestic_violence_harder"
-PENALTY = "cooperating_unfairly_penalizes_victim_of_domestic_violence"
+TANF = "meets_good_cause_criteria_of_tanf_program"
+SUPPORT = "meets_good_cause_criteria_of_child_support_program"
+VIOLENCE = "parent_or_child_is_was_or_would_be_subject_to_domestic_violence"
+ESCAPE = "cooperating_would_make_escape_from_domestic_violence_harder"
+VICTIM = "cooperating_would_unfairly_penalize_present_victim_of_domestic_violence"
+PAST = "cooperating_would_unfairly_penalize_past_victim_of_domestic_violence"
+RISK = "cooperating_would_unfairly_penalize_person_at_risk_of_more_domestic_violence"
 OTHER = "meets_other_good_cause_criteria_of_state_plan"
+FACTS = {
+    TANF: "(A): the parent meets the criteria of the program under Part A.",
+    SUPPORT: "(A): the parent meets the criteria of the program under Part D.",
+    VIOLENCE: "(B): the parent or the child is, was or would be subject to it.",
+    ESCAPE: "(B): cooperating would make it harder for the parent to escape it.",
+    VICTIM: "(B): cooperating would unfairly penalize a parent who suffers it now.",
+    PAST: "(B): cooperating would unfairly penalize a parent who suffered it before.",
+    RISK: "(B): cooperating would unfairly penalize a parent at risk of more of it.",
+    OTHER: "(C): the parent meets another criterion from the State plan.",
+}
 FORMULA = (
-    f"{VERIFIED} and ({CRITERIA}"
-    f" or ({VIOLENCE} and ({ESCAPE} or {PENALTY})) or {OTHER})"
+    f"{VERIFIED} and ({TANF} or {SUPPORT}"
+    f" or ({VIOLENCE} and ({ESCAPE} or {VICTIM} or {PAST} or {RISK})) or {OTHER})"
 )
-# The facts of each item. The rule reads all of them.
+# One way to meet each item: the facts that the second case has.
 ITEMS = {
-    "(A)": [CRITERIA],
-    "(B), escape": [VIOLENCE, ESCAPE],
-    "(B), penalty": [VIOLENCE, PENALTY],
+    "(A), Part A": [TANF],
+    "(A), Part D": [SUPPORT],
+    "(B), harder to escape": [VIOLENCE, ESCAPE],
+    "(B), a victim is penalized": [VIOLENCE, VICTIM],
+    "(B), a past victim is penalized": [VIOLENCE, PAST],
+    "(B), a person at risk is penalized": [VIOLENCE, RISK],
     "(C)": [OTHER],
 }
-FACTS = [CRITERIA, VIOLENCE, ESCAPE, PENALTY, OTHER]
-# Names that a reader could take for the right fact. The entry names none of them.
-OTHER_FACTS = {
-    CRITERIA: "good_cause_was_found_for_tanf",
-    VIOLENCE: "parent_or_child_faces_violence",
-    ESCAPE: "escape_gets_harder",
-    PENALTY: "penalty_is_unfair",
-    OTHER: "good_cause_claim_is_pending",
-}
+# Facts that only sound like an item. The entry names none of them.
+LOOKALIKES = [
+    "good_cause_claim_is_pending",
+    "domestic_violence_claim_is_pending",
+    "evidence_of_domestic_violence_was_furnished",
+    "good_cause_was_found_for_tanf",
+    "good_cause_was_found_by_child_support_agency",
+    "other_good_cause_claim_is_pending",
+    "good_cause_criteria_were_explained",
+    "good_cause_criteria_for_lack_of_child_care_are_met",
+]
 
 
 def entry():
@@ -60,15 +78,17 @@ def given(value):
     return "holds" if value else "not_holds"
 
 
-def asked(monkeypatch, *items, turned=False, listed=True, text=TEXT, names=None):
+def asked(monkeypatch, *items, turned=False, listed=True, text=TEXT, lookalike=None):
     """The conditions for which the check asks for a pair, by their first words.
 
-    The two cases have none of the listed facts, and all facts of the given items.
+    One of the two cases has none of the listed facts, and the other has all facts of the
+    given items. A lookalike is one more fact that is enough for the result.
     """
-    names = names or {}
-    formula = re.sub(r"\w+", lambda word: names.get(word[0], word[0]), FORMULA)
-    facts = [names.get(name, name) for name in FACTS]
-    met = {names.get(name, name) for item in items for name in ITEMS[item]}
+    formula, facts = FORMULA, dict(FACTS)
+    met = {name for item in items for name in ITEMS[item]}
+    if lookalike:
+        formula, facts[lookalike] = f"({FORMULA}) or {lookalike}", "No item."
+        met.add(lookalike)
     row = entry()
     # The entry holds places in the whole paragraph, and the text here is a part of it.
     part = row | {
@@ -96,8 +116,14 @@ def asked(monkeypatch, *items, turned=False, listed=True, text=TEXT, names=None)
     payload = {
         "format": "rulespec/v1",
         "inputs": [
-            {"name": n, "dtype": "Judgment", "entity": "Person", "period": "Month"}
-            for n in [*facts, VERIFIED]
+            {
+                "name": name,
+                "dtype": "Judgment",
+                "entity": "Person",
+                "period": "Month",
+                "description": words,
+            }
+            for name, words in (facts | {VERIFIED: "The claim is verified."}).items()
         ],
         "rules": [rule],
     }
@@ -136,6 +162,7 @@ def test_the_entry_and_its_evidence():
     assert TEXT.count(row["text"]) == 1
     assert TEXT.startswith(row["text"], start - PAGE["start"])
     assert row["review_evidence"] == EVIDENCE
+    assert row["operand_words"] == row["pair"]["facts"]
     assert f"(characters {PAGE['start']}\u2013{PAGE['end']}):" in page
     assert TEXT in page
     heading = f": characters {start}\u2013{start + len(row['text'])}\n\nReader: "
@@ -167,8 +194,11 @@ def test_refused_without_the_pair(monkeypatch):
     assert OWN in asked(monkeypatch)
 
 
-def test_refused_with_other_facts(monkeypatch):
-    assert OWN in asked(monkeypatch, *ITEMS, names=OTHER_FACTS)
+@pytest.mark.parametrize("name", LOOKALIKES)
+def test_refused_with_a_fact_that_only_sounds_like_an_item(monkeypatch, name):
+    """The result follows this fact alone, and no item is met."""
+    assert not rr.fits(name, entry()["operand_words"])
+    assert OWN in asked(monkeypatch, lookalike=name)
 
 
 @pytest.mark.parametrize("item", ITEMS)
