@@ -225,8 +225,8 @@ rules:
         ("name: pay", "name: !!str pay", "the tag tag:yaml.org,2002:str in line 4"),
         ("name: pay", "name: on", "on without quotes in line 4"),
         # A report would say True or None here, and not what the file says.
-        ("name: pay", "name: true", "a name that isn't one word"),
-        ("name: pay", "name: ", "a name that isn't one word"),
+        ("name: pay", "name: true", "a rule name that isn't text"),
+        ("name: pay", "name: ", "a rule name that isn't text"),
         (
             "us-xx/manual/other",
             "123",
@@ -235,7 +235,7 @@ rules:
         (
             "{here: 1}",
             "{2026-01-01: 1}",
-            "a key that is a day without quotes in line 7",
+            "a key that is a day without quotes, in the table in line 7",
         ),
         ("name: pay", "name: pay, name: other", "a key that is there twice, in the "),
         ("{here: 1}", "{here: 1, 1: a, true: b}", "a key that is there twice, in the "),
@@ -318,7 +318,8 @@ def test_what_both_readers_take_alike_is_read(written: str, instead: str) -> Non
 @pytest.mark.parametrize(
     ("written", "instead", "message"),
     [
-        ("name: pay", "name: 5", "a name that isn't one word"),
+        ("name: pay", "name: 5", "a rule name that isn't text"),
+        ("name: pay", "name: false", "a rule name that isn't text"),
         (
             "{proof: {here: 1}}",
             "{proof: {first: 1, first: 2}}",
@@ -327,8 +328,8 @@ def test_what_both_readers_take_alike_is_read(written: str, instead: str) -> Non
         ("unit: USD,", "source: !!str 'a note',", f"the tag {forms._TEXT} in line 5"),
         (
             "{proof: {here: 1}}",
-            "{\n     first: 1,\n     2026-05-20: 2}",
-            "a key that is a day without quotes in line 9",
+            "{first: &d 2026-05-20, proof:\n     {second: 1,\n     *d : 2}}",
+            "a key that is a day without quotes, in the table in line 8",
         ),
         (
             "us-xx/manual/other",
@@ -369,7 +370,7 @@ def test_a_file_is_not_read_with_these_words(
                 "formula: 5",
                 f"effective_to: {nothing}, formula: 5",
                 "a value of effective_to that isn't a day in quotes; without a last day, "
-                "leave the line out",
+                "leave out effective_to",
             )
             for nothing in ("~", "", "''")
         ),
@@ -411,6 +412,16 @@ def test_the_advice_is_enough(written: str, instead: str) -> None:
     text = PAGE.replace(written, instead, 1)
     assert text != PAGE
     assert forms.load_law_file(text.encode())[1] == ()
+
+
+def test_a_version_on_one_line_stays_without_its_last_day() -> None:
+    old = "{effective_from: '2025-01-01', effective_to: '2025-12-31', formula: 4},\n   "
+    empty = "effective_to: '', formula: 5"
+    text = PAGE.replace("[{", f"[{old}{{", 1).replace("formula: 5", empty, 1)
+    assert "leave out effective_to" in forms.load_law_file(text.encode())[1][0][1]
+    data, others = forms.load_law_file(text.replace("effective_to: '', ", "").encode())
+    assert others == ()
+    assert [one["formula"] for one in data["rules"][0]["versions"]] == [4, 5]
 
 
 def test_without_the_reader_of_the_engine_no_file_is_read(

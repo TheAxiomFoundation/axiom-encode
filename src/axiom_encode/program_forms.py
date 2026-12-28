@@ -87,9 +87,8 @@ class _LawFile(_LIBYAML or yaml.SafeLoader):
         made = super().construct_mapping(node, deep)
         if len(made) < len(node.value):
             raise _not_read("a key that is there twice, in the table", node)
-        for key, _ in node.value:
-            if key.tag == _A_DAY:  # For the engine it's text.
-                raise _not_read("a key that is a day without quotes", key)
+        if any(key.tag == _A_DAY for key, _ in node.value):  # The engine: text.
+            raise _not_read("a key that is a day without quotes, in the table", node)
         return made
 
 
@@ -163,11 +162,10 @@ def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
 
 def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
     name, kind = rule.get("name", ""), rule.get("kind")
-    other = "a name that isn't one word"
     if not isinstance(name, str):  # A report has to say it as the file does.
-        raise NotRead(other)
+        raise NotRead("a rule name that isn't text")
     if not _NAME.fullmatch(name):
-        yield other
+        yield "a name that isn't one word"
     if not isinstance(kind, str) or kind not in RULES:
         yield f"the kind {kind}"
         return
@@ -215,7 +213,7 @@ def _of_a_version(version: Mapping[Any, Any]) -> Iterator[str]:
         day = version.get(key, "0001-01-01")
         if not isinstance(day, str) or not is_a_day(day):
             empty = key == "effective_to" and day in (None, "")
-            advice = "; without a last day, leave the line out" if empty else ""
+            advice = "; without a last day, leave out effective_to" if empty else ""
             yield f"a value of {key} that isn't a day in quotes{advice}"
     formula = version.get("formula", "")
     if not isinstance(formula, str | int | float):
