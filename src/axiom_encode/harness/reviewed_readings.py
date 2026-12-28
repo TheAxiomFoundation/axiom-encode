@@ -55,9 +55,11 @@ ASKS = {
 }
 
 
-def require(ok):
+def require(ok, field=None):
     if not ok:
-        raise ValueError("invalid reviewed reading")
+        error = ValueError("invalid reviewed reading")
+        error.field = field
+        raise error
 
 
 def in_checkout():
@@ -95,24 +97,26 @@ def pending(row):
 def check_review(row):
     """The review fields that every reviewed reading has: who, when, evidence."""
     registry._literal(row["review_evidence"], "review_evidence")
-    require(row["review_evidence"].strip())
+    require(row["review_evidence"].strip(), "review_evidence")
     for field in ("author", "reviewer"):
         registry._one_line(row[field], field)
-    require(not reviews_itself(row))
+    require(not reviews_itself(row), "reviewer")
     path = Path(row["review_evidence"])
-    require(not path.is_absolute() and ".." not in path.parts)
+    require(not path.is_absolute() and ".." not in path.parts, "review_evidence")
     if in_checkout():
-        require((ROOT / path).resolve().is_relative_to(ROOT))
+        require((ROOT / path).resolve().is_relative_to(ROOT), "review_evidence")
         if not (ROOT / path).is_file():
             raise ValueError(
                 f"invalid reviewed reading: no evidence file at {row['review_evidence']}"
             )
     if pending(row):
-        require(row["reviewed_at"] is None and not registry.owner_review_is_required())
+        waits = row["reviewed_at"] is None and not registry.owner_review_is_required()
+        require(waits, "reviewed_at")
     else:
         require(
             registry._review_date(registry._one_line(row["reviewed_at"], "date"))
-            <= registry.utc_today()
+            <= registry.utc_today(),
+            "reviewed_at",
         )
 
 
@@ -429,14 +433,34 @@ def number_discharges(cite, text) -> tuple[StructuralLabelDischarge, ...]:
 
 
 def parse(raw):
+    """The entries of a list. One that is wrong refuses the whole list."""
+    row = {}
+    try:
+        return _parse(raw, row)
+    except (ValueError, TypeError, KeyError) as exc:
+        if row.get("reading") != "answered_elsewhere":
+            raise
+        field = getattr(exc, "field", None)
+        wrong = str(exc).removeprefix("invalid reviewed reading: ")
+        raise ValueError(
+            f"invalid reviewed reading: {f'`{field}`' if field else wrong}, in the"
+            f" `answered_elsewhere` entry for {row.get('citation_path')!r} at"
+            f" {row.get('physical_start')!r}"
+        ) from exc
+
+
+def _parse(raw, seen):
+    """``seen`` holds the entry that is being read, and nothing if no line can be read."""
     entries = {}
     number_ranges = {}
     for line in raw.splitlines():
         if not line:
             continue
+        seen.clear()
         row = json.loads(
             line, object_pairs_hook=registry._object_without_duplicate_keys
         )
+        seen.update(row if isinstance(row, dict) else {})
         require(
             isinstance(row, dict)
             and isinstance(row.get("reading"), str)
@@ -457,25 +481,34 @@ def parse(raw):
             fields -= {"operand_words"} if asks else set()
             if extra == "answered_by" and "text" not in row:
                 # The words stay out of the list. ``applying`` takes them from the text.
-                require(set(row) == fields - {"text"} | {"physical_end", "text_sha256"})
-                registry._digest(row["text_sha256"], "digest")
-                require(type(row["physical_end"]) is int)
-                require(0 <= row["physical_start"] < row["physical_end"])
+                fields = fields - {"text"} | {"physical_end", "text_sha256"}
+                require(set(row) == fields, _odd(row, fields))
+                registry._digest(row["text_sha256"], "text_sha256")
+                require(type(row["physical_end"]) is int, "physical_end")
+                require(type(row["physical_start"]) is int, "physical_start")
+                require(
+                    0 <= row["physical_start"] < row["physical_end"], "physical_end"
+                )
             else:
-                require(set(row) == fields)
+                require(set(row) == fields, _odd(row, fields))
                 registry._literal(row["text"], "text")
-                require(row["text"].strip())
+                require(row["text"].strip(), "text")
             if asks:
-                require(ASKS[extra].valid(row))
+                path = row["citation_path"]
+                require(isinstance(path, str) and path.strip(), "citation_path")
+                require(ASKS[extra].valid(row), extra)
                 questions = ASKS[extra].questions(row)
-                require(set(questions) <= set(row["reviewer_must_verify"]))
+                require(
+                    set(questions) <= set(row["reviewer_must_verify"]),
+                    "reviewer_must_verify",
+                )
             else:
                 words(row["operand_words"])
         registry._literal(row["citation_path"], "citation_path")
-        require(row["citation_path"].strip())
-        registry._digest(row["source_text_sha256"], "digest")
+        require(row["citation_path"].strip(), "citation_path")
+        registry._digest(row["source_text_sha256"], "source_text_sha256")
         start = row["physical_start"]
-        require(type(start) is int and start >= 0)
+        require(type(start) is int and start >= 0, "physical_start")
         key = (row["citation_path"], row["source_text_sha256"], start)
         if extra == "numbers":
             ranges = number_ranges.setdefault(key[:2], [])
@@ -483,12 +516,12 @@ def parse(raw):
             require(all(end <= a or b <= start for a, b in ranges))
             ranges.append((start, end))
             key = (*key, "no_amount")
-        require(key not in entries)
+        require(key not in entries, "physical_start (a second entry for this place)")
         entries[key] = row
         registry._one_line(row["reason"], "reason")
         check_review(row)
         for field in ("not_examined", "reviewer_must_verify"):
-            require(isinstance(row[field], list) and row[field])
+            require(isinstance(row[field], list) and row[field], field)
             for item in row[field]:
                 registry._one_line(item, field)
         if extra == "pair":
@@ -544,6 +577,16 @@ def on_path(cite):
         return ()
 
 
+def _odd(row, fields):
+    """The fields that an entry has too many or too few."""
+    return ", ".join(sorted(map(str, {*row} ^ fields)))
+
+
+@cache
+def _warn_once(message):
+    logger.warning("%s", message)
+
+
 def _worded(row, text):
     """The entry with its words, or ``None`` if other words stand at its place."""
     start = row["physical_start"]
@@ -551,8 +594,15 @@ def _worded(row, text):
         return row if text.startswith(row["text"], start) else None
     end = row["physical_end"]
     words = text[start:end]
-    known = hashlib.sha256(words.encode()).hexdigest() == row["text_sha256"]
-    return row | {"text": words} if end <= len(text) and known else None
+    if end > len(text):
+        wrong = f"`physical_end` {end} lies beyond the text"
+    elif hashlib.sha256(words.encode()).hexdigest() != row["text_sha256"]:
+        wrong = f"`text_sha256` isn't the digest of the words from {start} to {end}"
+    else:
+        return row | {"text": words}
+    # The entry is on the list for this very text, but not for these words.
+    _warn_once(f"Unused reviewed reading for {row['citation_path']}: {wrong}")
+    return None
 
 
 def applying(cite, text):
@@ -1126,7 +1176,12 @@ def evaluate(
         }
         try:
             if "answered_by" in row:
-                require(answered_elsewhere.shown(row, text, payload, cases or []))
+                try:
+                    require(answered_elsewhere.shown(row, text, payload, cases or []))
+                except answered_elsewhere.Contradiction as exc:
+                    # The finding for this place names the two cases.
+                    row = row | {"found": str(exc)}
+                    raise
                 accepted.append(row)
                 continue
             if "decided_by" in row:

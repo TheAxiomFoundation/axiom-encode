@@ -380,8 +380,10 @@ place of `operand_words`, `answered_by` holds the demand and where the answer st
 
 An entry can also leave out the words. In place of `text` it then holds `physical_end`, the
 offset behind the last character, and `text_sha256`, the SHA-256 of exactly these characters in
-UTF-8. The end lies within the text. The check and the module's reviewer take the words from the
-stored text.
+UTF-8. The end lies within the text. If other words stand there, the entry isn't used and the
+log says so. The check and the module's reviewer take the words from the stored text.
+
+If an entry of this kind makes the list unreadable, the log names its place and the field.
 
 **Another module answers.** `demand` is `pair` for a condition and `case_at_number` for a
 number. `citation_path` is the text that the other module encodes.
@@ -395,8 +397,12 @@ number. `citation_path` is the text that the other module encodes.
 ```
 
 * For a condition, the file imports the output for a rule that reads it, and that rule's proof
-  holds the import with the same target, the same output and a digest. Nothing else in the file
-  has this name. If two or more outputs decide, use `decided_elsewhere`.
+  holds the import with the same target, the same output and its hash. Every other proof in the
+  file that names this target or this output says exactly the same. Nothing else in the file has
+  this name, and the file imports no whole module. The formula reads the output by its name
+  alone: a comment, a quoted text, a call or a field of another row such as
+  `members.state_has_opted` doesn't count. If two or more outputs decide, use
+  `decided_elsewhere`.
 * For a number, a rule's description names the output, such as
   `us:statutes/7/9998/b#excess_housing_expense`, between blanks.
 
@@ -419,27 +425,31 @@ list does to it when it is met.
 
 * The words of the condition are only "if", "unless" or "when" with a colon or a dash. "Shall
   not apply" right before them counts as the result.
-* Each name stands for one rule, fact or import of the file and is no word of the formula
-  language. The file has no `source_relation` of the type `sets`. Each formula stands in a
-  version, with its days under `effective_from` and `effective_to`.
+* Each name stands for one rule, fact or import of the file, and the formula language has no
+  other use for it. The file has no `source_relation` of the type `sets` and imports no whole
+  module. Each formula stands in a version, with its days under `effective_from` and
+  `effective_to`.
 * One rule joins the items' rules by "and" or "or" and holds no more, such as
   `applicant_has_left or applicant_is_exempt`. The result is another rule and reads this one.
-  All of them are derived Judgments with one version, the items' rules and the result of one
-  entity. None has a field that changes what its formula gives, such as `rounding`.
+* The result, and each rule between it and the list, is made of names, `and`, `or`, `not` and
+  brackets. These rules and the items' rules are derived Judgments of one entity, with one
+  version and no field that changes what the formula gives, such as `rounding`.
+* Beside the list stand only rules that hold or don't hold, and yes-or-no facts: derived
+  Judgments of this file, and facts that `inputs` declares as `Boolean` or `Judgment`. None of
+  these rules reads the rule of an item again. Whether one of them reads the same facts as an
+  item is for the reviewer. Such a rule may read numbers, text, lists or imports itself, since
+  the cases state its answer.
 * Cases show the result with none of the items met, with each one alone, and with all. For
-  `and`: with all, with each one alone missing, and with none. Each states the rules of all
-  items and the result, as in a case for `decided_elsewhere`. They have one period, on or after
-  the last start date of any version in the file.
-* Each case also states every rule that the result reads beside the list, but for a printed
-  number or table, and every fact that the result reads there itself. All of these are the same
-  in these cases. None of these rules reads the rule of an item again. Whether one of them reads
-  the same facts as an item is for the reviewer. The file declares the facts under `inputs`. A
-  list or an import that the result needs there stands in a rule of its own.
-* No other case with these same answers and facts contradicts them. Its period can be another.
-* Every case of the file that gives the result states all of this, and no result of another
-  entity, in a form that the check reads: plain, or as the only row of a table. If one doesn't,
-  the entry doesn't count. Only a case before the last change in the rules between the items and
-  the result can stay as it is.
+  `and`: with all, with each one alone missing, and with none. They have one period, on or after
+  the last start date of any version in the file, and what stands beside the list is the same in
+  all of them.
+* Every case of the file that gives the result also gives the rules of all items and all that
+  stands beside the list: a rule as `holds` or `not_holds`, a fact as `true` or `false`. It
+  gives no result of another entity. It is a plain case or has one row in one table. If a case
+  is different, the entry doesn't count. Only a case before the start of these rules can stay as
+  it is.
+* No two of these cases agree on whether the list is met and in all that stands beside it, but
+  not in the result. Their periods can be different. The finding names two that do.
 * No rule of the file has an earlier version that is still in force when its last one ends.
 
 An entry for a condition counts only if no pair of cases of this file fits the words. If one

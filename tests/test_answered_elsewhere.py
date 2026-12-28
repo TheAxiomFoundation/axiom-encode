@@ -75,28 +75,32 @@ CASES = [
 
 @pytest.fixture
 def check(monkeypatch):
-    """The finding of the whole check for the pairs, and the notes on used entries."""
+    """The finding of the whole check for the pairs, and the notes that its report holds."""
 
     def run(entries, rules=RULES, cases=CASES, law=LAW, imports=None, **more):
         lines = "\n".join(map(json.dumps, entries))
         monkeypatch.setattr(rr, "load", lambda: rr.parse(lines))
-        notes, places = [], answered_elsewhere.Places
-        made = places.notes
+        reports, replay = [], pairs.replay_case
 
-        def kept(self):
-            found = made(self)
-            notes.extend(found)
-            return found
+        def kept(made):
+            reports.append(replay(made))
+            return reports[-1]
 
-        monkeypatch.setattr(places, "notes", kept)
         used = {KEEPS_1: [IMPORT]} if imports is None else imports
-        finding = pair_finding(
-            law, rules, cases, where=more.pop("where", WHERE), imports=used, **more
-        )
-        monkeypatch.setattr(places, "notes", made)
-        return finding, notes
+        with monkeypatch.context() as patch:
+            patch.setattr(pairs, "replay_case", kept)
+            finding = pair_finding(
+                law, rules, cases, where=more.pop("where", WHERE), imports=used, **more
+            )
+        (report,) = reports
+        return finding, used_entries(report)
 
     return run
+
+
+def used_entries(report):
+    """The notes on used entries in the report of the whole check."""
+    return [n for n in report["advisory"] if "(`answered_elsewhere`," in str(n)]
 
 
 def test_an_entry_takes_away_one_demand_and_says_so(check):
@@ -197,7 +201,7 @@ def imported(rule=None, imports=(PICKED,), inputs=(), **more):
     rules = [rule or reads(IMPORT), *more.values()]
     given = [{"name": name} for name in inputs]
     file = {"imports": list(imports), "inputs": given, "rules": rules}
-    return answered_elsewhere.shown(entry(), LAW, file, [])
+    return counts(entry(), LAW, file, [])
 
 
 def test_the_proof_and_the_formula_name_the_reviewed_output(check):
@@ -218,8 +222,30 @@ def test_the_proof_and_the_formula_name_the_reviewed_output(check):
     assert not imported(reads(IMPORT, changed_since))
     assert not imported(again=reads(changed_since, name=KEEPS_2))
     assert not imported(reads(IMPORT | {"hash": ""}))
+    # A second proof for the same address names what the formula reads beside it.
+    for more in (another, IMPORT | {"target": f" {PICKED}", "output": "studies"}):
+        both = "town_has_picked and studies"
+        assert not imported(reads(IMPORT, more, formula=both))
+        assert not imported(again=reads(more, name=KEEPS_2, formula="studies"))
     # The rule with the proof reads the name, and the name means nothing else here.
     assert not imported(reads(IMPORT, formula="reader_moves"))
+    for formula in (
+        "studies # town_has_picked",
+        'status == "town_has_picked"',
+        "studies or 'town_has_picked' == status",
+        "town_has_picked(studies)",
+        "pupils.town_has_picked",
+        "town_has_picked.studies",
+        "pupils -> town_has_picked",
+        '"""town_has_picked""" studies',
+    ):
+        assert not imported(reads(IMPORT, formula=formula)), formula
+    # The rule that reads it has the proof itself.
+    unproved = reads(name=KEEPS_2, formula="town_has_picked")
+    assert not imported(reads(IMPORT, formula="reader_moves"), again=unproved)
+    said = 'town_has_picked and status == "studies"  # as printed'
+    assert imported(reads(IMPORT, formula=said))
+    assert not imported(imports=[PICKED, "us:statutes/7/9997/c"])
     assert not imported(inputs=["town_has_picked"])
     assert not imported(again={"name": "town_has_picked"})
 
@@ -303,7 +329,7 @@ def numbers(
     (report,) = reports
     return (
         [issue for issue in report["issues"] if "=0.4" in issue],
-        [note for note in report["advisory"] if "answered_elsewhere" in str(note)],
+        used_entries(report),
     )
 
 
@@ -652,7 +678,8 @@ def test_what_the_result_reads_beside_the_list_is_stated_and_the_same():
     # A whole file as an import gives names that nothing here lists.
     assert not stated(direct, imports=["us:statutes/7/9997/c"])
     assert not stated(direct)
-    assert stated(LIST_RULES, imports=["us:statutes/7/9997/c"])
+    assert not stated(LIST_RULES, imports=["us:statutes/7/9997/c"])
+    assert stated(LIST_RULES, imports=[third])
     # A rule beside the list that reads an item says no more than the list, or too much.
     two = "item_lost and item_borrowed and not item_closed"
     rules = {"two_met": [("2020-01-01", two, "a reader in town")]}
@@ -664,7 +691,7 @@ def test_what_the_result_reads_beside_the_list_is_stated_and_the_same():
     assert not stated(rules, told)
     # A formula beside the versions and not in one isn't read.
     past = changed(card_is_given="not card_is_refused or two_met")
-    aside = {"name": "two_met", "entity": "Person"}
+    aside = {"name": "two_met"} | JUDGMENT
     assert stated(past, told, more=[aside | {"versions": [{"formula": HOME}]}])
     for formula in (HOME, two):
         rule = aside | {"formula": formula, "versions": []}
@@ -680,40 +707,101 @@ def test_what_the_result_reads_beside_the_list_is_stated_and_the_same():
 
 
 def test_a_fact_that_the_result_reads_is_stated_in_each_case():
-    facts = [{"name": name} for name in ("floor", "size", HOME, *FACTS)]
+    declared = facts("floor", HOME, *FACTS)
     ignores = "(card_is_refused or not card_is_refused)"
 
-    def cases(floor, **more):
+    def cases(floor):
         """The reader has the floor in these cases, or no case says anything about it."""
-        made = worked(LIST_RULES, CORNERS, **more)
+        made = worked(LIST_RULES, CORNERS)
         for (_day, given, _results), met in zip(made, CORNERS):
             given |= {} if floor is None else {"floor": floor(met)}
         return made
 
-    # A fact with the name of a function is a fact, unless it is called.
+    # A fact with the name of a function is a fact.
     right = changed(card_is_given="floor and not card_is_refused")
     wrong = changed(card_is_given=f"floor and {ignores}")
-    assert stated(right, cases(lambda met: True), inputs=facts)
+    assert stated(right, cases(lambda met: True), inputs=declared)
     for rules, floor in (
         (right, None),
         (wrong, None),
         (wrong, lambda met: not any(met)),
     ):
-        assert not stated(rules, cases(floor), inputs=facts)
-    assert not stated(right, cases(lambda met: True), inputs=facts[1:])
-    called = changed(card_is_given="floor (size) > 0 and not card_is_refused")
-    assert stated(called, cases(None, size=2), inputs=facts[1:])
-    assert not stated(called, cases(None), inputs=facts[1:])
+        assert not stated(rules, cases(floor), inputs=declared)
+    assert not stated(right, cases(lambda met: True), inputs=declared[1:])
     # One case leaves the fact out, or gives another file's fact of this name.
     for name in (None, "=us:statutes/7/9997/c#input.floor"):
         made = cases(lambda met: True)
         _day, given, _results = made[2]
         del given["floor"]
         given |= {name: True} if name else {}
-        assert not stated(right, made, inputs=facts)
-    # No name of the file is a word of the language.
-    for word in ("holds", "none", "elif"):
-        assert not stated(LIST_RULES, inputs=[*facts, {"name": word}])
+        assert not stated(right, made, inputs=declared)
+
+
+@pytest.mark.parametrize(
+    "word", "entity amend from to match if elif else and or not true False".split()
+)
+def test_no_name_of_the_file_is_a_word_of_the_language(word):
+    declared = facts(HOME, *FACTS)
+    assert stated(LIST_RULES, inputs=[*declared, *facts("holds")])
+    assert not stated(LIST_RULES, inputs=[*declared, *facts(word)])
+    assert not stated(LIST_RULES, imports=[f"{OTHER}#{word}"])
+
+
+def test_only_yes_or_no_stands_beside_the_list():
+    def beside(value, dtype="Boolean", needs="extra"):
+        rules = changed(card_is_given=f"{needs} and not card_is_refused")
+        made = worked(LIST_RULES, CORNERS, extra=value)
+        inputs = [*facts(HOME, *FACTS), *facts("extra", dtype=dtype)]
+        return stated(rules, made, inputs=inputs)
+
+    assert beside(True) and beside(True, "Judgment")
+    # The runner takes these for a text or a number.
+    for value in ("holds", "true", "Holds", 1, 1.0, "1", None):
+        assert not beside(value), value
+    for dtype in ("Text", "Count", "Money", None):
+        assert not beside(True, dtype), dtype
+    # No comparison, call, number, text or remark in these rules.
+    for needs in (
+        "extra == true",
+        "extra > 1",
+        "floor(extra) > 0",
+        'extra == "holds"',
+        "1 > 0",
+        "(extra if extra else extra)",
+        "true",
+        "(extra or entity)",
+    ):
+        assert not beside(True, needs=needs), needs
+    noted = changed(card_is_given="not card_is_refused # and extra")
+    assert not stated(noted, inputs=facts("extra", HOME, *FACTS))
+
+
+def test_only_rules_that_hold_or_dont_stand_beside_the_list():
+    def beside(answer="holds", needs="stays", formula=HOME, **kind):
+        rule = {"name": "stays"} | JUDGMENT | {"versions": [{"formula": formula}]}
+        rules = changed(card_is_given=f"{needs} and not card_is_refused")
+
+        def edit(cases):
+            for case in cases:
+                case["output"] |= {f"{OWN}#stays": answer} if answer else {}
+            return cases
+
+        return stated(rules, edit=edit, more=[rule | kind])
+
+    # Such a rule may read a text or a number itself. Its answer is what counts.
+    for formula in (HOME, 'status == "card_is_refused"', "age >= 18 # item_lost"):
+        assert beside(formula=formula), formula
+    for answer in (None, True, 5, "Holds"):
+        assert not beside(answer), answer
+    for kind in ({"dtype": "Money"}, {"dtype": "Text"}, {"kind": "parameter"}):
+        assert not beside(**kind), kind
+    # A printed number is one of these too, and so is a name that looks like one.
+    printed = {"kind": "parameter", "dtype": "Money"}
+    for formula in ("5", "_1"):
+        assert not beside(5, "stays > 0", formula, **printed)
+    # What it reads has to be readable, and none of it is an item.
+    for formula in ("item_lost", 'x == """', "a & b", "statutes/x"):
+        assert not beside(formula=formula), formula
 
 
 SIXTH = (1, 1, 0)
@@ -764,10 +852,31 @@ def test_no_case_contradicts_the_others_in_any_form():
         {"notes": "x"},
     ):
         assert not stated(LIST_RULES, edit=sixth(answer=False, **form)), form
-    assert not stated(LIST_RULES, edit=lambda cases: [*cases, ["card_is_given"]])
-    # One that says nothing about the result can have any form, also in its title.
-    other = {"output": {f"{OWN}#item_lost": True}, "period": "2021"}
-    assert stated(LIST_RULES, edit=sixth(**other, name="card_is_given, two items"))
+    for broken in (["card_is_given"], "x", {"input": {}}, {"output": ["item_lost"]}):
+        assert not stated(LIST_RULES, edit=lambda cases: [*cases, broken]), broken
+    # One that says nothing about the result can have any form, also in its title, and no
+    # text that it gives counts.
+    for answer in (True, "card_is_given"):
+        other = {"output": {f"{OWN}#reason_code": answer}, "period": "2021"}
+        assert stated(LIST_RULES, edit=sixth(**other, name="card_is_given, two items"))
+
+
+def test_the_finding_names_two_cases_that_contradict_each_other(listed):
+    cases = worked(LIST_RULES, [*CORNERS, SIXTH])
+    cases[-1][2]["card_is_given"] = True
+    finding, notes = listed(cases=cases)
+    assert notes == []
+    assert "The cases `case_1` and `case_5` agree on whether the list is met" in finding
+    # A case without a title has its number.
+    with pytest.raises(answered_elsewhere.Contradiction, match="`1` and `6`"):
+        payload = {"inputs": facts(HOME, *FACTS), "rules": []}
+        given = []
+        stated(LIST_RULES, edit=lambda cases: given.extend(sixth()(cases)) or cases)
+        for name, ((_day, formula, _quote),) in LIST_RULES.items():
+            rule = {"name": name} | JUDGMENT | {"versions": [{"formula": formula}]}
+            payload["rules"].append(rule)
+        given = given[1:2] + given[:1] + given[2:]
+        answered_elsewhere.shown(opening(), LISTED, payload, given)
 
 
 def test_a_month_is_the_same_however_it_is_written():
@@ -786,28 +895,6 @@ def test_a_month_is_the_same_however_it_is_written():
         )
 
 
-def test_the_same_fact_in_another_spelling_is_the_same():
-    rules = changed(card_is_given=f"{HOME} and size > 1 and not card_is_refused")
-    facts = [{"name": name} for name in ("size", HOME, *FACTS)]
-    town, size = f"{OWN}#input.{HOME}", f"{OWN}#input.size"
-
-    def told(home, number, answer):
-        def edit(cases):
-            cases = sixth(answer)(cases)
-            for case in cases:
-                case["input"] |= {size: 2}
-            cases[-1]["input"] |= {town: home, size: number}
-            return cases
-
-        return edit
-
-    for home, number in ((True, 2), ("true", 2), ("holds", 2.0), (True, "2")):
-        assert stated(rules, edit=told(home, number, False), inputs=facts)
-        assert not stated(rules, edit=told(home, number, True), inputs=facts)
-    # Another number is another household.
-    assert stated(rules, edit=told(True, 3, True), inputs=facts)
-
-
 def test_a_case_that_is_no_case_is_not_passed_over(listed, monkeypatch):
     replay = pairs.replay_case
 
@@ -820,10 +907,34 @@ def test_a_case_that_is_no_case_is_not_passed_over(listed, monkeypatch):
         monkeypatch.setattr(pairs, "replay_case", made)
         return listed()
 
-    finding, notes = with_more(["item_lost"])
+    finding, notes = with_more({"output": {f"{OWN}#item_lost": "holds"}, "input": {}})
     assert finding is None and len(notes) == 1
-    finding, notes = with_more(["card_is_given"])
+    for broken in (["item_lost"], ["card_is_given"]):
+        finding, notes = with_more(broken)
+        assert OPENS in finding and notes == []
+
+
+def test_the_advice_names_the_form_of_a_case(listed, monkeypatch):
+    replay = pairs.replay_case
+
+    def with_table(people):
+        def made(file):
+            cases = yaml.safe_load(file.tests)
+            first = yaml.safe_load(as_rows(file).tests)[0]
+            first["tables"]["Person"] *= people
+            first["output"] = {name: v * people for name, v in first["output"].items()}
+            tests = yaml.safe_dump([*cases, first], sort_keys=False)
+            return replay(dataclasses.replace(file, tests=tests))
+
+        monkeypatch.setattr(pairs, "replay_case", made)
+        return listed()
+
+    finding, notes = with_table(1)
+    assert finding is None and len(notes) == 1
+    # Two people in one case, whose answers are right too.
+    finding, notes = with_table(2)
     assert OPENS in finding and notes == []
+    assert "as a plain case or the only row of a table" in finding
 
 
 def test_the_five_cases_can_be_rows(listed, monkeypatch):
@@ -841,17 +952,16 @@ def test_the_five_cases_can_be_rows(listed, monkeypatch):
 
 def test_a_day_stands_where_the_check_reads_it():
     # The engine also takes `from` and `to`, and days beside a rule's name.
-    def least(**rule):
+    def fee(**rule):
         version = {"formula": "1"} | rule.pop("version", {})
-        rule |= {"name": "least", "kind": "parameter", "versions": [version]}
-        rules = changed(card_is_given="least > 0 and not card_is_refused")
-        return stated(rules, more=[rule])
+        rule |= {"name": "fee", "kind": "parameter", "versions": [version]}
+        return stated(LIST_RULES, more=[rule])
 
-    assert least() and least(version={"effective_from": "2020-01-01"})
+    assert fee() and fee(version={"effective_from": "2020-01-01"})
     for name in ("from", "to"):
-        assert not least(version={name: "2020-01-01"})
+        assert not fee(version={name: "2020-01-01"})
     for name in ("from", "to", "effective_from", "effective_to"):
-        assert not least(**{name: "2020-01-01"})
+        assert not fee(**{name: "2020-01-01"})
 
 
 def test_a_case_before_an_unrelated_change_still_contradicts():
@@ -867,29 +977,16 @@ def test_a_case_before_an_unrelated_change_still_contradicts():
         assert stated(LIST_RULES, edit=edit, more=early["more"]) != answer
 
 
-def test_a_case_before_a_change_in_these_rules_can_differ():
-    def file(now, before, **rule):
-        rule["versions"] = [
-            {"effective_from": "2021-01-01", "formula": now},
-            {
-                "effective_from": "2010-01-01",
-                "effective_to": "2020-12-31",
-                "formula": before,
-            },
-        ]
-        return rule
-
-    # A printed number beside the list, and a rule between the list and the result.
-    fee = file("1", "0", name="fee", kind="parameter")
-    away = file(f"card_is_refused or not {HOME}", f"not {HOME}", name="refused_or_away")
-    away |= {"kind": "derived", "entity": "Person", "dtype": "Judgment"}
-    for formula, rule in (
-        ("fee > 0 and not card_is_refused", fee),
-        ("not refused_or_away", away),
-    ):
-        rules = changed(card_is_given=formula)
+def test_a_case_before_these_rules_start_can_differ():
+    rules = changed(card_is_given="not refused_or_away")
+    rules["refused_or_away"] = [("", f"card_is_refused or not {HOME}", OPENS)]
+    cases = worked(LIST_RULES, CORNERS)
+    for name in rules:
+        version = {"effective_from": "2021-01-01", "formula": rules[name][0][1]}
+        kinds = {name: {"versions": [version]}}
         for period, counts in (("2020-12", True), ("2021-02", False)):
-            assert stated(rules, edit=sixth(period=period), more=[rule]) == counts
+            given = stated(rules, cases, sixth(period=period), kinds)
+            assert given == counts, name
 
 
 def test_the_cases_stand_on_or_after_the_last_change(listed):
@@ -932,6 +1029,10 @@ def test_a_case_gives_no_result_as_an_input(listed):
         assert OPENS in finding and notes == []
 
 
+def facts(*names, dtype="Boolean"):
+    return [{"name": name, "dtype": dtype} for name in names]
+
+
 def stated(rules, cases=None, edit=None, kinds=None, **file):
     """Whether these cases show the list to the check itself, as the file has them.
 
@@ -968,9 +1069,19 @@ def stated(rules, cases=None, edit=None, kinds=None, **file):
         case["input"] = {k.removeprefix("="): v for k, v in case["input"].items()}
     written = edit(written) if edit else written
     more = file.pop("more", [])
-    declared = [{"name": name} for name in (HOME, *FACTS)]
-    payload = {"inputs": declared, "rules": [*made, *more], **file}
-    return answered_elsewhere.shown(opening(), LISTED, payload, written)
+    payload = {"inputs": facts(HOME, *FACTS), "rules": [*made, *more], **file}
+    return counts(opening(), LISTED, payload, written)
+
+
+def counts(row, law, file, cases):
+    """Whether the entry counts. As in the whole check, it doesn't after a ``ValueError``."""
+    try:
+        return answered_elsewhere.shown(row, law, file, cases)
+    except ValueError:
+        return False
+
+
+JUDGMENT = {"kind": "derived", "entity": "Person", "dtype": "Judgment"}
 
 
 def test_each_name_is_one_rule_and_none_sets_a_value():
@@ -979,49 +1090,23 @@ def test_each_name_is_one_rule_and_none_sets_a_value():
     again = {"name": "item_lost", "versions": [{"formula": "reader_lost_books"}]}
     assert not stated(LIST_RULES, more=[sets])
     assert not stated(LIST_RULES, more=[again])
-    assert not stated(LIST_RULES, inputs=[{"name": n} for n in (HOME, "item_lost")])
+    assert not stated(LIST_RULES, inputs=facts(HOME, "item_lost"))
     # A fact that the result reads has to be declared.
-    assert stated(LIST_RULES, inputs=[{"name": HOME}])
+    assert stated(LIST_RULES, inputs=facts(HOME))
     assert not stated(LIST_RULES, inputs=[])
-
-
-def test_a_printed_number_or_table_needs_no_answer():
-    def least(printed, needs="least > 0", kind="parameter", **given):
-        rule = {"name": "least", "kind": kind}
-        rule["versions"] = [{"effective_from": "2020-01-01"} | printed]
-        rules = changed(card_is_given=f"{needs} and not card_is_refused")
-        inputs = [*map(named, ("size", HOME, *FACTS))]
-        return stated(
-            rules, worked(LIST_RULES, CORNERS, **given), more=[rule], inputs=inputs
-        )
-
-    def named(fact):
-        return {"name": fact}
-
-    assert least({"formula": "0.5"})
-    assert least({"formula": 5})
-    assert not least({"formula": "5"}, kind="derived")
-    assert not least({"formula": "5 if size > 1 else 0"})
-    # The row of a table is chosen by a fact that the result reads, so it is stated.
-    table = {"values": {1: 0, 2: 1}}
-    assert least(table, "least[size] > 0", size=2)
-    assert not least(table, "least[size] > 0")
-    for values in ({1: 0, 2: "size"}, {}, ["size"]):
-        for formula in ({}, {"formula": "5"}):
-            printed = {"values": values} | formula
-            if values or not formula:
-                assert not least(printed, "least[2] > 0", size=2)
 
 
 def test_items_and_result_are_yes_or_no_rules():
     assert stated(LIST_RULES)
     # The same cases, and one other declaration.
     for name in ("item_lost", "card_is_refused", "card_is_given"):
-        for kind in ({"dtype": "Money"}, {"kind": "parameter"}, {"rounding": "up"}):
+        for kind in (
+            *({"dtype": "Money"}, {"kind": "parameter"}, {"rounding": "up"}),
+            {"unit": "card"},
+        ):
             assert not stated(LIST_RULES, kinds={name: kind})
-    assert stated(LIST_RULES, kinds={"card_is_given": {"unit": "card"}})
     # An item that is a fact of the file and no rule any more.
-    facts = [{"name": name} for name in (HOME, *FACTS)]
+    declared = facts(HOME, *FACTS)
     rules = {name: rule for name, rule in LIST_RULES.items() if name != "item_lost"}
     lost = {
         "name": "item_lost",
@@ -1030,8 +1115,8 @@ def test_items_and_result_are_yes_or_no_rules():
         "dtype": "Judgment",
         "versions": [{"formula": "reader_lost_books"}],
     }
-    assert stated(rules, inputs=facts, more=[lost])
-    assert not stated(rules, inputs=[*facts, {"name": "item_lost"}])
+    assert stated(rules, more=[lost])
+    assert not stated(rules, inputs=[*declared, *facts("item_lost")])
 
 
 def test_a_bare_key_gives_no_result():
@@ -1215,6 +1300,66 @@ def test_an_entry_can_name_its_words_by_their_digest(listed, check, monkeypatch)
 def test_other_words_at_its_place_change_nothing(listed, change):
     finding, notes = listed(entries=[by_digest(opening()) | change])
     assert OPENS in finding and notes == []
+
+
+def test_a_wrong_entry_says_which_one_and_which_field(monkeypatch, caplog):
+    questions = entry()["reviewer_must_verify"]
+    digests = by_digest(entry())
+    for row, field in (
+        (
+            entry(reviewer_must_verify=[questions[0] + "?", *questions[1:]]),
+            "reviewer_must_verify",
+        ),
+        (entry(more=1), "more"),
+        ({k: v for k, v in entry().items() if k != "reason"}, "reason"),
+        (entry(output="a b"), "answered_by"),
+        (entry(citation_path=" "), "citation_path"),
+        (entry(not_examined=[]), "not_examined"),
+        (digests | {"text_sha256": "0"}, "text_sha256"),
+        (digests | {"physical_end": 0}, "physical_end"),
+        (entry() | {"physical_start": -1}, "physical_start"),
+        (entry(source_text_sha256="0"), "source_text_sha256"),
+        (entry(reviewer="A"), "reviewer"),
+        (entry(reviewed_at="2999-01-01"), "reviewed_at"),
+        (entry(review_evidence="../x.md"), "review_evidence"),
+    ):
+        with pytest.raises(ValueError) as found:
+            rr.parse(json.dumps(row))
+        said = str(found.value)
+        assert field in said and f"at {row['physical_start']}" in said, said
+        assert said.count("invalid reviewed reading") == 1
+        assert repr(row["citation_path"]) in said
+    with pytest.raises(ValueError, match="a second entry for this place"):
+        rr.parse("\n".join([json.dumps(entry())] * 2))
+    with monkeypatch.context() as patch, pytest.raises(ValueError) as found:
+        patch.setattr(rr, "in_checkout", lambda: True)
+        rr.parse(json.dumps(entry(review_evidence="docs/no-such-file.md")))
+    said = "invalid reviewed reading: no evidence file at docs/no-such-file.md, in the"
+    assert str(found.value).startswith(said)
+    # A line that can't be read says nothing of the entry above it.
+    for line in ("{", "[]", '{"reading": "x"}', '{"a": 1, "a": 1}'):
+        with pytest.raises(ValueError) as found:
+            rr.parse(json.dumps(entry()) + "\n" + line)
+        assert "answered_elsewhere" not in str(found.value), line
+    # The digest of other words is no missing entry.
+    other = by_digest(entry(SECOND))["text_sha256"]
+    for change, words in (
+        (
+            {"text_sha256": other},
+            "`text_sha256` isn't the digest of the words from 0 to",
+        ),
+        ({"physical_end": len(LAW) + 7}, "lies beyond the text"),
+    ):
+        caplog.clear()
+        monkeypatch.setattr(rr, "load", lambda: rr.parse(json.dumps(digests | change)))
+        rr._warn_once.cache_clear()
+        for _ in range(2):
+            assert rr.applying(CITATION, LAW) == ()
+        (said,) = (record.getMessage() for record in caplog.records)
+        assert CITATION in said and words in said
+        # For another text the entry says nothing.
+        caplog.clear()
+        assert rr.applying(CITATION, LAW + " ") == () and not caplog.records
 
 
 def test_an_end_beyond_the_text_is_no_place(monkeypatch):
