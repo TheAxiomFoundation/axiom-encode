@@ -28,6 +28,7 @@ from tests import test_check_enforcement as enforcement
 from tests import test_encode_unread_input_apply as unread
 from tests import test_evals as full_run
 from tests import test_generate_from_repair_candidate as repair
+from tests.environment_assertions import hides_environment
 
 run_encode_apply = unread.run_encode_apply
 MODULE = "us-zz:policies/heating/grant"
@@ -346,6 +347,7 @@ def _heat_rule(description=None, formula="heat_requested"):
 def _apply_heat_rule(run_encode_apply, final, extra=(), more=None, **options):
     """One `encode --apply` whose overlay repairs a described draft to ``final``."""
 
+    @hides_environment
     def validate(result, **kwargs):
         if observer := kwargs.get("validation_observer"):
             catalog = [unread._catalog_entry("heat_requested"), *extra]

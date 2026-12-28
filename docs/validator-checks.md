@@ -3097,8 +3097,9 @@ The report is the advisory check `rulespec:input-description/look-again`. For ne
 
 - a description that only repeats the words of the name;
 - a listed fact that no rule of the file reads. `encode --apply` refuses such a fact as
-  `rulespec:unread-input`, unless the test file of another file in the run gives it under
-  this file's name.
+  `rulespec:unread-input`, unless another file of the checkout imports this one, directly
+  or through others, and reads the fact, and a case in its test file gives the fact a
+  value under that file's own name.
 
 Reports stand in the log (a `WARNING` of `axiom_encode.harness.input_descriptions`) and
 in the result's `advisory_issues`. No model reviewer gets them.
