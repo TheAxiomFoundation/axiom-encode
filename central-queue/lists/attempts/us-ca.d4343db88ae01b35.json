@@ -1,0 +1,3689 @@
+{
+ "jurisdiction": "us-ca",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/form/individual-income-tax/2025/540-tax-rate-schedules/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/form/individual-income-tax/2025/540-tax-table/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/form/individual-income-tax/2026/540-es-instructions/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-15T01:46:33Z",
+   "citation": "us-ca/guidance/cdss/acin-2025-i-46-25/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acin-2025-i-46-25/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acl-2013-13-32/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acl-2014-14-56/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acl-2014-14-56/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acl-2014-14-56e/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acl-2014-14-63/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acl-2015-15-42/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/guidance/cdss/acl-2015-15-42/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/guidance/cdss/acl-2024-24-36/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/guidance/cdss/acl-2024-24-54/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/guidance/cdss/acl-2024-24-55/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/guidance/cdss/acl-2024-24-55/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T03:24:50Z",
+   "citation": "us-ca/guidance/dor/spotlight-on-social-security/2026-01/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:27:16Z",
+   "citation": "us-ca/regulation/cdss-mpp/division-63/fsman01/block-13",
+   "encoder_version": "0.2.2399",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:27:11Z",
+   "citation": "us-ca/regulation/cdss-mpp/division-63/fsman01/block-14",
+   "encoder_version": "0.2.2399",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-06-27T02:14:19Z",
+   "citation": "us-ca/regulation/cdss/eas/49/49-010",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T02:14:19Z",
+   "citation": "us-ca/regulation/cdss/eas/49/49-025",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T02:14:19Z",
+   "citation": "us-ca/regulation/cdss/eas/49/49-030",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T02:14:19Z",
+   "citation": "us-ca/regulation/cdss/eas/49/49-035",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T02:14:19Z",
+   "citation": "us-ca/regulation/cdss/eas/49/49-040",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T02:14:19Z",
+   "citation": "us-ca/regulation/cdss/eas/49/49-050",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T02:14:19Z",
+   "citation": "us-ca/regulation/cdss/eas/49/49-055",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.23",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.232",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.233",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.234",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.24",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.25",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.32",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.321",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.322",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.34",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.36",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.37",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.381",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.43",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.44",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.45",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.46",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.461",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.462",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.463",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.464",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.465",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.622",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-300.623",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.311",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.33",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.411",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.412",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.421",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.422",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.423",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.424",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.431",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.432",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.441",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.442",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.511",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.512",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.513",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.523",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.531",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.532",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.533",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.541",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.542",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.543",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.544",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.545",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.546",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.547",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.548",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.61",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.611",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.62",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.63",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.631",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.632",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.633",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.71",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.72",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.73",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.733",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.734",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.741",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.751",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.752",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.753",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.755",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.756",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.76",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.81",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.812",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.821",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.823",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.824",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.825",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.91",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-301.92",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-401.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-401.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-401.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-401.5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-401.6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.131",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.141",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.142",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.143",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.144",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.146",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.151",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-402.211",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-403.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-403.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-403.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-403.31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-403.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.33",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.34",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.41",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.511",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.52",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.53",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.62",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.63",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.64",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-404.7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.112",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.113",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.114",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.115",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.116",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.117",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.121",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.122",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.123",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.124",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.125",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.126",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.211",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.212",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.221",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.222",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.311",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.312",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.331",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.332",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.333",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.411",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.412",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.51",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.511",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.512",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.52",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.522",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.53",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.531",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.532",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.551",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.552",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.553",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.555",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.556",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.557",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.558",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.71",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-405.72",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.121",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.122",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.212",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.213",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.214",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.215",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.216",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.217",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.231",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.232",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.233",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-406.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.211",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.221",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.222",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.23",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.231",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.24",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.241",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.242",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.311",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.313",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.41",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.43",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.44",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.51",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.53",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.531",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.532",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.533",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.54",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.542",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.543",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.61",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.62",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.711",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.713",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.714",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.721",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.722",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.723",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.724",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.725",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.81",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.811",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.813",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.814",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.815",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.82",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.821",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.83",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.841",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.842",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.851",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.852",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.853",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.854",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.855",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.856",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.857",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.861",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.862",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.863",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.87",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.89",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.892",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-407.893",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.121",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.211",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.212",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.214",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.221",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.222",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.223",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.225",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.41",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.61",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.62",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-408.63",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-409.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-409.111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-409.112",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-409.12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.211",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.212",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.213",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.221",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.222",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-08-05T15:44:08Z",
+   "citation": "us-ca/regulation/mpp/63-410.321",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.322",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.323",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.33",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.34",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.35",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.41",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.411",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.412",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.413",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.43",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.431",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.44",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.51",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.511",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.512",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.513",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.52",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.521",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.53",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-410.6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-411.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-411.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-411.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-411.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-411.22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-411.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-501.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-501.112",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-502.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-502.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-502.111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-502.112",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-502.121",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.131",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.132",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.141",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.151",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.241",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.25",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.253",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.254",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.255",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.311",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.312",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.321",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.322",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.323",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.324",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.326",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.327",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.328",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.329",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.41",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.411",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.412",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.413",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.414",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.416",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.421",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.423",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.43",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.431",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.432",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.433",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-ca/regulation/mpp/63-503.434",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17014",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17016",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17017",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17029",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17034",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17038",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/statute/rtc/17041",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/statute/rtc/17043",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/statute/rtc/17045",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/statute/rtc/17052",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17053.6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/statute/rtc/17054",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17054.7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17061",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ca/statute/rtc/17062.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T08:40:47Z",
+   "citation": "us-ca/statute/rtc/17073.5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:40:00Z",
+   "citation": "us-ca/statute/rtc/17077",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/statute/wic/11450.12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/statute/wic/11450/a/1/A",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/statute/wic/11451.5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/statute/wic/11452",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T06:51:04Z",
+   "citation": "us-ca/statute/wic/11452.018",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T03:24:50Z",
+   "citation": "us-ca/statute/wic/12200",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/statute/wic/18901.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-30T06:03:28Z",
+   "citation": "us-ca/statute/wic/18901.5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

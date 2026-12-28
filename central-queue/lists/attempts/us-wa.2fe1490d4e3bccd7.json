@@ -1,0 +1,827 @@
+{
+ "jurisdiction": "us-wa",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-27T21:30:48Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-administrative-hearings-continued-benefits/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:17:07Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-administrative-hearings-continued-benefits/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:38:25Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-administrative-hearings-equitable-estoppel/block-6",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:38:13Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-administrative-hearings-pre-hearing-conference-administrative-law-judge/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:38:30Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-applications-assistance-filing-application/block-11",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:39:47Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-applications-assistance-time-limits-processing/block-8",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:38:01Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-assistance-units-assistance-units-basic-food/block-11",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:41:20Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-basic-food-work-requirements-abawds-able-bodied-adults-without-dependents/block-20",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:40:57Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-basic-food-work-requirements-abawds-able-bodied-adults-without-dependents/block-27",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:39:53Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-basic-food-work-requirements-basic-food-work-requirements-disqualification/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:41:57Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-basic-food-work-requirements-basic-food-work-requirements-disqualification/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:43:53Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-basic-food-work-requirements-basic-food-work-requirements-work-registration/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:44:18Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-basic-food-overpayments/block-9",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:29:06Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-food-assistance-underpayments/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:30:18Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-food-assistance-underpayments/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:53:27Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-10",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:56:05Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-11",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:01:02Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-4",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T11:58:04Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-4",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q236-medicaid-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:09:48Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q275-medicaid-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-10T20:42:37Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:03:11Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-5",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:05:06Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-7",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:07:23Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-8",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:09:31Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-benefit-errors-cash-and-medical-assistance-overpayment-descriptions/block-9",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:43:27Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-certification-periods-certification-periods-basic-food/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:45:18Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-change-circumstances-toc-effective-date-change-circumstances/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:39:19Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-chemical-dependency-treatment-toc-access-substance-use-treatment/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:29:08Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-chemical-dependency-treatment-toc-chemical-dependency-treatment-altsa-and-food-assistance/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:31:10Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-chemical-dependency-treatment-toc-chemical-dependency-treatment-altsa-and-food-assistance/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:30:51Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-chemical-dependency-treatment-toc-chemical-dependency-treatment-altsa-and-food-assistance/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T08:00:45Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-confidentiality-confidentiality-address-confidentiality-program-acp-domestic-violence-victims/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:30:53Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-confidentiality-confidentiality-address-confidentiality-program-acp-domestic-violence-victims/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:33:45Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-administrative-disqualification-hearings-food-assistance/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:32:09Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-authorized-representative-food-assistance/block-9",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:45:21Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-elderly-simplified-application-project-esap/block-7",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:47:50Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-equal-access-necessary-supplemental-accommodations/block-7",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T08:00:12Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-limited-english-proficiency-lep/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:34:09Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-limited-english-proficiency-lep/block-8",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:55:06Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-10",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T11:57:37Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-10",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q236-medicaid-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:09:35Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q275-medicaid-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:57:16Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-6",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T11:59:36Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-6",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q236-medicaid-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:11:34Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-6",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q275-medicaid-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:58:47Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-7",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:02:07Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-8",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:05:14Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-lump-sum-cash-assistance-and-tanfsfa-related-medical-assistance/block-9",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:47:40Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-strikers/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:18:22Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-strikers/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:34:39Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-transitional-food-assistance/block-17",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:49:06Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-verification/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:49:53Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-washcap/block-13",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:50:25Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-washcap/block-15",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:17:45Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-washcap/block-21",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T08:00:34Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-washcap/block-22",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:51:25Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-washcap/block-24",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:33:52Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-washcap/block-27",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:33:22Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-emergency-assistance-programs-disaster-supplemental-nutrition-assistance-program-d-snap/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:52:44Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-allocation-and-deeming/block-26",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:39:43Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-budgeting/block-13",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:52:15Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-budgeting/block-14",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:42:25Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-effect-puyallup-settlement-your-eligibility-public-assistance/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:22:18Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-income-effect-income-and-deductions-eligibility-and-benefit-level/block-12",
+   "encoder_version": "0.2.2531",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:51:32Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-income-effect-income-and-deductions-eligibility-and-benefit-level/block-27",
+   "encoder_version": "0.2.2523",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:54:23Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-income-special-types/block-13",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:54:30Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-income-special-types/block-15",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:54:23Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-income-special-types/block-20",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:56:25Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-income-table-contents-income-special-types/block-22",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:34:27Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-program-summary-food-assistance-program-legal-immigrants-fap/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q675-snap-us-wa-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:55:25Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-program-summary-washington-basic-food-program/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:59:04Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-resources-how-resources-affect-eligibility/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:58:05Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-resources-how-vehicles-count-toward-resource-limit-cash-and-food/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T05:57:39Z",
+   "citation": "us-wa/manual/dshs/eaz/esa-standards-basic-food/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q694-snap-us-wa-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-06-26T05:40:33Z",
+   "citation": "us-wa/regulation/388/388-450/388-450-0162",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-26T05:40:33Z",
+   "citation": "us-wa/regulation/388/388-450/388-450-0170",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-01T08:13:45Z",
+   "citation": "us-wa/regulation/388/388-474/388-474-0012",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T21:39:50Z",
+   "citation": "us-wa/regulation/388/388-478/388-478-0020",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T21:39:50Z",
+   "citation": "us-wa/regulation/388/388-478/388-478-0035",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-01T08:13:45Z",
+   "citation": "us-wa/regulation/388/388-478/388-478-0055",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T19:35:04Z",
+   "citation": "us-wa/regulation/388/388-478/388-478-0057",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q80-ssi-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T11:32:21Z",
+   "citation": "us-wa/regulation/388/388-478/388-478-0057",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q234-ssi-st-reg-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T20:46:45Z",
+   "citation": "us-wa/regulation/388/388-478/388-478-0057",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q273-ssi-st-reg-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:13:42Z",
+   "citation": "us-wa/statute/82/82.87/82.87.030",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-07-23T17:40:00Z",
+   "citation": "us-wa/statute/82/82.87/82.87.040",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T17:40:00Z",
+   "citation": "us-wa/statute/82/82.87/82.87.060",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T17:40:00Z",
+   "citation": "us-wa/statute/82/82.87/82.87.080",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:16:08Z",
+   "citation": "us-wa/statute/82/82.87/82.87.100",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:16:51Z",
+   "citation": "us-wa/statute/82/82.87/82.87.130",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:19:22Z",
+   "citation": "us-wa/statute/82/82.87/82.87.150",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:22:02Z",
+   "citation": "us-wa/statute/82/82.87/82.87.170",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

@@ -1,0 +1,26 @@
+{
+ "jurisdiction": "us-sd",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-24T18:11:27Z",
+   "citation": "us-sd/guidance/revenue/2026/sales-and-use-tax-guide/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T18:11:27Z",
+   "citation": "us-sd/statute/10/43/2/operative-text",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

@@ -1,0 +1,3591 @@
+{
+ "jurisdiction": "us-mo",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-25T06:26:07Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1802-000-00/1802-010-00/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:26:22Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1802-000-00/1802-010-00/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:28:16Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1802-000-00/1802-010-00/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:26:50Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1830-000-00/1830-010-00/1830-010-05/1830-010-05-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:27:30Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1830-000-00/1830-010-00/1830-010-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:27:30Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1830-000-00/1830-010-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:29:17Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1830-000-00/1830-015-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:29:15Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1840-000-00/1840-010-00/1840-010-10/1840-010-10-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:31:46Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1840-000-00/1840-010-00/1840-010-15/1840-010-15-08/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:30:26Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1840-000-00/1840-030-00/1840-030-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:31:03Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1850-000-00/1850-020-00/1850-020-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:32:28Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1850-000-00/1850-040-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:32:11Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1855-000-00/1855-030-00/1855-030-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:33:31Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1885-000-00/1885-040-00/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:34:44Z",
+   "citation": "us-mo/manual/dss/medicaid/magi/1885-000-00/1885-040-00/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:33:32Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0805-000-00/0805-015-00/0805-015-20/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:35:15Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0810-000-00/0810-010-00/0810-010-20/0810-010-20-20/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:35:26Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0810-000-00/0810-025-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:39:03Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0815-000-00/0815-070-00/0815-070-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:38:04Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0815-000-00/0815-070-00/0815-070-15/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:37:28Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0815-000-00/0815-075-00/0815-075-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:38:32Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0815-000-00/0815-075-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:39:40Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0820-000-00/0820-030-00/0820-030-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:39:44Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0820-000-00/0820-030-00/0820-030-15/0820-030-15-05/0820-030-15-05-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:40:27Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0820-000-00/0820-030-00/0820-030-15/0820-030-15-05/0820-030-15-05-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:41:23Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0820-000-00/0820-030-00/0820-030-20/0820-030-20-05/0820-030-20-05-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:40:32Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0820-000-00/0820-030-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:42:20Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0825-000-00/0825-030-00/0825-030-45/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:41:43Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0825-000-00/0825-030-00/0825-030-50/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:42:03Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0825-000-00/0825-030-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:42:47Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0855-000-00/0855-015-00/0855-015-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:43:25Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0860-000-00/0860-005-00/0860-005-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:43:00Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0860-000-00/0860-005-00/0860-005-15/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:44:32Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0860-000-00/0860-005-00/0860-005-25/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:43:39Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0860-000-00/0860-005-00/0860-005-35/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:44:06Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0860-000-00/0860-005-00/0860-005-40/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:46:00Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-010-00/0865-010-05/0865-010-05-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:45:32Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-010-00/0865-010-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:46:49Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-010-00/0865-010-10/0865-010-10-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:46:12Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-010-00/0865-010-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:46:44Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-010-00/0865-010-25/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:46:53Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-010-00/0865-010-30/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q698-medicaid-us-mo-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:49:00Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-015-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:49:07Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-020-00/0865-020-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:50:10Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-020-00/0865-020-15/0865-020-15-15/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:50:59Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-035-00/0865-035-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:51:06Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0865-000-00/0865-035-00/0865-035-20/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:51:47Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0870-000-00/0870-010-00/0870-010-10/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:53:21Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0870-000-00/0870-020-00/0870-020-05/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:53:29Z",
+   "citation": "us-mo/manual/dss/medicaid/mhabd/0870-000-00/0870-045-00/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q700-medicaid-us-mo-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:23:37Z",
+   "citation": "us-mo/manual/dss/snap/1100-000-00/1100-005-00/1100-005-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:18:05Z",
+   "citation": "us-mo/manual/dss/snap/1100-000-00/1100-005-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T17:59:46Z",
+   "citation": "us-mo/manual/dss/snap/1100-000-00/1100-015-00/1100-015-02/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T17:58:05Z",
+   "citation": "us-mo/manual/dss/snap/1100-000-00/1100-015-00/1100-015-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T17:58:53Z",
+   "citation": "us-mo/manual/dss/snap/1100-000-00/1100-015-00/1100-015-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:02:36Z",
+   "citation": "us-mo/manual/dss/snap/1100-000-00/1100-015-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T17:59:42Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-005-00/1102-005-02/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:01:56Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-005-00/1102-005-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:01:56Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-005-00/1102-005-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:05:57Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-005-00/1102-005-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:04:18Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-005-00/1102-005-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:02:46Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-005-00/1102-005-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:04:22Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-005-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:20:41Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:04:04Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:05:12Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-30/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:03:17Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-35/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:19:26Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-40/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:02:30Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-50/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:21:56Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-55/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:05:56Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/1102-015-60/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:07:08Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-015-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:04:05Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-025-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:05:58Z",
+   "citation": "us-mo/manual/dss/snap/1102-000-00/1102-030-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:08:41Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-005-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-03/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:06:10Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-03/block-1",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:08:34Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-04/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:24:38Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-10/1105-010-10-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:25:28Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-10/1105-010-10-25/1105-010-10-25-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:24:55Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-10/1105-010-10-25/1105-010-10-25-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:25:23Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-10/1105-010-10-25/1105-010-10-25-20/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-10/1105-010-10-45/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:25:28Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-10/1105-010-10-45/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:26:23Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-10/1105-010-10-50/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-15/1105-010-15-05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:26:42Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-15/1105-010-15-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:26:07Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-15/1105-010-15-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:29:49Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-15/1105-010-15-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:27:51Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:29:12Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-17/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/1105-010-20-15/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:27:56Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/1105-010-20-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:03:59Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/1105-010-20-25/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:06:40Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/1105-010-20-30/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:31:05Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/1105-010-20-35/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:27:29Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/1105-010-20-40/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:28:47Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-20/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-07-13T21:48:41Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-04/1105-015-04-05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T21:20:42Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-04/1105-015-04-10/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-04/1105-015-04-25/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:29:56Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-04/1105-015-04-25/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:29:52Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-04/1105-015-04-30/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-07-13T20:48:10Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-04/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:08:57Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/1105-015-05-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:05:25Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/1105-015-05-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/1105-015-05-20/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:30:23Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/1105-015-05-20/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/1105-015-05-25/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:31:37Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/1105-015-05-25/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:10:28Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/1105-015-05-30/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:10:24Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:34:31Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-05/1105-015-10-05-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:34:30Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-10/1105-015-10-10-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-10/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:35:50Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:36:31Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-15/1105-015-10-15-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:12:28Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-20/1105-015-10-20-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:12:07Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-25/1105-015-10-25-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:11:33Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-30/1105-015-10-30-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:36:42Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-35/1105-015-10-35-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:20:12Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-35/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:39:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-40/1105-015-10-40-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:10:44Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-45/1105-015-10-45-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T19:37:41Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-50/1105-015-10-50-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:15:44Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-55/1105-015-10-55-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:15:38Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/1105-015-10-60/1105-015-10-60-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:17:16Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/1105-015-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-07-13T20:23:10Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-015-00/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-26T04:02:55Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-05/1105-025-05-35/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:10:40Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:13:42Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-30/1105-025-30-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:12:31Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-30/1105-025-30-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:13:11Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-30/1105-025-30-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-26T04:02:30Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-40/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:15:53Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-45/1105-025-45-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:15:11Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-50/1105-025-50-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:15:36Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-025-00/1105-025-65/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q316-snap-st-man-r0-n0-b08-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:52:56Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-030-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-035-00/1105-035-05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:05:14Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-035-00/1105-035-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:54:12Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-035-00/1105-035-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:53:39Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-035-00/1105-035-50/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:55:20Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-040-00/1105-040-10-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:57:03Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-040-00/1105-040-10-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:56:08Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-040-00/1105-040-10-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:12:04Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-098-00/1105-098-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:13:37Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/1105-099-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q20-mo-b03-r2402",
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:56:55Z",
+   "citation": "us-mo/manual/dss/snap/1105-000-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:01:13Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-005-00/block-1",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:23:32Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-010-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:17:42Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:15:10Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-10-vehicles/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T22:06:26Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:14:34Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-16/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-26T04:00:22Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-25/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:14:48Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-42/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:17:05Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-45/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:16:42Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-50/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-55/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:14:33Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/1110-020-55/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:17:51Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-020-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:15:00Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-030-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:36:27Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-035-00/1110-035-05/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:38:40Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-035-00/1110-035-10/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:18:49Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/1110-035-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:20:27Z",
+   "citation": "us-mo/manual/dss/snap/1110-000-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:20:46Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:58:58Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:58:14Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:00:48Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-20/block-1",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-18T18:59:36Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-30/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:01:30Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-35/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:00:14Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-45/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:01:26Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-50/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:24:48Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-55/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:02:37Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-60/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:02:52Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-65/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:22:01Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-75/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:03:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-80/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:58:03Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-015-00/1115-015-85/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:20:34Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:18:44Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-05/block-2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:04:14Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-05/block-3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-05/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:21:37Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-05/block-4",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:05:52Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-05/block-5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:05:07Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:05:23Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-020-00/1115-020-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:15:11Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-01/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-03/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:19:54Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-03/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:02:21Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-05/block-1",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:20:59Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-10/1115-035-10-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-10/1115-035-10-10/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:22:23Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-10/1115-035-10-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-10/1115-035-10-15/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:23:44Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-10/1115-035-10-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-10/1115-035-10-20/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:24:10Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-10/1115-035-10-20/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:37:49Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-15/1115-035-15-15/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-15/1115-035-15-16/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:17:20Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-15/1115-035-15-16/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:20:39Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-15/1115-035-15-25/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T12:39:36Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-05/block-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q482-t1z-t1g-snap-man3000-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:21:18Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:28:01Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-10/block-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q471-t1r-snap-refill-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T16:55:27Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-10/block-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q511-t1r-snap-refill-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-15/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:23:04Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-15/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-20/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:18:11Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-20/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:58:37Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T12:45:35Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/block-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q482-t1z-t1g-snap-man3000-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/1115-035-25-05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/1115-035-25-06/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/1115-035-25-15/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/1115-035-25-20/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/1115-035-25-25/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/1115-035-25-35/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/1115-035-25-40/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-13T16:09:47Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:58:52Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-30/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q14-mo-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:07:02Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-040-00/1115-040-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:15:27Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-040-00/1115-040-30/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:44:28Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-040-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:22:38Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-045-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:06:48Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-050-00/1115-050-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:07:05Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-055-00/1115-055-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:21:39Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-055-00/1115-055-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-055-00/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:23:10Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-055-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:26:28Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-060-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:43:12Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-065-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:47:13Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-070-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-071-00/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:23:26Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-071-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:08:26Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-075-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:22:48Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-085-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:09:22Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-090-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:39:00Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-095-00/1115-095-10/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:08:56Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-095-00/1115-095-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:40:11Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/1115-095-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:24:13Z",
+   "citation": "us-mo/manual/dss/snap/1115-000-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:10:34Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-005-00/1120-005-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:09:41Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-005-00/1120-005-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:10:35Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-005-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:10:55Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-010-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:12:26Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-010-00/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:15:16Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-010-00/block-3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:17:17Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-010-00/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:19:30Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-010-00/block-5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:21:28Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-010-00/block-7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:12:54Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-013-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:12:53Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-020-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:15:58Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-025-00/1120-025-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:16:06Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-025-00/1120-025-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:18:44Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-025-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:45:14Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-030-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:16:56Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-045-00/1120-045-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:18:30Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-045-00/1120-045-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:19:19Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-045-00/1120-045-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:21:03Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-045-00/1120-045-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q318-snap-st-man-r0-n0-b09-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:23:38Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/1120-045-00/1120-045-35/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:22:37Z",
+   "citation": "us-mo/manual/dss/snap/1120-000-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:23:26Z",
+   "citation": "us-mo/manual/dss/snap/1125-000-00/1125-005-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:47:40Z",
+   "citation": "us-mo/manual/dss/snap/1125-000-00/1125-010-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:24:29Z",
+   "citation": "us-mo/manual/dss/snap/1125-000-00/1125-035-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:47:39Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-015-00/1130-015-10/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:49:27Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-020-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:25:13Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-030-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:49:49Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-035-00/1130-035-05/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:25:06Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-035-00/1130-035-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:49:19Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-035-00/1130-035-15/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:40:58Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-035-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:26:04Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-040-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:26:39Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/1130-045-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:26:29Z",
+   "citation": "us-mo/manual/dss/snap/1130-000-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:27:29Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-15/1135-005-15-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:27:32Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-15/1135-005-15-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:28:29Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-15/1135-005-15-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:29:02Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:31:31Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-25/1135-005-25-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:31:18Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-25/1135-005-25-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:30:02Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-25/1135-005-25-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:33:17Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-25/1135-005-25-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:35:52Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-35/1135-005-35-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:32:23Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-35/1135-005-35-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-35/1135-005-35-20/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:24:36Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-35/1135-005-35-20/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-01T00:01:15Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-35/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:25:08Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/1135-005-35/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:33:15Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-005-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:52:28Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-010-00/1135-010-05/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:34:09Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-010-00/1135-010-07/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:35:09Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-010-00/1135-010-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:36:28Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-010-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:37:00Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-020-00/1135-020-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:37:15Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-020-00/1135-020-30/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-17T17:20:20Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-025-00/1135-025-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q297-t1g-snap-mo-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T15:10:30Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-025-00/1135-025-05/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q352-t1g-snap-mo-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:56:23Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-025-00/1135-025-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:38:32Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-025-00/1135-025-10/block-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:00:40Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-025-00/1135-025-10/block-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q512-t1r-snap-refill-b03-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:51:57Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-035-00/1135-035-05/1135-035-05-05/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:39:58Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-035-00/1135-035-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:38:02Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-035-00/1135-035-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:39:54Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-035-00/1135-035-30/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:56:40Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/1135-035-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:38:52Z",
+   "citation": "us-mo/manual/dss/snap/1135-000-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:41:56Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:59:54Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-15/block-1",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:41:10Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-20/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:52:17Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-25/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:24:41Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-30/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:42:01Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-35/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:25:24Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-40/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:28:22Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-55/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:54:18Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-60/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:42:19Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-65/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:44:59Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/1140-005-70/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:44:03Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-005-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:53:08Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-020-00/1140-020-15/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:44:12Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/1140-025-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:54:37Z",
+   "citation": "us-mo/manual/dss/snap/1140-000-00/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:45:23Z",
+   "citation": "us-mo/manual/dss/snap/1141-000-00/1141-010-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:45:11Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-015-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:47:00Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-030-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:16:40Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-035-00/1142-035-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:18:03Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-035-00/1142-035-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:24:09Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-035-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:46:02Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-045-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:19:15Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-055-00/1142-055-10/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:46:39Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-055-00/1142-055-15/1142-055-15-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-03T16:42:49Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-055-00/1142-055-15/1142-055-15-20/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q53-r0-mo-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:47:32Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-055-00/1142-055-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:48:16Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-055-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:01:54Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-060-00/block-1",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:48:57Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-065-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:16:17Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-070-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:49:51Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-080-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q319-snap-st-man-r0-n0-b10-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:51:37Z",
+   "citation": "us-mo/manual/dss/snap/1142-000-00/1142-090-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:51:50Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-005-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:52:44Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-010-00/1145-010-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:52:46Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-010-00/1145-010-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:53:28Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-010-00/1145-010-20/1145-010-20-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:54:33Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-010-00/1145-010-20/1145-010-20-10/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:55:49Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-010-00/1145-010-20/1145-010-20-15/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:55:29Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-010-00/1145-010-20/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:56:04Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-010-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:56:48Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-025-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:58:06Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-030-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:57:23Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-045-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:59:08Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-050-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:58:35Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-055-00/1145-055-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:59:26Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-055-00/1145-055-25/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T19:59:27Z",
+   "citation": "us-mo/manual/dss/snap/1145-000-00/1145-055-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:26:46Z",
+   "citation": "us-mo/manual/dss/snap/1150-000-00/1150-005-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:00:42Z",
+   "citation": "us-mo/manual/dss/snap/1160-000-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:00:50Z",
+   "citation": "us-mo/manual/dss/snap/1170-000-00/1170-005-00-application-process/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:00:19Z",
+   "citation": "us-mo/manual/dss/snap/1170-000-00/1170-005-05/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:01:38Z",
+   "citation": "us-mo/manual/dss/snap/1170-000-00/1170-010-00/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T18:16:07Z",
+   "citation": "us-mo/manual/dss/snap/1170-000-00/1170-015-05/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q19-mo-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:27:09Z",
+   "citation": "us-mo/manual/dss/snap/1170-000-00/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:01:28Z",
+   "citation": "us-mo/manual/dss/snap/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:02:09Z",
+   "citation": "us-mo/manual/dss/snap/block-10",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:02:51Z",
+   "citation": "us-mo/manual/dss/snap/block-11",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:03:35Z",
+   "citation": "us-mo/manual/dss/snap/block-12",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:04:17Z",
+   "citation": "us-mo/manual/dss/snap/block-13",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:05:03Z",
+   "citation": "us-mo/manual/dss/snap/block-14",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:05:48Z",
+   "citation": "us-mo/manual/dss/snap/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T21:25:39Z",
+   "citation": "us-mo/manual/dss/snap/block-4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q20b-mo-b03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:06:36Z",
+   "citation": "us-mo/manual/dss/snap/block-7",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:07:27Z",
+   "citation": "us-mo/manual/dss/snap/block-8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:08:10Z",
+   "citation": "us-mo/manual/dss/snap/block-9",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.011",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.021",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.022",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.031",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.081",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.113",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.118",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.121",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.124",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.125",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.131",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.141",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.151",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.161",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.171",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.174",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.175",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T22:51:00Z",
+   "citation": "us-mo/statute/143.177",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

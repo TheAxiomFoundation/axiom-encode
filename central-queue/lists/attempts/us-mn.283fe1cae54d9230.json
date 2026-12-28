@@ -1,0 +1,125 @@
+{
+ "jurisdiction": "us-mn",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-23T16:23:31Z",
+   "citation": "us-mn/guidance/department-of-revenue/inflation-adjusted-amounts/2026/income-tax-brackets/head-of-household",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T16:23:31Z",
+   "citation": "us-mn/guidance/department-of-revenue/inflation-adjusted-amounts/2026/income-tax-brackets/married-joint-or-surviving-spouse",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T16:23:31Z",
+   "citation": "us-mn/guidance/department-of-revenue/inflation-adjusted-amounts/2026/income-tax-brackets/married-separate",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T16:23:31Z",
+   "citation": "us-mn/guidance/department-of-revenue/inflation-adjusted-amounts/2026/income-tax-brackets/single",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-01T13:32:55Z",
+   "citation": "us-mn/manual/dhs/combined-manual/current/page-944",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T16:35:45Z",
+   "citation": "us-mn/manual/dhs/combined-manual/msa-revised-sections-2026-01",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-mn/statute/290.0121",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-mn/statute/290.0123",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-mn/statute/290.06",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T16:23:31Z",
+   "citation": "us-mn/statute/290.06/block-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T16:23:31Z",
+   "citation": "us-mn/statute/290.06/block-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-mn/statute/290.067",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-mn/statute/290.0671",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

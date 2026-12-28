@@ -1,0 +1,314 @@
+{
+ "jurisdiction": "us-nm",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-20T08:30:04Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.12",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:33:11Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.13",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:34:05Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.15",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:35:00Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.18",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:36:25Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.19",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:37:19Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.20",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:38:07Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.21",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:39:00Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.22",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:39:51Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.6",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:40:43Z",
+   "citation": "us-nm/regulation/nmac/8/100/100/8.100.100.9",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:29:17Z",
+   "citation": "us-nm/regulation/nmac/8/100/110/8.100.110.10",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:30:09Z",
+   "citation": "us-nm/regulation/nmac/8/100/110/8.100.110.6",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:31:54Z",
+   "citation": "us-nm/regulation/nmac/8/100/110/8.100.110.9",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:32:44Z",
+   "citation": "us-nm/regulation/nmac/8/100/120/8.100.120.6",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:34:53Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.13",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:36:58Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.14",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:39:14Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.17",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:40:57Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.18",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:45:05Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.21",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:46:58Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.25",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:50:14Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.26",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:50:54Z",
+   "citation": "us-nm/regulation/nmac/8/100/130/8.100.130.6",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:34:27Z",
+   "citation": "us-nm/regulation/nmac/8/100/140/8.100.140.10",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:35:16Z",
+   "citation": "us-nm/regulation/nmac/8/100/140/8.100.140.6",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:36:54Z",
+   "citation": "us-nm/regulation/nmac/8/100/140/8.100.140.8",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:37:43Z",
+   "citation": "us-nm/regulation/nmac/8/100/140/8.100.140.9",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:38:38Z",
+   "citation": "us-nm/regulation/nmac/8/100/150/8.100.150.10",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:39:29Z",
+   "citation": "us-nm/regulation/nmac/8/100/150/8.100.150.6",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:40:22Z",
+   "citation": "us-nm/regulation/nmac/8/100/150/8.100.150.8",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:43:15Z",
+   "citation": "us-nm/regulation/nmac/8/100/180/8.100.180.12",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T08:45:40Z",
+   "citation": "us-nm/regulation/nmac/8/100/180/8.100.180.15",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q410-snap-st-reg-r0-n0-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-nm/statute/7-2-18.15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-nm/statute/7-2-5.8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-22T08:02:22Z",
+   "citation": "us-nm/statute/7-2-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

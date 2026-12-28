@@ -1,0 +1,1439 @@
+{
+ "jurisdiction": "us-ms",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-18T20:01:37Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:03:08Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:03:58Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.13",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:04:53Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:05:40Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:06:33Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:07:27Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:08:43Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:09:31Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/1.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:03:09Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/10.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:04:51Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/10.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:06:54Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/10.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:08:32Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/12.14",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:09:59Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/12.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q320-snap-st-man-r0-n0-b11-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:11:39Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/12.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:12:17Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/13.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:13:29Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/13.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:15:06Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/13.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:16:20Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/13.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:17:53Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/13.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:13:04Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/14.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:15:43Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/14.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:16:55Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/14.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:13:05Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/15.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:14:21Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/15.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:15:33Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/15.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:17:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/17.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:18:46Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/17.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:20:17Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/17.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:18:07Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/18.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:19:58Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/18.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:21:35Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/18.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:18:34Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/19.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:19:40Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/19.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:21:55Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/19.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:23:10Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/19.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:25:21Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/19.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:20:56Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:22:51Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:23:42Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:25:41Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.13",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:27:20Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.15",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:28:28Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.16",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:30:00Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.18",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:31:43Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.20",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:33:12Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.22",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:35:00Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:36:26Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:37:42Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:39:27Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/2.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:22:55Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/20.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:24:28Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/20.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:26:14Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/20.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:26:22Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/21.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:28:05Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/22.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:30:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/22.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:32:16Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/22.13",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:33:19Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/22.14",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q321-snap-st-man-r0-n0-b12-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:41:27Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/22.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:42:45Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/22.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:44:14Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/22.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:40:43Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/23.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:42:08Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/23.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:43:36Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/23.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:45:43Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/23.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:47:23Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/23.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:49:24Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/23.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:41:15Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/24.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:42:45Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/24.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:46:35Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/24.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:48:20Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/24.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:45:59Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/25.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:48:06Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/25.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:49:13Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/25.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:51:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/25.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:52:25Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/25.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:49:48Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/26.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:51:54Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/26.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:53:33Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/26.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:54:54Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/26.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:50:31Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/27.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:52:14Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/27.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:54:04Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/27.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:54:03Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/28.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:55:38Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/28.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:54:51Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/29.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:55:36Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/29.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:57:22Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/29.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:58:47Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/29.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:00:12Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/29.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:01:46Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/29.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:03:18Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/29.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:55:40Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T20:57:15Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:00:12Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:02:08Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.13",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:03:39Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.14",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:05:08Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.15",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:05:58Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.22",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:07:46Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:09:30Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:10:41Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/3.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q322-snap-st-man-r0-n0-b13-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:12:07Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:13:34Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:15:05Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:16:30Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:18:10Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:19:56Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:21:06Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:22:42Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/30.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:11:42Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:13:27Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:15:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:16:59Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.13",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:18:21Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.21",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:20:12Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.22",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:21:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.23",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:22:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/31.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:12:40Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/32.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:14:06Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/32.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:15:17Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/33.15",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:16:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/33.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:17:26Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/33.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:18:36Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/33.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:20:13Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/34.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:21:40Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/34.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:23:25Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:24:29Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:25:21Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:26:10Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:27:22Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:28:33Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:30:15Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:31:51Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:33:11Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/35.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:24:53Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/4.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:26:02Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/4.11",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:27:43Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/4.16",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:29:01Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/4.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:30:45Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/4.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:32:04Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/4.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:24:19Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/5.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:25:52Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/5.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:27:37Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/6.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:28:18Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/6.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:29:29Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/6.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q323-snap-st-man-r0-n0-b14-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:34:44Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/6.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:35:56Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/6.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:37:32Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/6.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:38:27Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/6.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:34:33Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/7.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:34:33Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/8.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:36:09Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/8.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:37:31Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/8.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:38:42Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/8.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:35:52Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/9.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:37:51Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/9.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T21:40:11Z",
+   "citation": "us-ms/manual/mdhs/snap-policy-manual/part-14/9.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-07-26T14:36:42Z",
+   "citation": "us-ms/statute/27-7-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

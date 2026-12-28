@@ -1,0 +1,3743 @@
+{
+ "jurisdiction": "us-de",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-04T01:23:25Z",
+   "citation": "us-de/guidance/ssa/poms/si-01415-058/delaware/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-04T01:23:25Z",
+   "citation": "us-de/guidance/ssa/poms/si-01415-058/delaware/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-04T01:23:25Z",
+   "citation": "us-de/guidance/ssa/poms/si-01415-058/delaware/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:05:23Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T10:38:51Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.1",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q229-tanf-st-reg-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T19:58:00Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q268-tanf-st-reg-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:51:38Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:06:32Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.3",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T10:40:13Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.3",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q229-tanf-st-reg-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T19:59:28Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q268-tanf-st-reg-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:51:19Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:08:00Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.4",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:09:15Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.7",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T10:41:31Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.7",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q229-tanf-st-reg-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T20:00:47Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q268-tanf-st-reg-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:51:24Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4002.7",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:04:37Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4003",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:53:09Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4003",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4003.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:06:31Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4003.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:07:41Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4004",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T10:37:55Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4004",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q229-tanf-st-reg-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T19:57:05Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4004",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q268-tanf-st-reg-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:52:41Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4004",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:09:28Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4005",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q74-tanf-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:53:42Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4005",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:13:18Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4005.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q75-tanf-st-reg-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:13:15Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4007",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q75-tanf-st-reg-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:54:21Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4007",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-07-10T14:55:05Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4007.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T03:15:46Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4008",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q75-tanf-st-reg-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:55:39Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4008",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q572-t1s-tanf-st-reg-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-07-10T14:55:05Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4008.1.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-03T07:54:29Z",
+   "citation": "us-de/regulation/title-16/4000-financial-responsibility/4008.1.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:18:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9000",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:24:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9000",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q471-t1r-snap-refill-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T16:54:47Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9000",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q511-t1r-snap-refill-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:14:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9002",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:19:11Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9004",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:33:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9004",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:39:14Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9004",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:25:54Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9005",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9006",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:33:21Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9006",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:19:55Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9006.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:32:16Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9006.1",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:36:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9006.2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:51:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9006.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:58:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9006.2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:29:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9007.3",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:28:58Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9010",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:37:48Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9010",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:34:39Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:50:28Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:56:25Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:19:36Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:43:13Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.2",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:16:45Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:49:27Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.3",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:18:39Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.5",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:55:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.5",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:26:53Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.6",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:33:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.7",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:38:45Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.8",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T10:02:04Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9011.8",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:20:14Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:05:28Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:30:28Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:08:11Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:26:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:10:13Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:33:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:39:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.6",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:11:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9012.6",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:34:13Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9013",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:49:39Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9013",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:56:26Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9013",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:45:17Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9014",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:05:53Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:12:36Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:27:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:20:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:15:01Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:14:29Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:18:04Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:16:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9016.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:21:38Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:37:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:42:23Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:16:43Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.4",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:29:09Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:36:58Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.4",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:09:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.5",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:18:23Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9018.5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:20:04Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9019.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:19:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9019.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:27:20Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9019.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:35:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9019.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:31:27Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9020",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:47:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9020",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:52:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9020",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:32:54Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9023",
+   "encoder_version": "0.2.2409",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:26:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9023",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T14:14:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9024",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:23:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9024",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:30:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9025",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:28:27Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9025",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:27:21Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9025",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q598-t1r-snap-refill-b05-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:08:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:17:16Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:29:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:26:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:43:30Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:49:19Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:05:55Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.3",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:12:40Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:15:26Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.5",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:25:47Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:34:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.5",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:08:40Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.6",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:16:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:28:48Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9026.6",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:24:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9027",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:29:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9027",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:02:38Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9028.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:18:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9029.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:29:36Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9029.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:37:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9029.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-06T14:14:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9031",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:33:54Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9031",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:38:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9034",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:54:32Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9034",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T15:01:58Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9034",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9034.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:21:08Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9034.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9034.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:27:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9034.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:20:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9035.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-24T13:45:31Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9035.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:28:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9035.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:34:48Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:30:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:28:19Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:45:23Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:50:16Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:26:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036.2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:42:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:47:28Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9036.2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:24:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9038",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:39:48Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9038",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:46:59Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9038",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:24:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9039.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:40:02Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9039.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:45:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9039.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:22:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9039.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:34:23Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9039.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:28:45Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:44:21Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:18:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:36:45Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:21:44Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:28:30Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:37:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:26:25Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.3",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q598-t1r-snap-refill-b05-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T13:45:31Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:36:46Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:41:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.5",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:38:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9041.5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:03:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9042",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:41:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9042",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:36:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:52:08Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:59:19Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:17:59Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:32:11Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:39:24Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:19:33Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.3",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:34:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:41:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.3",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:27:29Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.4",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:44:26Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:50:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:21:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.5",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:41:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:19:25Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.6",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:28:29Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.7",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:47:24Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9043.7",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:20:16Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:49:19Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:18:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:32:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:38:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:22:27Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:51:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044.2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T19:55:44Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044.3",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:53:36Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9044.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:07:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9045",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:56:06Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9045",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:41:44Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9046",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:58:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9046",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T15:06:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9046",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:08:53Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9048",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:58:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9048",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:26:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9050",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:00:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9050",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:09:38Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9054",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:03:12Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9054",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:19:59Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9055",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:04:16Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9055",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:21:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9058",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:07:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9058",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:22:46Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9061.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:09:42Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9061.2",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:31:14Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9061.2",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q600-t1r-snap-refill-b06-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:29:42Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9061.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:10:45Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9061.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:36:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9061.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:29:45Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9063.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:17:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9063.3",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:12:47Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q41-canary-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:10:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:18:01Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q734-enc-snap-r1227-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:23:39Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:13:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:28:36Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:14:36Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:36:21Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:15:44Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:42:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.6",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:27:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.6",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:24:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.7",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:29:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.7",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:21:24Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.8",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:30:54Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9064.8",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:13:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:21:46Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:27:30Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:43:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:49:09Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:08:42Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:16:58Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:27:44Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.2",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:52:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.2",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q365-t1g-snap-de-st-reg-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:07:19Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.3",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:14:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:11:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.4",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:21:25Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:30:43Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:09:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:19:13Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:29:14Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:54:25Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q365-t1g-snap-de-st-reg-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:20:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q377-t1g-snap-de-st-reg-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:24:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q437-t1g-snap-de-st-reg-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:45:12Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q452-t1g-snap-de-st-reg-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:45:36Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9068.5",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q493-t1g-snap-de-st-reg-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:35:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9069",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:32:13Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9069",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:27:54Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9070",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:35:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9070",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:11:55Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9071",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:32:59Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9071",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:21:32Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9073",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:36:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9073",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:24:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9074.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T19:57:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9074.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:38:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9074.2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:25:28Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9074.3.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:40:14Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9075",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:56:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9075",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T15:04:31Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9075",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:00:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9076",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:41:27Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9076",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:23:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9076.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:41:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9076.4",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9077.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:22:59Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9077.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:26:19Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9079.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:43:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9079.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:24:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9079.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:45:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9079.2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:30:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9079.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:38:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9079.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:47:02Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9079.4",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:22:12Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9080",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:24:02Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:15:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.4",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:26:04Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:34:43Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:29:48Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.5",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:48:02Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.5",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:33:30Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.5",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q601-t1r-snap-refill-b07-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:36:40Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.6",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:48:28Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9081.6",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T14:14:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9083",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:37:09Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9083",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9084",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:29:13Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9084",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-24T13:45:31Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:26:25Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:14:20Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:23:59Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:33:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:11:43Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:29:55Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:49:43Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.4",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:37:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.5",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:51:46Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:47:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.6",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:53:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9085.6",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:26:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:41:54Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:49:24Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:23:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:54:32Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:34:04Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086.1",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q601-t1r-snap-refill-b07-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:30:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:39:20Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:55:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9086.3",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:30:25Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9087",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:57:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9087",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:25:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9088",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:40:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9088",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:48:09Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9088",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:11:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q41-canary-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:59:08Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:24:40Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:58:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:31:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T20:00:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.2",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:10:52Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.3",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:36:23Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.3",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:37:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:36:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.4",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:21:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.5",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:38:42Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:43:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9090.5",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-06T14:14:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:32:04Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:25:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:30:43Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:35:45Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.2",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:38:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:38:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.3",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:47:48Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.4",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:22:05Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.5",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:34:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.6",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:50:34Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.6",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:57:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.6",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:23:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.7",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:27:30Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.8",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:28:42Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9091.9",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:27:39Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:07:15Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.4",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:14:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:27:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:10:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.5",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:19:07Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:30:40Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.5",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:05:40Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.6",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:38:02Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.6",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:13:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.7",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:23:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:32:13Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.7",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:20:29Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.8",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:35:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:41:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9093.8",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:36:40Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.1",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q177-t1g-snap-de-st-reg-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:52:43Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q283-t1g-snap-de-st-reg-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:59:06Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q351-t1g-snap-de-st-reg-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:12:46Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.10",
+   "encoder_version": "0.2.2426",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:23:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.10",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:34:04Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.10",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:08:49Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.11",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:16:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.12",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:30:51Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.12",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:38:02Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.12",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:06:12Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.14",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:13:00Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.14",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:10:01Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.15",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:19:11Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.15",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:30:35Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.15",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:53:06Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.15",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q365-t1g-snap-de-st-reg-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:10:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.17",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:39:41Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.17",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:15:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:27:17Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:36:21Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:11:17Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.4",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:38:03Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.4",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:12:50Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.5",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:39:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.5",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q602-t1r-snap-refill-b08-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:07:17Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.7",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:14:56Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:24:22Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.8",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:41:26Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:46:37Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.8",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:11:18Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.9",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q176-t1g-snap-de-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:21:24Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q282-t1g-snap-de-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T14:32:10Z",
+   "citation": "us-de/regulation/title-16/9000-food-stamp-program/9095.9",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q350-t1g-snap-de-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:06:37Z",
+   "citation": "us-de/statute/30/1102",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:06:37Z",
+   "citation": "us-de/statute/30/1108",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:06:37Z",
+   "citation": "us-de/statute/30/1109",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:06:37Z",
+   "citation": "us-de/statute/30/1110",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:06:37Z",
+   "citation": "us-de/statute/30/1114",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:06:37Z",
+   "citation": "us-de/statute/30/1117",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

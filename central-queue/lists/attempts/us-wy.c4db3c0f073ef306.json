@@ -1,0 +1,17 @@
+{
+ "jurisdiction": "us-wy",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-06-26T07:07:39Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/1100-extended-menu/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

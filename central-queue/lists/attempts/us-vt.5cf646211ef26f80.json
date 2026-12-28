@@ -1,0 +1,3779 @@
+{
+ "jurisdiction": "us-vt",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-20T16:28:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1100-3squaresvt-work-requirements/block-10",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:30:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1100-3squaresvt-work-requirements/block-4",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:33:06Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1100-3squaresvt-work-requirements/block-5",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-21T02:36:37Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1100-3squaresvt-work-requirements/block-5",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q456-snap-st-n2472-d0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:34:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1100-3squaresvt-work-requirements/block-8",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:27:36Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1200workrequirements/block-2",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:41:57Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1200workrequirements/block-9",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:39:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/13003squvttimelimbene/block-3",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:13:04Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/13003squvttimelimbene/block-4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:44:24Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/13003squvttimelimbene/block-5",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:40:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/13003squvttimelimbene/block-7",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:45:36Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-10",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:42:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-12",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:31:04Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-13",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-21T02:37:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-13",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q456-snap-st-n2472-d0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:43:22Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-14",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:33:12Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-15",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-21T02:39:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-15",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q456-snap-st-n2472-d0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:34:52Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-2",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:44:19Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-4",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:36:26Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-5",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-21T02:41:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-5",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q456-snap-st-n2472-d0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:11:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-6",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:44:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-7",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:37:54Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-8",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:39:12Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1400-categorical-eligibility/block-9",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:38:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-12",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:36:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-19",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:37:51Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-2",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-21T02:38:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-2",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q456-snap-st-n2472-d0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:39:06Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-20",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:01:24Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-21",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:44:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-22",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:06:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-23",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:40:23Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-26",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:10:44Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-28",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:43:06Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-32",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:44:14Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-35",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:44:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-36",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:44:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-37",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:45:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-38",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:47:06Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-39",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:57:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-4",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:46:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-44",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:05:01Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-47",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:46:22Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-49",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:48:56Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-5",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:50:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-50",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:51:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-51",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:10:41Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-52",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:52:52Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-53",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q438-snap-st-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T20:56:06Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-56",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:39:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-58",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:43:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-59",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T20:57:36Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-6",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-60",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:43:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-60",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:13:21Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-61",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:47:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-62",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:27:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-63",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:40:15Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-64",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:09:43Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-65",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-20T20:58:58Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-7",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:02:49Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1500-resources/block-9",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T20:55:24Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-100",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T20:57:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-101",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:44:31Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-102",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:45:59Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-103",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:09:55Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-104",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-20T20:58:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-106",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T20:59:58Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-109",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-110",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:45:49Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-110",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-112",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:46:48Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-112",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:04:42Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-114",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:10:50Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-117",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:01:43Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-12",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:03:43Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-13",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:27:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-14",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:05:33Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-15",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:11:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-16",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:48:23Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-17",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:46:01Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-18",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:46:50Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-19",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:42:21Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-2",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:07:15Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-21",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-25",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:45:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-25",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:08:31Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-26",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-27",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:47:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-27",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:09:57Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-28",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:11:19Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-29",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:51:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-3",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:12:55Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-31",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-32",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:48:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-32",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:14:23Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-33",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:16:18Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-36",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:18:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-37",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:20:09Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-38",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-39",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:47:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-39",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:21:32Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-4",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:10:38Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-45",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-20T21:23:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-47",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q440-snap-st-n2472-d0-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:05:09Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-5",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:48:00Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-52",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-63",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:42:19Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-63",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:48:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-69",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:53:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-79",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:52:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-89",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:49:33Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-9",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:50:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1600-income/block-92",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:56:30Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:25:43Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q471-t1r-snap-refill-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:29:38Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-10",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:51:03Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-11",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:52:38Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-12",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:52:34Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-12",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:31:38Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-13",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:41:49Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-14",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:52:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-15",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T10:01:49Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-15",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:43:34Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-16",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:52:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-18",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:54:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-2",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:32:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-2",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:45:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-20",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:46:58Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-21",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:42:17Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-22",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:50:34Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-25",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T10:04:18Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-25",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:52:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-26",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:07:27Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-26",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:48:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-27",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:09:18Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-27",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-28",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:53:17Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-28",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:54:48Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-29",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:14:03Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-29",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:53:11Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-3",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:55:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-30",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:15:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-30",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:02:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:52:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-31",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:53:24Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-33",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:16:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-33",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:19:38Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-33",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q734-enc-snap-r1227-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-34",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:55:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-34",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:06:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-35",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:08:17Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-36",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-37",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:09:48Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-37",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-38",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:11:24Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-38",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-39",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:13:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-39",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:08:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:39:51Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-4",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-40",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:15:03Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-40",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:02:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-41",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:18:12Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-41",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:53:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-42",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:04:03Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-43",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:17:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-43",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-44",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:39:42Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-44",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:19:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-45",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-46",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:21:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-46",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:22:31Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-47",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:18:44Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-47",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:20:37Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-47",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q734-enc-snap-r1227-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:24:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-48",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:57:19Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-49",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:22:57Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-49",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:21:11Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-5",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:45:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-5",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:59:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-50",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:27:37Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-50",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-51",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:24:11Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-51",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-52",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:41:36Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-52",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-53",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:25:48Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-53",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:54:01Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-55",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-57",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:27:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-57",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-58",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:29:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-58",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-59",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:12:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-59",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:24:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-6",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:10:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-60",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:28:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-60",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:55:21Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-7",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:26:34Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1700-deductions/block-9",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:56:36Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:30:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:31:44Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-10",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:40:33Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-11",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:12:09Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-12",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:42:06Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-13",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:45:01Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-14",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:46:19Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-15",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:47:49Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-16",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:26:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-18",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:39:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-18",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:27:44Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-18",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q598-t1r-snap-refill-b05-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:10:27Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:31:43Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:50:12Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-20",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:51:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-21",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:57:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-22",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:04:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-23",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:40:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-23",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-25",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:12:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-25",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:02:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-26",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:08:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-26",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-28",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:41:50Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-28",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:58:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-29",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:42:42Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-29",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:58:11Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-3",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:35:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-3",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:15:04Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-31",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:48:22Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-31",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:09:50Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-32",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:48:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-32",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:30:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-32",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q600-t1r-snap-refill-b06-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:11:26Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-33",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:50:14Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-33",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:18:52Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-4",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:22:32Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-5",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:28:27Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-6",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:30:15Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-7",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:56:56Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-8",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:37:03Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-8",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:59:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1900-3squaresvtsnap/block-23",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:56:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1900-3squaresvtsnap/block-3",
+   "encoder_version": "0.2.2399",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:03:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1900-3squaresvtsnap/block-6",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:02:54Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/1900-3squaresvtsnap/block-7",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:04:03Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2000-self-employment/block-13",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:27:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2000-self-employment/block-4",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2000-self-employment/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:27:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2000-self-employment/block-5",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:55:00Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2000-self-employment/block-8",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:14:43Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2000-self-employment/block-9",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:18:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-11",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:18:22Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-13",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:54:54Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-14",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:10:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-15",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:54:04Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-19",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:25:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-36",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-39",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:56:42Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-39",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-44",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:28:31Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-44",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-54",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:06:41Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-54",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q05-ma-vt-b01-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:28:22Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-56",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:44:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-62",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-68",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:03:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-68",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:56:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2200-simplified-reporting/block-3",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:15:14Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2200-simplified-reporting/block-4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:28:32Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2200-simplified-reporting/block-5",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2200-simplified-reporting/block-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:29:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2200-simplified-reporting/block-8",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:28:00Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2300-change-processing/block-12",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2300-change-processing/block-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:41:24Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2300-change-processing/block-13",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:15:50Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2300-change-processing/block-19",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:28:04Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2300-change-processing/block-4",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:32:11Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2300-change-processing/block-8",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:29:58Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2400-recertification/block-13",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:31:03Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2400-recertification/block-17",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:30:59Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2400-recertification/block-18",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:29:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2400-recertification/block-8",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:31:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-10",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:06:19Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-11",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:15:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-13",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:54:12Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-15",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:54:33Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-16",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:29:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-17",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:30:15Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-18",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:03:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-19",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:03:49Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-20",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:57:00Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-21",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:57:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-22",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:34:37Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-23",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-24",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:56:32Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-24",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:09:48Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-25",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:31:21Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-3",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:31:21Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-4",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:57:55Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-5",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:32:47Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2500-benefits/block-8",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:40:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-11",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:33:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-13",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:57:16Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-14",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:57:49Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-15",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:57:37Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-17",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-18",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:33:51Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-18",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:34:28Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-19",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:59:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:11:29Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-21",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:34:59Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2600-underpayments/block-4",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:36:33Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-10",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:34:36Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-11",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:01:59Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-12",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T20:59:36Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-13",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:28:13Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-16",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:37:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-17",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:01:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-19",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:00:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-2",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:00:37Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-6",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:38:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-7",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:34:58Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2700-overpayments-and-claims/block-8",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:34:26Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2800-intentional-program-violation/block-15",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2800-intentional-program-violation/block-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:02:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2800-intentional-program-violation/block-17",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:37:10Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2800-intentional-program-violation/block-18",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2800-intentional-program-violation/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:01:33Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2800-intentional-program-violation/block-3",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:04:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/2900-fair-hearings/block-10",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:38:34Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/300-expedited-service/block-13",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:39:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/300-expedited-service/block-23",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/300-expedited-service/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:26:15Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/300-expedited-service/block-4",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:05:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/300-expedited-service/block-6",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:56:37Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-1",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:52:08Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:12:39Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-13",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:04:56Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-13",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:36:24Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-15",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:14:44Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-17",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:07:45Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-17",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:21:33Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-19",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:05:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-2",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:55:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:26:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-21",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-25",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:29:32Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-25",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:33:32Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-27",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:08:43Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-3",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:57:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-3",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:30:55Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-3",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q600-t1r-snap-refill-b06-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:16:41Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-4",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:59:11Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-4",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-03T07:18:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:17:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-7",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:16:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-9",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:02:34Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/3100-tables/block-9",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:36:46Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/400vercatn/block-11",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q07-vt-b03-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-28T02:05:07Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/500householdcomp/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:39:02Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/500householdcomp/block-10",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:15:05Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/500householdcomp/block-18",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:37:56Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/500householdcomp/block-21",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:18:35Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/500householdcomp/block-6",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q09-vt-b05-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:08:11Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/800citnoncit/block-14",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:38:25Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/800citnoncit/block-16",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T15:39:20Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/800citnoncit/block-17",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q06-vt-b02-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-25T21:03:53Z",
+   "citation": "us-vt/manual/dcf/3squaresvt/brmapplication/block-36",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q08b-vt-b04-r2402"
+   ]
+  },
+  {
+   "at": "2026-07-23T17:40:00Z",
+   "citation": "us-vt/statute/32-5822",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

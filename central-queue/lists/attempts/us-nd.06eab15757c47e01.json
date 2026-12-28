@@ -1,0 +1,584 @@
+{
+ "jurisdiction": "us-nd",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-18T23:20:59Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-201-household-composition-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:22:39Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-202-parental-control-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:23:31Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-203-boarders-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:24:58Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-204-student-status-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:25:55Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-205-group-homes-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q324-snap-st-man-r0-n0-b15-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:29:08Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-206-residents-of-drug-and-alcohol-treatment-and-rehabilitation-programs-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:29:22Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-207-shelters-for-abused-adults-and-children-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:34:12Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-207-shelters-for-abused-adults-and-children-htm/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:29:12Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-208-dual-participation-snap-tribal-commodities-food-distribution-program-on-indian-reservation-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:31:15Z",
+   "citation": "us-nd/manual/hhs/snap/dhs-policymanuals-snap-content-209-nac-national-accuracy-clearinghouse-htm/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:42:07Z",
+   "citation": "us-nd/statute/57/57-38-01.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:43:28Z",
+   "citation": "us-nd/statute/57/57-38-01.13",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-nd/statute/57/57-38-01.14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:45:01Z",
+   "citation": "us-nd/statute/57/57-38-01.14",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:47:28Z",
+   "citation": "us-nd/statute/57/57-38-01.16",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-nd/statute/57/57-38-01.28",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:49:00Z",
+   "citation": "us-nd/statute/57/57-38-01.34",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:50:58Z",
+   "citation": "us-nd/statute/57/57-38-01.38",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:53:36Z",
+   "citation": "us-nd/statute/57/57-38-01.4",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:42:29Z",
+   "citation": "us-nd/statute/57/57-38-03",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-nd/statute/57/57-38-05",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:44:04Z",
+   "citation": "us-nd/statute/57/57-38-05",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:45:06Z",
+   "citation": "us-nd/statute/57/57-38-06",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:46:03Z",
+   "citation": "us-nd/statute/57/57-38-07",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:46:07Z",
+   "citation": "us-nd/statute/57/57-38-07.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-nd/statute/57/57-38-07.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:47:35Z",
+   "citation": "us-nd/statute/57/57-38-07.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:46:57Z",
+   "citation": "us-nd/statute/57/57-38-08",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:49:07Z",
+   "citation": "us-nd/statute/57/57-38-09",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:48:26Z",
+   "citation": "us-nd/statute/57/57-38-09.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:49:59Z",
+   "citation": "us-nd/statute/57/57-38-11",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:51:49Z",
+   "citation": "us-nd/statute/57/57-38-30",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-07-26T15:02:56Z",
+   "citation": "us-nd/statute/57/57-38-30.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:52:55Z",
+   "citation": "us-nd/statute/57/57-38-32",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:54:57Z",
+   "citation": "us-nd/statute/57/57-38-33",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:49:51Z",
+   "citation": "us-nd/statute/57/57-38-34.3",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:50:49Z",
+   "citation": "us-nd/statute/57/57-38-34.4",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:52:20Z",
+   "citation": "us-nd/statute/57/57-38-34.6",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:53:51Z",
+   "citation": "us-nd/statute/57/57-38-34.7",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:55:50Z",
+   "citation": "us-nd/statute/57/57-38-35",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:55:33Z",
+   "citation": "us-nd/statute/57/57-38-35.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:57:22Z",
+   "citation": "us-nd/statute/57/57-38-35.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:56:36Z",
+   "citation": "us-nd/statute/57/57-38-37",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:54:42Z",
+   "citation": "us-nd/statute/57/57-38-40.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-nd/statute/57/57-38-44",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:58:02Z",
+   "citation": "us-nd/statute/57/57-38-44",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-nd/statute/57/57-38-46",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:59:35Z",
+   "citation": "us-nd/statute/57/57-38-46",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:01:22Z",
+   "citation": "us-nd/statute/57/57-38-47",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:03:05Z",
+   "citation": "us-nd/statute/57/57-38-48",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:04:15Z",
+   "citation": "us-nd/statute/57/57-38-50",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:05:20Z",
+   "citation": "us-nd/statute/57/57-38-51",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:06:08Z",
+   "citation": "us-nd/statute/57/57-38-53",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:06:59Z",
+   "citation": "us-nd/statute/57/57-38-54",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:07:56Z",
+   "citation": "us-nd/statute/57/57-38-55",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:08:48Z",
+   "citation": "us-nd/statute/57/57-38-56",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:10:15Z",
+   "citation": "us-nd/statute/57/57-38-59",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:07:59Z",
+   "citation": "us-nd/statute/57/57-38-59.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:09:40Z",
+   "citation": "us-nd/statute/57/57-38-60.1",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:12:07Z",
+   "citation": "us-nd/statute/57/57-38-60.2",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:15:22Z",
+   "citation": "us-nd/statute/57/57-38-60.3",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:11:32Z",
+   "citation": "us-nd/statute/57/57-38-64",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:12:50Z",
+   "citation": "us-nd/statute/57/57-38-65",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:13:57Z",
+   "citation": "us-nd/statute/57/57-38-75",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

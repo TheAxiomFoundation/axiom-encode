@@ -1,0 +1,62 @@
+{
+ "jurisdiction": "us-nh",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-nh/regulation/he-w-700/He-W 704.04",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-nh/regulation/he-w-700/He-W 704.05",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-nh/regulation/he-w-700/He-W 709.0",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-nh/regulation/he-w-700/He-W 722.01",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-14T11:57:15Z",
+   "citation": "us-nh/regulation/he-w-700/He-W 742.02",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T21:03:18Z",
+   "citation": "us-nh/statute/chapter-77",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

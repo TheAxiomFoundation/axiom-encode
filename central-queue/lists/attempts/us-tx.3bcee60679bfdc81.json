@@ -1,0 +1,1079 @@
+{
+ "jurisdiction": "us-tx",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-11T00:39:52Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-12",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:20:50Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-12",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q558-t1-tanf-st-man-b03-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T18:20:20Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-15",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q181-t1-tanf-st-man-b05-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:01:10Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-15",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q560-t1-tanf-st-man-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T19:32:09Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-17",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q182-t1-tanf-st-man-b06-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:27:18Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-17",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q561-t1-tanf-st-man-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:47:04Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-19",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T20:41:30Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-3",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q183-t1-tanf-st-man-b07-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:55:12Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q562-t1-tanf-st-man-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:26:34Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-6",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:02:31Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-6",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q557-t1-tanf-st-man-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T20:44:17Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-8",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q183-t1-tanf-st-man-b07-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:05:11Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-8",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q562-t1-tanf-st-man-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:45:25Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-9",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T06:55:34Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1210-general-policy/block-9",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q556-t1-tanf-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:44:50Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1220-limits/block-2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:10:22Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1220-limits/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q557-t1-tanf-st-man-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:34:27Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1220-limits/block-3",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:06:10Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1220-limits/block-3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q557-t1-tanf-st-man-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:43:33Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-11",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:40:28Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-11",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q559-t1-tanf-st-man-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-07-01T21:02:33Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:53:06Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-4",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-15T00:11:14Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-4",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q195-t1-tanf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:49:15Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q242-t1-tanf-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T06:58:37Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-4",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q556-t1-tanf-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:40:22Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-5",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:08:47Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q557-t1-tanf-st-man-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:39:47Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-9",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:35:36Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1340-income-limits/block-9",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q559-t1-tanf-st-man-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:20:34Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-16",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:17:04Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-16",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T01:37:09Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-18",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q187-t1-tanf-st-man-b11-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:52:22Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-18",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q566-t1-tanf-st-man-b11-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:45:00Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-2",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:45:18Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q559-t1-tanf-st-man-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:45:30Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-20",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:12:19Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-20",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q557-t1-tanf-st-man-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:04:37Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-23",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q569-t1-tanf-st-man-b14-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T20:39:11Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-24",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q183-t1-tanf-st-man-b07-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:48:06Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-28",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:50:55Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-3",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:48:20Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-38",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:49:51Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-38",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q559-t1-tanf-st-man-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T00:47:09Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-40",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:24:50Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-40",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q558-t1-tanf-st-man-b03-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T00:32:01Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-6",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:14:48Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-6",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q558-t1-tanf-st-man-b03-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T00:49:04Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1350-calculating-household-income/block-8",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:28:49Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-10",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:04:00Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-10",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q557-t1-tanf-st-man-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T12:59:12Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-15",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q569-t1-tanf-st-man-b14-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T19:37:17Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-16",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q182-t1-tanf-st-man-b06-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:40:46Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-16",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q561-t1-tanf-st-man-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T21:57:32Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-19",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:17:24Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-19",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:56:47Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-20",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T06:58:32Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-20",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q556-t1-tanf-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T19:28:58Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-22",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q182-t1-tanf-st-man-b06-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:24:25Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-22",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q561-t1-tanf-st-man-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:37:55Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-27",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:06:06Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-27",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q557-t1-tanf-st-man-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T00:35:16Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-30",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:16:17Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-30",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q558-t1-tanf-st-man-b03-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T01:34:54Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-34",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q187-t1-tanf-st-man-b11-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:42:12Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-34",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q566-t1-tanf-st-man-b11-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:41:40Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-38",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T06:55:52Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-38",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q556-t1-tanf-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:26:53Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-4",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T00:37:08Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-41",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:16:43Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-41",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q558-t1-tanf-st-man-b03-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:52:05Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-50",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T06:57:52Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-50",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q556-t1-tanf-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:54:35Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-56",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-24T11:38:13Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-58",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q638-t1-tanf-st-man-b15-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:40:37Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-6",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-24T13:23:30Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-61",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q640-t1-tanf-st-man-b17-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:37:06Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-64",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:46:57Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-69",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:47:48Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-69",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q559-t1-tanf-st-man-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:43:04Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-72",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:04:12Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-75",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:37:59Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-77",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T00:32:39Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-8",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-24T14:19:23Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-9",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q642-t1-tanf-st-man-b18-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:37:12Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-15",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-10T23:31:15Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q168-t1-tanf-st-man-b02-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:25:05Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-22",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:33:01Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-22",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T20:44:23Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-26",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q183-t1-tanf-st-man-b07-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:59:41Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-26",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q562-t1-tanf-st-man-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T11:48:20Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-9",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q638-t1-tanf-st-man-b15-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:39:35Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-18",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:36:16Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-18",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q559-t1-tanf-st-man-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:40:23Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-15T00:09:21Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q195-t1-tanf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:47:26Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q242-t1-tanf-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T06:54:30Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q556-t1-tanf-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:42:10Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-9",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q165-t1-tanf-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-07-02T13:04:57Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/c-110-tanf",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-01T21:02:33Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/c-110-tanf/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:04:44Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/c-110-tanf/block-4",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:52:11Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-11",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T11:54:47Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-11",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q236-medicaid-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:07:01Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-11",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q275-medicaid-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:46:15Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-11",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q536-t1s-medicaid-st-man-r0-mc-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:54:21Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-14",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:46:26Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-14",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q536-t1s-medicaid-st-man-r0-mc-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:56:40Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-16",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T11:56:48Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-16",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q236-medicaid-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:09:31Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-16",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q275-medicaid-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:47:19Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-16",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q536-t1s-medicaid-st-man-r0-mc-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T20:58:46Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-2",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T11:58:33Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-2",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q236-medicaid-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:11:25Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q275-medicaid-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:48:19Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q536-t1s-medicaid-st-man-r0-mc-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:56:24Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q539-t1g-chip-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-06T21:00:57Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-7",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q83-medicaid-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:48:25Z",
+   "citation": "us-tx/manual/hhs/texas-works-handbook/d-1820-enrollment-fees/block-7",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q536-t1s-medicaid-st-man-r0-mc-b01-r2490"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

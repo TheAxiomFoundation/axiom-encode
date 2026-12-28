@@ -1,0 +1,44 @@
+{
+ "jurisdiction": "us-oh",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-26T12:42:45Z",
+   "citation": "us-oh/guidance/lsc/hb96/final-analysis/tax/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T12:42:45Z",
+   "citation": "us-oh/statute/5747.02",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-oh/statute/5747.025",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-08T15:24:25Z",
+   "citation": "us-oh/statute/5747.71",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

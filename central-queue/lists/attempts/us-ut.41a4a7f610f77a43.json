@@ -1,0 +1,2240 @@
+{
+ "jurisdiction": "us-ut",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-25T02:16:51Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-105-customer-rights-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:16:29Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-106-customer-responsibilities-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:15:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-106-customer-responsibilities-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:19:00Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-106-customer-responsibilities-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q734-enc-snap-r1227-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:47:49Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-1-confidential-information-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:23:05Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-safeguarding-and-release-of-information-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:47:29Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-8-issuance-of-assistance-through-the-fair-hearing-process/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T21:56:11Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-207-snap-general-information-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T21:55:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-207-snap-general-information-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T21:55:39Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-207-snap-general-information-htm/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:48:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2-eligible-non-citizen-status-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:17:15Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2-eligible-non-citizen-status-htm/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T21:57:33Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2d-eligible-non-citizens-status-snap-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:18:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-3-ineligible-non-citizen-status-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:18:16Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-us-citizenship-and-non-citizen-status-requirements-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:20:33Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-216-utah-residency-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:19:49Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-216-utah-residency-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:00:04Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-217-1-social-security-number-requirements-for-all-financial-pro/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:21:52Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-217-1b-refusal-to-provide-a-correct-ssn-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:22:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-217-1c-good-cause-for-not-applying-for-the-ssn-card-htm/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:49:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-251-ineligible-household-members-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:24:18Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-251-ineligible-household-members-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:49:09Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-252-disqualified-household-members-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:50:01Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-253-non-household-members-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T21:59:49Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-256-communal-dining-facilities-and-meal-delivery-service-snap-h/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:01:00Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-256-communal-dining-facilities-and-meal-delivery-service-snap-h/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:51:34Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-258-strikers-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:25:16Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-258-strikers-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:25:44Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-264-duplicate-participation-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:51:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-266-fleeing-felons-and-violators-of-probation-or-parole-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:52:00Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-268-same-sex-parents-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:26:14Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-270-nesting-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:01:43Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-5e-snap-work-requirements-releasing-the-sanction-after-the-minimu/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:02:23Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-5e-snap-work-requirements-releasing-the-sanction-after-the-minimu/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:03:55Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-5e-snap-work-requirements-releasing-the-sanction-after-the-minimu/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:53:05Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-400-income-standards-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:52:51Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-10-social-security-administration-ssa-income-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:27:41Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-12-foster-care-and-guardianship-payments-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:27:54Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-13-adoption-assistance-payments-for-children-with-special-needs-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:03:10Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-13-adoption-assistance-payments-for-children-with-special-needs-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q710-own-heading-fault-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:30:00Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-14-refugee-resettlement-payments-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:27:52Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-2-financial-assistance-payments-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:30:46Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-20-child-support-and-alimony-payments-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:30:00Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-22-cash-contributions-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:32:39Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-22-cash-contributions-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:03:21Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-22-cash-contributions-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q710-own-heading-fault-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:31:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-24-sales-contracts-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:53:59Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-30-insurance-settlements-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:54:10Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-31-interest-income-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:25:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-40-educational-income-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:54:54Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-40-educational-income-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:55:11Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-41-retirement-payments-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:32:58Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-42-disability-workers-compensation-htm/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:55:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-44-strike-union-payments-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:25:59Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-45-income-received-by-a-payee-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:56:41Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-45-income-received-by-a-payee-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:56:58Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-unearned-income-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:34:42Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-unearned-income-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:58:30Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-1-wages-and-salaries-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:34:06Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-1-wages-and-salaries-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:34:43Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-1-wages-and-salaries-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:58:08Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-3-tips-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:58:38Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-4-severance-termination-pay-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:35:52Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-4-severance-termination-pay-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:59:24Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-5-flex-cafeteria-plan-benefits-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:37:58Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-8d-determining-allowable-self-employment-business-expenses-htm/block-6",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:00:00Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-earned-income-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q736-w8-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:45:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-1-dws-discretionary-funds-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:45:08Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-10-housing-subsidies-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:45:26Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-12-pass-accounts-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:46:45Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-13-tribal-income-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:46:45Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-16-maine-implementing-act-and-the-maine-indian-claims-settelement-fundhtm-h/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:47:18Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-17-agent-orange-settlement-fund-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:48:05Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-18-radiation-exposure-compensation-act-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:48:27Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-19-children-of-vietnam-veterans-born-with-spina-bifida-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:48:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-20-victims-of-nazi-persecution-payments-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:49:27Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-27-japanese-and-aleut-relocation-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:49:43Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-28-special-payments-made-by-law-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:50:05Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-50-bona-fide-loans-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:50:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-52-special-circumstance-items-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:50:56Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-53-net-proceeds-from-sale-of-property-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:51:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-54-able-accounts-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:36:19Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-1-in-kind-benefits-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:53:53Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-10-military-income-and-allowances-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:39:40Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-10-military-income-and-allowances-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:40:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-10-military-income-and-allowances-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:39:49Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-11-chafee-program-income-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:53:16Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-2-vendor-payments-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:38:07Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-5-reimbursements-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:38:39Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-6-trust-fund-payments-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:03:09Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-6-trust-fund-payments-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q710-own-heading-fault-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:52:17Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-9-sale-of-blood-plasma-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:45:34Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-440-income-disregards-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:43:10Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-440-income-disregards-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:25:46Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-440-income-disregards-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:53:55Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-440-income-disregards-htm/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:04:59Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-4-excess-medical-deduction-for-the-elderly-and-disabled-snap-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:06:13Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-4-excess-medical-deduction-for-the-elderly-and-disabled-snap-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:06:24Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-4-excess-medical-deduction-for-the-elderly-and-disabled-snap-htm/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:10:14Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-4-excess-medical-deduction-for-the-elderly-and-disabled-snap-htm/block-6",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:09:25Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-4-excess-medical-deduction-for-the-elderly-and-disabled-snap-htm/block-7",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:09:31Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-6-shelter-cost-deduction-snap-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:54:38Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-6-shelter-cost-deduction-snap-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:11:17Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-6-shelter-cost-deduction-snap-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:11:03Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-6-shelter-cost-deduction-snap-htm/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:55:24Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-452-1-contract-income-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:55:28Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-452-3-salaried-income-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:55:42Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-452-4-seasonal-income-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:56:48Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-452-5-tips-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:23:22Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-460-quarterly-wage-data-qwd-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:26:54Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-460-quarterly-wage-data-qwd-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:57:15Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-460-quarterly-wage-data-qwd-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:42:05Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-460-quarterly-wage-data-qwd-htm/block-6",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:44:16Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-500-asset-standards-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:44:41Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-500-asset-standards-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:46:42Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-505-definition-of-assets-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:45:59Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-515-how-to-count-the-value-of-assets-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T02:46:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-516-assigning-cash-value-to-financial-accounts-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q684-snap-us-ut-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:09:16Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-516-assigning-cash-value-to-financial-accounts-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:16:53Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-517-cryptocurrency-htm/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:19:03Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-521-joint-accounts-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:19:12Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-522-joint-ownership-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:18:54Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-523-transfer-of-title-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:21:17Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-524-divorce-decrees-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:10:44Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-1-home-and-surrounding-property-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:20:26Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-11-assets-for-burial-arrangements-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:10:05Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-13-life-estates-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:22:54Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-18-individual-development-accounts-ida-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:10:27Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-2-other-real-property-not-lived-in-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:11:43Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-2-other-real-property-not-lived-in-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:20:52Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-3-lands-held-in-trust-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:11:41Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-30-income-producing-property-and-work-related-equipment-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:12:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-32-financial-assets-used-for-se-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:12:52Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-33-portion-of-personal-or-real-property-necessary-for-maintenance-or-use-of-an-income/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:22:20Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-40-assets-of-battered-women-and-children-living-in-shelters-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:22:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-50-government-payments-for-restoration-of-home-damaged-in-a-disaster-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:23:36Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-52-prorated-income-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:13:26Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-53-bona-fide-loans-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:14:51Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-55-tribal-lands-and-per-capita-payments-made-to-tribal-members-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:14:28Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-55-tribal-lands-and-per-capita-payments-made-to-tribal-members-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:24:30Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-56-payments-from-federal-programs-and-public-laws-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:25:27Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-540-conversion-of-assets-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:24:53Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-545-2-disqualified-household-members-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:14:53Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-550-assets-of-the-sponsor-of-an-eligible-non-citizen-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:27:23Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-550-assets-of-the-sponsor-of-an-eligible-non-citizen-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:57:06Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-550-assets-of-the-sponsor-of-an-eligible-non-citizen-htm/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:25:41Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:21:49Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:22:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:28:10Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:59:20Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-7",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:16:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-560-sales-contracts-and-proceeds-from-sales-contracts-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:58:48Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-605-prospective-eligibility-and-budgeting-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:28:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-605-prospective-eligibility-and-budgeting-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:26:45Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-610-3-issuance-determination-financial-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T22:59:30Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-615-2-income-tests-snap-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:11:52Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-615-3-issuance-determination-snap-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:12:29Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-615-3-issuance-determination-snap-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:14:33Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-615-3-issuance-determination-snap-htm/block-6",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:13:36Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-615-3-issuance-determination-snap-htm/block-7",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:17:55Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-1-types-of-ebt-accounts-and-access-methods-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:23:47Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-3-utah-ebt-account-set-up-and-maintenance-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:28:26Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-5-cancelling-or-withdrawing-an-ebt-payment-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:16:25Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-5-cancelling-or-withdrawing-an-ebt-payment-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:01:52Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-705-1-initial-contact-with-the-local-employment-center-/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:02:05Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-705-2-filing-an-application-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:19:03Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-705-2-filing-an-application-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:02:51Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-715-3-benefit-effective-dates-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:04:07Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-715-7-withdrawing-an-application-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:04:01Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-715-8c-delays-caused-by-dws-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:05:18Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-10-death-match-data-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:05:34Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-4-methods-of-verification-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:53:13Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-4-methods-of-verification-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:24:18Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-4-methods-of-verification-htm/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:06:39Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-5-verifying-identity-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:17:56Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-5-verifying-identity-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:19:50Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-6-verifying-social-security-numbers-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:24:56Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-9-income-match-data-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:07:20Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-verification-requirements-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:28:21Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-verification-requirements-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:25:02Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-725-case-record-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:25:37Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-745-reopening-cases-without-a-new-application-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:32:39Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-745-reopening-cases-without-a-new-application-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:07:09Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-1-customer-responsibility-to-report-changes-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T23:09:27Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-5-effective-date-of-change-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q738-w8-snap-b03-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:08:18Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6b-removing-an-eligible-household-member-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:19:41Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6d-decrease-in-income-termination-of-a-job-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T03:30:01Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6e-change-of-address-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q686-snap-us-ut-s1224-b02-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:20:28Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-760-case-closure-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:07:46Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-770-1-advance-notice-of-adverse-action-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:08:53Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-770-notification-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:15:48Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-775-expedited-snap-requirements-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:21:46Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-805-2-retained-child-support-debt-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:09:28Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-805-3-overpayments-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:10:24Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-805-3a-overpayments-to-non-citizens-with-sponsors-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:26:21Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-810-overpayment-referral-for-calculation-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:22:08Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-1-calculating-overpayments-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:26:42Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-3-calculating-overpayments-with-wage-match-data-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:12:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-4-incomplete-claims-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:28:26Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-4-notice-of-overpayment-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:27:29Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-overpayment-adjudication-htm/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:22:30Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-1-intentional-program-violation-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:23:51Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-11-applying-intentional-program-violation-and-fraud-penalties/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q711-own-heading-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:14:06Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-11-applying-intentional-program-violation-and-fraud-penalties/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T04:18:17Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-7-determining-disqualification-offense-number-and-time-period/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q688-snap-us-ut-s1224-b03-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:11:37Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-8-criminal-prosecution-ipv-fraud-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:23:42Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1a-benefit-reduction-recoupment-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:29:35Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1a-benefit-reduction-recoupment-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:13:57Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1a-benefit-reduction-recoupment-htm/block-7",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T04:18:04Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1a-benefit-reduction-recoupment-htm/block-8",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q688-snap-us-ut-s1224-b03-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T04:18:04Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1a-benefit-reduction-recoupment-htm/block-9",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q688-snap-us-ut-s1224-b03-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:28:59Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1b-ebt-withdrawal-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:14:29Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1b-ebt-withdrawal-htm/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:15:48Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1l-treasury-offset-program-referral-snap-only-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:28:14Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1l-treasury-offset-program-referral-snap-only-htm/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:17:48Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1l-treasury-offset-program-referral-snap-only-htm/block-6",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:19:02Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1l-treasury-offset-program-referral-snap-only-htm/block-7",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T04:22:17Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-2-posting-collections-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q688-snap-us-ut-s1224-b03-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:29:32Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-2-posting-collections-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T04:20:10Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-2-posting-collections-htm/block-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q688-snap-us-ut-s1224-b03-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:15:37Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-overpayment-collection-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:49:42Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-3-bankruptcy-debts-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:52:37Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-3-bankruptcy-debts-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:53:56Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-3-bankruptcy-debts-htm/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:29:36Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-3-bankruptcy-debts-htm/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T09:32:43Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-5-chapter-13-bankruptcy-htm/block-10",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q758-w8b-snap-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:50:59Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-5-chapter-13-bankruptcy-htm/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:52:29Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-5-chapter-13-bankruptcy-htm/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:58:57Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-5-chapter-13-bankruptcy-htm/block-7",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:16:41Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-5-chapter-13-bankruptcy-htm/block-9",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:17:09Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-902-household-eligibility-requirements-htm/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:23:49Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-902-household-eligibility-requirements-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:18:44Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-902-household-eligibility-requirements-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:29:14Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-902-household-eligibility-requirements-htm/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q735-w8-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:15:48Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-902-household-eligibility-requirements-htm/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:16:56Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-903-program-requirements-htm/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q740-w8-snap-b04-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:20:10Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-903-program-requirements-htm/block-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:19:55Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-903-program-requirements-htm/block-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:21:28Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-903-program-requirements-htm/block-6",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T04:19:31Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-904-income-test-and-benefit-amount-htm/block-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q688-snap-us-ut-s1224-b03-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-24T22:21:40Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-907-eligibility-and-participation-in-other-snap-htm/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q673-snap-us-ut-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-07-02T14:36:00Z",
+   "citation": "us-ut/manual/dws/eligibility-manual/tables-appendicies-and-charts-tables-appendicies-and-charts-table-1-financial-monthly-income-limits-/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-04T02:46:26Z",
+   "citation": "us-ut/regulation/admin-rules/r986/200/239",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-02T22:38:17Z",
+   "citation": "us-ut/regulation/admin-rules/r986/200/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T17:40:00Z",
+   "citation": "us-ut/statute/59-10-1018",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ut/statute/59-10-1019",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T13:16:29Z",
+   "citation": "us-ut/statute/59-10-104",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T01:12:30Z",
+   "citation": "us-ut/statute/59-10-1047",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q70-tax-st-stat-r0-b02-r2416"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

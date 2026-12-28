@@ -1,0 +1,1745 @@
+{
+ "jurisdiction": "us-mi",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-26T07:33:47Z",
+   "citation": "us-mi/guidance/treasury/taxpayer-notices/2026/04/15/individual-income-tax-rate/rate-determination",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T19:34:47Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-10",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q182-t1-tanf-st-man-b06-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:32:54Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-10",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q561-t1-tanf-st-man-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:00:41Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-11",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:23:54Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-11",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:25:10Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-12",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q569-t1-tanf-st-man-b14-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T23:03:50Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-14",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q185-t1-tanf-st-man-b09-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:01:37Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-15",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:30:56Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-15",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T11:39:28Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-4",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q638-t1-tanf-st-man-b15-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T11:13:05Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-6",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q638-t1-tanf-st-man-b15-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:18:04Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-7",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:14:25Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-7",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T12:15:27Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/100/page-9",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q639-t1-tanf-st-man-b16-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T12:12:39Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-11",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q639-t1-tanf-st-man-b16-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:30:37Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-14",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:31:34Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-14",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:00:24Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-16",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-12T01:37:29Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-17",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q187-t1-tanf-st-man-b11-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:46:06Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-17",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q566-t1-tanf-st-man-b11-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T23:08:19Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-18",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q185-t1-tanf-st-man-b09-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:53:48Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-18",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q564-t1-tanf-st-man-b09-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T12:22:10Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-19",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q568-t1-tanf-st-man-b13-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T23:05:40Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-20",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q185-t1-tanf-st-man-b09-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:03:49Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-21",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:24:09Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-21",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T23:11:55Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-22",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q185-t1-tanf-st-man-b09-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-24T12:19:07Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-23",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q639-t1-tanf-st-man-b16-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T19:31:32Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-27",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q182-t1-tanf-st-man-b06-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:29:32Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-27",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q561-t1-tanf-st-man-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T12:30:17Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-28",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q568-t1-tanf-st-man-b13-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:09:42Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-3",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:34:18Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:21:48Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-30",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:16:13Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-30",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:28:12Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-31",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:25:49Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-31",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T12:18:31Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-32",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q568-t1-tanf-st-man-b13-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:26:05Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-35",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:21:07Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-35",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T11:17:16Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-36",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q638-t1-tanf-st-man-b15-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:30:53Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-37",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q569-t1-tanf-st-man-b14-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T21:57:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-38",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:14:31Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-38",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T01:40:49Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-39",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q187-t1-tanf-st-man-b11-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:49:18Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-39",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q566-t1-tanf-st-man-b11-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T20:38:58Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-40",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q183-t1-tanf-st-man-b07-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:44:39Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-40",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q562-t1-tanf-st-man-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T11:22:57Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-41",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q638-t1-tanf-st-man-b15-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T20:40:36Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-42",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q183-t1-tanf-st-man-b07-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:50:38Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-42",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q562-t1-tanf-st-man-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:01:37Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-43",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:23:24Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-43",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T12:12:08Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-44",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q568-t1-tanf-st-man-b13-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T12:36:15Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-46",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q639-t1-tanf-st-man-b16-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T12:12:00Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-47",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q639-t1-tanf-st-man-b16-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T11:41:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-50",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q638-t1-tanf-st-man-b15-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:07:32Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-51",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:10:54Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-52",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q569-t1-tanf-st-man-b14-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T01:43:56Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-53",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q187-t1-tanf-st-man-b11-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:52:36Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-53",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q566-t1-tanf-st-man-b11-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:24:11Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-54",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T10:20:19Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-54",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q565-t1-tanf-st-man-b10-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T13:30:15Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-55",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q640-t1-tanf-st-man-b17-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-11T22:05:23Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-56",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:29:59Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-56",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-12T01:49:05Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-58",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q187-t1-tanf-st-man-b11-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T11:09:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-58",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q566-t1-tanf-st-man-b11-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T23:02:05Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-59",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q185-t1-tanf-st-man-b09-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:48:39Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-59",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q564-t1-tanf-st-man-b09-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T23:09:22Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-65",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q185-t1-tanf-st-man-b09-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-11T21:58:41Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-66",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q184-t1-tanf-st-man-b08-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T09:14:50Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-66",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q563-t1-tanf-st-man-b08-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T18:21:22Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-67",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q181-t1-tanf-st-man-b05-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-12T00:19:55Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-68",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q186-t1-tanf-st-man-b10-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-12T01:46:28Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-7",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q187-t1-tanf-st-man-b11-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T11:03:41Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/400/page-7",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q566-t1-tanf-st-man-b11-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:49:22Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:50:56Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-10",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:04:37Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-11",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:45:30Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-11",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:30:07Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-11",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:56:27Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-11",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:48:29Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-11",
+   "encoder_version": "0.2.2469",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q363-t1-snap-otherst-st-man-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:29:21Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-12",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:18:29Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-12",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:48:57Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-13",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:33:17Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-13",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:01:26Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-14",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:42:26Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-14",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:27:28Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-14",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:51:08Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-14",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:52:51Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-15",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:38:59Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-16",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:41:32Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-16",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:34:46Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-17",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-15T00:07:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-17",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:11:32Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-18",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:52:50Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-18",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:33:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-18",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:03:35Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-18",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:13:02Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-19",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:24:14Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-19",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:41:55Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-19",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q363-t1-snap-otherst-st-man-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:52:28Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-2",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:55:23Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-20",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:39:59Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-20",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:19:51Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-21",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:23:13Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-21",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:19:07Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-21",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:31:30Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-21",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:25:36Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-22",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-15T00:03:32Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-22",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:45:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-22",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:15:20Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-22",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-23",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:42:38Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-23",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:30:24Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-23",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:08:00Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-24",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:48:32Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-24",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:00:22Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-24",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:15:58Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-25",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:27:34Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-25",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:44:53Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-25",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q363-t1-snap-otherst-st-man-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:33:22Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-26",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:37:55Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-26",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-27",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:26:53Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-27",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:25:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-27",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:23:34Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-28",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-29",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:06:16Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-29",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-17T18:21:22Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:45:33Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-3",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:09:29Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-30",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:20:16Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-30",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:01:47Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-31",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q432-t1-snap-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:54:52Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-32",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:19:05Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-33",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-15T00:00:19Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-33",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:41:31Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-33",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:11:27Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-33",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-10T22:14:40Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-34",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:56:28Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-34",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:37:14Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-34",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:06:54Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-34",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:52:38Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-35",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:36:45Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-35",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:24:53Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-35",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:48:07Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-35",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-36",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:02:41Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-36",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:56:09Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-37",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:56:06Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-4",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:58:09Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-5",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:00:26Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-6",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-17T18:21:22Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:58:56Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-7",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-10T21:29:48Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-8",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q164-t1-snap-otherst-st-man-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:27:28Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-8",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q194-t1-snap-otherst-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:21:39Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q241-t1-snap-otherst-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:33:58Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-8",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q345-t1-snap-otherst-st-man-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:59:08Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/554/page-9",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:00:44Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:01:14Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-2",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q432-t1-snap-n2472-d0-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:01:38Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-3",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:03:52Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-4",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:06:15Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-5",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:06:48Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-6",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:07:13Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-7",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:08:33Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-8",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q467-t1r-t1g-snap-held-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-27T20:56:45Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/556/page-8",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q730-rep-snap-r1227-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-06-27T10:46:26Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/660",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-15T05:19:40Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/703/page-2",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q214-t1-ccdf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T05:22:37Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/703/page-3",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q214-t1-ccdf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:40:24Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/toc/page-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q535-t1g-medicaid-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:41:43Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/toc/page-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q535-t1g-medicaid-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:41:46Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/toc/page-3",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q535-t1g-medicaid-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:41:14Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/toc/page-4",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q535-t1g-medicaid-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:42:03Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/toc/page-5",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q535-t1g-medicaid-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T00:42:31Z",
+   "citation": "us-mi/manual/mdhhs/bridges/bem/toc/page-6",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q535-t1g-medicaid-st-man-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-06-27T10:46:26Z",
+   "citation": "us-mi/manual/mdhhs/rft/248",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T07:33:47Z",
+   "citation": "us-mi/statute/206.272",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T15:51:09Z",
+   "citation": "us-mi/statute/206.30/10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T15:51:09Z",
+   "citation": "us-mi/statute/206.30/11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T15:51:09Z",
+   "citation": "us-mi/statute/206.30/12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T07:33:47Z",
+   "citation": "us-mi/statute/206.30/2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T07:33:47Z",
+   "citation": "us-mi/statute/206.30/3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T07:33:47Z",
+   "citation": "us-mi/statute/206.30/7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T14:05:21Z",
+   "citation": "us-mi/statute/206.30/8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T07:33:47Z",
+   "citation": "us-mi/statute/206.51/1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T14:05:21Z",
+   "citation": "us-mi/statute/206.51/10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T14:05:21Z",
+   "citation": "us-mi/statute/206.51/6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

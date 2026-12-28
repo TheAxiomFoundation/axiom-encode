@@ -1,0 +1,35 @@
+{
+ "jurisdiction": "us-nv",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-06-27T08:00:13Z",
+   "citation": "us-nv/manual/dwss/eligibility-payments/a-600/page-38",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T16:53:25Z",
+   "citation": "us-nv/statute/constitution/article-10/section-1/source-note/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T16:53:25Z",
+   "citation": "us-nv/statute/constitution/article-10/section-1/subsection-9/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

@@ -1,0 +1,71 @@
+{
+ "jurisdiction": "us-wi",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-26T14:05:02Z",
+   "citation": "us-wi/form/individual-income-tax/2026/1-es/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T14:05:02Z",
+   "citation": "us-wi/statute/71.01",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T14:05:02Z",
+   "citation": "us-wi/statute/71.02",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T14:05:02Z",
+   "citation": "us-wi/statute/71.05",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T14:05:02Z",
+   "citation": "us-wi/statute/71.06",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T14:05:02Z",
+   "citation": "us-wi/statute/71.07",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T14:05:02Z",
+   "citation": "us-wi/statute/71.10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

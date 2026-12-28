@@ -1,0 +1,1511 @@
+{
+ "jurisdiction": "us-al",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-01-household-concept/103",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-07T04:36:01Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/200",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q88-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:36:23Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/201",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:13:56Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/201",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q238-snap-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:27:09Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/201",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q277-snap-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T12:29:34Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/201",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q420-snap-st-man-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/206",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:23:42Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/206",
+   "encoder_version": "0.2.2399",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:38:58Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/209",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:16:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/209",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q238-snap-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:29:45Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/209",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q277-snap-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T12:32:21Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/209",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q420-snap-st-man-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/211",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/212",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/213",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/214",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-03-residency/300",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/401",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-19T20:14:57Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/403",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-07T04:36:10Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/403",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q88-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:14:03Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/403",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q238-snap-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T21:28:30Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/403",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q277-snap-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/404",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/405",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-04-citizenship-and-alien-status/406",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-05-students/502",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-05-students/504",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-06-social-security-numbers/600",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-06-social-security-numbers/601",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-06-social-security-numbers/602",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-06-social-security-numbers/603",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-06-social-security-numbers/605",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/700",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/702",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/704",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/705",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:37:26Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/706",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/707",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/708",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/710",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:21:46Z",
+   "citation": "us-al/manual/dhr/poe/chapter-08-resource-eligibility-standards/800",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-08-resource-eligibility-standards/802",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-08-resource-eligibility-standards/803",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-08-resource-eligibility-standards/804",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-09-income-and-deductions/900",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-09-income-and-deductions/901",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-09-income-and-deductions/902",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-09-income-and-deductions/903",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-10-determining-household-eligibility-and-benefit-levels/1000",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-10-determining-household-eligibility-and-benefit-levels/1001",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-10-determining-household-eligibility-and-benefit-levels/1002",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-10-determining-household-eligibility-and-benefit-levels/1003",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-10-determining-household-eligibility-and-benefit-levels/1004",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-10-determining-household-eligibility-and-benefit-levels/1005",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-10-determining-household-eligibility-and-benefit-levels/1006",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1101",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:24:41Z",
+   "citation": "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1103",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-27T20:09:59Z",
+   "citation": "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1103",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q728-rep-snap-r1227-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1107",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1110",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1112",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-12-reporting-changes/1201",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-13-notice-of-adverse-action/1300",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-13-notice-of-adverse-action/1301",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-14-recertification/1400",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-14-recertification/1401",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-14-recertification/1402",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-14-recertification/1403",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-14-recertification/1404",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:38:50Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1500",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:39:53Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1501",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1502",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1503",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1504",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1505",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1507",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1508",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1509",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1510",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1511",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1512",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:41:18Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1513",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1514",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1515",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1516",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1517",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1518",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1519",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-16-restoration-of-lost-benefits/1600",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-16-restoration-of-lost-benefits/1601",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-16-restoration-of-lost-benefits/1602",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-16-restoration-of-lost-benefits/1603",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-16-restoration-of-lost-benefits/1604",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-16-restoration-of-lost-benefits/1605",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-16-restoration-of-lost-benefits/1606",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1701",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1702",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1703",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1704",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1706",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1707",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1709",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1710",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1711",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-07T04:46:53Z",
+   "citation": "us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-10",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q89-tanf-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:25:43Z",
+   "citation": "us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-10",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q279-tanf-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:58:38Z",
+   "citation": "us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-10",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-07-02T06:22:56Z",
+   "citation": "us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:56:54Z",
+   "citation": "us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-86",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T14:18:21Z",
+   "citation": "us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-98",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q642-t1-tanf-st-man-b18-r2495"
+   ]
+  },
+  {
+   "at": "2026-07-02T06:22:56Z",
+   "citation": "us-al/policy/dhr/tanf/state-plan/2024",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-07T04:45:30Z",
+   "citation": "us-al/policy/dhr/tanf/state-plan/2024/page-28",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q89-tanf-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:24:11Z",
+   "citation": "us-al/policy/dhr/tanf/state-plan/2024/page-28",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q279-tanf-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-22T13:56:59Z",
+   "citation": "us-al/policy/dhr/tanf/state-plan/2024/page-28",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/1/01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:05:47Z",
+   "citation": "us-al/regulation/660-4/1/01/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/1/02/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/1/03/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/02/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/03/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-al/regulation/660-4/2/05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-05T19:49:40Z",
+   "citation": "us-al/regulation/660-4/2/05/block-1",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q61-snap-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/06/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/07/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/08/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/09/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T14:24:36Z",
+   "citation": "us-al/regulation/660-4/2/10/block-1",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q04-probe-r2399"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/11/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/2/12/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/3/01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-05T19:49:19Z",
+   "citation": "us-al/regulation/660-4/3/02/block-1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q61-snap-st-reg-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T09:31:07Z",
+   "citation": "us-al/regulation/660-4/3/02/block-1",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q226-snap-st-reg-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T18:56:43Z",
+   "citation": "us-al/regulation/660-4/3/02/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q265-snap-st-reg-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T10:54:01Z",
+   "citation": "us-al/regulation/660-4/3/02/block-1",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q416-snap-st-reg-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/3/03/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/3/04/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/3/05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/4/01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/4/02/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:06:37Z",
+   "citation": "us-al/regulation/660-4/4/02/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:07:21Z",
+   "citation": "us-al/regulation/660-4/4/03/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/5/01/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:08:05Z",
+   "citation": "us-al/regulation/660-4/7/01/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:09:04Z",
+   "citation": "us-al/regulation/660-4/7/02/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q41-canary-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:10:01Z",
+   "citation": "us-al/regulation/660-4/7/03/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q41-canary-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:18:46Z",
+   "citation": "us-al/regulation/660-4/7/04/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/7/05/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:18:47Z",
+   "citation": "us-al/regulation/660-4/7/05/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:19:39Z",
+   "citation": "us-al/regulation/660-4/7/06/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/7/07/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:19:40Z",
+   "citation": "us-al/regulation/660-4/7/07/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q42-mix-2409-r2409"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-al/regulation/660-4/7/08/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:08:39Z",
+   "citation": "us-al/regulation/660-4/7/09/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:08:52Z",
+   "citation": "us-al/regulation/660-4/7/10/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:09:32Z",
+   "citation": "us-al/regulation/660-4/7/11/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:09:43Z",
+   "citation": "us-al/regulation/660-4/7/12/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:10:17Z",
+   "citation": "us-al/regulation/660-4/7/13/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:10:26Z",
+   "citation": "us-al/regulation/660-4/7/14/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:11:04Z",
+   "citation": "us-al/regulation/660-4/7/15/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:11:13Z",
+   "citation": "us-al/regulation/660-4/7/16/block-2",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-07-02T06:22:56Z",
+   "citation": "us-al/regulation/alabama-administrative-code/660/2/2/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-30T04:37:14Z",
+   "citation": "us-al/regulation/alabama-administrative-code/660/2/4/page-24",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T19:38:11Z",
+   "citation": "us-al/statute/40-18-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T19:38:11Z",
+   "citation": "us-al/statute/40-18-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T19:38:11Z",
+   "citation": "us-al/statute/40-18-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

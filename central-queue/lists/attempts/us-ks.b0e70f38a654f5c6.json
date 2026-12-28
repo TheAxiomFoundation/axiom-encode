@@ -1,0 +1,251 @@
+{
+ "jurisdiction": "us-ks",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-27T13:12:41Z",
+   "citation": "us-ks/guidance/department-of-revenue/forms/2026/k-40es/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-05T14:27:57Z",
+   "citation": "us-ks/guidance/khpa/policy-memo/2007-05-01/state-supplemental-payment-program",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-05T14:27:57Z",
+   "citation": "us-ks/guidance/khpa/policy-memo/2007-05-01/state-supplemental-payment-program/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/guidance/revenue/notice-25-06/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T13:34:59Z",
+   "citation": "us-ks/manual/dcf/keesm/keesm7400/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T06:08:00Z",
+   "citation": "us-ks/manual/dcf/keesm/keesm7410",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-109/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-110/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-110c/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-116/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-117/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-119/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-120/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-121/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-121b/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-205/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/2026/79-32-288/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-27T13:12:41Z",
+   "citation": "us-ks/statute/79-32-110",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-27T13:12:41Z",
+   "citation": "us-ks/statute/79-32-110c",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-27T13:12:41Z",
+   "citation": "us-ks/statute/79-32-116",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:40:08Z",
+   "citation": "us-ks/statute/79-32-119",
+   "encoder_version": "0.2.2416",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-06T00:41:33Z",
+   "citation": "us-ks/statute/79-32-205",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q69-tax-st-stat-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-17T15:18:04Z",
+   "citation": "us-ks/statute/79-32-296",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/session-2026/hb-2029/page-60",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/session-2026/hb-2029/page-61",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/session-2026/hb-2029/page-62",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-26T09:27:18Z",
+   "citation": "us-ks/statute/session-2026/sb-82/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
