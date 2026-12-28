@@ -1,0 +1,169 @@
+name: Trial, older numbers in the program files of rulespec-us
+
+# A trial on a branch of its own, never merged. It counts the numbers from before the first
+# day that the outputs of the program files read, and prints counts only.
+
+on:
+  push:
+    branches: [claude/trial-program-engine-stops]
+    paths:
+      - .github/workflows/trial-older-numbers.yml
+
+permissions:
+  contents: read
+
+jobs:
+  older:
+    runs-on: ubuntu-latest
+    # 25 to 45 minutes on different runners in December 2026.
+    timeout-minutes: 75
+    env:
+      # Reviewed merged engine with required unique Boolean relation projection.
+      # The tests require a clean checkout at this commit and a binding receipt
+      # for the actual binary; downstream policy toolchain pins are independent.
+      AXIOM_RULES_ENGINE_REF: 363c6a6c56f7ad130996b63f7a09cfd4c3d9b021
+      # The program tools (tests/real_engine.py, real_program_tools): the
+      # engine that compiles rulespec-us's published programs (its pin
+      # axiom_artifact_rules_engine_ref, on engine release/v0.1) and the
+      # composer (its pin axiom_compose_ref). Move them with rulespec-us.
+      AXIOM_PROGRAM_RULES_ENGINE_REF: 89571cc2a938707fd60a5489b951135345697296
+      AXIOM_COMPOSE_REF: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
+      # The composer of the programs that `axiom-encode programs assemble` writes
+      # (rulespec-us's pin axiom_assembled_compose_ref). It keeps a rule's last day.
+      AXIOM_ASSEMBLED_COMPOSE_REF: 7700375eeddcc90797f5863686657cebc2372a50
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 666956129370a214973c8940f44d178d2bd66621
+          persist-credentials: false
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Install locked dependencies
+        run: uv sync --locked --python 3.13 --extra dev
+
+      - name: Check the environment is the locked set
+        run: >-
+          .venv/bin/pytest -q -o addopts=''
+          tests/test_workflow_toolchain_pins.py::test_the_test_environment_is_exactly_the_locked_set
+
+      # Outside the workspace, so the encoder checkout stays clean.
+      - name: Check out the pinned program engine and both composers
+        run: |
+          set -euo pipefail
+          checkout() {
+            local repository="$1" ref="$2" directory="$3"
+            git init -q "$directory"
+            git -C "$directory" fetch -q --depth=1 \
+              "https://github.com/TheAxiomFoundation/$repository.git" "$ref"
+            git -C "$directory" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$directory" rev-parse HEAD)" = "$ref"
+          }
+          checkout axiom-rules-engine "$AXIOM_PROGRAM_RULES_ENGINE_REF" \
+            "$RUNNER_TEMP/axiom-program-rules-engine"
+          checkout axiom-compose "$AXIOM_COMPOSE_REF" "$RUNNER_TEMP/axiom-compose"
+          checkout axiom-compose "$AXIOM_ASSEMBLED_COMPOSE_REF" \
+            "$RUNNER_TEMP/axiom-assembled-compose"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      # Dependencies only: rust-cache never caches workspace crates, so the
+      # engine binary itself is compiled below from the pinned checkout on
+      # every run and no cached executable stands in for it.
+      - name: Cache the engine's cargo dependencies
+        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          workspaces: |
+            ${{ runner.temp }}/axiom-program-rules-engine
+
+      # engine-bind builds with `cargo build --release --locked`, re-checks the
+      # checkout is clean at the pin afterwards, and writes the receipt that
+      # binds the binary's bytes to the commit; the tests verify it.
+      - name: Build and bind the pinned program engine
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/axiom-program-rules-engine"
+          --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
+
+      # No install: this job's Python environment is exactly the locked dev
+      # set. A composer's only dependency is PyYAML, which that set holds at the
+      # composer lock's version (6.0.3); each launcher imports the package from
+      # its pinned checkout. The signing runtime provisions the composer
+      # separately, on its own locked runtime.
+      - name: Create the launchers of both pinned composers
+        run: |
+          set -euo pipefail
+          for composer in axiom-compose axiom-assembled-compose; do
+            launcher="$RUNNER_TEMP/$composer-launcher"
+            {
+              echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
+              echo "import sys"
+              echo "sys.path.insert(0, '$RUNNER_TEMP/$composer/src')"
+              echo "from axiom_compose.cli import main"
+              echo "raise SystemExit(main())"
+            } > "$launcher"
+            chmod 0755 "$launcher"
+            "$launcher" --help > /dev/null
+          done
+
+      - name: Check out rulespec-us
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/rulespec-us
+          ref: 81798950b530e53a3a162d153abdb50a736ab526
+          path: rulespec-us
+          persist-credentials: false
+
+      - name: Check out the script of this branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: trial
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Compare
+        run: |
+          set -euo pipefail
+          # The engine that checks law files writes the first day of every version.
+          engine="$RUNNER_TEMP/axiom-program-rules-engine/target/release/axiom-rules-engine"
+          {
+            echo '#!/bin/sh'
+            echo '[ "$1" = compile ] || exit 9'
+            echo 'shift'
+            echo "exec $engine compile-composed \"\$@\" --rulespec-root \"\$AXIOM_RULESPEC_REPO_ROOTS\""
+          } > "$RUNNER_TEMP/engine"
+          chmod 0755 "$RUNNER_TEMP/engine"
+          .venv/bin/python -I trial/tools/trial_older.py rulespec-us \
+            "$RUNNER_TEMP/axiom-assembled-compose-launcher" "$RUNNER_TEMP/engine"
