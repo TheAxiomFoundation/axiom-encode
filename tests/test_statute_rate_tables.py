@@ -154,13 +154,13 @@ def test_each_row_and_each_bound_needs_a_case():
 )
 @pytest.mark.parametrize("before", [False, True])
 def test_other_text_keeps_its_findings(sentence, before):
-    text = f"{sentence}\n{LAW}" if before else f"{LAW}\n{sentence}"
+    text = f"{sentence}\n{LAW}" if before else f"{LAW}\n(b) {sentence}"
     assert len(schedules(text)) == 1
     assert findings(text, *example())
 
 
 def test_the_clauses_of_a_page():
-    text = f"(a) Beekeepers\n{TABLE}\n(b) Potters\n{TABLE}\nHere."
+    text = f"(a) Beekeepers\n{TABLE}\n(b) Potters\n{TABLE}\n(c) Here."
     first, second = schedules(text)
     for table in (first, second):
         assert text[slice(*table.columns)].startswith("If taxable income is:")
@@ -210,6 +210,13 @@ def lines(*edits):
         lines(("of taxable income.", "of taxable income of the spouse.")),
         LAW + "less the credit under section 27.",
         LAW + "\n(half of it for a spouse)",
+        LAW + "(b)half of it for a spouse",
+        LAW.rstrip("\n") + "*(b) Potters",
+        LAW + "; half of it for a spouse",
+        LAW + "a. less the credit under section 27",
+        LAW + " | Widows | none |",
+        LAW + "\n| Widows | none |",
+        LAW + "\nThe tax is due in May.",
         LAW + ", but not more than $5,000",
         # Another print of a row.
         lines(("$700, plus", "$700 plus")),
@@ -226,7 +233,9 @@ def test_no_other_table_is_read(text):
     assert len(schedules(LAW)) == 1 and not schedules(text)
 
 
-@pytest.mark.parametrize("after", ["", "\n(b) Potters", "\nThe tax is due in May."])
+@pytest.mark.parametrize(
+    "after", ["", "\n(b) Potters", "\n(ii) Potters", "\n(12) Potters"]
+)
 def test_what_may_follow(after):
     assert len(schedules(LAW + after)) == len(schedules(LAW.rstrip("\n") + after)) == 1
 
@@ -237,12 +246,14 @@ def test_the_two_printed_forms_on_one_page():
         "Over $100 but not over $200 $10 plus 20% of the excess over $100 "
         "Over $200 $30 plus 30% of the excess over $200"
     )
-    for text in (f"{LAW}\n{paper}", f"{paper}\n{LAW}"):
+    for text in (f"{LAW}\n(b) {paper}", f"{paper}\n{LAW}"):
         found = schedules(text)
         assert len(found) == 2 and found[0].span < found[1].span
 
 
-@pytest.mark.parametrize("unit", [HEADS, HEADS + LINES[0], TABLE + "\n", "| --- "])
+@pytest.mark.parametrize(
+    "unit", [HEADS, HEADS + LINES[0], TABLE + "(b) Potters\n", "| --- "]
+)
 def test_the_reader_takes_time_in_proportion_to_the_text(unit):
     text = unit * (200_000 // len(unit))
     start = time.process_time()

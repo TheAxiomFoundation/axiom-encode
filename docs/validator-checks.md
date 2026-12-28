@@ -83,8 +83,8 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   printed forms are read: that of the yearly IRS papers, and that of the U.S.
   Code. The second has the column heads `If taxable income is:` and
   `The tax is:`, bars between the cells, and below the heads only whole rows, one
-  a line, from `Not over` on. A table with any other line keeps the ordinary
-  reading. The ordinary
+  a line, from `Not over` on. Then the page ends or a new paragraph such as `(b)`
+  starts. With any other line or words there, the ordinary reading stays. That
   reading runs first on every page, and a module that it accepts stays accepted,
   also with an advisory finding.
 - A schedule boundary needs a case at that exact income for that same schedule.

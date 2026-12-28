@@ -30,6 +30,8 @@ _LAW_ROW = re.compile(
     rf"|Over ({_M}) (?:but not over ({_M}) )?\| ({_M}), plus "
     rf"(\d{{1,3}})% of the excess over ({_M}))(?=\. \|(?:\n|\Z))"
 )
+# After it the page ends or a new paragraph starts. Other words can change the tax.
+_LAW_END = re.compile(r"\s*(?:\Z|\((?:[A-Za-z]|[ivx]+|\d{1,2})\) )")
 # Words such as `, but not more than $5,000` belong to the row before them.
 _RUNS_ON = re.compile(r"\s*(?:,|[a-z]+(?![a-z.)])|\((?!\w{1,5}\)))")
 _TITLE = re.compile(r"\bTABLE\s+\d+\b")
@@ -129,16 +131,10 @@ def _law_tables(text):
         while match := _LAW_ROW.match(text, end + len("| ")):
             run.append(match)
             end = match.end() + len(". |\n")
-        # The table starts at the first dollar. A line that is no row, or words
-        # that run on, can change what a row says.
-        if (
-            not (run and run[0][1])
-            or text.startswith("|", end)
-            or _RUNS_ON.match(text, end)
-        ):
-            continue
-        with localcontext(prec=32):
-            yield from _read(run, None, heads.span(1))
+        # It starts at the first dollar.
+        if run and run[0][1] and _LAW_END.match(text, end):
+            with localcontext(prec=32):
+                yield from _read(run, None, heads.span(1))
 
 
 def schedules(text: str) -> tuple[Schedule, ...]:
