@@ -1,0 +1,79 @@
+name: Trial, how some words are written in the rule files
+
+# A trial on a branch of its own, never merged. It prints counts only.
+
+on:
+  push:
+    branches: [claude/trial-program-engine-stops]
+    paths:
+      - .github/workflows/trial-four.yml
+
+permissions:
+  contents: read
+
+jobs:
+  readers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: f7a6f812205a4b7b2ff8cebb4d087a32ef42d47e
+          persist-credentials: false
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Install locked dependencies
+        run: uv sync --locked --python 3.13 --extra dev
+
+      - name: Check the environment is the locked set
+        run: >-
+          .venv/bin/pytest -q -o addopts=''
+          tests/test_workflow_toolchain_pins.py::test_the_test_environment_is_exactly_the_locked_set
+
+      - name: Check out the script of this branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: trial
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Count
+        run: |
+          set -euo pipefail
+          for one in us am be bo ca ch co de dk ec eg es et fr gh il mz ng no nz pe rw tw tz tz-znz ug uk uk-kingston-upon-thames vn zm us-al us-ar us-az us-ca us-co us-de us-fl us-ga us-id us-ma us-md us-nc us-nh us-ny us-ok us-sc us-tn us-tx; do
+            git clone -q --depth 1 "https://github.com/TheAxiomFoundation/rulespec-$one.git" "$RUNNER_TEMP/rulespec-$one"
+            git -C "$RUNNER_TEMP/rulespec-$one" rev-parse HEAD
+            .venv/bin/python -I trial/tools/trial_four.py "$RUNNER_TEMP/rulespec-$one"
+          done
