@@ -49,7 +49,7 @@ FILE = [
     {
         **RELATION,
         **_more(),
-        "data_relation": RELATION["data_relation"] | {"predicate": "of"},
+        "data_relation": RELATION["data_relation"] | {"predicate": "member_of_home"},
     },
     {**_says("restates"), "source": "a page", "verification": {"status": "read"}},
     {**_says("delegates"), "name": "gives"},
