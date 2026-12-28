@@ -1103,7 +1103,10 @@ is refused), and asks for the carried start only where no printed or heading
 date states one. With amendment documents the trial, like the promotion,
 refuses the default dates, `2008-10-01` without a reviewed statement, and the
 old starts of a listed module. An `--apply` encode, a move to another path and
-every new module get neither the text nor the module.
+every new module get neither the text nor the module. The offer reads the whole
+evidence of the validation, also the title months that the rest of the prompt
+leaves out. A unit with an `unchanged_since` basis is offered nothing: that proof
+is a metadata date.
 
 Known limits of the rule:
 

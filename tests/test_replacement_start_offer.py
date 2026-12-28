@@ -30,6 +30,9 @@ from tests.test_start_date_basis import (
     evidence,
     found,
 )
+from tests.test_text_unchanged_since import FIELD, proof
+from tests.test_text_unchanged_since import SECTION as PROVED_SECTION
+from tests.test_text_unchanged_since import UNIT as PROVED_UNIT
 
 UNIT_ROW = "us-zz/statute/7/2014"
 MODULE_PATH = "us-zz/statutes/7/2014/a.yaml"
@@ -250,8 +253,8 @@ def test_the_text_names_each_offered_start_and_the_preference():
 
 
 def test_the_carried_starts_stand_beside_the_unchanged_since_date():
-    """Both are bases of one encode: the date takes the place of the snapshot,
-    not of a carried start."""
+    """The two parts of the text do not disturb each other. No encode has both
+    today: a unit with that proof carries nothing (the next test)."""
     since = date(2024, 5, 1)
     text = _guidance(
         carried_starts=(("allowance", "versions[0].effective_from", OLD, None),),
@@ -293,6 +296,63 @@ def test_the_prompt_and_the_validation_read_the_same_replaced_module(
         text=unit.body,
     )
     assert (issues == []) is replacement
+
+
+@pytest.mark.parametrize(
+    ("heading", "start", "carried"),
+    [
+        ("Pay for January 2018", "2009-10-01", False),
+        ("Pay for January 2018", "2018-02-01", False),
+        ("Pay for January 2026", "2023-05-01", False),
+        ("Pay for January 2026", "2026-02-01", True),
+        ("Pay", "2009-10-01", True),
+    ],
+)
+def test_the_offer_reads_the_title_month_that_the_validation_reads(
+    tmp_path, heading, start, carried
+):
+    """The rest of the text leaves the title months out; the offer must not."""
+    page = "us/guidance/agency/pay"
+    block = f"{page}/block-1"
+    release = _write_test_corpus_release(
+        tmp_path, [_row(page, body="", heading=heading), _row(block, body=SILENT)]
+    )
+    content = _module(("allowance", start))
+    with evals._replaced_module_scope(sde.ReplacedModule(MODULE_PATH, content)):
+        unit, workspace, prompt = _sliced_workspace(tmp_path, release, block)
+    assert ("`allowance` at `versions[0].effective_from`" in prompt) is carried
+    issues = found(
+        yaml.safe_load(content),
+        workspace.start_date_evidence,
+        citation=block,
+        text=unit.body,
+    )
+    assert (issues == []) is carried
+
+
+def test_a_unit_with_a_proof_since_a_date_is_offered_nothing(tmp_path):
+    """The proof is a metadata date, so the check admits no carried start."""
+    release = _write_test_corpus_release(
+        tmp_path,
+        [
+            _row(PROVED_SECTION, body=f"The following rules apply:\n(d) {SILENT}"),
+            _row(
+                PROVED_UNIT, body=f"(d) {SILENT}", metadata={FIELD: proof("2019-04-16")}
+            ),
+        ],
+    )
+    content = _module(("allowance", "2009-10-01"))
+    with evals._replaced_module_scope(sde.ReplacedModule(MODULE_PATH, content)):
+        unit, workspace, prompt = _sliced_workspace(tmp_path, release, PROVED_UNIT)
+    assert workspace.start_date_evidence.unchanged_since_start(unit.body)
+    assert "`unchanged_since`: exactly `2019-04-16`" in prompt
+    assert "listed under `carried`" not in prompt
+    assert found(
+        yaml.safe_load(content),
+        workspace.start_date_evidence,
+        citation=PROVED_UNIT,
+        text=unit.body,
+    )
 
 
 def _eval_pipeline(tmp_path, release, unit):

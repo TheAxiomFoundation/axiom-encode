@@ -16344,9 +16344,13 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
-        # The title-month, server-date and printed-revision checks are not in this
-        # text, in the first prompt and in a retry: a change needs a measurement.
-        # The finding of a refused start in the retry feedback names them.
+        # The validation of this encode reads the whole evidence, so an offer that
+        # leaves a part out would offer a start that the validation refuses.
+        carried_starts = offered_carried_starts(start_date_evidence, source_text)
+        # The title-month, server-date and printed-revision checks are not in the
+        # rest of this text, in the first prompt and in a retry: a change needs a
+        # measurement. The finding of a refused start in the retry feedback names
+        # them.
         start_date_evidence = replace(
             start_date_evidence,
             title_months=(),
@@ -16388,7 +16392,7 @@ Preferred principal output:
                         else None
                     )
                 ),
-                carried_starts=offered_carried_starts(start_date_evidence, source_text),
+                carried_starts=carried_starts,
             )
         )
     elif (
