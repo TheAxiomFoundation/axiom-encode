@@ -24,38 +24,34 @@ QUOTE = "The individual's failure to cooperate is deemed to be for \u201cgood ca
 # The condition that the entry settles, by its first words.
 OWN = "(i) Circumstances under which "
 VERIFIED = "evidence_verifies_the_claim"
-TANF = "meets_good_cause_criteria_of_tanf_program"
-SUPPORT = "meets_good_cause_criteria_of_child_support_program"
-VIOLENCE = "parent_or_child_is_was_or_would_be_subject_to_domestic_violence"
-ESCAPE = "cooperating_would_make_escape_from_domestic_violence_harder"
-VICTIM = "cooperating_would_unfairly_penalize_present_victim_of_domestic_violence"
-PAST = "cooperating_would_unfairly_penalize_past_victim_of_domestic_violence"
-RISK = "cooperating_would_unfairly_penalize_person_at_risk_of_more_domestic_violence"
-OTHER = "meets_other_good_cause_criteria_of_state_plan"
-FACTS = {
-    TANF: "(A): the parent meets the criteria of the program under Part A.",
-    SUPPORT: "(A): the parent meets the criteria of the program under Part D.",
-    VIOLENCE: "(B): the parent or the child is, was or would be subject to it.",
-    ESCAPE: "(B): cooperating would make it harder for the parent to escape it.",
-    VICTIM: "(B): cooperating would unfairly penalize a parent who suffers it now.",
-    PAST: "(B): cooperating would unfairly penalize a parent who suffered it before.",
-    RISK: "(B): cooperating would unfairly penalize a parent at risk of more of it.",
-    OTHER: "(C): the parent meets another criterion from the State plan.",
-}
+# The entry doesn't name the violence: a pair for (B) has it in both cases.
+VIOLENCE = "domestic_violence_as_defined"
+# One fact for each group of words in the entry.
+CRITERIA = [
+    "meets_good_cause_criteria_of_tanf_program",
+    "meets_part_a_good_cause_criteria",
+    "meets_good_cause_criteria_of_child_support_program",
+    "meets_part_d_good_cause_criteria",
+]
+EFFECTS = [
+    "cooperating_would_make_escape_from_domestic_violence_harder",
+    "cooperating_would_make_it_more_difficult_to_escape_domestic_violence",
+    "cooperation_would_make_escape_from_domestic_violence_harder",
+    "cooperation_makes_it_more_difficult_to_escape_domestic_violence",
+    "cooperating_would_unfairly_penalize_present_victim_of_domestic_violence",
+    "cooperating_unfairly_penalizes_past_victim_of_domestic_violence",
+    "cooperation_would_unfairly_penalize_person_at_risk_of_more_domestic_violence",
+    "cooperation_unfairly_penalizes_domestic_violence_victim_or_person_at_risk",
+]
+OTHER = [
+    "meets_other_good_cause_criteria_of_state_plan",
+    "meets_other_state_good_cause_criterion",
+]
+ITEMS = CRITERIA + EFFECTS + OTHER
 FORMULA = (
-    f"{VERIFIED} and ({TANF} or {SUPPORT}"
-    f" or ({VIOLENCE} and ({ESCAPE} or {VICTIM} or {PAST} or {RISK})) or {OTHER})"
+    f"{VERIFIED} and ({' or '.join(CRITERIA + OTHER)}"
+    f" or ({VIOLENCE} and ({' or '.join(EFFECTS)})))"
 )
-# One way to meet each item: the facts that the second case has.
-ITEMS = {
-    "(A), Part A": [TANF],
-    "(A), Part D": [SUPPORT],
-    "(B), harder to escape": [VIOLENCE, ESCAPE],
-    "(B), a victim is penalized": [VIOLENCE, VICTIM],
-    "(B), a past victim is penalized": [VIOLENCE, PAST],
-    "(B), a person at risk is penalized": [VIOLENCE, RISK],
-    "(C)": [OTHER],
-}
 # Facts that only sound like an item. The entry names none of them.
 LOOKALIKES = [
     "good_cause_claim_is_pending",
@@ -66,6 +62,9 @@ LOOKALIKES = [
     "other_good_cause_claim_is_pending",
     "good_cause_criteria_were_explained",
     "good_cause_criteria_for_lack_of_child_care_are_met",
+    "claim_of_being_subject_to_domestic_violence_is_pending",
+    "claim_under_tanf_good_cause_criteria_is_pending",
+    "evidence_for_escape_from_domestic_violence_was_furnished",
 ]
 
 
@@ -78,16 +77,25 @@ def given(value):
     return "holds" if value else "not_holds"
 
 
-def asked(monkeypatch, *items, turned=False, listed=True, text=TEXT, lookalike=None):
+def points(page, heading):
+    """The points of a list on the evidence page."""
+    block = page.split(f"**{heading}**\n\n")[1].split("\n\n")[0]
+    return [line.removeprefix("- ") for line in block.split("\n")]
+
+
+def asked(monkeypatch, *changed, turned=False, listed=True, text=TEXT, lookalike=None):
     """The conditions for which the check asks for a pair, by their first words.
 
-    One of the two cases has none of the listed facts, and the other has all facts of the
-    given items. A lookalike is one more fact that is enough for the result.
+    One of the two cases has all of the given facts, and the other has none of them.
+    With an effect of cooperating, the violence holds in both, unless it is given too.
+    A lookalike is one more fact that is enough for the result.
     """
-    formula, facts = FORMULA, dict(FACTS)
-    met = {name for item in items for name in ITEMS[item]}
+    formula, facts = FORMULA, [VIOLENCE, *ITEMS]
+    met = set(changed)
+    same = {VIOLENCE} - met if met & set(EFFECTS) else set()
     if lookalike:
-        formula, facts[lookalike] = f"({FORMULA}) or {lookalike}", "No item."
+        formula = f"({FORMULA}) or {lookalike}"
+        facts.append(lookalike)
         met.add(lookalike)
     row = entry()
     # The entry holds places in the whole paragraph, and the text here is a part of it.
@@ -121,16 +129,16 @@ def asked(monkeypatch, *items, turned=False, listed=True, text=TEXT, lookalike=N
                 "dtype": "Judgment",
                 "entity": "Person",
                 "period": "Month",
-                "description": words,
+                "description": "Made up for this test.",
             }
-            for name, words in (facts | {VERIFIED: "The claim is verified."}).items()
+            for name in [*facts, VERIFIED]
         ],
         "rules": [rule],
     }
     cases = [
         {
             "period": "2026-08",
-            "input": {n: given(n in side) for n in facts} | {VERIFIED: "holds"},
+            "input": {n: given(n in side | same) for n in facts} | {VERIFIED: "holds"},
             "output": {"result": given(bool(side) != turned)},
         }
         for side in (met, set())
@@ -162,36 +170,55 @@ def test_the_entry_and_its_evidence():
     assert TEXT.count(row["text"]) == 1
     assert TEXT.startswith(row["text"], start - PAGE["start"])
     assert row["review_evidence"] == EVIDENCE
-    assert row["operand_words"] == row["pair"]["facts"]
+    assert row["pair"] == {
+        "facts": row["operand_words"],
+        "consequences": [],
+        "effect": "raises",
+    }
     assert f"(characters {PAGE['start']}\u2013{PAGE['end']}):" in page
     assert TEXT in page
     heading = f": characters {start}\u2013{start + len(row['text'])}\n\nReader: "
     assert page.count(heading) == 1
     said = page.split(heading)[1].split("\n")[0]
     assert said.startswith("GPT-6 Codex, ") and " Finding: " in said
-    for point in row["not_examined"] + row["reviewer_must_verify"]:
-        assert f"- {point}\n" in page
+    assert points(page, "Not examined.") == row["not_examined"]
+    assert points(page, "The reviewer must answer.") == row["reviewer_must_verify"]
+    groups = re.findall(r"^\| \([ABC]\) \| (`.+?`) \|", page, re.M)
+    assert [re.findall(r"`(\w+)`", group) for group in groups] == row["operand_words"]
 
 
 def test_the_entry_belongs_to_the_whole_paragraph():
     assert entry() not in rr.lookup(CITE, TEXT)
 
 
+def test_each_group_of_words_has_a_fact_of_its_own():
+    groups = entry()["operand_words"]
+    assert len(ITEMS) == len(groups)
+    for group in groups:
+        assert sum(rr.fits(name, [group]) for name in ITEMS) == 1
+    assert not rr.fits(VIOLENCE, groups)
+
+
 @pytest.mark.parametrize("item", ITEMS)
-def test_each_item_alone_gives_the_pair(monkeypatch, item):
+def test_each_fact_alone_gives_the_pair(monkeypatch, item):
     """The entry settles its own demand and no other one."""
     before = asked(monkeypatch, item, listed=False)
     assert OWN in before
     assert asked(monkeypatch, item) == before - {OWN}
 
 
-def test_the_items_can_change_together(monkeypatch):
+def test_the_facts_can_change_together(monkeypatch):
     before = asked(monkeypatch, *ITEMS, listed=False)
     assert asked(monkeypatch, *ITEMS) == before - {OWN}
 
 
 def test_refused_without_the_pair(monkeypatch):
     assert OWN in asked(monkeypatch)
+
+
+@pytest.mark.parametrize("item", EFFECTS)
+def test_refused_when_the_violence_changes_too(monkeypatch, item):
+    assert OWN in asked(monkeypatch, VIOLENCE, item)
 
 
 @pytest.mark.parametrize("name", LOOKALIKES)
