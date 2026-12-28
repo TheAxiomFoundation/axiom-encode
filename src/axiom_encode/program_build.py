@@ -34,6 +34,7 @@ from axiom_encode.program_assemble import (
     Module,
     Refusal,
     SlotMap,
+    _load,
     assemble,
     input_modules,
     is_inside,
@@ -46,8 +47,10 @@ from axiom_encode.program_compiled import (
     compile_program,
 )
 from axiom_encode.program_formula_use import formula_names
+from axiom_encode.program_readings import other_readings
 from axiom_encode.program_stops import _NEVER
 from axiom_encode.program_year_join import imported_files
+from axiom_encode.program_years import Years
 from axiom_encode.yaml_serialization import is_yaml12_core_non_string, safe_dump_yaml
 
 
@@ -241,6 +244,14 @@ def build(
     return program
 
 
+def refuse(assembly: Assembly, more: Sequence[Refusal]) -> Assembly:
+    """The assembly with refusals more, after its own."""
+
+    refusals = [*assembly.refusals, *more]
+    report = {**assembly.report, "refusals": [item.to_dict() for item in refusals]}
+    return replace(assembly, refusals=refusals, report=report)
+
+
 def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
     """The assembly with one refusal more: it can't be built, after what may be why."""
 
@@ -250,9 +261,7 @@ def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
         for sign in str(error)
     )
     failed = Refusal(str(assembly.report["program"]), NOT_BUILT, why)
-    refusals = [*assembly.refusals, failed]
-    report = {**assembly.report, "refusals": [item.to_dict() for item in refusals]}
-    return replace(assembly, refusals=refusals, report=report)
+    return refuse(assembly, [failed])
 
 
 def assemble_and_build(
@@ -266,7 +275,11 @@ def assemble_and_build(
 
     assembly = assemble(slot_map, *inputs)
     try:
-        build(root, assembly, inputs[0], means)
+        program = build(root, assembly, inputs[0], means)
     except CompileError as error:
         return unbuilt(assembly, error)
-    return assembly
+    years = next((one for one in inputs[1:] if isinstance(one, Years)), Years())
+    loaded = _load(assembly.report["scope"], inputs[0], years)
+    own = [entry["name"] for entry in assembly.spec["transformations"]]
+    more = other_readings(program, loaded, own)
+    return refuse(assembly, more) if more else assembly
