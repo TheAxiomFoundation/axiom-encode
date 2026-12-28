@@ -6,16 +6,26 @@ also holds the units above it (``model.HoldIndex``). So a row on a citation
 below a row of its own source holds nothing more, and the owner's files name
 tens of thousands of such rows. The publish leaves them out, derived from
 its own rows each time, and the shrink guard counts what the files name.
-The tests marked known-bad fail on main: main stores every row, counts the
-stored rows in the shrink guard, and tells a ``scope: all`` publish over the
-byte limit to publish without the scope.
+Those counts are in a guard file beside the list, never in the list: code
+that has the shards (#3409) but not this rule reads a list with dropped rows
+as before. The tests marked known-bad fail on main: main stores every row,
+counts the stored rows in the shrink guard, and tells a ``scope: all``
+publish over the byte limit to publish without the scope.
 """
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+from io import BytesIO
+from pathlib import Path
+
 import pytest
 
-from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue import model, shards
 from axiom_encode.encode_queue.model import QueueError
 from tests import test_encode_queue as base
 from tests import test_encode_queue_global_lists as lists
@@ -45,6 +55,15 @@ def stored(queue):
     return sorted((h["citation"], h["source"]) for h in queue.hold_list()["holds"])
 
 
+def guard(store):
+    return store.snapshot().read(model.HOLDS_GUARD_DOC)
+
+
+def write_guard(store, document):
+    snapshot = store.snapshot()
+    store.commit(snapshot.revision, {model.HOLDS_GUARD_DOC: document}, "hand")
+
+
 # ------------------------------------------------------------- known-bad
 
 
@@ -61,7 +80,10 @@ def test_a_row_below_a_held_row_of_its_source_is_left_out(store, match):
     assert stored(queue) == [(P, "s")]
     assert result["holds"] == 1 and result["covered"] == {"s": 3}
     assert result["per_source"] == {"s": {"before": 0, "after": 4}}
-    assert queue.hold_list()["sources"]["s"]["named"] == 4
+    # The list keeps its format; the counts are in the guard file.
+    assert queue.hold_list()["sources"] == sources(("s", match))
+    assert guard(store)["named"] == {"s": 4}
+    assert guard(store)["list_sha256"] == model.holds_list_digest(queue.hold_list())
     # Every row left out is still held, by the row above it.
     index = queue.hold_index()
     for citation in BELOW:
@@ -103,7 +125,7 @@ def test_the_shrink_guard_counts_what_the_files_name(store):
         queue.publish_holds(
             src, rows([P, *children[:2]], "s"), person="alice", scope="all"
         )
-    assert queue.hold_list()["sources"]["s"]["named"] == 11
+    assert guard(store)["named"] == {"s": 11}
     # 11 -> 9 is no loss of more than 20 percent.
     result = queue.publish_holds(
         src, rows([P, *children[:8]], "s"), person="alice", scope="all"
@@ -131,7 +153,7 @@ def test_a_match_that_does_not_close_the_units_below_drops_nothing(store, monkey
     )
     assert stored(queue) == sorted([(c, "t") for c in [P, *BELOW]] + [(P, "u")])
     assert result["covered"] == {"t": 0, "u": 3}
-    assert "named" not in queue.hold_list()["sources"]["t"]
+    assert guard(store)["named"] == {"t": 4, "u": 4}
 
 
 def test_a_scope_all_list_over_the_limit_names_the_real_remedy(store, monkeypatch):
@@ -183,7 +205,7 @@ def test_the_row_below_is_back_when_the_row_above_goes(store):
     )
     holds = {h["citation"]: h for h in queue.hold_list()["holds"]}
     assert P not in holds and holds[f"{P}/i"]["class"] == "own class"
-    assert "named" not in queue.hold_list()["sources"]["s"]
+    assert guard(store)["named"] == {"s": 9}
     assert queue.check(f"{P}/i/a")["free"] is False
     assert queue.check(P)["free"] is True
 
@@ -267,15 +289,253 @@ def test_a_list_filtered_to_the_queue_keeps_its_rows(store):
     assert result["covered"] == {"s": 0}
 
 
-def test_a_negative_named_count_is_refused():
-    document = {
-        **model.empty_holds(),
-        "published_at": "2026-12-28T00:00:00Z",
-        "published_by": "alice",
-        "sources": {"s": {"kind": "signing", "match": "unit", "named": -1}},
+# ------------------------------------------------------------ guard file
+
+
+def test_without_a_guard_file_the_guard_counts_the_stored_holds(store):
+    """A missing guard file is the first publish after this change, or a
+    list that older code wrote: the stored holds of the last list count."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    children = [f"{P}/{n}" for n in range(10)]
+    src = sources(("s", "unit"))
+    queue.publish_holds(src, rows([P, *children], "s"), person="alice", scope="all")
+    write_guard(store, None)
+    result = queue.publish_holds(
+        src, rows([P, *children[:2]], "s"), person="alice", scope="all"
+    )
+    assert result["per_source"]["s"] == {"before": 1, "after": 3}
+    assert guard(store)["named"] == {"s": 3}
+
+
+def test_a_guard_file_of_another_list_is_not_used(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    children = [f"{P}/{n}" for n in range(10)]
+    src = sources(("s", "unit"))
+    queue.publish_holds(src, rows([P, *children], "s"), person="alice", scope="all")
+    old = guard(store)
+    queue.publish_holds(
+        src, rows([P, *children], "s") + rows(OTHERS, "s"),
+        person="alice", scope="all",
+    )  # fmt: skip
+    write_guard(store, old)  # names the list before: 11 of 19
+    result = queue.publish_holds(
+        src, rows([P, *children], "s") + rows(OTHERS, "s"),
+        person="alice", scope="all",
+    )  # fmt: skip
+    assert result["per_source"]["s"] == {"before": 9, "after": 19}
+    assert guard(store)["list_sha256"] == model.holds_list_digest(queue.hold_list())
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        {"schema": "other", "list_sha256": "0" * 64, "named": {}},
+        {"schema": model.HOLDS_GUARD_SCHEMA, "list_sha256": "x", "named": {}},
+        {"schema": model.HOLDS_GUARD_SCHEMA, "list_sha256": "0" * 64,
+         "named": {"s": -1}},
+        {"schema": model.HOLDS_GUARD_SCHEMA, "list_sha256": "0" * 64,
+         "named": {"s": True}},
+        {"schema": model.HOLDS_GUARD_SCHEMA, "list_sha256": "0" * 64},
+    ],
+)  # fmt: skip
+def test_a_damaged_guard_file_refuses_the_publish_until_repair(store, damaged):
+    """A damaged guard file must not weaken the guard without a word."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    src = sources(("s", "unit"))
+    queue.publish_holds(src, rows([P, f"{P}/i"], "s"), person="alice", scope="all")
+    write_guard(store, damaged)
+    revision = store.snapshot().revision
+    with pytest.raises(QueueError, match="holds-guard.json, the shrink guard's"):
+        queue.publish_holds(src, rows([P], "s"), person="alice", scope="all")
+    assert store.snapshot().revision == revision
+    result = queue.publish_holds(
+        src, rows([P], "s"), person="alice", scope="all", repair=True
+    )
+    assert result["per_source"]["s"] == {"before": 1, "after": 1}
+    assert guard(store)["named"] == {"s": 1}
+
+
+def test_a_guard_file_that_is_no_json_refuses_the_publish(tmp_path, clock):
+    local = base.LocalFileStore(tmp_path / "q", clock=clock)
+    queue = make_queue(local)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    src = sources(("s", "unit"))
+    queue.publish_holds(src, rows([P], "s"), person="alice", scope="all")
+    (tmp_path / "q" / model.HOLDS_GUARD_DOC).write_text("{not json")
+    with pytest.raises(QueueError, match="is damaged: queue document"):
+        queue.publish_holds(src, rows([P], "s"), person="alice", scope="all")
+    # Readers never open it: a claim and a check work as before.
+    assert queue.check(P)["free"] is False
+    assert [x["citation"] for x in claim(queue, count=1)] == [f"{DOC}/p1"]
+
+
+def test_the_guard_file_goes_in_the_commit_of_the_index(store, monkeypatch):
+    """The shards go first, in their own commits; the index and the guard
+    file go together, last. The cleanup of old shards never deletes it."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    commits = []
+    original = store.commit
+
+    def commit(revision, changes, message):
+        commits.append(set(changes))
+        return original(revision, changes, message)
+
+    monkeypatch.setattr(store, "commit", commit)
+    monkeypatch.setattr(shards, "MAX_COMMIT_BYTES", 1)  # one shard per commit
+    src = sources(("s", "unit"))
+    many = [f"us-{j}/manual/x/page-{n}" for j in ("ga", "tx", "nh") for n in range(5)]
+    queue.publish_holds(src, rows(many, "s"), person="alice", scope="all")
+    assert len(commits) == 4
+    assert all(model.HOLDS_GUARD_DOC not in c for c in commits[:-1])
+    assert {"lists/holds.json", model.HOLDS_GUARD_DOC} <= commits[-1]
+    assert not shards.is_shard_path("holds", model.HOLDS_GUARD_DOC)
+    commits.clear()
+    queue.publish_holds(src, rows(many[:12], "s"), person="alice", scope="all",
+                        allow_shrink=True)  # fmt: skip
+    assert guard(store)["named"] == {"s": 12}
+    # The same list again writes nothing, the guard file too.
+    commits.clear()
+    again = queue.publish_holds(src, rows(many[:12], "s"), person="bob", scope="all")
+    assert again["changed"] is False and commits == []
+
+
+def test_a_new_child_under_a_held_row_updates_only_the_guard_file(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p1"]})
+    src = sources(("s", "unit"))
+    queue.publish_holds(src, rows([P], "s"), person="alice", scope="all")
+    before = queue.hold_list()
+    result = queue.publish_holds(
+        src, rows([P, f"{P}/i"], "s"), person="bob", scope="all"
+    )
+    assert result["changed"] is True and queue.hold_list() == before
+    assert guard(store) == {
+        "schema": model.HOLDS_GUARD_SCHEMA,
+        "list_sha256": model.holds_list_digest(before),
+        "named": {"s": 2},
     }
-    with pytest.raises(QueueError, match="named is negative"):
-        model.validate_holds(document)
-    document["sources"]["s"]["named"] = True
-    with pytest.raises(QueueError, match="wrong type"):
-        model.validate_holds(document)
+
+
+# ------------------------------------------------------------ compatibility
+
+_OLD_READER = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue.service import EncodeQueue
+from axiom_encode.encode_queue.store import LocalFileStore
+assert model.__file__.startswith(sys.argv[1]), model.__file__
+assert not hasattr(model, "HOLDS_GUARD_DOC")
+print(json.dumps(__import__("tests_decide").decide(
+    EncodeQueue(LocalFileStore(sys.argv[2])), json.loads(sys.argv[3]),
+    LocalFileStore(sys.argv[4]),
+)))
+"""
+
+_DECIDE = r"""
+def decide(queue, citations, claim_store):
+    from axiom_encode.encode_queue.service import EncodeQueue
+
+    document = queue.hold_list()  # refuses a damaged list
+    index = queue.hold_index()
+    exported = queue.central_attempts()
+    claims = EncodeQueue(claim_store).claim(
+        machine="m1", person="alice", encoder_version="0.0.1", count=10
+    )
+    claims = claims["claimed"] if isinstance(claims, dict) else claims
+    return {
+        "holds": len(document["holds"]),
+        "held": {c: bool(index.holds_for(c)) for c in citations},
+        "free": {c: queue.check(c)["free"] for c in citations},
+        "export": sorted(u["citation"] for u in exported["units"]),
+        "claimed": sorted(x["citation"] for x in claims),
+    }
+"""
+
+
+def _code_before_this_change(tmp_path):
+    """``src/axiom_encode`` of main's merge base, from git (skip without it)."""
+
+    root = Path(__file__).resolve().parents[1]
+
+    def git(*argv):
+        return subprocess.run(
+            ["git", "-C", str(root), *argv], capture_output=True, check=False
+        )
+
+    found = git("merge-base", "HEAD", "origin/main")
+    if found.returncode != 0:
+        pytest.skip("needs the git history of origin/main")
+    ref = found.stdout.decode().strip()
+    archive = git("archive", "--format=tar", ref, "src/axiom_encode")
+    if archive.returncode != 0:
+        pytest.skip("cannot read main's code from git")
+    target = tmp_path / "old"
+    with tarfile.open(fileobj=BytesIO(archive.stdout)) as tar:
+        tar.extractall(target, filter="data")
+    if (
+        "HOLDS_GUARD_DOC"
+        in (target / "src/axiom_encode/encode_queue/model.py").read_text()
+    ):
+        pytest.skip("main's merge base already has the guard file")
+    return target / "src"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_code_before_this_change_reads_a_list_with_dropped_rows(tmp_path, clock):
+    """Known-bad (on this branch's first head, which wrote ``named`` into the
+    list): code with the shards but without this rule must read a list with
+    dropped rows. Every hold, check, claim and export decision of main's code
+    equals this code's."""
+
+    old_src = _code_before_this_change(tmp_path)
+    folder = tmp_path / "q"
+    queue = make_queue(base.LocalFileStore(folder, clock=clock))
+    members = [f"{P}/i", f"{P}/x", f"{DOC}/p1", f"{DOC}/p3/a"]
+    seed(queue, {"snap-us-az": members})
+    queue.publish_holds(
+        sources(("s", "unit"), ("t", "tree"), ("o", "unit")),
+        rows([P, *BELOW], "s") + rows([f"{DOC}/p3", f"{DOC}/p3/a"], "t")
+        + rows([f"{P}/i/a"], "o"),
+        person="alice", scope="all",
+    )  # fmt: skip
+    assert result_holds(queue) == 3  # P, p3 (t), and p2/i/a of the other source
+    assert (folder / model.HOLDS_GUARD_DOC).is_file()
+    citations = [
+        *members, P, *BELOW, DOC, f"{DOC}/p3", f"{P}/i/a/z", "us-ga/manual/x/y",
+    ]  # fmt: skip
+    for name in ("old-claims", "new-claims"):
+        shutil.copytree(folder, tmp_path / name)
+    (tmp_path / "helper").mkdir()
+    (tmp_path / "helper" / "tests_decide.py").write_text(_DECIDE)
+    old = subprocess.run(
+        [sys.executable, "-I", "-c",
+         f"import sys; sys.path.insert(0, {str(tmp_path / 'helper')!r})\n"
+         + _OLD_READER,
+         str(old_src), str(folder), json.dumps(citations),
+         str(tmp_path / "old-claims")],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert old.returncode == 0, old.stderr[-2000:]
+    namespace = {}
+    exec(_DECIDE, namespace)
+    new = namespace["decide"](
+        queue, citations, base.LocalFileStore(tmp_path / "new-claims", clock=clock)
+    )
+    old_answer = json.loads(old.stdout)
+    assert old_answer["held"] == new["held"]
+    assert old_answer["free"] == new["free"]
+    assert old_answer["export"] == new["export"]
+    assert old_answer["claimed"] == new["claimed"] == [f"{DOC}/p1"]
+    assert old_answer["holds"] == new["holds"] == 3
+
+
+def result_holds(queue):
+    return len(queue.hold_list()["holds"])
