@@ -7,9 +7,11 @@ RULE = (
     "imports, not hard-coded booleans or deferred placeholders. A formula that is "
     "only `true` or `false` is right when the source states that result for every "
     "case inside the limits that the rule's name, entity and start date give, for "
-    "example an unconditional prohibition written as a constant false Judgment. It "
-    "is a blocking defect when the source has a condition, an exception, a class of "
-    "persons or a choice that neither the name nor the formula carries.\n"
+    "example an unconditional prohibition written as a constant false Judgment. A "
+    "fact of the case that the source only assumes, for example that a household has "
+    "applied, stays an input. A constant is a blocking defect when the source makes "
+    "that result depend on a condition, an exception, a class of persons or a choice "
+    "that neither the name nor the formula carries.\n"
 )
 
 
