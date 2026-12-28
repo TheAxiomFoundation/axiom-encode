@@ -422,6 +422,7 @@ from .harness.validator_pipeline import (
     _is_structural_selector_result_literal,
     _is_structural_selector_rule,
     _matching_delegated_setting_rule_names,
+    _matching_executable_rules,
     _normalize_rulespec_dependency_roots,
     _normalize_validation_staging_text,
     _numeric_profile_for_citation_path,
@@ -430,7 +431,6 @@ from .harness.validator_pipeline import (
     _resolve_rulespec_target_file,
     _rule_versions_are_constant_false,
     _rulespec_declared_relation_slots,
-    _rulespec_executable_index_for_roots,
     _rulespec_executable_signature,
     _rulespec_import_prefix_static,
     _rulespec_index_selector_keys,
@@ -77644,8 +77644,8 @@ def _upstream_placement_duplicate_targets(
         current_file = Path(rules_file)
     try:
         candidate_roots = _candidate_upstream_rulespec_roots(repo_root)
-        index = _rulespec_executable_index_for_roots(
-            tuple(str(root.resolve()) for root in candidate_roots)
+        index = _matching_executable_rules(
+            tuple(str(root.resolve()) for root in candidate_roots), rules
         )
     except OSError:
         return {}, set()
