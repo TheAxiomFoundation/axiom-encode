@@ -1718,8 +1718,9 @@ unit or of a part of it, and then holds only:
   and (2)`, `chapeau and (B)`. After `including`, a label stands below the
   provision before that word.
 - **at the end, a remark in lower case:** `proviso`, `second sentence, security`. It
-  holds no number, no label and no name of a part of the law, so `subsection b` and
-  `and note` are no remarks.
+  holds no number, no label and no usual word for a part of the law, so
+  `subsection b` and `and note` are no remarks. The words come from a short list, so
+  `hipaa`, `cfr` or `appendix` still counts as a remark.
 
 If every part lies in the unit, the scope check doesn't refuse the label. The
 complete-source check counts the parts for a derived output, but not when a remark
