@@ -29,6 +29,8 @@ SERVER = "2026-01-28"
 FLOOR = "2026-08-01"
 CAPTURE = "2026-07-17"
 FIELD = "source_last_modified"
+# The corpus says that the ``expression_date`` states a start.
+KIND = {"expression_date_kind": "section-effective"}
 
 
 def row(path=UNIT, *, body=SILENT, day=SERVER, heading=None, **metadata):
@@ -77,11 +79,11 @@ def test_each_server_date_field_takes_the_day_away(tmp_path, field, value):
 @pytest.mark.parametrize(
     "metadata",
     [
-        # Nothing says what the date is: this check does not judge it.
-        {},
-        {FIELD: "2026-02-01"},
-        {FIELD: "28 January 2026"},
-        {"nested": {FIELD: SERVER}},
+        # The day is no server date: this check does not judge it.
+        KIND,
+        {**KIND, FIELD: "2026-02-01"},
+        {**KIND, FIELD: "28 January 2026"},
+        {**KIND, "nested": {FIELD: SERVER}},
         # A named field states the same day.
         {FIELD: SERVER, "effective_start": SERVER},
         {FIELD: SERVER, "manual_effective_date": SERVER},
@@ -156,7 +158,7 @@ def test_a_composed_unit_reads_each_of_its_rows(tmp_path):
         return [
             {**row(PAGE, day=CAPTURE), "body": None},
             row(day=CAPTURE),
-            row(f"{PAGE}/block-2", body="(2) It ends then.", **second),
+            row(f"{PAGE}/block-2", body="(2) It ends then.", **KIND, **second),
         ]
 
     ev, refused = starts(tmp_path / "a", *rows({}), unit=PAGE)
