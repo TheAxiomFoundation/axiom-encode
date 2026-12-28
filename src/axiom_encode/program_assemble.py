@@ -1024,6 +1024,9 @@ def _set(loaded: Loaded) -> Loaded:
         elif old is None or new is None or new.module != by[0].module:
             why = f"{by[0].ref} sets it to {value}: the program has to load the first one, "
             why += "and the second one has to stand in the file that sets it"
+        elif value in setters:
+            # The engine sets one rule after the other, so the order would decide.
+            why = f"{by[0].ref} sets it to {value}, which is set itself"
         elif _set_kind(old) != _set_kind(new) or old.kind != "derived":
             why = f"{by[0].ref} sets it to {value}, which is another kind of value"
         else:

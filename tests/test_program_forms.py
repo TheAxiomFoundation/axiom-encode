@@ -213,6 +213,12 @@ def test_what_a_page_sets_is_read_in_the_place_of_the_law(program: Program) -> N
     assert program.assemble().report["unfilled_slots"] == []
 
 
+def test_a_rule_about_a_thing_behind_a_set_is_refused(program: Program) -> None:
+    late = _usd("late", "3", entity="Payment")
+    _state(program, _sets(f"{MANUAL}/page#other"), _usd("other", "late"), late)
+    assert any("Payment" in why and "late" in why for why in program.reasons())
+
+
 @pytest.mark.parametrize(
     ("first", "last", "day"),
     [("2026-03-01", None, "2026-01-01"), ("2026-01-01", "2026-06-30", "2026-07-01")],
@@ -257,6 +263,14 @@ def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
         ([_sets(f"{MANUAL}/law#out")], "the second one has to stand in the file"),
         ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/no#rule")], "has to load the first one"),
         ([_sets(f"{MANUAL}/page#a", "allowance")], "has to load the first one"),
+        (
+            [
+                _sets(f"{MANUAL}/page#a"),
+                _sets(f"{MANUAL}/page#b", f"{MANUAL}/page#a", "b_"),
+            ],
+            "which is set itself",
+        ),
+        ([_sets(f"{MANUAL}/page#a", f"{MANUAL}/page#a")], "which is set itself"),
         ([_sets(f"{MANUAL}/page#person")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#year")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#count")], "another kind of value"),
@@ -269,6 +283,7 @@ def test_no_other_set_is_carried_out(
 ) -> None:
     amounts = [
         _usd("a", "5"),
+        _usd("b", "6"),
         _usd("person", "5", entity="Person"),
         _usd("year", "5", period="Year"),
         _rule("count", "Household", "Integer", "5"),
