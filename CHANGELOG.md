@@ -1,3 +1,7 @@
+## 0.2.2578
+
+- Offer the landed names to an encode of one paragraph of a split (#3401)
+
 ## 0.2.2577
 
 - Refuse a start on a date behind a bare title or a notice number (#3432)
