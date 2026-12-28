@@ -434,6 +434,27 @@ CHECK_TEMPORAL_DEPENDENCY_COVERAGE = declare_check(
         "find_local_dependency_temporal_coverage_issues"
     ),
 )
+CHECK_OLDER_VERSION_RETURNS = declare_check(
+    "rulespec:version/older-returns",
+    title="An older version of a rule is in force again after a later one has ended",
+    requires=(
+        "After the last day of a version, no version of the rule that began before "
+        "it is in force."
+    ),
+    why=(
+        "The engine runs the version with the latest start among those whose dates "
+        "hold the first day of the period. A version without an `effective_to` never "
+        "stops holding, so an older amount answers where the rule should have none."
+    ),
+    fix=(
+        "End every version of the rule, or none of them. Each version ends at the "
+        "latest on the day before the next one starts. If the source brings the "
+        "older value back, state it in a version of its own from that day."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=("axiom_encode/harness/validator_pipeline.py:find_returning_version_issues"),
+)
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
     "tests:value/not-scalar",
     title="A companion case expects something other than one value",
@@ -23158,6 +23179,47 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
     return issues
 
 
+def find_returning_version_issues(content: str) -> list[str]:
+    """Flag a rule that answers with an older version after a later one has ended.
+
+    A version comes into force on its own first day. An interval that begins on
+    another day is a return. Entries with one name are read as one rule. Only the
+    first return of a rule is named, because ending every version mends them all.
+    """
+
+    rules = (_rulespec_payload(content) or {}).get("rules")
+    versions_by_rule: dict[str, list[object]] = {}
+    for rule in rules if isinstance(rules, list) else ():
+        if isinstance(rule, dict) and isinstance(rule.get("versions"), list):
+            name = str(rule.get("name") or "").strip()
+            versions_by_rule.setdefault(name, []).extend(rule["versions"])
+
+    issues: list[str] = []
+    for name, versions in versions_by_rule.items():
+        dated = _dated_versions(versions)
+        starts = {index: start for index, start, _end in dated}
+        for index, _version, day, _end in _rule_effective_intervals(
+            {"versions": versions}
+        ):
+            if day == starts[index]:
+                continue
+            last_day = day - timedelta(days=1)
+            ended = _version_index_in_force(dated, last_day)
+            assert ended is not None  # The older version itself holds that day.
+            issues.append(
+                ValidationIssue(
+                    f"[rulespec:version] Rule `{name}`: the version from "
+                    f"{starts[index]} is in force again on {day}, after the version "
+                    f"from {starts[ended]} ended on {last_day}. End every version of "
+                    "the rule, or none of them.",
+                    check=CHECK_OLDER_VERSION_RETURNS,
+                    subject=IssueSubject(rule=name),
+                )
+            )
+            break
+    return issues
+
+
 def _dated_versions(
     versions: Sequence[object],
 ) -> list[tuple[int, date, date | None]]:
@@ -43821,6 +43883,7 @@ class ValidatorPipeline:
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
+        issues.extend(find_returning_version_issues(content))
         issues.extend(
             find_existing_target_oracle_contract_issues(
                 content,

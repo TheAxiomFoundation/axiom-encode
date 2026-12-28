@@ -2713,6 +2713,33 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
 
+## An older version that comes back
+
+The engine runs the version with the latest start among those whose dates hold the
+first day of the period. `effective_to` (`to`) is the last day. A version without one
+holds until a later version replaces it, and holds again once that one has ended:
+
+```yaml
+versions:
+  - effective_from: '2024-10-01'
+    formula: 455
+  - effective_from: '2025-10-01'
+    effective_to: '2026-09-30'
+    formula: 469
+```
+
+From October 1, 2026 this rule gives 455, not "no amount". The check
+`rulespec:version/older-returns` refuses it, with the rule, both versions and the first
+day on which the older one answers.
+
+- End every version, each at the latest on the day before the next one starts, or end
+  none of them.
+- An open version that the next one replaces is no fault while the newest version is
+  open too. Nor is a gap between two versions in which none is in force.
+- If the source ends an exception and brings the older value back, the rule states that
+  value in a version of its own from that day.
+- Entries with one name are read as one rule.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the

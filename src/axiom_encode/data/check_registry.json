@@ -2442,6 +2442,18 @@
       "why": "A request built from the declarations can fail before any rule executes."
     },
     {
+      "category": "rulespec:version",
+      "cause": "encoder_output",
+      "fix": "End every version of the rule, or none of them. Each version ends at the latest on the day before the next one starts. If the source brings the older value back, state it in a version of its own from that day.",
+      "gate": "ci",
+      "id": "rulespec:version/older-returns",
+      "requires": "After the last day of a version, no version of the rule that began before it is in force.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_returning_version_issues",
+      "title": "An older version of a rule is in force again after a later one has ended",
+      "why": "The engine runs the version with the latest start among those whose dates hold the first day of the period. A version without an `effective_to` never stops holding, so an older amount answers where the rule should have none."
+    },
+    {
       "category": "source-binding",
       "cause": "encoder_output",
       "fix": "Write `module.source_verification` as a plain block mapping with the one line `corpus_citation_path: <the requested citation path>`. Leave `source_sha256` out: the encoder writes it. Do not use flow style, anchors, tags, merge keys, quoted keys or a multi-line value there, and no `---` line. For an existing candidate run `axiom-encode bind-source-verification`.",
