@@ -1,0 +1,1 @@
+A reviewed entry can name the output of another module that applies a printed number (`applied_elsewhere`). The check then asks for no case that stands exactly at this number, if one parameter of the file holds it, no rule there reads it, and its description names that output.

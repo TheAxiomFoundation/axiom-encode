@@ -11952,7 +11952,11 @@ def _analyze_rulespec_payload(
         extract_numeric_occurrences,
     )
     # A condition that other modules decide says nothing about a formula.
-    if any(row["reading"] != "decided_elsewhere" for row in readings):
+    # Neither does a number that another module applies.
+    if any(
+        row["reading"] not in ("applied_elsewhere", "decided_elsewhere")
+        for row in readings
+    ):
         formula_branches = tuple(principal_formula_clause_rules)
     if principal_rules:
         companion_issues.extend(
@@ -34708,7 +34712,7 @@ def _companion_test_issues(
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
-        example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
+        example_spans=(*example_spans, *reviewed_readings.without_a_case(readings)),
     )
     # A fragment that states several thresholds composes them into one
     # interval, which keeps only the tighter of two same-direction bounds
@@ -34721,7 +34725,7 @@ def _companion_test_issues(
         existing=boundary_obligations,
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
-        example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
+        example_spans=(*example_spans, *reviewed_readings.without_a_case(readings)),
     )
     # Keyed by the branch object: a narrative formula clause can share its
     # paragraph's path while its offsets are in its own first-line frame.

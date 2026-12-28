@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from ..generalist_review_chunks import _marked_block
-from . import arithmetic_step, decided_elsewhere, proven_readings
+from . import applied_elsewhere, arithmetic_step, decided_elsewhere, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
@@ -31,6 +31,7 @@ FIELDS = set(
 EXTRA = {
     "names_a_class": "",
     "hypothetical": "",
+    "applied_elsewhere": "applied_by",
     "arithmetic_step": "step",
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
@@ -41,7 +42,11 @@ EXTRA = {
     "no_amount": "numbers",
 }
 # These settle one condition and hold questions for the reviewer.
-ASKS = {"decided_by": decided_elsewhere, "step": arithmetic_step}
+ASKS = {
+    "applied_by": applied_elsewhere,
+    "decided_by": decided_elsewhere,
+    "step": arithmetic_step,
+}
 
 
 def require(ok):
@@ -420,6 +425,7 @@ def number_discharges(cite, text) -> tuple[StructuralLabelDischarge, ...]:
 def parse(raw):
     entries = {}
     number_ranges = {}
+    applied = set()
     for line in raw.splitlines():
         if not line:
             continue
@@ -466,6 +472,11 @@ def parse(raw):
             key = (*key, "no_amount")
         require(key not in entries)
         entries[key] = row
+        if extra == "applied_by":
+            # A printed number has one entry, so no two addresses apply it.
+            place = (*key[:2], start + applied_elsewhere.number(row["text"]).start())
+            require(place not in applied)
+            applied.add(place)
         registry._one_line(row["reason"], "reason")
         check_review(row)
         for field in ("not_examined", "reviewer_must_verify"):
@@ -592,7 +603,11 @@ def lookup(cite, text):
     """The reviewed entries for this text, then the readings its words prove."""
     reviewed = matching(cite, text)
     # A condition that other modules decide says nothing about its numbers.
-    taken = [span(r) for r in reviewed if r["reading"] != "decided_elsewhere"]
+    taken = [
+        span(r)
+        for r in reviewed
+        if r["reading"] not in ("applied_elsewhere", "decided_elsewhere")
+    ]
     return reviewed + tuple(
         r
         for r in proven_readings.rows(cite, text)
@@ -609,6 +624,11 @@ def numeric(rows):
     return tuple(
         span(r) for r in rows if r["reading"] in ("names_a_class", "replaced_wording")
     )
+
+
+def without_a_case(rows):
+    """The places whose numbers need no case that stands exactly at them."""
+    return (*numeric(rows), *(span(r) for r in rows if "applied_by" in r))
 
 
 def local(branch, text, spans):
@@ -1098,6 +1118,10 @@ def evaluate(
             if isinstance(i, dict) and i.get("name")
         }
         try:
+            if "applied_by" in row:
+                require(applied_elsewhere.shown(row, text, payload))
+                accepted.append(row)
+                continue
             if "decided_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
                 require(decided_elsewhere.shown(row, text, payload, listed))
@@ -1155,7 +1179,9 @@ def explain(issues, failures):
 
     for _cite, row in failures:
         words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
-        if "decided_by" in row:
+        if "applied_by" in row:
+            hint = applied_elsewhere.steps(row)
+        elif "decided_by" in row:
             hint = decided_elsewhere.steps(row)
         elif "fixed_by" in row:
             law = row["fixed_by"]
@@ -1202,6 +1228,8 @@ def explain(issues, failures):
                 sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id,
             )
             if numeric([row])
+            else (sc.CHECK_TESTS_BOUNDARY_UNEXERCISED.id,)
+            if "applied_by" in row
             else (sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id,)
         )
         found = [
