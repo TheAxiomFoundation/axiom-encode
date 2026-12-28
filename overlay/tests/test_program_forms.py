@@ -158,7 +158,7 @@ def _two_bodies() -> dict:
         *(
             (_version(**{key: day}), f"a value of {key} that isn't a day in quotes")
             for key in ("effective_from", "effective_to")
-            for day in (20260101, "+2026-01-01", "2026-1-1", "2026-02-30", None)
+            for day in (20260101, "+2026-01-01", "2026-1-1", "2026-02-30", "")
         ),
         (_version(to="2026-12-31"), "the key versions.to"),
         (_version(formula=1.5), "a formula that isn't text"),
@@ -242,7 +242,16 @@ rules:
             (old, f"{old.partition(' ')[0]} {word}", f"{word} without quotes in line ")
             for old in ("formula: 5", "2: -7.25")
             for word in ("yes", "True", "1_000", "+5", "-.5", "0x1F", "0o17", "08")
-            + ("1:30", ".inf", "-.INF", ".nan", "5e3", "null", "=", "2026-1-1")
+            + (
+                "1:30",
+                ".inf",
+                "-.INF",
+                ".nan",
+                "5e3",
+                "null",
+                "=",
+                "2026-01-01T00:00:00Z",
+            )
         ),
         ("{proof: {here: 1}}", "&all {proof: [*all]}", "the alias *all in line 7"),
         ("{here: 1}", "{here: &all {one: {two: *all}}}", "the alias *all in line 7"),

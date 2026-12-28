@@ -1,7 +1,7 @@
 name: Trial, assembled programs with their composer
 
 # A trial on a branch of its own, never merged. It runs the program tests of one commit of a
-# draft with the real composers and engines, because a draft skips that job.
+# draft with the real composers and engines, because a draft skips that job. Round 2.
 
 on:
   push:

@@ -984,7 +984,8 @@ def test_a_rule_on_the_way_is_in_force_when_the_program_begins(
     if why is None:
         assert program.reasons() == []
         return
-    [reason] = program.reasons()
+    # The list of forms refuses a rule without a version too.
+    [reason] = [one for one in program.reasons() if one.startswith("rule ")]
     assert reason == (
         f"rule part: {MANUAL}/root#part {why}, and the program begins on 2026-01-01"
     )
