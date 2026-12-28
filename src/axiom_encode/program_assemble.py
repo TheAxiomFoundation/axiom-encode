@@ -164,7 +164,7 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
-from axiom_encode.program_forms import FORMULA_WORDS, other_forms
+from axiom_encode.program_forms import FORMULA_WORDS, load_rule_file, other_forms
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -617,9 +617,10 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data = yaml.safe_load(data_bytes) or {}
+        data, signs = load_rule_file(data_bytes)
     except yaml.YAMLError as exc:
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
+    data = data or {}
     if not isinstance(data, Mapping):
         raise AssembleError(f"{path}: module root must be a mapping")
     meta = data.get("module") if isinstance(data.get("module"), Mapping) else {}
@@ -646,7 +647,11 @@ def _read_module(
         signed=digest in hashes.get(rel_path, set()),
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
-        other_forms=tuple(dict.fromkeys(other_forms(data, data_bytes))),
+        other_forms=tuple(
+            dict.fromkeys(
+                [*(("", sign) for sign in signs), *other_forms(data, data_bytes)]
+            )
+        ),
     )
 
 

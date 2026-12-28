@@ -18,6 +18,7 @@ import pytest
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_build import Means, assemble_and_build
 from axiom_encode.program_compiled import Tools
+from tests.environment_assertions import Names
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.test_program_assemble import write_facts
 from tests.test_program_assemble_check import COMMIT
@@ -73,7 +74,7 @@ def ask(program, tmp_path: Path, real_program_tools, real_assembled_composer):
             text=True,
             check=False,
             cwd=tmp_path,
-            env={**os.environ, "AXIOM_RULESPEC_REPO_ROOTS": str(program.root)},
+            env=Names({**os.environ, "AXIOM_RULESPEC_REPO_ROOTS": str(program.root)}),
             timeout=HANG_TIMEOUT_SECONDS,
         )
 
@@ -172,7 +173,8 @@ def test_an_import_that_isnt_there_gives_no_program(
     program.file("root", out, imports=("gone",))
     program.map()
     tools = real_assembled_composer, real_program_tools.program_engine
-    [refusal] = _assemble(program, *tools).refusals
+    own, refusal = _assemble(program, *tools).refusals
+    assert (own.op, own.slot) == ("form", f"{MANUAL}/gone")
     assert refusal.op == pa.NOT_BUILT
     assert "gone" in refusal.reason
 
