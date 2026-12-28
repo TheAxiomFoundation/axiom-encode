@@ -152,7 +152,9 @@ An entry covers nothing any more, and `check` fails and names it, if
 Take the entry out, or have it read again.
 
 `check` looks at the list only. Which amounts still need an entry is asked by `propose`
-and by `programs assemble`.
+and by `programs assemble`. With a finished program (`--program`), `propose` and `check`
+don't know the declared years and the rules that another one `sets`: `propose` may name a
+number that `programs assemble` doesn't ask for. With `--slot-map` it names the same ones.
 
 The commands read the law from `--corpus` and fetch nothing. The release that the
 checkout pins has to be there with its signature. Outside the signing workflow, give
@@ -186,9 +188,14 @@ Two cases need no entry or can't have one:
   looks for such rules in every file that the program loads.
 
 **For how long a number is read** is asked for each output by itself, up to the program's
-last day. That's later than the last day on which an answer can begin: in a program that
-answers until December 31, a monthly answer begins on December 1 at the latest and a
-yearly one on January 1, and the number has to hold to the end of that month or year.
+last day, or until another version takes its place. The engine takes the version of the
+first day of a month or year and keeps it to the end. So if a number ends in the middle of
+a year and another one follows, a yearly answer still rests on the first one, and the first
+one has to hold only until the other begins.
+
+**The engine** has to say since when a number holds. An axiom-rules-engine without its
+pull request 342 forgets that for a rule with one version and no last day. If an output
+reads a number of such a rule, the program is refused with that reason.
 
 ## What an entry doesn't say
 
