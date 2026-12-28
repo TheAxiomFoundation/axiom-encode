@@ -1040,9 +1040,9 @@ def _stop(case: Case, stop: dict, **change) -> None:
     case.out = _derived("out", (reads, YEAR[0]))
 
 
-@pytest.mark.parametrize("place", range(4))
+@pytest.mark.parametrize("place", range(6))
 def test_a_stop_of_the_assembler_may_have_no_value(case: Case, place: int) -> None:
-    assert len(_stops()) == 4
+    assert len(_stops()) == 6
     _stop(case, _stops()[place])
     assert case.given() == (0, [])
 
