@@ -61,10 +61,9 @@ def test_the_three_pages_of_the_issue(text, start):
     ("text", "start"),
     [
         # Page stamps of state manuals: Tennessee (with the ligature of the stored
-        # text), North Carolina, Missouri, Pennsylvania, Alabama and Arizona.
+        # text), Pennsylvania, Alabama and Arizona. The stamps of Missouri and North
+        # Carolina do not say what their date is (test_start_date_title_line.py).
         ("E\ufb00ective Date: 12/01/2022 Date of Next Review", "2022-12-01"),
-        ("Section 220 Change #02-2024 October 01, 2024", "2024-10-01"),
-        ("IM-103 October 4, 2004", "2004-10-04"),
         ("Reissued March 1, 2012, replacing March 13, 2007", "2012-03-01"),
         ("[1] Revised 3-13-12", "2012-03-13"),
         ("Prior Policy\n\nlast revised 04/06/2026", "2026-04-06"),

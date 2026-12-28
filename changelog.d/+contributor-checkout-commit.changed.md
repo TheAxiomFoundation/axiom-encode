@@ -1,0 +1,1 @@
+`contributor preflight` refuses an axiom-encode checkout that declares main's version but does not contain the merge of that version's bump on `origin/main`, for example a checkout at the bump's own commit, which lacks the pull requests that merged between the bump's base and its merge. It also refuses a shallow checkout and a folder that git cannot read. Pull main.
