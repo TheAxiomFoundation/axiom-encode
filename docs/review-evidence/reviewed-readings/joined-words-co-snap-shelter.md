@@ -26,7 +26,7 @@ Reader: Codex (GPT-6), December 28, 2026 (UTC). Finding: Colorado excludes month
 
 **The division in the section** stands in paragraph A: the costs that some disqualified persons pay "shall be divided evenly among all household members and the disqualified individual". That clause is another one (from 436), and the check goes on asking for its calculation.
 
-**What a reviewer of a module looks at with these fees.** The entry's third question: “Not deductible” says which fees are no shelter costs. If the file asks for a cost that is stated without these fees, that cost leaves out the fees for cable and the fees for internet, and the file takes neither off again. If it asks for a cost that is stated with them, the file takes off each of these fees that the household has exactly once, and a test case with such a fee shows the result.
+**What a reviewer of a module looks at with these fees.** The entry's third question: “Not deductible” says which fees are no shelter costs. If the file asks for a cost that is stated without these fees, that cost leaves out the fees for cable and the fees for internet. For each cost, exclude exactly the cable and internet fees included in that cost, once each. Never subtract a fee already excluded. If the cost includes either fee, a test case shows the result.
 
 ## What this entry doesn't prove
 
