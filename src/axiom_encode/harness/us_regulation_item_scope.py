@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 from axiom_encode.cfr_block_outline import (
     CfrBlockOutline,
@@ -220,6 +221,58 @@ class _Reading:
         except CfrBlockSliceRefusal:
             return None
 
+    @cached_property
+    def begins(self) -> dict[Chain, int]:
+        """Return the place where each item begins."""
+
+        return {path: start for start, path in self.outline.openings}
+
+    @cached_property
+    def read(self) -> frozenset[int]:
+        """Return the places of the labels that are surely read at their own level.
+
+        The outline can take the next item of a list above for an item under the one
+        before it. Then the first label of that list is missing.
+        """
+
+        return frozenset(
+            start
+            for start, path in self.outline.openings
+            if (*path[:-1], _LEVELS[len(path) - 1][0]) in self.begins
+        )
+
+    def prints_unread(self, label: str, start: int, end: int) -> bool:
+        """Tell whether an item with this label can begin unseen from start to end.
+
+        The outline sees no item after "or" or a comma. The label in "paragraph (ii)"
+        and in "(ii) of this section" begins no item.
+        """
+
+        plain = re.compile(
+            r"(?<![\w)])(?<!paragraph\s)(?<!paragraphs\s)"
+            rf"\({label}\)(?!(?:{_LABEL})*\s+of\s+this\s+section\b)"
+        )
+        return any(
+            match.start() not in self.read
+            for match in plain.finditer(self.text, start, end)
+        )
+
+    def can_follow_an_unread_item(self, item: Chain, start: int) -> bool:
+        """Tell whether the item can go on a list that the outline doesn't see.
+
+        If "(1) old; or (2) new;" stands in one line and "(3) lent." in the next one,
+        the outline can take (3) for a paragraph far above.
+        """
+
+        order, label = _LEVELS[len(item) - 1], item[-1]
+        if start not in self.read or label not in order:
+            return True
+        if label == order[0]:
+            return False
+        before = order[order.index(label) - 1]
+        begin = self.begins.get((*item[:-1], before), 0)
+        return self.prints_unread(before, begin, start)
+
 
 def _read(
     source_text: str, evidence_text: str, rule_source: str, corpus_citation_path: str
@@ -259,6 +312,11 @@ def item_that_the_regulation_source_leaves_out(
     above = {start for start, path in openings if _is_under(reading.unit, path)}
     starts = [start for start, _ in reading.places]
     if any(start not in labels or start in above for start in starts):
+        return None
+    if any(
+        start in starts and reading.can_follow_an_unread_item(path, start)
+        for start, path in openings
+    ):
         return None
     for provision in reading.cited:
         spans = reading.spans(provision.chain)
