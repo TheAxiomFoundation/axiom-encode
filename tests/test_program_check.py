@@ -273,6 +273,27 @@ def test_a_request_of_the_composer_has_one_place(repo) -> None:
     assert beside in one(repo.refused({beside: text}))
 
 
+FOR_TESTS = ".axiom/composer/tests-only/us-zz/snap/fy-2026"
+
+
+def test_a_request_for_tests_has_one_place_and_its_program_none(repo) -> None:
+    program_file = f"{FOR_TESTS}.yaml"
+    request = {**REQUEST, "tests_only": True, "program_file": program_file}
+    text, place = yaml.safe_dump(request), f"{FOR_TESTS}.slot-map.yaml"
+    assert repo.refused({place: text}) == []
+    repo.again()
+    said = f"{ITS_PLACE}: a request of the composer; this one stands at {place}"
+    assert one(repo.refused({ITS_PLACE: text})) == said
+    repo.again()
+    refused = one(repo.refused({place: yaml.safe_dump(REQUEST)}))
+    assert refused.endswith(f"this one stands at {ITS_PLACE}")
+    # Its program can't be written again here yet, so it isn't kept.
+    repo.again()
+    marked = yaml.safe_dump({"tests_only": True, **yaml.safe_load(BY_HAND)})
+    refused = one(repo.refused({program_file: marked}))
+    assert refused.startswith(f"{program_file}: no request of the composer: ")
+
+
 @pytest.mark.parametrize(
     ("document", "why"),
     [

@@ -35,6 +35,7 @@ from axiom_encode.corpus_resolver import CorpusResolutionError
 from axiom_encode.program_amounts import _is_a_stop
 from axiom_encode.program_assemble import (
     NOT_BUILT,
+    TESTS_ONLY,
     Assembly,
     Module,
     Refusal,
@@ -253,6 +254,17 @@ def _as_composed(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {**rule, "kind": kind, "versions": [version]}
 
 
+def _for_the_composer(assembly: Assembly) -> bytes:
+    """The program without the mark that it's for tests: the composer knows no such key.
+    It's the first one, after the comments."""
+
+    if TESTS_ONLY not in assembly.spec:
+        return assembly.text
+    mark = f"\n{TESTS_ONLY}: true\n".encode()
+    before, _, after = assembly.text.partition(mark)
+    return before + b"\n" + after
+
+
 def build(
     root: Path, assembly: Assembly, modules: Mapping[str, Module], means: Means
 ) -> Program:
@@ -275,7 +287,7 @@ def build(
 
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "program.yaml"
-            file.write_bytes(assembly.text)
+            file.write_bytes(_for_the_composer(assembly))
             program = compile_program(root, file, means.tools, check)
         need_as_written(program, assembly)
     except CompileError:

@@ -18,8 +18,8 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
-from axiom_encode.program_build import Means, assemble_and_build
-from axiom_encode.program_compiled import Tools, compile_program
+from axiom_encode.program_build import Means, assemble_and_build, assembled
+from axiom_encode.program_compiled import CompileError, Tools, compile_program
 from tests.environment_assertions import Names
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.program_stand_in import with_filters  # noqa: F401
@@ -487,3 +487,25 @@ def test_an_open_version_is_read_alike(
     write_facts(program.root, facts, program.lists())
     engine = real_program_tools.program_engine
     assert _assemble(program, real_assembled_composer, engine).refusals == []
+
+
+def test_a_program_for_tests_compiles_as_the_same_program(
+    program: Program, tmp_path: Path, real_program_tools, real_assembled_composer
+) -> None:
+    program.file("root", _until_december(_usd("out", "asked + 1")))
+    write_facts(program.root, {"asked": ("Household", "amount")}, [])
+    tools = Tools(real_assembled_composer, real_program_tools.program_engine)
+    built, place = [], ".axiom/composer/tests-only/us-xx/relief/fy-2026.yaml"
+    for request in ({}, {"tests_only": True, "program_file": place}):
+        program.map(**request)
+        slot_map = pa.load_slot_map(program.slots)
+        inputs = pa._load_inputs(program.root, slot_map)
+        assembly, made = assembled(program.root, slot_map, inputs, Means(tools))
+        assert assembly.refusals == []
+        built.append(made._rules)
+    assert built[0] == built[1]
+    # The file as it stands is no program for the composer.
+    file = tmp_path / "marked.yaml"
+    file.write_bytes(assembly.text)
+    with pytest.raises(CompileError, match="unknown spec keys: tests_only"):
+        compile_program(program.root, file, tools)
