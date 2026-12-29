@@ -332,8 +332,8 @@ def assembled(
 ) -> tuple[Assembly, Program | None]:
     """As ``assemble_and_build``, and the compiled program if one came out.
 
-    ``inputs`` are the modules, facts, lists, facts that are worked out elsewhere, and
-    years that ``assemble`` takes.
+    ``inputs`` are the modules, facts, lists, facts that are worked out elsewhere, lists
+    of open sections, and years that ``assemble`` takes, in this order.
     """
 
     assembly = assemble(slot_map, *inputs)

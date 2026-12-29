@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
-from axiom_encode import program_build
+from axiom_encode import program_build, program_open_sections
 from axiom_encode.program_open_sections import (
     LIST_FORMAT,
     OPEN_SECTIONS,
@@ -30,7 +30,14 @@ from tests.program_stand_in import (
 )
 from tests.test_program_assemble import STATE, write_facts
 from tests.test_program_assemble_check import COMMIT, KEY, _sign
-from tests.test_program_assemble_joins import MANUAL, PROGRAM_FILE, Program, _usd
+from tests.test_program_assemble_joins import (
+    MANUAL,
+    PROGRAM_FILE,
+    Program,
+    _since,
+    _usd,
+)
+from tests.test_program_years import FIRST, SECOND, _declare
 
 LIST = f"{OPEN_SECTIONS}/{STATE}.yaml"
 FOR_TESTS = ".axiom/composer/tests-only/us-xx/relief/fy-2026.yaml"
@@ -95,6 +102,24 @@ def test_only_a_program_for_tests_rests_on_an_open_section(
     assert program.assemble().report["notes"] == []
     program.map()
     assert program.reasons() == []
+
+
+@pytest.mark.parametrize("file", ["fill", "two"])
+def test_a_file_that_nothing_imports_counts_too(program: Program, file: str) -> None:
+    """``fill`` has a name that its page's other file asks for. ``two`` is a later year."""
+
+    page = {"page": "us-xx/manual/one-page"}
+    program.file("root", _usd("out", "year + fill"), imports=("one",), **page)
+    program.file("fill", _usd("fill", "asked"), **page)
+    program.file("one", _since(_usd("year", "12"), *FIRST))
+    program.file("two", _since(_usd("year", "13"), *SECOND))
+    _declare(program.root, (FIRST, ["one"]), (SECOND, ["two"]))
+    assert program.reasons() == []
+    _write(program, _list(_line(file)))
+    assert program.reasons() == [
+        f"section {MANUAL}/{file}: {LIST} isn't closed, so only a program with "
+        "tests_only: true may rest on it"
+    ]
 
 
 def test_a_file_that_the_program_doesnt_load_stops_nothing(program: Program) -> None:
@@ -217,6 +242,9 @@ def test_a_request_for_tests_stands_beside_its_program() -> None:
     assert pa.slot_map_of(FOR_TESTS) == REQUEST
     assert pa._program_of(REQUEST) == FOR_TESTS
     assert pa._program_of(pa.slot_map_of(PROGRAM_FILE)) == PROGRAM_FILE
+    why = "is no .yaml file under .axiom/composer/tests-only/"
+    with pytest.raises(pa.AssembleError, match=why):
+        pa.slot_map_of(FOR_TESTS.replace(".yaml", ".yml"))
 
 
 # --- the check of the checkout -----------------------------------------------------
@@ -284,6 +312,9 @@ def test_nothing_hides_in_the_folder_for_tests(
     assert pa.not_checked(checkout.root) == [
         f"{folder.relative_to(checkout.root)}/note.txt"
     ]
+    (folder / "one.test.yaml").write_bytes(checkout.assemble().text)
+    [found] = _all(checkout)[".axiom/composer/tests-only/one.test.yaml"]
+    assert found.startswith("a program for tests without its slot map ")
     (folder / "one.yaml").symlink_to(tmp_path / "elsewhere.yaml")
     found = _all(checkout)[".axiom/composer/tests-only/one.yaml"]
     assert "is a symlink" in found[0]
@@ -327,6 +358,8 @@ def test_the_files_of_every_list(program: Program) -> None:
     ("content", "why"),
     [
         ("[", "can't be read"),
+        ("!!bool maybe", "can't be read"),
+        ("? [a]\n: 1", "can't be read"),
         ("lines: []\nlines: []", "a key that is there twice"),
         ([], "the format isn't"),
         (_list(format="axiom-open-section/v2"), "the format isn't"),
@@ -361,6 +394,19 @@ def test_a_list_that_cant_be_followed_stops_every_program(
     assert pa.run_programs(["assemble", *TOOLS, *options, "--dry-run"]) == 2
     assert why in capsys.readouterr().err
     assert any(why in reason for reason in program.checked())
+
+
+@pytest.mark.parametrize("error", [AttributeError, KeyError, TypeError])
+def test_any_error_of_the_yaml_reader_is_said_in_a_sentence(
+    program: Program, monkeypatch, error: type[Exception]
+) -> None:
+    def fails(text: bytes) -> None:
+        raise error("a reason")
+
+    _write(program, _list())
+    monkeypatch.setattr(program_open_sections, "load_law_file", fails)
+    with pytest.raises(OpenSectionsError, match="can't be read: .*a reason"):
+        load_sections(program.root)
 
 
 def test_no_list_hides_behind_a_link_or_another_name(

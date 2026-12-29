@@ -42,6 +42,8 @@ _KEYS = frozenset("format section rows replaces lines".split())
 #: What a line says about its part of the section. It says one of them.
 _KINDS = frozenset("file nothing elsewhere open".split())
 _LINE = _KINDS | {"row", "why", "old"}
+#: What PyYAML raises for a text that isn't readable, besides its own error.
+_UNREADABLE = (AttributeError, LookupError, RecursionError, TypeError, ValueError)
 #: A file below the folder of the section, without its ending: d/6/iii/A.
 _PART = re.compile(r"[A-Za-z0-9-]+(/[A-Za-z0-9-]+)*")
 
@@ -87,7 +89,7 @@ def _section(label: str, path: Path) -> Section:
 
     try:
         data, _ = load_law_file(path.read_bytes())
-    except (OSError, RecursionError, ValueError, yaml.YAMLError) as error:
+    except (OSError, yaml.YAMLError, *_UNREADABLE) as error:
         raise OpenSectionsError(f"{label} can't be read: {error}") from error
     right = isinstance(data, dict) and data.get("format") == LIST_FORMAT
     need(right, f"the format isn't {LIST_FORMAT}")
