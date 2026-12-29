@@ -178,6 +178,10 @@ def test_a_source_that_is_no_plain_citation_of_the_unit_says_nothing(source):
         ("(c)(1), paragraphs (2) and (4).", ["(c)(1)", "(c)(2)", "(c)(4)"]),
         ("(c)(1), paragraph (2) ", ["(c)(1)", "(c)(2)"]),
         ("(c)(1), (c)(1)", ["(c)(1)"]),
+        ("(c)(1), including (i)", ["(c)(1)", "(c)(1)(i)"]),
+        # "including" goes one level down, where (2) alone would go on from (1).
+        ("(c)(1)(i)(A)(1), including (2)", None),
+        ("(c)(1)(iv), including (v)", None),
         ("(c)(12)(xxx)(ZZ)(99)(i)", ["(c)(12)(xxx)(ZZ)(99)(i)"]),
         # (v) is a paragraph or a clause, and (2) a paragraph or an item under (A).
         ("(c)(1), (v)", None),
@@ -190,7 +194,7 @@ def test_a_source_that_is_no_plain_citation_of_the_unit_says_nothing(source):
 def test_a_label_without_its_section_has_one_place(tail, chains):
     found = cited_provisions(CITE + tail, UNIT)
     assert [provision.chain for provision in found] == list(map(chain, chains or []))
-    assert not any(provision.in_part for provision in found)
+    assert not any(provision.part for provision in found)
 
 
 @pytest.mark.parametrize(
@@ -201,14 +205,16 @@ def test_a_label_without_its_section_has_one_place(tail, chains):
         ", the first, second, and last sentences",
         " chapeau",
         "; introductory text",
+        ", fourth, fifth, sixth, and final sentences",
     ],
 )
 def test_words_for_a_part_mark_the_provisions_before_them(words):
     found = cited_provisions(f"{CITE}(c)(1), (2){words}, (3)", UNIT)
-    assert [(provision.chain[-1], provision.in_part) for provision in found] == [
-        ("1", True),
-        ("2", True),
-        ("3", False),
+    part = words.lstrip(",; ")
+    assert [(provision.chain[-1], provision.part) for provision in found] == [
+        ("1", part),
+        ("2", part),
+        ("3", ""),
     ]
 
 
@@ -324,3 +330,18 @@ def test_words_that_also_stand_inside_a_line_say_nothing():
 def test_a_right_citation_in_an_unusual_print_is_not_left_out(text, quote, tail):
     unit = SECTION if text.startswith("(a)") else UNIT
     assert left_out(quote, CITE + tail, text=text, unit=unit) is None
+
+
+def test_a_range_must_stay_in_the_unit():
+    unit = f"{SECTION}/c/2"
+    assert len(cited_provisions(f"{CITE}(c)(2)(i)-(ii)", unit)) == 2
+    assert cited_provisions(f"{CITE}(c)(2)-(3)", unit) == ()
+
+
+def test_the_whole_address_must_be_a_unit_of_a_section():
+    for unit in (f"{UNIT}/", f"{UNIT}#note", f"{UNIT} "):
+        assert cited_provisions(f"{CITE}(c)(1)", unit) == ()
+
+
+def test_a_text_that_the_outline_refuses_says_nothing():
+    assert left_out("(C) x.", f"{CITE}(c)(1)", text="No label here (C) x.") is None
