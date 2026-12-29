@@ -383,8 +383,6 @@ def render_start_basis_guidance(
     # evidence floor beside it is a first day.
     offered = {day for day, _names in metadata_dates}
     offered |= {day for day in (heading_start, unchanged_since) if day is not None}
-    if page_line is not None:
-        offered.add(page_line[0])
     months = []
     for day in sorted(offered):
         with contextlib.suppress(ValueError):  # the calendar's last month
