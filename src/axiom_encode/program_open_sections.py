@@ -15,10 +15,11 @@ list that says which file holds each part. The one for the files below
     closed: {report: a link to the reading of the whole section}
 
 A section is finished once its list has ``closed`` and marks no file ``old``. Such a file
-still waits for its new text. ``replaces`` has the older files. ``program_assemble`` lets
-only a program for tests rest on a section that isn't finished. No program rests on a file
-marked ``old``, or on one of the section that the list doesn't name. A program for tests
-has no older file beside a file of the list.
+still waits for its new text. ``replaces`` has the older files. Before the section is
+finished, ``program_assemble`` lets only a program for tests load a file that a line gives.
+No program loads one that is marked ``old``, or a file of the section that stands neither
+on a line nor under ``replaces``. A program for tests has no older file beside one that a
+line gives.
 
 The rules repository writes these lists and judges them itself. A list that this reader
 can't follow stops the command, whatever the program reads. Without the folder there are

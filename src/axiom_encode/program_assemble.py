@@ -71,12 +71,13 @@ relation that the reader's own file doesn't declare, where the engine may find
 nobody; of a person's household, unless that person was counted in it; of the
 people of somebody else than the answer is about.
 
-A long section of law may land one paragraph after the other, and a list says which of
-its files are finished (``program_open_sections``). A program that loads an unfinished one
-is refused, or one of that section that the list doesn't name. A request with ``tests_only: true`` may rest on finished paragraphs of an open
-section. Its program says so at its top and in its head, and stands beside the request
-under ``.axiom/composer/tests-only/``, never under ``programs/``. All other rules are the
-same.
+A long section of law may land one paragraph after the other, and a list gives the files
+of its parts (``program_open_sections``). A program that loads one of them before the
+section is finished is refused, and so is one that loads a file of the section that the
+list doesn't mention. A request with ``tests_only: true`` may load those that the list
+gives and doesn't mark ``old``, but no older file beside them. Its program says so at its
+top and in its head, and stands beside the request under ``.axiom/composer/tests-only/``,
+never under ``programs/``. All other rules are the same.
 
 The command writes no program and no report into the checkout. ``--dry-run`` or
 ``--check`` is required. ``--dry-run`` prints the report (slots, fills, unfilled slots,
@@ -1443,7 +1444,7 @@ class Refusal:
         return {"slot": self.slot, "op": self.op, "reason": self.reason}
 
 
-#: The kind of a refusal for a file of a section that isn't finished.
+#: The kind of each refusal that comes from the list of a section.
 UNFINISHED = "section"
 #: The refusal of a program that couldn't be built. Nothing is written then.
 NOT_BUILT = "build"
@@ -1526,9 +1527,10 @@ def _open_sections(
     sections: Sequence[Section],
     tests_only: bool,
 ) -> tuple[list[Refusal], list[str]]:
-    """A refusal for each file of a section that isn't finished. If it's only the section
-    that isn't, a program for tests gets a note instead. No such program has a file and the
-    older one too."""
+    """A refusal for each file that a list gives for a part, until the section is finished.
+    A program for tests gets a note instead, unless the file is marked ``old``. A file of
+    the section that the list doesn't mention is refused in any case. In a program for
+    tests, so is an older file beside one that the list gives."""
 
     refusals, notes = [], []
     named = {target for one in sections for target in (*one.files, *one.replaces)}
