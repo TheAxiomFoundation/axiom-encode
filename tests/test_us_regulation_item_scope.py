@@ -417,11 +417,31 @@ def test_an_unseen_list_hides_all_that_comes_after_it():
             "(3) lent.",
             "(c)(2)(i)(A)",
         ),
+        # (d) can go on after "(c)", or be the paragraph after (c), above the unit.
+        (
+            "/c/1/i",
+            ["(i) Rent:", "(A) a car, (b) a hut or (c) a boat;", "(d) a house, for:"],
+            "(1) old.",
+            "(c)(1)(i)(A)",
+        ),
+        # (3) can stand under (A), or be the paragraph after (2), above the unit (i).
+        (
+            "/c/2/i",
+            ["(i) rent, for:", "(A) a house:", "(1) old; (2) new; or"],
+            "(3) lent.",
+            "(c)(2)(i)(A)",
+        ),
     ],
 )
 def test_a_list_inside_a_line_can_go_on_after_the_unit(unit, lines, quote, tail):
     where = {"text": printed(*lines, quote), "unit": SECTION + unit}
     assert left_out(quote, CITE + tail, **where) is None
+
+
+def test_a_unit_after_the_known_labels_is_not_read():
+    lines = ["(xxxi) Rent, for:", "(A) a house:", "(1) old:", "(i) one;", "(ii) two."]
+    where = {"text": printed(*lines, "(2) new."), "unit": f"{SECTION}/c/1/xxxi"}
+    assert left_out("(ii) two.", f"{CITE}(c)(1)", **where) is None
 
 
 def test_a_whole_section_can_be_the_unit():
