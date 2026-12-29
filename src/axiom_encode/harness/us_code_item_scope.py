@@ -30,7 +30,8 @@ _CLAUSE_LABEL = re.compile(r"\([ivx]+\)")
 _LONGER_NUMERAL = re.compile(r"\([IVX]{2,}\)")
 _TWO_LABELS_OPEN_A_LINE = re.compile(r"(?m)^[ \t]*\([A-Za-z0-9]+\)\(")
 _ITEM_ENDS = re.compile(r"[.;,](?:\s+(?:and|or))?\s*\Z")
-_SINGLE_QUOTE_OPENS = re.compile(r"‘|(?<!\w)'(?=\w)")
+_DOUBLE_MARK = re.compile('[“”"]')
+_OTHER_MARK_OPENS = re.compile(r"[‘‚‛„‟«‹]|``|(?<!\w)'")
 
 
 def _labels_under(corpus_citation_path: str) -> tuple[str, ...]:
@@ -38,6 +39,26 @@ def _labels_under(corpus_citation_path: str) -> tuple[str, ...]:
         if address.fullmatch(corpus_citation_path or ""):
             return labels
     return ()
+
+
+def _a_quotation_can_be_open(text: str) -> bool:
+    """Tell whether a quotation in ``text`` can still be open at its end.
+
+    Double marks must open and close in turn. A straight mark opens after a space, a
+    bracket or a dash. A single mark can be an apostrophe too, so each other mark that
+    can open a quotation counts as open.
+    """
+
+    if _OTHER_MARK_OPENS.search(text):
+        return True
+    depth = 0
+    for mark in _DOUBLE_MARK.finditer(text):
+        before = text[mark.start() - 1 : mark.start()]
+        opens = mark[0] == "“" or (mark[0] == '"' and (before or " ") in " \t\n([—–-")
+        depth += 1 if opens else -1
+        if depth < 0:
+            return True
+    return depth > 0
 
 
 def item_that_opens(
@@ -83,12 +104,7 @@ def item_that_opens(
         return None
     start, end = places[0]
     at = starts.index(start)
-    until_item = text[:start]
-    if (
-        until_item.count("“") != until_item.count("”")
-        or until_item.count('"') % 2
-        or _SINGLE_QUOTE_OPENS.search(until_item)
-    ):
+    if _a_quotation_can_be_open(text[:start]):
         return None
     line_end = text.find("\n", start) if "\n" in text[start:] else len(text)
     following = labels[at + 1 : at + 2]
