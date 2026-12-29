@@ -63,6 +63,8 @@ SETTLED = question(TARGET.citation, TARGET.source, WORDS)
 
 
 def list_of(monkeypatch, *entries):
+    # A pending entry is allowed here, also in a CI run that asks for the review.
+    monkeypatch.setattr(registry, "owner_review_is_required", lambda: False)
     raw = "\n".join(json.dumps(entry) for entry in entries)
     monkeypatch.setattr(sq, "load", lambda: sq.parse(raw))
 
@@ -175,6 +177,7 @@ def test_the_encoder_reads_the_decision_word_for_word(monkeypatch):
         "The decision answers its `question` only. Every other word of the source keeps "
         "its effect.",
         "- `module.interpretations` holds one entry for each decision",
+        "Only a decision whose every rule is deferred has no entry.",
         "Write `status: open`.",
         "No proof atom, `source`, `description` or `module.summary` quotes or names",
     ):
@@ -254,7 +257,9 @@ def test_the_reviewer_reads_the_decision_and_its_points(monkeypatch):
     for said in (
         "the RuleSpec gives another result than the adopted `reading`",
         "`module.interpretations` has no entry with `status: open`",
-        "Only a call that shows `module.interpretations` or the whole module",
+        "Only a call that shows the `module:` block at the start of the RuleSpec, or "
+        "the whole RuleSpec, can report this.",
+        "It is no fault when every rule that the decision is about is deferred.",
         "it excuses no other fault",
         "Check each point under `reviewer_must_verify` yourself.",
     ):
@@ -405,6 +410,7 @@ def test_a_pending_entry_fails_a_run_that_is_ready_for_review(monkeypatch):
         "reviewer": registry.PENDING_REVIEWER,
         "reviewed_at": None,
     }
+    monkeypatch.setattr(registry, "owner_review_is_required", lambda: False)
     assert sq.parse(json.dumps(pending)) == (pending,)
     monkeypatch.setattr(registry, "owner_review_is_required", lambda: True)
     with pytest.raises(ValueError):
