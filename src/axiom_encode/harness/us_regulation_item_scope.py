@@ -82,11 +82,42 @@ def _unit(corpus_citation_path: str) -> tuple[re.Match[str], Chain] | None:
     return (match, chain) if _is_chain(chain) else None
 
 
+def _lists_that_open(text: str, start: int, chain: Chain) -> list[_Item]:
+    """Return the first items that stand on the line of the item ``chain``.
+
+    In "(b) Income. (1) Wages count. (i) Tips" and in "(1) Income is: (i) wages", the
+    list under an item opens on its own line, after the end of a heading or a sentence.
+    """
+
+    end = text.find("\n", start)
+    end = len(text) if end < 0 else end
+    found: list[_Item] = []
+    while len(chain) < len(_LEVELS):
+        first = _LEVELS[len(chain)][0]
+        places = list(
+            re.compile(rf"[.:—]\s?(?P<label>\({first}\))(?=\s)").finditer(
+                text, start, end
+            )
+        )
+        if len(places) != 1:
+            break
+        start, chain = places[0].start("label"), (*chain, first)
+        found.append(_Item(start, chain, False))
+    return found
+
+
 def _items(text: str, unit: Chain) -> list[_Item] | None:
-    """Return the items whose labels open a line, or None if a label has no one place."""
+    """Return the items of a unit in their order, or None if a label has no one place.
+
+    A label that opens a line goes on from the item before it, or it opens the list
+    under that item. A list that opens inside the line before counts only if the label
+    has no place without it. If the label has a place with it and one without it,
+    there is no answer.
+    """
 
     items: list[_Item] = []
     here = unit
+    inside: list[_Item] = []
     for line in _LINE.finditer(text):
         labels = _labels(line["labels"])
         start = line.start("labels")
@@ -95,17 +126,26 @@ def _items(text: str, unit: Chain) -> list[_Item] | None:
             items.append(_Item(start, unit, shares))
             labels = labels[1:]
         for label in labels:
-            places = [
-                level
-                for level in range(len(unit), min(len(here) + 1, len(_LEVELS)))
+            places = {
+                (*before[:level], label): opened
+                for opened in range(len(inside), -1, -1)
+                for before in [inside[opened - 1].chain if opened else here]
+                for level in range(len(unit), min(len(before) + 1, len(_LEVELS)))
                 if label in _LEVELS[level]
                 and _LEVELS[level].index(label)
-                == (_LEVELS[level].index(here[level]) + 1 if level < len(here) else 0)
-            ]
+                == (
+                    _LEVELS[level].index(before[level]) + 1
+                    if level < len(before)
+                    else 0
+                )
+            }
             if len(places) != 1:
                 return None
-            here = (*here[: places[0]], label)
+            ((here, opened),) = places.items()
+            items.extend(inside[:opened])
+            inside = []
             items.append(_Item(start, here, shares))
+        inside = _lists_that_open(text, line.end(), here)
     return items
 
 

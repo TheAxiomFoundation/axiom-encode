@@ -244,6 +244,51 @@ def test_a_quote_that_is_not_one_item_says_nothing(quote):
     assert items_that_open(PARAGRAPH, quote, UNIT) == ()
 
 
+@pytest.mark.parametrize("end", ["Wages. ", "Wages—", "Wages are: ", "Wages:"])
+def test_a_list_may_open_inside_the_line_of_the_item_above(end):
+    text = f"(1) {end}(i) pay;\n\n(ii) tips.\n\n(2) {end}(i) One. (A) Pay.\n\n(B) Tips."
+    unit = f"{SECTION}/d"
+    assert items_that_open(text, "(i) pay;", unit) == (("d", "1", "i"),)
+    assert items_that_open(text, "(ii) tips.", unit) == (("d", "1", "ii"),)
+    assert items_that_open(text, "(i) One.", unit) == (("d", "2", "i"),)
+    assert items_that_open(text, "(A) Pay.", unit) == (("d", "2", "i", "A"),)
+    assert items_that_open(text, "(B) Tips.", unit) == (("d", "2", "i", "B"),)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Not the end of a heading or a sentence, or the first label comes twice.
+        "(1) Wages (i) pay;\n\n(ii) tips.",
+        "(1) Wages, as in paragraph (i) pay;\n\n(ii) tips.",
+        "(1) Wages. (i) Pay. (i) Gifts.\n\n(ii) tips.",
+        "(1) Wages. (i)Pay.\n\n(ii) tips.",
+        "(1) Wages. (ii) Pay.\n\n(iii) tips.",
+        "(1) Wages.\nSee: (i) Pay.\n\n(ii) tips.",
+        # The second list goes on from the line before the last one.
+        "(1) Wages. (i) Pay.\n\n(2) Tips.\n\n(ii) Gifts.",
+        "(1) Wages. (i) Pay.\n\n(2)(ii) Gifts.",
+    ],
+)
+def test_a_list_that_does_not_open_plainly_inside_a_line_says_nothing(text):
+    assert items_that_open(text, "(ii) tips.", f"{SECTION}/d") == ()
+    assert items_that_open(text, "(1) Wages", f"{SECTION}/d") == ()
+
+
+def test_an_inside_label_counts_only_if_the_next_line_needs_it():
+    text = "(1) Wages. (i) Pay.\n\n(2) Tips."
+    unit = f"{SECTION}/d"
+    assert items_that_open(text, "(2) Tips.", unit) == (("d", "2"),)
+    assert items_that_open(text, "(i) Pay.", unit) == ()
+
+
+def test_a_label_with_a_place_in_each_reading_says_nothing():
+    # (i) is the paragraph after (h), or the first clause under (h)(1).
+    head = "\n\n".join(f"({letter}) Text." for letter in "abcdefg")
+    text = f"{head}\n\n(h) Pay. (1) It counts if:\n\n(i) it is paid."
+    assert items_that_open(text, "(a) Text.", SECTION) == ()
+
+
 def test_a_quote_inside_an_item_gives_no_finding():
     assert left_out("the car is old;", f"{CITE}(c)(2)") is None
 
