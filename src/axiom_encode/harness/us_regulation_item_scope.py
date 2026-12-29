@@ -221,7 +221,7 @@ class _Reading:
         return (
             not is_lone
             and bool(self.spans(item))
-            and not self.can_follow_an_unread_item(item, self.begins[item])
+            and not self.can_follow_an_unread_item(item)
         )
 
     def hides_the_next_item(self, chain: Chain, end: int) -> bool:
