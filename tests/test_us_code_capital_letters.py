@@ -99,3 +99,68 @@ def test_a_list_that_is_not_plain_stays_refused(text):
 )
 def test_another_unit_stays_refused(unit):
     assert len(refusals("C", CITED, unit=unit)) == 1
+
+
+def lettered(count, *, before_last=""):
+    lines = [f"({chr(65 + n)}) item number {n} of the list;" for n in range(count)]
+    return "\n\n".join(["It is one of these:", *lines[:-1], before_last + lines[-1]])
+
+
+@pytest.mark.parametrize("letter", "CDILMVX")
+def test_each_letter_that_is_a_numeral_too_is_a_subparagraph_in_a_plain_list(letter):
+    text = lettered(24)
+    line = next(part for part in text.split("\n\n") if part.startswith(f"({letter})"))
+    cited = f"20 U.S.C. 9999(o)(3)({letter})"
+    assert refusals(letter, cited, text=text, excerpt=line) == []
+    # Known bad: the rule cites another item whose letter is a numeral too.
+    for other in set("CDILMVX") - {letter}:
+        cited = f"20 U.S.C. 9999(o)(3)({other})"
+        assert len(refusals(letter, cited, text=text, excerpt=line)) == 1
+
+
+@pytest.mark.parametrize("letter", "IVX")
+def test_a_subclause_in_the_place_of_the_next_letter_stays_refused(letter):
+    # Known bad: (I) under clause (i) of (H) looks like the item after (H).
+    text = lettered(
+        ord(letter) - 64, before_last="(i) a clause of the item before:\n\n"
+    )
+    line = text.split("\n\n")[-1]
+    cited = f"20 U.S.C. 9999(o)(3)({letter})"
+    assert len(refusals(letter, cited, text=text, excerpt=line)) == 1
+
+
+ROMAN = (
+    "(A) the first item, which has these clauses:\n\n"
+    "(i) clause one;\n\n(ii) clause two, with subclauses:\n\n"
+    "(I) subclause one;\n\n(II) subclause two;\n\n(iii) clause three;\n\n"
+    "(iv) clause four;\n\n(v) clause five;\n\n"
+    "(B) the second item."
+)
+
+
+@pytest.mark.parametrize(
+    ("label", "source"),
+    [
+        ("i", "20 U.S.C. 9999(o)(3)(A)(ii)"),
+        ("v", "20 U.S.C. 9999(o)(3)(A)(i)"),
+        ("v", "20 U.S.C. 9999(o)(3)(B)"),
+        ("I", "20 U.S.C. 9999(o)(3)(I)"),
+        ("I", "20 U.S.C. 9999(o)(3)(C)"),
+    ],
+)
+def test_a_roman_item_quoted_for_another_item_stays_refused(label, source):
+    line = next(p for p in ROMAN.split("\n\n") if p.startswith(f"({label})"))
+    assert len(refusals(label, source, text=ROMAN, excerpt=line)) == 1
+
+
+@pytest.mark.parametrize("label", "CDILMVX")
+def test_a_numeral_at_the_level_of_the_subclauses_stays_refused(label):
+    # Known bad: in a clause unit these labels are numerals, and the source names
+    # another one.
+    text = "\n\n".join(
+        f"({n}) subclause {n};" for n in ("I", "V", "X", "L", "C", "D", "M")
+    )
+    line = f"({label}) subclause {label};"
+    unit = "us/statute/20/9999/o/3/A/i"
+    source = "20 U.S.C. 9999(o)(3)(A)(i)(II)"
+    assert len(refusals(label, source, text=text, unit=unit, excerpt=line)) == 1
