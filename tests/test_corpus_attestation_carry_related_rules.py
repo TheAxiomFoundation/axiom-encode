@@ -336,3 +336,34 @@ def test_records_that_point_to_each_other_end(tmp_path):
     back = {**SETS, "target": f"{STATE}/a#snap_standard_utility_allowance"}
     modules = {PARENT_FILE: _parent(**back)}
     assert _verdict(tmp_path, modules=modules) == "carried"
+
+
+@pytest.mark.parametrize("on_the_way", [False, True], ids=["own list", "on the way"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "imports: [{0}]\n",
+        "imports:\n  [{0}]\n",
+        "imports: # a note\n  - {0}\n",
+        "'imports':\n  - {0}\n",
+        "imports:\n  - {{path: {0}}}\n",
+        "imports: {0}\n",
+    ],
+)
+def test_an_import_that_the_validator_does_not_see_refuses(tmp_path, form, on_the_way):
+    page = "sets, beside an import with a record" if on_the_way else "sets"
+    plain = f"imports:\n  - {PARENT}\n"
+    assert plain in MODULES[A_FILE]
+    modules = {A_FILE: MODULES[A_FILE].replace(plain, form.format(PARENT))}
+    _cited, _files, (problem,) = _references(tmp_path, page, modules)
+    assert carry.NOT_VERIFIABLE_PREFIX in problem
+    assert "in a form that the validator does not read" in problem
+
+
+@pytest.mark.parametrize(
+    "empty", ["imports:\n", "imports: []\n", "imports: null\n", ""]
+)
+def test_a_module_without_imports_needs_no_list(tmp_path, empty):
+    plain = f"imports:\n  - {PARENT}\n"
+    modules = {A_FILE: MODULES[A_FILE].replace(plain, empty)}
+    assert _verdict(tmp_path, modules=modules) == "carried"

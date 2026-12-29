@@ -1965,7 +1965,8 @@ def imported_module_citations(
     (``_related_rules``). Their modules are read as imported ones are, and so are
     those that the relations of any module of the closure point to. A module that
     lacks the rule, or that cites no corpus text of its own, raises
-    ``UnverifiableReference`` too, and so does any other source relation.
+    ``UnverifiableReference`` too, and so do any other source relation and an
+    import that the validator does not see (``_import_items``).
     """
 
     from axiom_encode.harness.validator_pipeline import (
@@ -1977,10 +1978,10 @@ def imported_module_citations(
     seen: dict[Path, tuple[set[str], set[str]]] = {}
     found: set[str] = set()
     pointed: list[tuple[str, Path]] = []
-    stack = [(module_file.resolve(), text, tuple(related))]
+    items = ValidatorPipeline._extract_import_items(None, text)  # type: ignore[arg-type]
+    stack = [(module_file.resolve(), items, tuple(related))]
     while stack:
-        current, current_text, also = stack.pop()
-        imports = ValidatorPipeline._extract_import_items(None, current_text)  # type: ignore[arg-type]
+        current, imports, also = stack.pop()
         for item in (*imports, *also):
             target = _resolve_rulespec_import_file_static(
                 item,
@@ -2016,6 +2017,7 @@ def imported_module_citations(
                 ) from exc
             try:
                 follow = _related_rules(document)
+                items = _import_items(document, raw)
             except UnverifiableReference as exc:
                 raise UnverifiableReference(f"imported {target.name} {exc}") from exc
             problems: list[str] = []
@@ -2026,7 +2028,7 @@ def imported_module_citations(
                     f"imported {target.name}: " + "; ".join(problems)
                 )
             seen[target] = (_rule_names(document), own)
-            stack.append((target, raw, follow))
+            stack.append((target, items, follow))
     for item, target in pointed:
         names, own = seen[target]
         if item.rpartition("#")[2] not in names or not own:
@@ -2034,6 +2036,26 @@ def imported_module_citations(
                 f"{item!r} is no rule of a module that cites a corpus text"
             )
     return tuple(sorted(found))
+
+
+def _import_items(document: object, text: str) -> list[str]:
+    """The imports of a module as the validator reads them from its text.
+
+    The list has to have one plain entry per line, as that reader expects it. An
+    entry in another form, in brackets for example, raises
+    ``UnverifiableReference``.
+    """
+
+    from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+
+    items = ValidatorPipeline._extract_import_items(None, text)  # type: ignore[arg-type]
+    listed = document.get("imports") if isinstance(document, Mapping) else None
+    for item in listed if isinstance(listed, list) else [listed]:
+        if item is not None and item not in items:
+            raise UnverifiableReference(
+                f"lists the import {item!r} in a form that the validator does not read"
+            )
+    return items
 
 
 def _rule_names(document: object) -> set[str]:
@@ -2130,6 +2152,7 @@ def _bound_references(
                 probes.update(_derived_requested_paths(own, file_path))
             try:
                 related = _related_rules(document)
+                _import_items(document, text)
                 dependencies.update(
                     encoder_import_corpus_lookups(
                         file_path, content_root, raw.decode("utf-8")
