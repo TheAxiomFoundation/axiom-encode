@@ -43,10 +43,7 @@ class ReviewedContextPageError(ValueError):
     """A reviewed page of this unit cannot be given as it was reviewed."""
 
     def __init__(self, cite, page, what):
-        super().__init__(
-            f"{cite} has a reviewed context page, {page}, and {what}. A reviewer must "
-            "read both texts again and renew the entry in reviewed_context_pages.jsonl."
-        )
+        super().__init__(f"{cite} has a reviewed context page, {page}, and {what}.")
         self.page = page
 
 
@@ -146,7 +143,12 @@ def checked_pages(cite, entries, bodies: Mapping[str, str]):
     """
 
     def refuse(row, what):
-        raise ReviewedContextPageError(cite, row["page_citation_path"], what)
+        raise ReviewedContextPageError(
+            cite,
+            row["page_citation_path"],
+            f"{what}. A reviewer must read both texts again and renew the entry in "
+            "reviewed_context_pages.jsonl",
+        )
 
     total = 0
     for row in entries:

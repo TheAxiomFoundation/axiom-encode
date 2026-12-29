@@ -259,6 +259,30 @@ def test_a_row_under_the_page_stays_when_the_page_does_not_hold_its_text(
     assert [item.citation_path for item in context.limiting] == [f"{PAGE}/a", PAGE]
 
 
+def test_only_a_text_that_no_page_holds_stays_named_as_not_shown(tmp_path, monkeypatch):
+    chapter, other = PAGE.rpartition("/")[0], f"{PAGE.rpartition('/')[0]}/block-2"
+    rows = [
+        *_rows(),
+        {"citation_path": f"{PAGE}/a", "body": NOTE},
+        {"citation_path": f"{PAGE}/b", "body": "Text that the page does not hold."},
+    ]
+    names = (f"{PAGE}/a", f"{PAGE}/b", other, chapter)
+    plain = sc.SurroundingContext(
+        left_out=(sc.LeftOutText("pages-on-the-subject", names, headings=names),)
+    )
+    monkeypatch.setattr(sc, "_text_by_position", lambda *_: plain)
+    _list(monkeypatch, _entry())
+    [item] = sc.surrounding_context(UNIT, _release(tmp_path / "a", rows)).left_out
+    # The chapter still has a block that is not given.
+    assert item.citation_paths == item.headings == (f"{PAGE}/b", other, chapter)
+
+    # A chapter whose only text is the page is given, and so is its name.
+    rows = [row for row in _rows() if row["citation_path"] != other]
+    context = sc.surrounding_context(UNIT, _release(tmp_path / "b", rows))
+    assert context.left_out == ()
+    assert "NOT SHOWN" not in sc.encoder_guidance(context)
+
+
 @pytest.mark.parametrize(("path", "accepted"), [(PAGE, True), (UNIT, False)])
 def test_the_limit_is_quoted_under_the_path_of_its_page(tmp_path, path, accepted):
     release = _release(tmp_path)
@@ -335,6 +359,8 @@ def test_a_unit_whose_own_page_is_too_long_stops_too(tmp_path, monkeypatch):
     with pytest.raises(pages.ReviewedContextPageError, match="limit 40000") as stop:
         evals.review_surrounding_context(UNIT, release)
     assert stop.value.page == PAGE
+    # A new review of the entry would not help here.
+    assert "renew" not in str(stop.value)
 
 
 @pytest.mark.parametrize("mode", ["enforce", "report"])

@@ -4,7 +4,8 @@ See docs/design/encode-failure-classes.md. Each check reads only data the
 encoder already resolved for the target (its corpus source unit, the RuleSpec
 checkout, and the corpus release). ``enforce`` checks stop an encode in the
 default ``enforce`` mode; ``report`` checks only record a finding. In
-``report`` mode every check is advisory.
+``report`` mode every check is advisory, except the stop on a reviewed context
+page (``reviewed_context_pages``).
 """
 
 from __future__ import annotations

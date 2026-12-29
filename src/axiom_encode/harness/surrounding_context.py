@@ -1118,6 +1118,7 @@ def _with_reviewed_pages(
     """``context`` with the pages that reviewed entries name for the unit."""
 
     wanted = {citation_path, *(str(row["page_citation_path"]) for row in entries)}
+    named = [path for item in context.left_out for path in item.citation_paths]
     rows = {
         row.row.citation_path: row
         for jurisdiction, document_class in sorted(
@@ -1127,6 +1128,7 @@ def _with_reviewed_pages(
             release, jurisdiction=jurisdiction, document_class=document_class
         )
         if row.row.citation_path in wanted
+        or any(f"{row.row.citation_path}/".startswith(f"{path}/") for path in named)
     }
     pages = reviewed_context_pages.checked_pages(
         citation_path,
@@ -1170,14 +1172,26 @@ def _with_reviewed_pages(
                 and all(piece in item.pieces[0] for piece in other.pieces)
             )
         ] + [item]
+    # A path is still missing unless the pages hold each text at and under it.
+    given = [rows[page].body for page in pages]
+
+    def held(path: str) -> bool:
+        texts = [
+            row.body.strip()
+            for other, row in rows.items()
+            if f"{other}/".startswith(f"{path}/") and row.body.strip()
+        ]
+        return bool(texts) and all(any(t in body for body in given) for t in texts)
+
+    missing = {path for path in named if not held(path)}
     left_out = [
         replace(
             item,
-            citation_paths=tuple(p for p in item.citation_paths if p not in pages),
+            citation_paths=tuple(p for p in item.citation_paths if p in missing),
             headings=tuple(
                 title
                 for path, title in zip(item.citation_paths, item.headings)
-                if path not in pages
+                if path in missing
             ),
         )
         for item in context.left_out

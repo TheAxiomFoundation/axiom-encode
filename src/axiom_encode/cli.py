@@ -4313,7 +4313,8 @@ def main():
             "Target checks before any model call: 'enforce' blocks empty or "
             "punctuation-only extraction gaps and repealed targets; nonempty "
             "heading findings remain advisory. 'report' makes every check "
-            "advisory (default: enforce)"
+            "advisory, except the stop on a reviewed context page that cannot be "
+            "given (default: enforce)"
         ),
     )
     encode_parser.add_argument(

@@ -272,12 +272,14 @@ A changed text, a repealed page, or a unit whose own manual page is too long to 
 encode and the review, with the name of the page. This is stricter than the other lists, which
 show nothing then: a module written without the page could lose the limit in silence. The
 pre-encode gate records the stop as `context_incomplete`, in each mode, and a queue goes on with
-the next unit. A reviewer reads both texts again and renews the entry. A list that cannot be
+the next unit. After a change, a reviewer reads both texts again and renews the entry. A page
+that is too long must be split in the corpus. A list that cannot be
 read stops every encode and every review.
 
 A pending entry adds nothing. An entry holds for exactly its path. A path that names no unit has
 no effect, and nothing reports it, so check the path against the release. A unit that is cut out
-of a stored row can't have an entry: its text is no row of the release, so the run always stops.
+of a stored row, or put together from the rows below it, can't have an entry: its text is no row
+of the release, so the run always stops.
 An entry for the stored row doesn't reach the units that are cut out of it. An entry about an
 amount that only another page states does not help: no check accepts an amount because the page
 is given.
