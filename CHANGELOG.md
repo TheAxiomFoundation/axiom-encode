@@ -1,3 +1,11 @@
+## 0.2.2586
+
+- Read (C) and (D) under a U.S. Code paragraph as letters in the excerpt scope check (#3477)
+
+## 0.2.2585
+
+- Require that a proof excerpt of a U.S. Code unit opens at an item that the rule cites (#3478)
+
 ## 0.2.2584
 
 - Refer to a limit of another paragraph, do not restate it; more Illinois pages (#3455)

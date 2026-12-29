@@ -52,7 +52,10 @@ from .leaf_paragraph_roman import (
     us_code_unit_chain,
 )
 from .unique_key_yaml import safe_load_unique_keys_with_position
-from .us_code_item_scope import item_that_the_source_leaves_out
+from .us_code_item_scope import (
+    cites_the_capital_letter_that_opens,
+    item_that_the_source_leaves_out,
+)
 from .us_regulation_item_scope import (
     item_that_the_regulation_source_leaves_out,
     stands_in_what_the_regulation_source_cites,
@@ -2946,6 +2949,7 @@ def _proof_excerpt_subsection_scope_issues(
         for in_scope in (
             _leaf_paragraph_roman_excerpt_is_in_scope,
             _us_code_unit_excerpt_is_in_scope,
+            cites_the_capital_letter_that_opens,
             stands_in_what_the_regulation_source_cites,
         )
     ):
