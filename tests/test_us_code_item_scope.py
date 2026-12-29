@@ -227,3 +227,23 @@ def test_each_line_break_character_ends_a_line(mark):
     # A label of an inner list, after such a break, before the lettered list.
     text = printed("ABCD", f"It has these parts:{mark}(1) one:")
     assert left_out("B", f"{base}(C)", text=text, unit=address) is None
+
+
+@pytest.mark.parametrize("mark", ["“", '"', "‘", "'"])
+def test_an_item_inside_quoted_law_is_no_item_of_the_unit(mark):
+    # Item (D) of the unit ends with an open quotation, and "(E)" is quoted.
+    address, base = PARAGRAPH
+    text = printed("ABCDE").replace(
+        "item D of the list;", f"as if it read: {mark}One is"
+    )
+    assert left_out("E", f"{base}(D)", text=text, unit=address) is None
+    # The items before the quotation are plain.
+    assert left_out("B", f"{base}(D)", text=text, unit=address) == "B"
+
+
+def test_a_quote_of_a_part_of_a_line_that_holds_the_next_label_says_nothing():
+    address, base = PARAGRAPH
+    text = f"{printed('AB')}\n\n(C) a parent; and (D) a student."
+    source = f"{base}(D)"
+    quote = "(C) a parent;"
+    assert left_out("C", source, text=text, unit=address, quote=quote) is None
