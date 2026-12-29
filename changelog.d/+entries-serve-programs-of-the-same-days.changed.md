@@ -1,0 +1,1 @@
+An entry in `.axiom/composer/amounts-that-stay.jsonl` names the first and the last day that a program answers for (`asked_from`, `asked_until`), and no longer one program and its period. So one entry serves every program with exactly these days in which the rule stands the same. Its hash still covers the rule's file, the whole stored section, the unit and the compiled rule.

@@ -687,6 +687,7 @@ def _an_answer(period: str, *days: tuple[str, str]) -> dict:
         ("Year", [(YEAR[0], YEAR[1])]),
         ("Year", [(YEAR[0], "2027-04-01")]),
         ("Month", [(YEAR[0],)]),
+        ("Year", [(YEAR[0],)]),
         # More than twelve months, and a period that no answer has.
         ("Month", [(YEAR[0], "2028-01-01")]),
         ("Week", [(YEAR[0], "2027-12-01")]),

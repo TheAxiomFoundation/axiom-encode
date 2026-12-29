@@ -313,6 +313,27 @@ def test_cli_prints_and_writes_the_slot_list(tmp_path, capsys):
     assert run_programs(["slots", "--root", str(root), "--program", "us-xx/none"]) == 2
 
 
+def test_the_slot_list_goes_to_no_page(tmp_path, capsys):
+    root = _checkout(tmp_path)
+    argv = ["slots", "--root", str(root), "--program", "us-xx/snap", "--json"]
+    page = next(path for path in sorted(root.rglob("*.yaml")))
+    before = page.read_bytes()
+    (tmp_path / "link").hardlink_to(page)
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    places = {
+        root.parent / root.name.upper() / "none.json": "must be outside --root",
+        tmp_path / "link": "has a second name on the disk",
+        tmp_path / "none" / "slots.json": "can't be written",
+        tmp_path / "loop": "can't be written",
+    }
+    if not (root.parent / root.name.upper()).exists():
+        del places[root.parent / root.name.upper() / "none.json"]
+    for place, why in places.items():
+        assert run_programs([*argv, str(place)]) == 2
+        assert why in capsys.readouterr().err
+    assert page.read_bytes() == before
+
+
 def test_relation_aggregates_set_the_member_entity_and_min_max_do_not():
     formula = (
         "floor(min(claimed_amount, member_amount) + 0.5)"

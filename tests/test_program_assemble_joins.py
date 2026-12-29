@@ -25,6 +25,7 @@ from axiom_encode.program_facts import (
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_stand_in import (
     MEANS,
+    with_filters,  # noqa: F401
     without_the_tools,  # noqa: F401
 )
 from tests.test_program_assemble import STATE, _module, _rule, write_facts
@@ -803,6 +804,7 @@ PEOPLE = "len(counted_people) * 10"
 
 def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program: Program,
+    with_filters,  # noqa: F811
 ) -> None:
     def filtered(name: str, test: str) -> dict:
         return {
@@ -844,6 +846,7 @@ def test_what_the_readers_own_derived_relation_reads_is_read_too(
     assert program.reasons() == []
 
 
+@pytest.mark.usefixtures("with_filters")
 @pytest.mark.parametrize("index", ["age", "size"])
 def test_what_a_table_is_indexed_by_can_be_answered(
     program: Program, index: str
@@ -861,9 +864,12 @@ def test_what_a_table_is_indexed_by_can_be_answered(
     program.map()
     write_facts(program.root, {**FACTS, "age": ("Person", "number")})
     why = f"only the filter {MANUAL}/root#grown reads it"
-    assert [why in one for one in program.reasons()] == [True] * (index != "age")
+    # The 18 has no first day in a filter, and that has a refusal of its own.
+    said = [one for one in program.reasons() if not one.startswith("amount ")]
+    assert [why in one for one in said] == [True] * (index != "age")
 
 
+@pytest.mark.usefixtures("with_filters")
 def test_a_filter_asks_about_the_members(program: Program) -> None:
     """The engine would ask the home for its own rule. No file does that, and the
     assembler refuses it."""
@@ -977,10 +983,13 @@ def test_a_rule_on_the_way_is_in_force_when_the_program_begins(
     ]
     program.file("root", _reader(), part)
     program.map()
+    # Whether an older amount may go on is another question.
+    reasons = [why for why in program.reasons() if not why.startswith("amount ")]
     if why is None:
-        assert program.reasons() == []
+        assert reasons == []
         return
-    [reason] = program.reasons()
+    # The list of forms refuses a rule without a version too.
+    [reason] = [one for one in program.reasons() if one.startswith("rule ")]
     assert reason == (
         f"rule part: {MANUAL}/root#part {why}, and the program begins on 2026-01-01"
     )

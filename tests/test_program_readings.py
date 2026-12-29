@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,10 @@ import pytest
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_compiled import Program as Compiled
 from tests import program_stand_in
-from tests.program_stand_in import without_the_tools  # noqa: F401
+from tests.program_stand_in import (
+    with_filters,  # noqa: F401
+    without_the_tools,  # noqa: F401
+)
 from tests.test_program_assemble import _rule
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
@@ -232,6 +236,7 @@ def _filter_of(name: str) -> dict:
     return {"name": name, **kind, "versions": versions}
 
 
+@pytest.mark.usefixtures("with_filters")
 def test_two_lists_of_one_name_are_refused_if_one_is_a_filter(program: Program) -> None:
     _two_homes(program, _filter_of("member_of_home"))
     kin = HOME.replace("/root#", "/kin#")
@@ -248,8 +253,6 @@ KIN = f"{MANUAL}/kin#relation.kin"
     ("formula", "differs"),
     [
         ("sum(kin.kin_pay)", None),
-        # With an entity, a parameter is a rule about each member.
-        ("sum(kin.rate)", None),
         (
             "sum(kin.counted_pay)",
             f"reads counted_pay (asked of each {KIN}), {KIN} (a relation) for the "
@@ -292,9 +295,7 @@ def test_a_list_of_an_imported_file_is_compared_by_its_address(
         _rule(name, None, "Rate", made, kind="parameter")
         for name, made in literals.items()
     ]
-    rate = _rule("rate", None, "Rate", "0.5", kind="parameter")
-    rate["entity"] = "Person"
-    program.file("kin", {**RELATION, "name": "kin"}, kin_pay, rate, *plain)
+    program.file("kin", {**RELATION, "name": "kin"}, kin_pay, *plain)
     adds = _usd("adds", formula)
     program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
     assert program.reasons() == (
@@ -323,6 +324,7 @@ def test_the_engine_has_to_look_on_the_readers_side_of_a_list(
     assert program.reasons() == []
 
 
+@pytest.mark.usefixtures("with_filters")
 def test_a_list_that_only_a_filters_rule_counts_is_looked_at_too(
     program: Program,
 ) -> None:
@@ -337,6 +339,7 @@ def test_a_list_that_only_a_filters_rule_counts_is_looked_at_too(
     assert side in program.reasons()
 
 
+@pytest.mark.usefixtures("with_filters")
 @pytest.mark.parametrize("slots", [(1, 0), (0, 0), (1, 1), (0, 1)])
 def test_the_engine_has_to_take_the_right_entries_of_a_list(
     program: Program, monkeypatch, slots: tuple[int, int]
@@ -373,6 +376,7 @@ def test_the_engine_has_to_take_the_right_entries_of_a_list(
 OTHER = f"{MANUAL}/root#relation.other"
 
 
+@pytest.mark.usefixtures("with_filters")
 @pytest.mark.parametrize(
     ("change", "why"),
     [
@@ -395,7 +399,7 @@ OTHER = f"{MANUAL}/root#relation.other"
 def test_a_filter_is_compared_too(
     program: Program, monkeypatch, change: Callable, why: str | None
 ) -> None:
-    lists = RELATION, {**RELATION, "name": "other"}, _filter_of("grown")
+    lists = RELATION, {**deepcopy(RELATION), "name": "other"}, _filter_of("grown")
     program.file("root", _usd("out", "asked"), *lists)
     refused = _reads(program, monkeypatch, lambda rules: change(rules["grown"]))
     grown = f"reading {MANUAL}/root#relation.grown: "

@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import logging
 import re
 import sys
@@ -42,9 +41,12 @@ from axiom_encode.program_assemble import (
     Module,
     _manifest_hashes,
     _read_module,
+    as_json,
+    no_place,
     program_scope_targets,
     program_transformations,
     walk,
+    write_all,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -785,19 +787,15 @@ def run_slots(argv: Iterable[str]) -> int:
     parser.add_argument("--json", type=Path, help="write the list as JSON")
     options = parser.parse_args(list(argv))
     root = options.root.resolve()
-    if options.json is not None:
-        target = options.json.resolve()
-        if target == root or root in target.parents:
-            print("programs slots: --json must be outside --root", file=sys.stderr)
-            return 2
+    if why := no_place("--json", options.json, root):
+        print(f"programs slots: {why}", file=sys.stderr)
+        return 2
     try:
         slot_list = derive_slots(root, options.program, options.program_file)
     except (OSError, AssembleError, yaml.YAMLError) as exc:
         print(f"programs slots: {exc}", file=sys.stderr)
         return 2
     payload = slot_list.to_dict()
-    if options.json is not None:
-        options.json.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     print(
         f"program {slot_list.program}: {len(slot_list.slots)} slots read by "
         f"{len(slot_list.federal_modules)} federal scope modules"
@@ -812,4 +810,7 @@ def run_slots(argv: Iterable[str]) -> int:
             f"{' ' + slot['unit_hint'] if slot['unit_hint'] else ''}"
             f"  <- {reader['rule']} ({reader['citation'] or reader['module']})"
         )
+    if options.json is not None:
+        if not write_all("programs slots", (options.json, as_json(payload))):
+            return 2
     return 0

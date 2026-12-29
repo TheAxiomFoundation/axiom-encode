@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import errno
+import io
 import os
 import threading
 from pathlib import Path
@@ -522,8 +523,89 @@ def test_two_names_of_one_file_are_one_file(
     one.write_text("of somebody else")
     os.link(one, other)
     assert _writes_both(program, one, other) == 2
-    assert "name one file" in capsys.readouterr().err
+    assert "--emit has a second name on the disk" in capsys.readouterr().err
     assert one.read_text() == "of somebody else"
+
+
+def test_a_second_name_of_a_page_is_no_place_to_write(
+    program: Program, tmp_path: Path, capsys
+) -> None:
+    page = next(path for path in sorted(program.root.rglob("root.yaml")))
+    before = page.read_bytes()
+    link = tmp_path / "link"
+    link.hardlink_to(page)
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    for flag, mode in (
+        ("--emit", ["--dry-run"]),
+        ("--json", ["--dry-run"]),
+        ("--json", ["--check", *KEY]),
+    ):
+        argv = ["assemble", *TOOLS, *options, flag, str(link), *mode]
+        assert pa.run_programs(argv) == 2
+        assert f"{flag} has a second name on the disk" in capsys.readouterr().err
+    assert page.read_bytes() == before
+
+
+@pytest.mark.parametrize("flag", ["--emit", "--json", "--check", "both"])
+@pytest.mark.parametrize("place", ["none/out", "loop"])
+def test_a_place_where_nobody_can_write_hides_no_result(
+    program: Program, tmp_path: Path, capsys, flag: str, place: str
+) -> None:
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    if flag == "--check":
+        options += ["--check", *KEY, "--json", str(tmp_path / place)]
+    elif flag == "both":
+        options += ["--dry-run", "--emit", str(tmp_path / "program.yaml")]
+        options += ["--json", str(tmp_path / place)]
+    else:
+        options += ["--dry-run", flag, str(tmp_path / place)]
+    if flag != "--emit":
+        write_facts(program.root, {}, program.lists())
+    assert pa.run_programs(["assemble", *TOOLS, *options]) == 2
+    said = capsys.readouterr()
+    assert f"{tmp_path / place} can't be written: " in said.err
+    if flag == "--emit":
+        assert "it answers from " in said.out
+    else:
+        assert "it is not on the list of facts" in said.out + said.err
+
+
+def test_the_report_is_out_before_a_file_is_written(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    screen, said = io.TextIOWrapper(io.BytesIO(), encoding="utf-8"), []
+    monkeypatch.setattr(pa.sys, "stdout", screen)
+
+    class Place(type(tmp_path)):
+        def write_bytes(self, data: bytes) -> int:
+            said.append(screen.buffer.getvalue().decode())
+            return super().write_bytes(data)
+
+    print("the report")
+    assert pa.write_all("a command", (Place(tmp_path / "out"), b"the file"))
+    assert said == ["the report\n"]
+    assert (tmp_path / "out").read_bytes() == b"the file"
+
+
+def test_a_terminal_that_only_knows_ascii_gets_every_refusal(
+    program: Program, monkeypatch
+) -> None:
+    write_facts(program.root, {}, program.lists())
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    screen = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr(pa.sys, "stdout", screen)
+    print_report = pa._print_report
+
+    def with_an_accent(report, comparison) -> None:
+        print("caf\u00e9")
+        print_report(report, comparison)
+
+    monkeypatch.setattr(pa, "_print_report", with_an_accent)
+    assert pa.run_programs(["assemble", *TOOLS, *options, "--dry-run"]) == 1
+    screen.flush()
+    said = screen.buffer.getvalue().decode("ascii")
+    assert "caf\\xe9" in said and "it is not on the list of facts" in said
 
 
 @pytest.mark.parametrize(
@@ -575,6 +657,26 @@ def _anywhere(rule: dict, **change) -> None:
         ("answer_help", lambda rule: rule["versions"][0].pop("effective_to")),
         # It asks the check, and says nothing of the page's rule.
         ("answer_help", lambda rule: _anywhere(rule, expr=CHECK)),
+        # A list doesn't ask who is stated, or another relation stands behind it.
+        (
+            "stated_in_member_of_home",
+            lambda rule: rule["derivation"].update(predicate=_is(True)),
+        ),
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"].update(source_relation=rule["name"]),
+        ),
+        ("stated_in_member_of_home", lambda rule: rule.pop("derivation")),
+        # It's read from the other side, or a judgment is about somebody else.
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"].update(current_slot=1, related_slot=0),
+        ),
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"]["slot_entities"].reverse(),
+        ),
+        ("stated_in_member_of_home_once", lambda rule: rule.update(entity="Household")),
     ],
 )
 def test_no_tool_may_change_the_scripts_own_rules(
@@ -583,9 +685,8 @@ def test_no_tool_may_change_the_scripts_own_rules(
     assert program.check() == []
 
     def another(compiled: dict) -> Compiled:
-        [rule] = [
-            one for one in compiled["program"]["derived"] if one["name"].endswith(name)
-        ]
+        tables = compiled["program"]["derived"], compiled["program"]["relations"]
+        [rule] = [one for table in tables for one in table if one["name"] == name]
         change(rule)
         return Compiled(compiled)
 
