@@ -110,7 +110,13 @@ def test_one_item_is_no_list():
 
 
 @pytest.mark.parametrize(
-    "opening", ["It is one of the State's or States' items:", "“It” is one of these:"]
+    "opening",
+    [
+        "It is one of the State's or States' items:",
+        "“It” is one of these:",
+        '"It" (or "one") is one of—"these":',
+        "“It is “one” of” these:",
+    ],
 )
 def test_an_apostrophe_and_a_closed_quotation_are_no_open_quotation(opening):
     address, base = PARAGRAPH
@@ -229,13 +235,31 @@ def test_each_line_break_character_ends_a_line(mark):
     assert left_out("B", f"{base}(C)", text=text, unit=address) is None
 
 
-@pytest.mark.parametrize("mark", ["“", '"', "‘", "'"])
-def test_an_item_inside_quoted_law_is_no_item_of_the_unit(mark):
+OPEN_QUOTATIONS = [
+    "“One is",
+    '"One is',
+    "‘One is",
+    "'One is",
+    "'\n",
+    "``One is",
+    "„One is",
+    "«One is",
+    # Each paragraph of the quotation has its own opening mark.
+    "“One is:\n\n“Also",
+    '"One is:\n\n"Also',
+    # A quotation in the quotation is closed, and a closing mark stands alone before.
+    "“One “card” is",
+    '(a "card" too) "One is',
+    "a card” or “one is",
+    'a card" or "one is',
+]
+
+
+@pytest.mark.parametrize("quoted", OPEN_QUOTATIONS)
+def test_an_item_inside_quoted_law_is_no_item_of_the_unit(quoted):
     # Item (D) of the unit ends with an open quotation, and "(E)" is quoted.
     address, base = PARAGRAPH
-    text = printed("ABCDE").replace(
-        "item D of the list;", f"as if it read: {mark}One is"
-    )
+    text = printed("ABCDE").replace("item D of the list;", f"as if it read: {quoted}")
     assert left_out("E", f"{base}(D)", text=text, unit=address) is None
     # The items before the quotation are plain.
     assert left_out("B", f"{base}(D)", text=text, unit=address) == "B"
