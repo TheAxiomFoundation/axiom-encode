@@ -6,15 +6,15 @@ Written on 2026-12-29 (UTC) by Claude Opus 5.6, the author of the entry. An inde
 
 **The question.** Item (C) asks for standards approved by the Governor. In the same sentence it names a program under subsection (d)(4) as included. Must such a program also meet the Governor's standards?
 
-**Adopted.** No. Item (C) includes a program under subsection (d)(4) also without standards approved by the Governor. This says nothing about the exception at the end of item (C). That such a program has an approval of its own, by the Secretary, is a reason for this reading and no condition in it.
+**Adopted.** No. Item (C) includes a program under subsection (d)(4) also without standards approved by the Governor. This says nothing about the exception at the end of item (C).
 
 **The other reading.** Yes. The words about subsection (d)(4) only give an example of a program that meets the Governor's standards. Then such a program without these standards is no work program.
 
-**Who decided.** The owner of the project settled the question for the encodings and approved the words under "Adopted", both on 2026-12-29. The publisher has not answered the question. So a module records it with `status: open`, the adopted reading and the other one as its alternative.
+**Who decided.** The owner of the project settled the question for the encodings and approved the words under "Adopted", both on 2026-12-29. No published ruling is cited here. So a module records it with `status: open`, the adopted reading and the other one as its alternative.
 
 **What speaks for each reading**
 
-- For the adopted one: the source names the program itself. Subsection (d)(4) (`us/statute/7/2015/d/4`) has an approval of its own, by the Secretary, and doesn't mention the Governor.
+- For the adopted one: the source names the program itself. Subsection (d)(4) (`us/statute/7/2015/d/4`) has an approval of its own, by the Secretary, and doesn't mention the Governor. That approval is a reason for the reading and no condition in it.
 - For the other one: the words about subsection (d)(4) follow the condition on the Governor's standards and can be read as an example of what meets it. The regulation (`us/regulation/7/273/24/a/3/iii`) has the same order of words and doesn't settle the question.
 
 **What the entry leaves open**
