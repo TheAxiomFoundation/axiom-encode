@@ -18,9 +18,11 @@ from .unstated_computation_rule import judge
 
 # The word list is English and was measured on US units only.
 _US_CITATION = re.compile(r"us(?:-[a-z]{2})?/")
-# The frozen list reads "add … to" only in small letters, so a sentence that opens with
-# "Add" would be missed. This line was added after the measurement and only keeps more.
+# Two lines that were added after the measurement; both only keep more findings. The
+# frozen list reads "add … to" only in small letters, and it misses an operation in
+# unusual words, such as "computed without applying the disregard".
 _ADD = re.compile(r"\badd(?:s|ed|ing)?\b[^.;]{0,120}\b(?:to|and|together)\b", re.I)
+_COMPUTE = re.compile(r"\b(?:re)?(?:comput|calculat)\w*", re.I)
 
 
 def states_no_computation(
@@ -35,7 +37,7 @@ def states_no_computation(
     """
     if not _US_CITATION.match(corpus_citation_path) or not clause.strip():
         return False
-    if _ADD.search(clause):
+    if _ADD.search(clause) or _COMPUTE.search(clause):
         return False
     try:
         verdict, _, _ = judge(

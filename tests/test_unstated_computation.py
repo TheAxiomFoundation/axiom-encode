@@ -273,7 +273,7 @@ def test_a_clause_without_an_operation_is_released(form, monkeypatch):
 
 # --- What keeps the finding ---------------------------------------------------
 
-PLAIN = "Some units may have income that needs to be computed from a form."
+PLAIN = "Exclude each payment of $2,000 or less from the resources."
 FACTS = _yes_or_no(PLAIN)[:2]
 
 
@@ -370,6 +370,34 @@ def test_add_in_capital_letters_is_kept(text, monkeypatch):
     draft = _yes_or_no(text)[0]
     assert not _released(draft, FACTS[1], text=text)
     monkeypatch.setattr(uc, "_ADD", re.compile(r"(?!)"))
+    assert _released(draft, FACTS[1], text=text)
+
+
+def test_a_left_out_operation_in_unusual_words_is_refused(monkeypatch):
+    # The module leaves out the operation, and no case has its one rule hold.
+    draft, cases, text = _yes_or_no(
+        "The correct benefit is computed without applying the earned income disregard."
+    )
+    module = draft, [case for case in cases if case["name"] == "not_holds"], text
+    assert _refused(*module)
+    monkeypatch.setattr(uc, "_COMPUTE", re.compile(r"(?!)"))
+    assert not _refused(*module)
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "The benefit is computed without applying the disregard.",
+        "Perform the eligibility computation with the income of both members.",
+        "Excluded rent is not calculated as part of the shelter cost.",
+        "Recalculate the benefit without the excluded rent.",
+        "COMPUTE the benefit without the excluded rent.",
+    ),
+)
+def test_a_form_of_compute_or_calculate_is_kept(text, monkeypatch):
+    draft = _yes_or_no(text)[0]
+    assert not _released(draft, FACTS[1], text=text)
+    monkeypatch.setattr(uc, "_COMPUTE", re.compile(r"(?!)"))
     assert _released(draft, FACTS[1], text=text)
 
 

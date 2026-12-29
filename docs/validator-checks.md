@@ -1957,8 +1957,9 @@ The tests play no part: a clause that states an operation keeps its finding unti
 proves it. A module or a test file that can't be read keeps it too, and so does a clause
 with a tax schedule or an allocation of its own. Every other finding stays as it is.
 
-One line in `unstated_computation.py` was added after the measurement: a clause with "Add …
-to" keeps its finding in capital letters too. It can only keep more findings.
+Two lines in `unstated_computation.py` were added after the measurement. A clause with
+"Add … to" keeps its finding in capital letters too, and so does a clause with any form of
+"compute" or "calculate". They can only keep more findings.
 
 The list can miss a computation in other words. If no rule quotes that clause either, this
 check no longer asks for it. The reviewer still reads the whole source.
