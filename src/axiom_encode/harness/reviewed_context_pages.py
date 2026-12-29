@@ -11,9 +11,11 @@ page by digest, and it names the words of the limit by their place on the page.
 The text itself comes from the signed release of the run. An entry adds text and
 settles no demand of any check.
 
-A changed text stops the run. Without the page the module could lose the limit
-in silence, and a changed page may no longer state it. A list that cannot be read
-stops the run too, because nobody can tell which units it names.
+A changed text stops the unit. Without the page the module could lose the limit
+in silence, and a changed page may no longer state it. The pre-encode gate records
+that stop, so a queue goes on with the next unit. A list that cannot be read stops
+every unit, because nobody can tell which units it names: that is an error of the
+installation, and no gate records it as a stop of one unit.
 """
 
 import json
@@ -21,6 +23,10 @@ from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 
+from ..corpus_resolver import (
+    InvalidCorpusCitationError,
+    require_canonical_corpus_citation_path,
+)
 from . import reviewed_alternative_lists as registry
 from . import reviewed_readings as readings
 
@@ -36,11 +42,26 @@ PAGE_TEXT_LIMIT = 20_000
 class ReviewedContextPageError(ValueError):
     """A reviewed page of this unit cannot be given as it was reviewed."""
 
+    def __init__(self, cite, page, what):
+        super().__init__(
+            f"{cite} has a reviewed context page, {page}, and {what}. A reviewer must "
+            "read both texts again and renew the entry in reviewed_context_pages.jsonl."
+        )
+        self.page = page
+
+
+class ReviewedContextPageListError(ValueError):
+    """The list cannot be read, so no unit can be encoded or reviewed."""
+
 
 def _path(value, field):
+    # The lookup compares canonical paths, so another spelling would never match.
     registry._literal(value, field)
-    readings.require(value.strip() == value and value.count("/") >= 2)
-    readings.require(all(value.split("/")))
+    try:
+        require_canonical_corpus_citation_path(value)
+    except InvalidCorpusCitationError:
+        readings.require(False)
+    readings.require(value.count("/") >= 2)
     return value
 
 
@@ -102,7 +123,7 @@ def on_path(cite):
     try:
         entries = load()
     except (OSError, ValueError, TypeError, RecursionError) as exc:
-        raise ReviewedContextPageError(
+        raise ReviewedContextPageListError(
             f"The list of reviewed context pages cannot be read: {exc}"
         ) from exc
     return tuple(
@@ -121,15 +142,11 @@ def scanned(text):
 def checked_pages(cite, entries, bodies: Mapping[str, str]):
     """The page paths of ``entries``, when unit and pages are the reviewed texts.
 
-    ``bodies`` gives the stored text of each row of the release that exists.
+    ``bodies`` gives the stored text of each row of the release that is in force.
     """
 
     def refuse(row, what):
-        raise ReviewedContextPageError(
-            f"{cite} has a reviewed context page, {row['page_citation_path']}, and "
-            f"{what}. A reviewer must read both texts again and renew the entry in "
-            "reviewed_context_pages.jsonl."
-        )
+        raise ReviewedContextPageError(cite, row["page_citation_path"], what)
 
     total = 0
     for row in entries:

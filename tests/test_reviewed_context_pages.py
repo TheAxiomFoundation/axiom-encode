@@ -16,6 +16,10 @@ from axiom_encode import cli
 from axiom_encode.harness import evals, reviewed_readings
 from axiom_encode.harness import reviewed_context_pages as pages
 from axiom_encode.harness import surrounding_context as sc
+from axiom_encode.harness.pre_encode_gate import (
+    GateSource,
+    evaluate_pre_encode_gate,
+)
 from axiom_encode.harness.proof_validator import validate_rulespec_proofs
 from tests.release_object_fixtures import bind_test_corpus_release
 from tests.test_corpus_attestation_carry import _write_rows
@@ -38,14 +42,19 @@ PAGE_TEXT = f"The resource limit is 3000 dollars.\n\nNOTE {NOTE}"
 RULE_TEXT = "A person on strike is not a participant."
 
 
-def _rows(page_text=PAGE_TEXT, unit_text=UNIT_TEXT) -> list[dict]:
+def _rows(page_text=PAGE_TEXT, unit_text=UNIT_TEXT, status="current") -> list[dict]:
     unit_page, limit_page = UNIT.rpartition("/")[0], PAGE.rpartition("/")[0]
     return [
         {"citation_path": unit_page, "heading": "Categorical eligibility", "body": ""},
         {"citation_path": f"{unit_page}/block-1", "body": "This page has two parts."},
         {"citation_path": UNIT, "body": unit_text},
         {"citation_path": limit_page, "heading": "Resource limit", "body": ""},
-        {"citation_path": PAGE, "heading": "Maximum limit", "body": page_text},
+        {
+            "citation_path": PAGE,
+            "heading": "Maximum limit",
+            "body": page_text,
+            "metadata": {"status": status},
+        },
         {"citation_path": f"{limit_page}/block-2", "body": "Another block."},
     ]
 
@@ -87,6 +96,10 @@ def _rule_entry(**changes) -> dict:
 def _list(monkeypatch, *entries):
     parsed = pages.parse("\n".join(map(json.dumps, entries)))
     monkeypatch.setattr(pages, "load", lambda: parsed)
+
+
+def _names(context) -> list[str]:
+    return [page.citation_path for page in context.reviewed_pages]
 
 
 # -- a unit without an entry ----------------------------------------------------
@@ -133,7 +146,12 @@ def test_the_encoder_gets_the_page_and_the_record_names_it(tmp_path, monkeypatch
     assert NOTE not in files["source.txt"].decode()
     assert "Another block." not in str(prompt)
     record = json.loads(files["context-manifest.json"])["surrounding_context"]
-    assert record["reviewed_context_pages"] == [PAGE]
+    assert record["reviewed_context_pages"] == [
+        {
+            "corpus_citation_path": PAGE,
+            "body_sha256": pages.registry.text_sha256(PAGE_TEXT),
+        }
+    ]
     [row] = [r for r in record["limiting_text"] if r["corpus_citation_path"] == PAGE]
     assert row["body_sha256"] == pages.registry.text_sha256(PAGE_TEXT)
     # The instructions are those of the other limiting text.
@@ -162,7 +180,7 @@ def test_two_pages_and_a_page_of_a_regulation(tmp_path, monkeypatch):
     _list(monkeypatch, _entry(), _rule_entry())
     context = sc.surrounding_context(UNIT, release)
 
-    assert context.reviewed_pages == (PAGE, RULE)
+    assert _names(context) == [PAGE, RULE]
     assert RULE_TEXT in context.text and NOTE in context.text
 
 
@@ -183,7 +201,7 @@ def test_a_page_that_is_already_given_stands_once(tmp_path, monkeypatch):
     )
     context = sc.surrounding_context(UNIT, release)
     assert context.text == before
-    assert context.reviewed_pages == (block,)
+    assert _names(context) == [block]
 
 
 def test_a_whole_page_replaces_a_part_of_it_and_its_name(tmp_path, monkeypatch):
@@ -221,6 +239,9 @@ def test_a_row_above_the_page_replaces_it_only_with_its_text(
     paths = [item.citation_path for item in context.limiting]
     assert paths == ([chapter] if above == PAGE_TEXT else [chapter, PAGE])
     assert context.text.count(NOTE) == 1
+    assert "other text of the corpus that can limit this unit" in (
+        sc.encoder_guidance(context)
+    )
 
 
 def test_a_row_under_the_page_stays_when_the_page_does_not_hold_its_text(
@@ -267,6 +288,7 @@ def test_the_limit_is_quoted_under_the_path_of_its_page(tmp_path, path, accepted
             "no text for the page",
         ),
         (_rows(), {"length": len(PAGE_TEXT)}, "do not stand on the page"),
+        (_rows(status="repealed"), {}, "no text for the page"),
     ],
 )
 def test_a_changed_text_stops_the_encode_and_the_review(
@@ -302,12 +324,46 @@ def test_a_changed_text_makes_no_model_call(tmp_path, monkeypatch):
     model.assert_not_called()
 
 
+def test_a_unit_whose_own_page_is_too_long_stops_too(tmp_path, monkeypatch):
+    """Only an enforcing gate stops such a unit. A review has no gate."""
+
+    rows = _rows()
+    rows[1]["body"] = "a" * (sc.PAGE_BLOCK_TEXT_LIMIT + 1)
+    release = _release(tmp_path, rows)
+    assert sc.surrounding_context(UNIT, release).incomplete
+    _list(monkeypatch, _entry())
+    with pytest.raises(pages.ReviewedContextPageError, match="limit 40000") as stop:
+        evals.review_surrounding_context(UNIT, release)
+    assert stop.value.page == PAGE
+
+
+@pytest.mark.parametrize("mode", ["enforce", "report"])
+def test_the_gate_blocks_in_each_mode(tmp_path, mode):
+    unit = evals.resolve_corpus_source_unit(UNIT, _release(tmp_path))
+    gate = evaluate_pre_encode_gate(
+        GateSource.from_source_unit(unit),
+        mode=mode,
+        incomplete_context=pages.ReviewedContextPageError(UNIT, PAGE, "it changed"),
+    )
+    assert gate.blocked
+    [finding] = gate.findings
+    assert (finding.check, finding.evidence) == ("context_incomplete", (PAGE,))
+
+
+def test_a_changed_text_stops_a_promotion_review(tmp_path, monkeypatch):
+    release = _release(tmp_path, _rows(page_text="Another text."))
+    unit = evals.resolve_corpus_source_unit(UNIT, release)
+    _list(monkeypatch, _entry())
+    with pytest.raises(pages.ReviewedContextPageError):
+        cli._review_surrounding_context(unit.source_attestation, release)
+
+
 def test_pages_that_are_too_long_stop_the_run(tmp_path, monkeypatch):
     release = _release(tmp_path)
     _list(monkeypatch, _entry(), _rule_entry())
     size = len(PAGE_TEXT) + len(RULE_TEXT)
     monkeypatch.setattr(pages, "PAGE_TEXT_LIMIT", size)
-    assert sc.surrounding_context(UNIT, release).reviewed_pages == (PAGE, RULE)
+    assert _names(sc.surrounding_context(UNIT, release)) == [PAGE, RULE]
     monkeypatch.setattr(pages, "PAGE_TEXT_LIMIT", size - 1)
     with pytest.raises(pages.ReviewedContextPageError, match="more than"):
         sc.surrounding_context(UNIT, release)
@@ -316,15 +372,19 @@ def test_pages_that_are_too_long_stop_the_run(tmp_path, monkeypatch):
 def test_a_list_that_cannot_be_read_stops_the_run(tmp_path, monkeypatch):
     release = _release(tmp_path)
     monkeypatch.setattr(pages, "load", lambda: pages.parse("{"))
-    with pytest.raises(pages.ReviewedContextPageError, match="cannot be read"):
+    # No entry is named, so this is not the stop of one unit.
+    with pytest.raises(pages.ReviewedContextPageListError, match="cannot be read"):
         sc.surrounding_context(UNIT, release)
+    assert not issubclass(
+        pages.ReviewedContextPageListError, pages.ReviewedContextPageError
+    )
 
 
 def test_line_ends_and_outer_space_change_no_digest(tmp_path, monkeypatch):
     text = "\n" + PAGE_TEXT.replace("\n", "\r\n") + "\r\n"
     release = _release(tmp_path, _rows(page_text=text))
     _list(monkeypatch, _entry())
-    assert sc.surrounding_context(UNIT, release).reviewed_pages == (PAGE,)
+    assert _names(sc.surrounding_context(UNIT, release)) == [PAGE]
 
 
 # -- the list -------------------------------------------------------------------
@@ -343,6 +403,12 @@ def test_line_ends_and_outer_space_change_no_digest(tmp_path, monkeypatch):
         {"page_citation_path": "/tmp/page.txt"},
         {"page_citation_path": f"{PAGE}/"},
         {"page_citation_path": "us-az/manual/des/*"},
+        # Other spellings of a path would never match a unit.
+        {"citation_path": UNIT.replace("us-az", "US-AZ")},
+        {"citation_path": UNIT.replace("manual", "manuals")},
+        {"citation_path": UNIT.replace("des/", " des/")},
+        {"citation_path": UNIT.replace("des/", "../")},
+        {"citation_path": UNIT.replace("us-az/", "us-az:")},
         {"source_text_sha256": "0"},
         {"page_text_sha256": None},
         {"physical_start": -1},

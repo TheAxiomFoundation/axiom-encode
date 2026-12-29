@@ -259,6 +259,14 @@ class LeftOutText:
 
 
 @dataclass(frozen=True)
+class ReviewedPage:
+    """A page that a reviewed entry names, with the digest of its stored body."""
+
+    citation_path: str
+    body_sha256: str | None
+
+
+@dataclass(frozen=True)
 class SurroundingContext:
     """The text around one unit: ancestors outermost first, or page blocks, and
     then other text that can limit the unit."""
@@ -270,7 +278,7 @@ class SurroundingContext:
     limiting: tuple[LimitingText, ...] = ()
     left_out: tuple[LeftOutText, ...] = ()
     #: The pages that a reviewed entry names. Their text stands in the parts above.
-    reviewed_pages: tuple[str, ...] = ()
+    reviewed_pages: tuple[ReviewedPage, ...] = ()
     #: The unit's own publisher heading as the encoder input shows it. Only a
     #: review has it; empty otherwise.
     unit_heading: str = ""
@@ -353,7 +361,13 @@ class SurroundingContext:
                 for item in self.limiting
             ]
         if self.reviewed_pages:
-            payload["reviewed_context_pages"] = list(self.reviewed_pages)
+            payload["reviewed_context_pages"] = [
+                {
+                    "corpus_citation_path": page.citation_path,
+                    "body_sha256": page.body_sha256,
+                }
+                for page in self.reviewed_pages
+            ]
         if self.left_out:
             payload["left_out"] = [
                 {
@@ -1115,18 +1129,26 @@ def _with_reviewed_pages(
         if row.row.citation_path in wanted
     }
     pages = reviewed_context_pages.checked_pages(
-        citation_path, entries, {path: row.body for path, row in rows.items()}
+        citation_path,
+        entries,
+        {
+            path: row.body
+            for path, row in rows.items()
+            if (row.metadata or {}).get("status") not in ("repealed", "reserved")
+        },
     )
     if context.incomplete:
-        # The encode stops before any model call, whatever the entry says.
-        return context
+        # Only the gate stops such a unit, and only when it enforces. A review has
+        # no gate, so the missing page would pass in silence.
+        raise reviewed_context_pages.ReviewedContextPageError(
+            citation_path, pages[0], context.incomplete.message
+        )
     limiting = list(context.limiting)
     for page in pages:
         item, _reasons = _limiting_text(page, True, rows)
         if item is None:
             raise reviewed_context_pages.ReviewedContextPageError(
-                f"{citation_path} has a reviewed context page, {page}, that has no "
-                "text of its own."
+                citation_path, page, "the page has no text of its own"
             )
         # A row above a page can hold its heading only, so the text decides.
         whole = {
@@ -1164,7 +1186,9 @@ def _with_reviewed_pages(
         context,
         limiting=tuple(limiting),
         left_out=tuple(item for item in left_out if item.citation_paths),
-        reviewed_pages=pages,
+        reviewed_pages=tuple(
+            ReviewedPage(page, rows[page].row.body_sha256) for page in pages
+        ),
     )
 
 
@@ -1313,10 +1337,11 @@ It can limit this unit. Do not state that no such limit exists.
         owners.append("ancestor")
     if context.limiting:
         manual = context.limiting[0].citation_path.split("/")[1] == "manual"
-        whats.append(
-            f"{'other pages of the manual' if manual else 'other text of the section'} "
-            "that can limit this unit"
-        )
+        where = "other pages of the manual" if manual else "other text of the section"
+        if context.reviewed_pages:
+            # A reviewed page can stand in another document than the unit.
+            where = "other text of the corpus"
+        whats.append(f"{where} that can limit this unit")
         uses.append(_LIMITING_USE)
         owners.append("part")
     what, owner = ", and then ".join(whats), " or ".join(owners)

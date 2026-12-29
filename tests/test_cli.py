@@ -14975,6 +14975,38 @@ rules:
         output = capsys.readouterr().out
         assert "pre_encode_gate=block check=context_incomplete" in output
 
+    @pytest.mark.parametrize("mode", ["enforce", "report"])
+    def test_a_reviewed_page_that_cannot_be_given_is_a_recorded_stop(
+        self, tmp_path, mode
+    ):
+        from axiom_encode.harness.reviewed_context_pages import (
+            ReviewedContextPageError,
+        )
+
+        args = self._make_args(tmp_path, pre_encode_gate=mode)
+        page = "us/regulation/26/1/1-1"
+        with (
+            patch(
+                "axiom_encode.harness.surrounding_context.surrounding_context",
+                side_effect=ReviewedContextPageError("a unit", page, "it changed"),
+            ),
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        model_call.assert_not_called()
+        [run] = EncodingDB(args.db).get_recent_runs(limit=2)
+        assert run.generation_attempt_count == 0
+        assert run.outcome["status"] == "pre_encode_blocked"
+        [finding] = run.outcome["pre_encode_gate"]["findings"]
+        # The queue ends this one unit on this finding and goes on.
+        assert (finding["check"], finding["enforce"]) == ("context_incomplete", True)
+        assert finding["evidence"] == [page]
+        assert "it changed" in run.outcome["primary_error"]
+
     def test_encode_pre_encode_gate_only_reports_a_contents_page(self, tmp_path):
         args = self._make_args(tmp_path, corpus_body=self._GATE_TOC_BODY)
 
