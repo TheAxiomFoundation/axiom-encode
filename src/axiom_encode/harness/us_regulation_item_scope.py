@@ -246,23 +246,18 @@ def item_that_the_regulation_source_leaves_out(
     reading = _read(source_text, evidence_text, rule_source, corpus_citation_path)
     if reading is None:
         return None
-    items = {
-        node.start: node.path
-        for states in reading.outline.layers
-        for edges in states
-        for edge in edges
-        for node in edge.nodes
-    }
+    openings = reading.outline.openings
+    labels = {start: path[-1] for start, path in openings}
+    # The unit's own first words, or a level above it, in one of the readings.
+    above = {start for start, path in openings if _is_under(reading.unit, path)}
     starts = [start for start, _ in reading.places]
-    if any(
-        start not in items or _is_under(reading.unit, items[start]) for start in starts
-    ):
+    if any(start not in labels or start in above for start in starts):
         return None
     for provision in reading.cited:
         spans = reading.spans(provision.chain)
-        if not spans or any(above in starts for above, _ in spans):
+        if not spans or any(start in starts for start, _ in spans):
             return None
         first, end = spans[-1]
         if any(first < start < end for start in starts):
             return None
-    return items[starts[0]][-1]
+    return labels[starts[0]]

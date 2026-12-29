@@ -269,6 +269,22 @@ class CfrBlockOutline:
                         found.setdefault(node.path, []).append((layer, state, position))
         return {path: tuple(items) for path, items in found.items()}
 
+    @cached_property
+    def openings(self) -> tuple[tuple[int, tuple[str, ...]], ...]:
+        """``(offset, path)`` of each designation in a complete reading."""
+
+        return tuple(
+            sorted(
+                {
+                    (node.start, node.path)
+                    for states in self.layers
+                    for edges in states
+                    for edge in edges
+                    for node in edge.nodes
+                }
+            )
+        )
+
 
 def _ordinal(token: str, kind: str) -> int | None:
     if kind == "arabic":
