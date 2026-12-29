@@ -324,3 +324,28 @@ def item_that_the_regulation_source_leaves_out(
     ):
         return None
     return opened[0][-1]
+
+
+def cites_the_regulation_item_that_opens(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Tell whether ``rule_source`` cites the item that the excerpt opens.
+
+    It names the item itself, or a level above it and nothing under that level: with
+    ``(c)(1), (c)(1)(i)`` the rule doesn't cite item (ii).
+    """
+
+    cited = cited_chains(rule_source, corpus_citation_path)
+    whole = [
+        chain
+        for chain in cited
+        if not any(other != chain and _is_under(other, chain) for other in cited)
+    ]
+    return any(
+        item in cited or any(_is_under(item, chain) for chain in whole)
+        for item in items_that_open(source_text, evidence_text, corpus_citation_path)
+    )
