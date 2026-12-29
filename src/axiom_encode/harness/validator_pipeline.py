@@ -26434,12 +26434,25 @@ _UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
 )
 # The proper name of an office that opens with "Family", such as a Family Support
 # Division: on one line, "Family", one to four more words and an office noun, each
-# with a capital letter.
+# with a capital letter. The word before it begins with a small letter or is an
+# article or the like that opens a sentence.
 _FAMILY_OFFICE_NAME_PATTERN = re.compile(
-    r"\b(?P<unit>Family)(?:[ \t]+(?:and[ \t]+)?[A-Z][a-z]+){1,4}[ \t]+"
+    r"(?P<before>(?:^|(?<=[.:;?!] )|(?<=\n))(?:The|An?|Any|Each|Every|Your)[ \t]+"
+    r"|\b[a-z]+[ \t]+)"
+    r"(?P<unit>Family)(?P<name>(?:[ \t]+(?:and[ \t]+)?[A-Z][a-z]+){1,4})[ \t]+"
     r"(?:Centers?|Offices?|Divisions?|Departments?|Bureaus?|Agency|Agencies"
     r"|Administration)\b"
 )
+# Words of a sentence and nouns of a unit. A name that holds one stays unread, so
+# they only narrow the pattern.
+_SENTENCE_WORD_PATTERN = re.compile(
+    r"\b(?:the|an?|this|that|these|those|each|any|every|no|not|if|when|while|who"
+    r"|whose|which|is|are|was|were|be|has|have|had|do|does|did|must|may|can|shall"
+    r"|should|will|would|to|from|by|with|without|under|between|outside|inside"
+    r"|households?|units?|members?|persons?)\b",
+    flags=re.IGNORECASE,
+)
+_ANY_FAMILY_WORD_PATTERN = re.compile(r"\bfamil(?:y|ies)\b", re.IGNORECASE)
 
 
 def _mask_family_in_office_names(text: str) -> str:
@@ -26447,21 +26460,26 @@ def _mask_family_in_office_names(text: str) -> str:
 
     Capital letters mark a name only where the text around it has none. So most of
     the other words of four or more letters on the line must begin with a small
-    letter, which a heading in title case doesn't pass.
+    letter, which a heading in title case doesn't pass. The name itself holds no word
+    of a sentence and no unit noun. If another "family" stays in the text, the
+    text can be about a family, and it is returned as it is.
     """
 
     def hide(match: re.Match[str]) -> str:
-        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_start = text.rfind("\n", 0, match.start("unit")) + 1
         line_end = text.find("\n", match.end())
         line_end = len(text) if line_end < 0 else line_end
         rest = _FAMILY_OFFICE_NAME_PATTERN.sub(" ", text[line_start:line_end])
         words = re.findall(r"\b[A-Za-z][a-z]{3,}\b", rest)
         small = sum(word[0].islower() for word in words)
-        if 2 * small <= len(words):
-            return match.group(0)
-        return " " * len(match["unit"]) + match.group(0)[len(match["unit"]) :]
+        if 2 * small <= len(words) or _SENTENCE_WORD_PATTERN.search(match["name"]):
+            return match[0]
+        start, end = (place - match.start() for place in match.span("unit"))
+        return match[0][:start] + " " * (end - start) + match[0][end:]
 
-    return _FAMILY_OFFICE_NAME_PATTERN.sub(hide, text)
+    masked = _FAMILY_OFFICE_NAME_PATTERN.sub(hide, text)
+    left = _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(" ", masked)
+    return text if _ANY_FAMILY_WORD_PATTERN.search(left) else masked
 
 
 def _mask_household_filing_statuses(text: str) -> str:

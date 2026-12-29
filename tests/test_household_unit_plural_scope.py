@@ -267,6 +267,31 @@ def test_an_office_name_is_not_the_family_unit(office):
         "The Family must tell the Local Office to be eligible.",
         "A Family\nCommunity Office staff member says the family is eligible.",
         "The Family Office is eligible when it reports the income.",
+        # A family word that stays, in a sentence that is no family test by itself.
+        "The Family Support Division finds that families with income below the "
+        "limit are eligible.",
+        "Families that report to the Family Support Division on time are eligible "
+        "for the higher standard.",
+        "The Family Support Division applies the income limit. A family loses aid "
+        "when the last child turns 18.",
+        # A run of capital letters that is a sentence, or a heading before one.
+        "A Family Must Notify The Department within ten days of a change in income "
+        "to remain eligible.",
+        "A Family Whose Local Office approves the transfer is eligible for the "
+        "increased standard amount.",
+        "Family Size The Department counts each person who sleeps in the home and "
+        "applies the income standard for that size.",
+        "Eligible Family Income Department staff compare countable income with the "
+        "limit that applies to the size.",
+        "The Family Unit Agency workers interview is eligible for the standard when "
+        "income is low.",
+        "The Assisted Family Resides Outside Department housing and is eligible for "
+        "the rent standard.",
+        "The Family sends its report to the Local Office and is eligible.",
+        "The Family income support Office finds it eligible under the limit.",
+        # More than four words, and an office noun on the next line.
+        "The Family One Two Three Four Five Office finds it eligible under the limit.",
+        "The Family Support\nDivision finds that it is eligible under the limit.",
     ],
 )
 @pytest.mark.parametrize("entity", ["Person", "Household"])
@@ -275,3 +300,32 @@ def test_a_family_beside_the_office_name_is_still_the_family_unit(text, entity):
     assert v._classify_source_unit_entity(text) == "family"
     issues = v.find_source_scope_consistency_issues(document(text, entity))
     assert len(issues) == 1 and "`Family` unit-scoped test" in issues[0]
+
+
+def test_only_the_word_family_is_hidden():
+    text = "The Family Support Division finds that the client is eligible."
+    masked = v._mask_household_filing_statuses(text)
+    assert masked == text.replace("Family", "      ")
+
+
+def test_the_name_of_a_program_is_no_other_family():
+    program = "Temporary Assistance for Needy Families"
+    text = (
+        f"A client who gets {program} must report each change of address within ten "
+        "days to the Family Support Division."
+    )
+    assert "Family" not in v._mask_household_filing_statuses(text)
+
+
+def test_the_name_itself_is_no_evidence_of_small_letters():
+    # Two names and one more word, which begins with a capital letter.
+    text = "the Family Support Division Notifies the Family Support Division"
+    assert v._mask_household_filing_statuses(text) == text
+
+
+def test_hiding_the_name_can_show_a_person_test():
+    # Without the office name the text is about an individual only.
+    text = "The Family Support Division decides if an individual is eligible."
+    assert v.find_source_scope_consistency_issues(document(text, "Person")) == []
+    issues = v.find_source_scope_consistency_issues(document(text))
+    assert len(issues) == 1 and "individual/person/member-scoped" in issues[0]
