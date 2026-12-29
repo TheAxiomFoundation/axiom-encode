@@ -164,3 +164,70 @@ def test_a_numeral_at_the_level_of_the_subclauses_stays_refused(label):
     unit = "us/statute/20/9999/o/3/A/i"
     source = "20 U.S.C. 9999(o)(3)(A)(i)(II)"
     assert len(refusals(label, source, text=text, unit=unit, excerpt=line)) == 1
+
+
+@pytest.mark.parametrize("letter", "IVX")
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # A clause inside the line of the item before, and a longer numeral after it.
+        ("in a case where (i) the State elects this option:", ""),
+        ("either:", "(II) subclause two."),
+    ],
+)
+def test_a_subclause_after_an_inline_clause_or_before_a_longer_numeral(
+    letter, before, after
+):
+    # Known bad: the quote is a subclause of the item before.
+    items = lettered(ord(letter) - 64).split("\n\n")
+    items[-2] = f"{items[-2][:4]}{before}"
+    text = "\n\n".join([*items, after])
+    cited = f"20 U.S.C. 9999(o)(3)({letter})"
+    assert len(refusals(letter, cited, text=text, excerpt=items[-1])) == 1
+
+
+C_LINE = "(C) item number 2 of the list;"
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "(D)(i) item D, clause one; or",
+        "(4) Another paragraph.",
+        "A State may waive this paragraph.",
+    ],
+)
+def test_an_excerpt_that_leaves_the_line_of_the_item_stays_refused(tail):
+    text = f"{lettered(3)}\n\n{tail}"
+    assert refusals("C", CITED, text=text, excerpt=C_LINE) == []
+    assert len(refusals("C", CITED, text=text, excerpt=f"{C_LINE}\n\n{tail}")) == 1
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "(1) one;\n\n(2) two:",
+        "(i) clause one:",
+        "The section is applied as if it read: “It is one of these:",
+        'The section is applied as if it read: "It is one of these:',
+    ],
+)
+def test_a_list_of_another_provision_stays_refused(opening):
+    text = lettered(5).replace("It is one of these:", opening)
+    assert len(refusals("C", CITED, text=text, excerpt=C_LINE)) == 1
+    own = lettered(5).replace("It is one of these:", "(3) It is one of these:")
+    assert refusals("C", CITED, text=own, excerpt=C_LINE) == []
+
+
+def test_a_label_inside_a_line_is_no_item_of_the_list():
+    line = "(C) the lesser of the two."
+    text = lettered(5).replace("It is one of these:", f"The amount is {line}")
+    assert len(refusals("C", CITED, text=text, excerpt=line)) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["20 U.S.C. 9999(o)(3)(c)", "20 U.S.C. 9999(o)(3)(C), applicable amount"],
+)
+def test_a_small_letter_and_a_citation_with_a_remark_stay_refused(source):
+    assert len(refusals("C", source)) == 1

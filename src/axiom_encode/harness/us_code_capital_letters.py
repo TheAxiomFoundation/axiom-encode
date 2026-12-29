@@ -17,7 +17,9 @@ _PARAGRAPH_UNIT = re.compile(
     r"us/statute/\d+/\d[0-9A-Za-z–-]*/(?:[a-z]{1,2}/)?[1-9]\d*[A-Z]?"
 )
 _CAPITAL_LINE = re.compile(r"(?m)^(?P<indent>[ \t]*)\((?P<letter>[A-Z])\)(?=\s)")
-_ANY_LINE_LABEL = re.compile(r"(?m)^[ \t]*\([A-Za-z0-9]+\)")
+_ANY_LINE_LABEL = re.compile(r"(?m)^[ \t]*\((?P<label>[A-Za-z0-9]+)\)")
+_CLAUSE_LABEL = re.compile(r"\([ivx]+\)")
+_LONGER_NUMERAL_LINE = re.compile(r"(?m)^[ \t]*\([IVX]{2,}\)")
 
 
 def cites_capital_letter_of_unit(
@@ -29,13 +31,14 @@ def cites_capital_letter_of_unit(
 ) -> bool:
     """Tell whether ``rule_source`` names the lettered item that the excerpt opens.
 
-    The unit prints the list (A), (B), ... once, without a gap and at one indent. The
-    excerpt stands once in the unit, opens with the letter of one item and ends before
-    the next item. The source is a citation of this unit only and names that item.
+    The unit prints the list (A), (B), ... once, without a gap and at one indent. Before
+    it stands no label but the unit's own number, and no open quotation mark. The
+    excerpt stands once in the unit, begins where an item begins and ends on that line.
+    The source is a citation of this unit only and names that item.
 
     A list of clauses under an item can hold subclauses (I), (V) and (X). So for these
-    three letters, no line with another label may stand between the item before and
-    this one.
+    three letters, no clause label may stand between the start of the item before and
+    this one, and no line of the unit may begin with a longer numeral such as (II).
     """
 
     if not _PARAGRAPH_UNIT.fullmatch(corpus_citation_path or ""):
@@ -46,8 +49,7 @@ def cites_capital_letter_of_unit(
     items = list(_CAPITAL_LINE.finditer(source_text))
     letters = "".join(item["letter"] for item in items)
     if (
-        len(items) < 2
-        or not "ABCDEFGHIJKLMNOPQRSTUVWXYZ".startswith(letters)
+        not "ABCDEFGHIJKLMNOPQRSTUVWXYZ".startswith(letters)
         or len({item["indent"] for item in items}) != 1
         or opening[1] not in letters
     ):
@@ -57,11 +59,18 @@ def cites_capital_letter_of_unit(
     places = list(re.finditer(rf"{excerpt}(?!\w)", source_text))
     if len(places) != 1 or places[0].start() != items[at].end("indent"):
         return False
-    if opening[1] in "IVX" and _ANY_LINE_LABEL.search(
-        source_text, items[at - 1].end(), items[at].start()
-    ):
+    if "\n" in places[0][0]:
         return False
-    if at + 1 < len(items) and places[0].end() > items[at + 1].start():
+    before = source_text[: items[0].start()]
+    number = corpus_citation_path.rsplit("/", 1)[1]
+    if any(label["label"] != number for label in _ANY_LINE_LABEL.finditer(before)):
+        return False
+    if before.count("“") != before.count("”") or before.count('"') % 2:
+        return False
+    if opening[1] in "IVX" and (
+        _CLAUSE_LABEL.search(source_text, items[at - 1].start(), items[at].start())
+        or _LONGER_NUMERAL_LINE.search(source_text)
+    ):
         return False
     if f"({opening[1]})" not in rule_source and not rule_source.endswith(
         f"/{opening[1]}"
