@@ -225,3 +225,40 @@ def test_a_program_name_is_not_the_family_unit(text):
 def test_a_needy_family_is_still_the_family_unit():
     text = "A needy family with income below the standard is eligible."
     assert v._classify_source_unit_entity(text) == "family"
+
+
+OFFICE_NAMES = [
+    "Family Community Resource Center",
+    "Family Community Resource Centers",
+    "Family and Community Resource Center",
+    "Family Community\nResource Center",
+]
+
+
+@pytest.mark.parametrize("office", OFFICE_NAMES)
+def test_an_office_name_is_not_the_family_unit(office):
+    # Known good, for a Person rule and for a Household rule.
+    person = f"A client who moves out of the {office} area is eligible for a transfer."
+    unit = f"The SNAP unit is eligible if the {office} receives the report in time."
+    assert v._classify_source_unit_entity(person) is None
+    assert v.find_source_scope_consistency_issues(document(person, "Person")) == []
+    assert v.find_source_scope_consistency_issues(document(unit)) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A family that reports to the Family Community Resource Center is eligible.",
+        "The Family Community Resource Center tells the family that it is eligible. "
+        "The family must sign the form.",
+        # Other names and the unit itself keep the old reading.
+        "A family in the community is eligible for the resource center.",
+        "Each family is eligible for the community resource.",
+    ],
+)
+@pytest.mark.parametrize("entity", ["Person", "Household"])
+def test_a_family_beside_the_office_name_is_still_the_family_unit(text, entity):
+    # Known bad: the text states a family test and the rule has another entity.
+    assert v._classify_source_unit_entity(text) == "family"
+    issues = v.find_source_scope_consistency_issues(document(text, entity))
+    assert len(issues) == 1 and "`Family` unit-scoped test" in issues[0]

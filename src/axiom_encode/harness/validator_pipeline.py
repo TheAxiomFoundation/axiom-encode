@@ -26426,16 +26426,18 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
-# Program names that contain a unit noun but name no unit.
+# Names of programs and of one kind of office that contain a unit noun but name no
+# unit. Illinois calls its local office a Family Community Resource Center.
 _UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
     r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
-    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b"
+    r"|\bfamily\s+(?:and\s+)?community\s+resource\s+centers?\b",
     flags=re.IGNORECASE,
 )
 
 
 def _mask_household_filing_statuses(text: str) -> str:
-    """Hide filing-status phrases and unit-noun program names.
+    """Hide filing-status phrases and unit-noun program and office names.
 
     The replacement keeps classification distances unchanged.
     """
