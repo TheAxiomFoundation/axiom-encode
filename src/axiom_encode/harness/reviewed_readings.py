@@ -523,6 +523,10 @@ def _parse(raw, seen):
             require(all(end <= a or b <= start for a, b in ranges))
             ranges.append((start, end))
             key = (*key, "no_amount")
+        elif (
+            extra == "answered_by" and row["answered_by"]["demand"] == "no_calculation"
+        ):
+            key = (*key, "no_calculation")
         require(key not in entries, "physical_start (a second entry for this place)")
         entries[key] = row
         registry._one_line(row["reason"], "reason")

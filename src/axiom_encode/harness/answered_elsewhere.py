@@ -5,14 +5,16 @@ at a printed number that another module applies. For these two the entry names t
 the other module. A line that ends in "if:" holds no fact either: the items of the list below
 it do. For this one the entry names the file's own rule for each item and the file's result.
 
-The entry stands for one exact place in one exact text. The check compares only that it asks
-about this very place, that no pair of this file fits the condition there, and
+The entry stands for one exact place in one exact text. For a condition no pair of this file
+may fit the words. For each demand the check asks
 
 * that the file imports the output for one of its rules, or for a number that a description
   names it;
 * or that one rule joins the rules of the items and holds no more, that nothing but a yes or
   no stands beside this list, and that cases show the result with none of the items met, with
-  each one alone and with all.
+  each one alone and with all;
+* or that no derived rule quoting the clause does arithmetic or calls a function;
+* or that a fact and a rule reading it quote an official's finding and cases show both answers.
 
 What the file does beyond that is for the reviewer of each version of the file. A note in the
 check's output names each entry that was used.
@@ -41,9 +43,13 @@ CHECK_ANSWERED_ELSEWHERE = declare_check(
     title="A reviewed entry says that this place has its answer elsewhere",
     requires="The entry's questions have written answers for this version of the file.",
     why=(
-        "The check asks here for a pair of cases, or for a case at a printed number, that"
-        " this file can't have. A reviewed entry names where the answer stands, and its"
-        " questions are for a reviewer of this file."
+        "A reviewed entry explains why this file can't give a pair of cases, a case at a"
+        " number or a calculation.\n\n"
+        "For `no_calculation`, a twice-weekly visit asks for no calculation. No derived"
+        " rule quoting the clause may do arithmetic or call a function in any version.\n\n"
+        "For `finding`, a librarian finds that a reader visits at least 15 days a month."
+        " Keep 15 as a parameter. A yes-or-no fact and a rule reading it quote the finding,"
+        " and cases give the rule's result with the fact both ways."
     ),
     fix=(
         "Answer each question under the entry's `reviewer_must_verify` and note the SHA-256"
@@ -91,6 +97,47 @@ _THERE = (
     " household and for the same month?"
 )
 _QUESTIONS = {
+    "no_calculation": (
+        _WRITTEN,
+        "Read the whole page first, with its headings, tables, notes and examples. Does this"
+        " clause, alone or together with another place on the page, tell somebody to work out"
+        " an amount, a number, a share, a date or a rounding? Leaving something out of a total,"
+        " adding it or taking a share of it is working out. Then the entry is wrong, unless"
+        " only an official does it, inside a finding that the file asks for as a yes or no."
+        " Say in one sentence what the clause does instead.",
+        "Which rules of the file quote words of this clause, and what does each of them do?"
+        " If none does, why does nothing of it belong in the file? Does one give an amount,"
+        " or compare an amount, a share or a count, that somebody has to work out first?"
+        " Then its fact says so in its description, and names the page that tells how."
+        " Does a rule that doesn't quote the clause work out something that belongs to it?",
+        "Write out every condition, person and period in the clause, and beside each the"
+        " file's own rule or fact for it. For each number, also one in words such as twice"
+        " or half: what does the file give just below, at and above it? Take each result"
+        " that the clause governs and work it out with all of these conditions met, with"
+        " each one alone met and with each one alone missing. Is each one right? Does one"
+        " turn on anything that the page doesn't name?" + _LEFT_OUT,
+        _DAYS,
+    ),
+    "finding": (
+        _WRITTEN,
+        "Who makes this finding, about whom and for which time? Quote the words. Does this"
+        " person's or office's yes settle the number, so that nobody else states a figure?"
+        " If the household, an employer or another page states it, the entry is wrong.",
+        "Does the fact {fact} ask for the whole finding: the same number with its unit,"
+        " the same person, the same period, and who finds it? Does yes mean that the"
+        " finding was made?",
+        "Does the file ask anywhere for the figure itself, or compare a stated figure"
+        " with this number? Then the entry doesn't fit the file.",
+        _RESULTS + " Work it out for every combination of the finding with the other"
+        " conditions on the page. Is each one right? Does one turn on anything that the"
+        " page doesn't name? What do the page's own words say"
+        " when nobody has made the finding yet, and what does the file give then?"
+        + _LEFT_OUT,
+        "Which rules read the fact, also through a rule that hands it on, and what does"
+        " each do with it? Is each of them right by itself, also where the last result"
+        " doesn't show it? Does one that should read it not do so?",
+        _DAYS,
+    ),
     "pair": (
         _WRITTEN,
         _THERE,
@@ -151,7 +198,20 @@ def _items(by):
 def questions(row):
     """What the reviewer has to answer, in these words."""
     by = row["answered_by"]
-    if by["demand"] == "opening":
+    if by["demand"] == "no_calculation":
+        words = {
+            "other": "",
+            "these": "the clause",
+            "this": "the clause's conditions met",
+        }
+    elif by["demand"] == "finding":
+        words = {
+            "other": "",
+            "these": "the finding",
+            "this": "the finding made",
+            "fact": by["fact"],
+        }
+    elif by["demand"] == "opening":
         words = {"items": _items(by), "join": by["join"], "result": by["result"]}
         words |= {"cases": _CASES[by["join"]], "other": "", "this": "the list met"}
         words |= {"met": "holds" if by["effect"] == "raises" else "doesn't hold"}
@@ -192,7 +252,7 @@ def _module_at(path, field):
 
 
 def valid(row):
-    """One output of another module, or a rule of this one for each item and a result.
+    """Check the fields specific to this demand.
 
     An error names the first field that isn't right.
     """
@@ -201,6 +261,16 @@ def valid(row):
         return False
     own, demand = f"{_module_at(cite, 'citation_path')}#", by.get("demand")
     _right(isinstance(demand, str) and demand in _QUESTIONS, "demand")
+    if demand in ("no_calculation", "finding"):
+        fields = (
+            {"demand"} if demand == "no_calculation" else {"demand", "fact", "words"}
+        )
+        if different := by.keys() ^ fields:
+            raise ValueError(f"`answered_by.{min(different)}`")
+        if demand == "finding":
+            _right(isinstance(by["fact"], str) and _is_name(by["fact"]), "fact")
+            _right(isinstance(by["words"], str) and by["words"].strip(), "words")
+        return True
     if demand == "opening":
         if by.keys() != _LIST:
             raise ValueError(
@@ -573,14 +643,100 @@ def _imports(row, payload):
     )
 
 
+def _no_calculation(row, text, rules):
+    """Check every version, even when only another version quotes the clause."""
+    from . import reviewed_readings as rr
+
+    derived = {
+        i: rule for i, rule in enumerate(rules) if rule.get("kind") != "parameter"
+    }
+    for index in rr.quoting(row, text, derived):
+        if not _is_dated(derived[index]) or not derived[index].get("versions"):
+            return False
+        for tokens in _tokens(derived[index]):
+            for (kind, word), (after, _) in zip(tokens, tokens[1:]):
+                if word in {"+", "-", "*", "/", "%"} or (
+                    kind == "IDENT" and after == "LPAREN"
+                ):
+                    return False
+    return True
+
+
+def _finding(row, text, payload, cases):
+    """The official's words, one fact, and cases giving a reader's result both ways."""
+    from . import reviewed_readings as rr
+    from . import source_completeness as sc
+
+    by = row["answered_by"]
+    name, words = by["fact"], by["words"]
+    locations = rr.places(text, words)
+    start, end = rr.span(row)
+    if len(locations) != 1 or not (locations[0][0] <= start and end <= locations[0][1]):
+        return False
+    # places advances past each quote. A second copy can overlap the first.
+    first, last = locations[0]
+    if last - first > 1 and rr.places(text[first + 1 :], words):
+        return False
+    facts = [item for item in payload.get("inputs") or () if item["name"] == name]
+    rules = {rule["name"]: rule for rule in payload["rules"]}
+    if (
+        len(facts) != 1
+        or facts[0].get("dtype") not in ("Boolean", "Judgment")
+        or name in rules
+        or any(item.rpartition("#")[2] == name for item in payload.get("imports") or ())
+        or not rr.places(facts[0].get("description", ""), words)
+    ):
+        return False
+
+    module = _module(row["citation_path"])
+    for result, rule in rules.items():
+        if not any(
+            rr.places(quote, words) for _, quote in sc._rule_source_excerpts(rule)
+        ) or not _reads(rule, name):
+            continue
+        seen = {True: [], False: []}
+        for case in cases:
+            try:
+                flat = sc._sole_row_witness_case(case, rule, rules)
+                given = flat if flat is not None else case
+                if given.get("tables") and flat is None:
+                    continue
+                outputs = given["output"]
+                if not isinstance(outputs, dict):
+                    continue
+                value = outputs.get(f"{module}#{result}", outputs.get(result))
+                if value is None:
+                    continue
+                answer = _fact(given, name, module)
+                if any(other != value for other in seen[not answer]):
+                    return True
+                seen[answer].append(value)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+    return False
+
+
 def shown(row, text, payload, cases):
-    """Whether the file imports or names the output, or its cases show the list.
+    """Whether the file meets the entry at its place.
 
     Two cases that contradict each other raise ``Contradiction``, a ``ValueError``.
     """
+    from .proof_validator import rule_proof_atoms
+
+    rules, demand = payload["rules"], row["answered_by"]["demand"]
+    if demand in ("no_calculation", "finding") and any(
+        isinstance(source := atom.get("source"), dict) and "quote" in source
+        for rule in rules
+        if rule.get("kind") != "parameter"
+        for atom in rule_proof_atoms(rule)
+    ):
+        return False
+    if demand == "no_calculation":
+        return _no_calculation(row, text, rules)
+    if demand == "finding":
+        return _finding(row, text, payload, cases)
     if in_definitions(row, text):
         return False
-    rules, demand = payload["rules"], row["answered_by"]["demand"]
     if demand == "opening":
         return bare(row["text"]) and _worked_out(row, payload, cases)
     if demand == "pair":
@@ -592,6 +748,24 @@ def steps(row):
     """What would meet the entry, for the finding on its place."""
     by = row["answered_by"]
     fits = " The entry counts only if no pair of cases of this file fits these words."
+    excerpts = (
+        " In every proof of a rule other than a parameter, give the words under"
+        " `excerpt`, never `quote`."
+    )
+    if by["demand"] == "no_calculation":
+        return (
+            f" For `{row['text']}`, each `derived` or `derived_relation` rule that quotes"
+            " words of the clause must give its formulas in dated versions. Each formula"
+            f" must be readable, without arithmetic or a function call.{excerpts}"
+        )
+    if by["demand"] == "finding":
+        return (
+            f" Keep `{row['text']}` as a parameter and declare `{by['fact']}` once in `inputs`"
+            " as Boolean or Judgment, with no rule or import of that name."
+            f" Quote `{by['words']}` (once on the page, around this number) in its description"
+            " and in the proof of a rule that reads it. Give different results for the same"
+            f" rule in two cases, one with the fact `true` and one with it `false`.{excerpts}"
+        )
     if by["demand"] == "opening":
         return (
             f" For `{row['text']}`, join these rules by `{by['join']}` in one rule that holds"
@@ -680,6 +854,10 @@ class Places:
 
 def _where(row):
     by = row["answered_by"]
+    if by["demand"] == "no_calculation":
+        return "the clause, which gives this file nothing to calculate"
+    if by["demand"] == "finding":
+        return f"the fact `{by['fact']}`, which an official finds"
     if by["demand"] != "opening":
         return address(row)
     met = f"when met, it {by['effect']} {by['result']}"

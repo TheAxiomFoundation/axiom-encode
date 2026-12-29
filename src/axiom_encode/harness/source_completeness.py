@@ -34587,6 +34587,9 @@ def _companion_test_issues(
             )
         )
 
+    answered_clauses = answered_elsewhere.Places(
+        readings, "no_calculation", unmet=unmet_readings
+    )
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -34652,6 +34655,8 @@ def _companion_test_issues(
                 formula_output_binding_details[branch] = source_binding_detail
             if absorbed_demand_sink is not None:
                 absorbed_demand_sink.append((branch, None))
+            continue
+        if answered_clauses.frees((branch.start, branch.end), branch):
             continue
         source_excerpt = _bounded_source_feedback_excerpt(branch.text)
         source_location = f"characters {branch.start}:{branch.end}"
@@ -34741,7 +34746,7 @@ def _companion_test_issues(
                 f"{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
-                "paragraph number.",
+                "paragraph number." + answered_clauses.advice([branch]),
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
@@ -34752,6 +34757,7 @@ def _companion_test_issues(
             )
         )
 
+    issues.extend(answered_clauses.notes())
     boundary_branches = _active_or_root_source_branches(
         source_text,
         branches=branches,
@@ -34768,7 +34774,7 @@ def _companion_test_issues(
         )
     )
     answered_numbers = answered_elsewhere.Places(
-        readings, "case_at_number", unmet=unmet_readings
+        readings, "case_at_number", "finding", unmet=unmet_readings
     )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
