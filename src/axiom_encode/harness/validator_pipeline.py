@@ -26517,9 +26517,11 @@ def _mask_family_expense_table_instruction(text: str) -> str:
 
 
 # In New Zealand's Income Tax Act 2007 "family" can be part of a name: "a person's
-# family scheme income", "the family tax credit". It doesn't say whom a rule is for.
+# family scheme income", "the family tax credit", "a person's family scheme activity".
+# It doesn't say whom a rule is for.
 _NZ_FAMILY_NAME_PATTERN = re.compile(
-    r"\bfamily(?=\s+(?:scheme\s+income|tax\s+credits?)\b)", re.IGNORECASE
+    r"\bfamily(?=\s+(?:scheme\s+(?:income|activity|activities)|tax\s+credits?)\b)",
+    re.IGNORECASE,
 )
 
 

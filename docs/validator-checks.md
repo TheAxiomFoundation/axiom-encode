@@ -2011,9 +2011,10 @@ A formula that takes the number of days as an input is unchanged.
 ## Names that hold "family"
 
 The source scope check reads whom a rule is for from its proof excerpts. In New
-Zealand's Income Tax Act 2007, "family scheme income" and "family tax credit" are
-names. When a rule about a person cites a `nz/` path, an excerpt that is about a
-unit is read again without "family" in these two names. If it is still about a unit,
+Zealand's Income Tax Act 2007, "family scheme income", "family tax credit" and
+"family scheme activity" are names. When a rule about a person cites a `nz/` path,
+the check reads an excerpt about a unit again without "family" in these names.
+If the excerpt is still about a unit,
 nothing changes: "the household is eligible for the family tax credit" is about a
 household. If not, the excerpt counts as unclear, never as one about a person. That
 includes "the family scheme income of the household", since "the scheme income of the
