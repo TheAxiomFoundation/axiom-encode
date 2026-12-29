@@ -495,6 +495,51 @@ def test_the_level_that_holds_both_items_covers_the_quote(gap):
     assert not cites("(B) new.", f"{CITE}(c)(1)(i)", **where)
 
 
+@pytest.mark.parametrize("gap", GAPS)
+@pytest.mark.parametrize("more", [", introductory text", ", first sentence", ", (iii)"])
+def test_an_item_that_can_begin_elsewhere_in_its_list_stays_refused(gap, more):
+    # The boat is (c)(2)(i)(A)(1)(ii), and (c)(2)(ii) begins in the line of (B).
+    text = printed(
+        "(2) Costs:",
+        "(i) rent:",
+        "(A) a house:",
+        "(1)(i) a car;",
+        "(ii) a boat;",
+        f"(B) a wage{gap}(ii) a tip;",
+        "(iii) a gift.",
+    )
+    where = {"text": text, "unit": f"{SECTION}/c/2"}
+    assert not cites("(ii) a boat;", f"{CITE}(c)(2)(ii){more}", **where)
+    clean = where | {"text": text.replace(f"{gap}(ii) a tip", "")}
+    assert cites("(iii) a gift.", f"{CITE}(c)(2)(iii)", **clean)
+
+
+@pytest.mark.parametrize("gap", GAPS)
+def test_a_level_above_the_item_that_can_begin_elsewhere_stays_refused(gap):
+    lines = ["(2) a tip:", "(i) wet;", "(ii) dry."]
+    text = printed("(c) Gains:", f"(1) pay{gap}(2)(i)(A)(1) a fee;", *lines)
+    where = {"text": text, "unit": f"{SECTION}/c"}
+    assert not cites("(ii) dry.", f"{CITE}(c)(2)(ii)", **where)
+    assert cites(
+        "(ii) dry.",
+        f"{CITE}(c)(2)(ii)",
+        **where | {"text": text.replace("(2)(i)(A)(1) a", "a")},
+    )
+
+
+def test_the_same_label_in_another_list_is_no_other_place():
+    lines = ("(1) pay:", "(i) x, or (ii) y;", "(2) tip:", "(i) a;", "(ii) b.")
+    text = printed("(c) Gains:", *lines)
+    where = {"text": text, "unit": f"{SECTION}/c"}
+    assert cites("(ii) b.", f"{CITE}(c)(2)(ii), first sentence", **where)
+
+
+def test_a_quote_up_to_an_inline_item_does_not_hold_it():
+    text = printed("(1) Gains:", "(i) A house—(A) old;", "(B) new.", "(ii) Hut.")
+    where = {"text": text, "unit": f"{SECTION}/c/1"}
+    assert cites("(i) A house—", f"{CITE}(c)(1)(i), introductory text", **where)
+
+
 def test_the_same_label_at_a_deeper_level_is_not_the_next_item():
     lines = ["(1) Gains:", "(i) A car:", "(A) old:", "(1) lent:", "(i) paid;"]
     lines += ["(ii) free.", "(2) kept.", "(B) new.", "(ii) A hut.", "(iii) A boat."]
@@ -549,13 +594,14 @@ def test_where_the_next_label_counts(unit, lines, quote, tail, accepted):
     [
         ("paragraph (ii)", True),
         ("paragraphs (ii) and (iv)", True),
-        ("(i) and (ii) of this section", True),
-        ("(i) or (ii)(A) of this\nsection", True),
+        ("(ii)(A) of\nthis\nsection", True),
         # The label could begin the next item here.
         ("paragraph (iv), or (ii)", False),
         ("(iv) of this section, or (ii)", False),
         ("this paragraph (ii)", False),
         ("a part (ii)", False),
+        # "(i)" is the item's own label here, and "of this section" stands later.
+        ("(i) and (ii) of this section", False),
         ("a subparagraph, (ii)", False),
         ("(ii) of this kind", False),
         ("(ii) for a part of this section", False),

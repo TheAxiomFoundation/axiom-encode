@@ -227,7 +227,21 @@ class _Reading:
             not is_lone
             and bool(self.spans(item))
             and not self.can_follow_an_unread_item(item)
+            and not self.can_begin_elsewhere(item)
         )
+
+    def can_begin_elsewhere(self, item: Chain) -> bool:
+        """Tell whether the item, or a level above it, can begin unseen elsewhere.
+
+        In "(1)(i) a car; / (ii) a boat; / (B) a hut, or (ii) a tip" the outline can
+        take the boat for the clause that begins in the last line.
+        """
+
+        for depth in range(len(self.unit), len(item)):
+            above = self.spans(item[:depth]) or [(0, len(self.text))]
+            if self.prints_unread(item[depth], *above[-1]):
+                return True
+        return False
 
     def hides_the_next_item(self, chain: Chain, end: int) -> bool:
         """Tell whether ``chain`` or a level above it can end unseen before ``end``.
