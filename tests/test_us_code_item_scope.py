@@ -157,6 +157,7 @@ def test_a_quote_that_opens_inside_an_item_says_nothing():
     ("before", "after"),
     [
         ("in a case where (i) the State agrees:", ""),
+        ("in a case where (i) the State agrees;", ""),
         ("either:", "(II) another;"),
         ("either:", "or (II) another."),
         ("either (I) or (II);", ""),

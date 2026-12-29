@@ -173,6 +173,7 @@ def test_a_numeral_at_the_level_of_the_subclauses_stays_refused(label):
     [
         # A clause inside the line of the item before, and a longer numeral after it.
         ("in a case where (i) the State elects this option:", ""),
+        ("in a case where (i) the State elects this option;", ""),
         ("either:", "(II) subclause two."),
         ("either:", "or (II) subclause two."),
         ("either (I) or (II);", ""),
