@@ -218,36 +218,27 @@ class _Reading:
         is_lone = item[-1] in _ROMAN and not any(
             path[:-1] == item[:-1] and path != item for _, path in self.outline.openings
         )
-        return not is_lone and bool(self.spans(item))
+        return (
+            not is_lone
+            and bool(self.spans(item))
+            and not self.can_follow_an_unread_item(item, self.begins[item])
+        )
 
-    def hides_the_next_item(self, chain: Chain, place: Span) -> bool:
-        """Tell whether plain text up to ``place`` can end ``chain`` or a level above it.
+    def hides_the_next_item(self, chain: Chain, end: int) -> bool:
+        """Tell whether ``chain`` or a level above it can end unseen before ``end``.
 
-        The outline sees no item after "or" or a comma: in "(i) A house, or (ii) a car,
-        if:" the list that comes next belongs to (ii). So the label after each level
-        must not stand as plain text between the start of that level and the end of
-        ``place``. The unit itself is always read this way. The label in "paragraph
-        (ii)" and in "(ii) of this section" begins no item.
+        In "(i) A house, or (ii) a car, if:" the list that comes next belongs to (ii).
+        So the label after each level must not stand as plain text between the start of
+        that level and ``end``. The unit itself is always read this way.
         """
 
         chain = max(self.unit, chain, key=len)
-        _, end = place
-        read = {start for start, _ in self.outline.openings}
-        begins = {path: start for start, path in self.outline.openings}
         for depth in range(max(len(self.unit), 1), len(chain) + 1):
             order, label = _LEVELS[depth - 1], chain[depth - 1]
             if label not in order[:-1]:
                 return True
-            following = re.compile(
-                r"(?<![\w)])(?<!paragraph\s)(?<!paragraphs\s)"
-                rf"\({order[order.index(label) + 1]}\)"
-                rf"(?!(?:{_LABEL})*\s+of\s+this\s+section\b)"
-            )
-            start = begins.get(chain[:depth], 0)
-            if any(
-                match.start() not in read
-                for match in following.finditer(self.text, start, end)
-            ):
+            start = self.begins.get(chain[:depth], 0)
+            if self.prints_unread(order[order.index(label) + 1], start, end):
                 return True
         return False
 
@@ -407,13 +398,16 @@ def _stands_in_a_cited_provision(reading: _Reading, place: Span) -> bool:
         items.insert(0, reading.unit)
     elif not printed or printed[0][0] != first or not all(map(reading.proves, items)):
         return False
-    if not all(_is_under(item, reading.unit) for item in items):
+    if not _is_under(items[0], reading.unit):
         return False
+    below = _LEVELS[len(items[0]) : len(items[0]) + 1]
+    prints_a_list = any(reading.prints_unread(level[0], first, last) for level in below)
     for cited in reading.cited:
         is_opening_line = (
             cited.chain == items[0]
             and one_line
             and len(items) == 1
+            and not prints_a_list
             and (not cited.part or _OPENING.search(cited.part) is not None)
         )
         is_inside = (
@@ -425,7 +419,7 @@ def _stands_in_a_cited_provision(reading: _Reading, place: Span) -> bool:
             )
         )
         if (is_opening_line or is_inside) and not reading.hides_the_next_item(
-            cited.chain, place
+            cited.chain, last
         ):
             return True
     return False

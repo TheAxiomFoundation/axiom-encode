@@ -249,6 +249,13 @@ def test_text_after_the_end_of_the_unit_is_not_in_the_unit(tail):
     assert not cites(where["text"], CITE + tail, **where)
 
 
+def test_an_item_under_the_paragraph_after_the_unit_is_not_in_the_unit():
+    text = printed("(a) Income:", "(1) pay;", "(2) tips.", "(b) Costs:", "(1) rent.")
+    where = {"text": text, "unit": f"{SECTION}/a"}
+    assert cites("(1) pay;", CITE, **where)
+    assert not cites("(1) rent.", CITE, **where)
+
+
 def test_a_part_of_the_unit_or_of_a_level_above_it_is_not_the_unit():
     where = {"text": CLAUSE, "unit": f"{SECTION}/c/3/i"}
     opening = "(i) The agency counts the income, but not the income of:"
@@ -367,6 +374,64 @@ def test_a_list_longer_than_the_known_labels_stays_refused():
     # The label after (99) isn't known, so its end could stand unseen in the quote.
     assert not cites(lines[98], f"{CITE}(a)(99)", **where)
     assert not cites(lines[99], f"{CITE}(a)(100)", **where)
+
+
+GAPS = [", or ", " or ", ", and ", ", ", "\n", ". ", "; ", ": ", "; or ", " ", "—"]
+
+
+@pytest.mark.parametrize("gap", GAPS)
+def test_the_next_item_of_a_list_above_is_not_under_the_item_before_it(gap):
+    # Because (3) follows, the outline takes (2) for an item under (C).
+    lines = ["(c) Gains:", "(1) Pay:", "(i) wages, if:", "(A) old;", "(B) new;"]
+    lines += [f"(C) lent{gap}(2) Costs, if:", "(i) rent;", "(ii) gas.", "(3) Tips."]
+    where = {"text": printed(*lines), "unit": f"{SECTION}/c"}
+    for item in ("(c)(1)(i)(C)", "(c)(1)(i)", "(c)(1)"):
+        assert not cites(lines[5], CITE + item, **where)
+        assert not cites("(ii) gas.", CITE + item, **where)
+        assert not cites("(3) Tips.", CITE + item, **where)
+    # With a line break in it, the outline proves no end of (B).
+    accepted = gap != "\n"
+    assert cites("(B) new;", f"{CITE}(c)(1)(i)(B)", **where) == accepted
+
+
+@pytest.mark.parametrize("gap", GAPS)
+@pytest.mark.parametrize("more", ["(B) It is new.", ""])
+@pytest.mark.parametrize(
+    "part",
+    [", introductory text", ", first sentence", ", including (B)", ", (c)(1)(ii)(C)"],
+)
+def test_an_unseen_item_on_the_opening_line_is_not_the_opening(gap, more, part):
+    line = f"(ii) Status{gap}(A) It is old."
+    text = printed(
+        "(1) Gains:",
+        "(i) Rent.",
+        f"{line} {more}",
+        "(C) It is lent." if more else "(B) New.\n\n(C) It is lent.",
+        "(iii) A car.",
+    )
+    where = {"text": text, "unit": f"{SECTION}/c/1"}
+    source = f"{CITE}(c)(1)(ii)"
+    assert not cites(line, source + part, **where)
+    assert cites("(ii) Status", source + part, **where)
+
+
+def test_a_reference_on_the_opening_line_is_part_of_the_opening():
+    line = "(ii) Status under paragraph (A), if:"
+    lines = ["(1) Gains:", "(i) Rent.", line, "(A) old;", "(B) new.", "(iii) A car."]
+    text = printed(*lines)
+    where = {"text": text, "unit": f"{SECTION}/c/1"}
+    assert cites(line, f"{CITE}(c)(1)(ii), introductory text", **where)
+    where["text"] = text.replace("Rent.", "Rent under (A).").replace(line, "(ii) If:")
+    assert cites("(ii) If:", f"{CITE}(c)(1)(ii), introductory text", **where)
+
+
+def test_an_item_that_can_go_on_a_list_inside_a_line_stays_refused():
+    lines = ["(1) Pay:", "(i) rent.", "(ii) costs:", "(A) gas:", "(1) old:"]
+    lines += ["(i) a hut, and (ii) a car;", "(iii) a boat.", "(iv) Tips."]
+    where = {"text": printed(*lines), "unit": f"{SECTION}/c/1"}
+    assert not cites("(iii) a boat.", f"{CITE}(c)(1)(iii)", **where)
+    where["text"] = where["text"].replace("(ii) a car", "a car")
+    assert cites("(iii) a boat.", f"{CITE}(c)(1)(iii)", **where)
 
 
 UNSEEN = [", or ", " or ", ", and ", ", "]
