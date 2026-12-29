@@ -1,0 +1,1 @@
+The reviewer now reads which cases a limit of another block, paragraph or page governs. It refuses a module that lets such a limit change the unit's result in a case that the limit does not govern, with a quote and one concrete case.

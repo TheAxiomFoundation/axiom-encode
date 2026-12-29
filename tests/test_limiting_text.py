@@ -726,6 +726,30 @@ def test_a_missed_limit_blocks_only_with_a_quote_and_a_case(tmp_path):
     assert "a duty of staff (what to ask for, record or send)" in blocking
 
 
+def test_a_limit_outside_its_own_cases_blocks_with_a_quote_and_a_case(tmp_path):
+    """Known bad: a condition for some cases was required of every case."""
+
+    line = "- Cases of a limit: "
+    above = sc.SurroundingContext(ancestors=(sc.AncestorText("a", ("Text.",)),))
+    page = sc.SurroundingContext(page_blocks=(sc.PageBlock("a", "", "Text.", False),))
+    beside = _context(tmp_path, _section(SECTION, PARAGRAPHS), UNIT_PATH)
+    for marked in (False, True):
+        given = [sc.reviewer_guidance(c, marked=marked) for c in (above, page, beside)]
+        # The text above a unit governs the unit, so it gets no such question.
+        assert [text.count(line) for text in given] == [0, 1, 1]
+    guidance = sc.reviewer_guidance(beside)
+    for words in (
+        "ALSO BLOCKING: the RuleSpec lets a part change the slice's result in a case",
+        "must quote the words of the part that show what it covers",
+        "one concrete case outside it with the result by the slice and the result by",
+        "the input has the value that leaves the slice's result unchanged where the",
+        "or the part can also be read to govern the case",
+    ):
+        assert words in guidance
+    # The question is the reviewer's; the encoder input stays as it is.
+    assert line not in sc.encoder_guidance(beside)
+
+
 def test_the_encoder_refers_to_a_limit_and_does_not_restate_it(tmp_path):
     """Known bad: "names the real fact, never the paragraph" gave copies of the rule."""
 
