@@ -322,6 +322,15 @@ def test_every_other_record_refuses(tmp_path, form, on_the_way):
     assert _verdict(tmp_path, page, modules) == NOT_VERIFIABLE
 
 
+@pytest.mark.parametrize("field", ["target", "value", "basis"])
+def test_an_address_without_a_jurisdiction_refuses_beside_good_ones(tmp_path, field):
+    """A file stands there, in the page's own State, and the others are addresses."""
+
+    own = SETS["value"].partition(":")[2]
+    fields = {**SETS, field: f"{{delegation: '{own}'}}" if field == "basis" else own}
+    assert _verdict(tmp_path, modules={A_FILE: _state(**fields)}) == NOT_VERIFIABLE
+
+
 @pytest.mark.parametrize("authority", ["federal", "state"])
 @pytest.mark.parametrize("kind", ["restates", "delegates"])
 def test_the_authority_names_no_text(tmp_path, kind, authority):
