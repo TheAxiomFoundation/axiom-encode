@@ -460,7 +460,7 @@
       "severity": "important",
       "site": "axiom_encode/harness/answered_elsewhere.py:notes",
       "title": "A reviewed entry says that this place has its answer elsewhere",
-      "why": "The check asks here for a pair of cases, or for a case at a printed number, that this file can't have. A reviewed entry names where the answer stands, and its questions are for a reviewer of this file."
+      "why": "A reviewed entry explains why this file can't give a pair of cases, a case at a number or a calculation.\n\nFor `no_calculation`, a twice-weekly visit asks for no calculation. No derived rule quoting the clause may do arithmetic or call a function in any version.\n\nFor `finding`, a librarian finds that a reader visits at least 15 days a month. Keep 15 as a parameter. A yes-or-no fact and a rule reading it quote the finding, and cases give the rule's result with the fact both ways."
     },
     {
       "category": "complete-source-unit:tests",

@@ -1650,3 +1650,407 @@ def test_the_entry_for_a_list_holds_every_question():
         kept = questions[:left_out] + questions[left_out + 1 :]
         with pytest.raises(ValueError):
             rr.parse(json.dumps(opening() | {"reviewer_must_verify": kept}))
+
+
+CLAUSE = "The fee is twice the cost."
+WORDS = "the librarian finds that the reader visits at least 15 days a month"
+VISITS = f"A reader qualifies if {WORDS}."
+FACT = "visits_confirmed"
+FINDING = {"demand": "finding", "fact": FACT, "words": WORDS}
+NO_CALCULATION = {"demand": "no_calculation"}
+
+
+def local_entry(law, text, by):
+    row = entry(text, law, answered_by=by)
+    row["reviewer_must_verify"] = answered_elsewhere.questions(row)
+    return row
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """Read the two demands and the notes from the whole check."""
+    replay = pairs.replay_case
+
+    def run(law, entries, rules, cases, edit=None, rows=False):
+        lines = "\n".join(map(json.dumps, entries))
+        monkeypatch.setattr(rr, "load", lambda: rr.parse(lines))
+        reports = []
+
+        def read(made):
+            payload = yaml.safe_load(made.candidate)
+            for item in payload["inputs"]:
+                if item["name"] == FACT:
+                    item["description"] = WORDS.replace("visits at", "visits\n at")
+            given = yaml.safe_load(made.tests)
+            if edit:
+                edit(payload, given)
+            made = dataclasses.replace(
+                made, candidate=yaml.safe_dump(payload), tests=yaml.safe_dump(given)
+            )
+            reports.append(replay(as_rows(made) if rows else made))
+            return reports[-1]
+
+        monkeypatch.setattr(pairs, "replay_case", read)
+        pair_finding(law, rules, cases)
+        (report,) = reports
+        return report["issues"], used_entries(report)
+
+    return run
+
+
+def visits(answers, entries, law=VISITS, **options):
+    rules = {"qualifies": FACT, "visit_limit": "15"}
+    cases = [("2021", {FACT: yes}, {"qualifies": yes}) for yes in (True, False)]
+    issues, notes = answers(law, entries, rules, cases, **options)
+    return [issue for issue in issues if "source-stated boundary input" in issue], notes
+
+
+@pytest.mark.parametrize("rows", [False, True])
+def test_an_official_finds_the_number(answers, rows):
+    row = local_entry(VISITS, "15", FINDING)
+    (asked,), notes = visits(answers, [], rows=rows)
+    assert "=15" in asked and not notes
+    asked, (note,) = visits(answers, [by_digest(row)], rows=rows)
+    assert not asked
+    assert f"answered by the fact `{FACT}`, which an official finds" in note
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "unique",
+        "inside",
+        "declared",
+        "once",
+        "type",
+        "rule",
+        "import",
+        "description",
+        "reads",
+        "proof",
+        "same_rule",
+        "true",
+        "false",
+        "result",
+        "boolean",
+    ],
+)
+def test_the_file_needs_the_whole_finding_and_both_answers(
+    answers, missing, monkeypatch
+):
+    law = VISITS
+    if missing == "unique":
+        law += f" Again {WORDS}."
+    if missing == "inside":
+        law += " The library waives a fine of more than 15 dollars."
+    row = local_entry(law, "15", FINDING)
+    row["physical_start"] = law.rindex("15") if missing == "inside" else law.index("15")
+
+    if missing == "rule":
+        # The declaration check stops a collision before the entry is read.
+        # Present it at the entry itself so the boundary still asks for advice.
+        shown = answered_elsewhere.shown
+
+        def collision(row, text, payload, cases):
+            reader, limit = payload["rules"]
+            return shown(
+                row, text, payload | {"rules": [reader, limit | {"name": FACT}]}, cases
+            )
+
+        monkeypatch.setattr(answered_elsewhere, "shown", collision)
+
+    def edit(payload, cases):
+        facts = payload["inputs"]
+        reader = payload["rules"][0]
+        if missing == "declared":
+            facts.clear()
+        elif missing == "once":
+            facts.append(facts[0].copy())
+        elif missing == "type":
+            facts[0]["dtype"] = "Money"
+        elif missing == "import":
+            payload["imports"] = [f"{OTHER}#{FACT}"]
+        elif missing == "description":
+            facts[0]["description"] = WORDS[:-1]
+        elif missing in ("reads", "same_rule"):
+            reader["versions"][0]["formula"] = f"members.{FACT}"
+            if missing == "same_rule":
+                payload["rules"].append(
+                    pairs._rule(
+                        "reads_only",
+                        [("2020-01-01", FACT, "A reader")],
+                        True,
+                        CITATION,
+                        (),
+                        CITATION,
+                    )
+                )
+                for case in cases:
+                    case["output"][f"{OWN}#reads_only"] = "holds"
+        elif missing == "proof":
+            reader["metadata"]["proof"]["atoms"][0]["source"]["excerpt"] = WORDS[:-1]
+        elif missing in ("true", "false"):
+            cases.pop(int(missing == "false"))
+        elif missing == "result":
+            cases[0]["output"] = {f"{OWN}#visit_limit": 15}
+        elif missing == "boolean":
+            cases[0]["input"][f"{OWN}#input.{FACT}"] = "true"
+
+    (asked,), notes = visits(answers, [row], law, edit=edit)
+    assert not notes and asked.endswith(answered_elsewhere.steps(row))
+    assert "parameter" in asked and FACT in asked
+
+
+CLAIM = "The twice-weekly reading group may use the hall."
+OTHER_CLAIM = "The twice-weekly writing group may use the desk."
+
+
+def clauses(answers, entries, law=CLAIM, formula="cost", **options):
+    rules = {"fee": formula, "limit": "1 + 1"}
+    cases = [("2021", {"cost": 4}, {"fee": 4})]
+    issues, notes = answers(law, entries, rules, cases, **options)
+    return [issue for issue in issues if "demonstrate formula branch" in issue], notes
+
+
+def test_the_clause_gives_nothing_to_calculate(answers):
+    row = local_entry(CLAIM, CLAIM, NO_CALCULATION)
+    (asked,), notes = clauses(answers, [])
+    assert CLAIM in asked and not notes
+    asked, (note,) = clauses(answers, [by_digest(row)])
+    assert not asked
+    assert "answered by the clause, which gives this file nothing to calculate" in note
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "cost + 1",
+        "cost - 1",
+        "cost * 3",
+        "cost / 2",
+        "cost % 2",
+        "abs(cost)",
+        "cost @",
+        "older",
+    ],
+)
+def test_every_version_quoting_the_clause_needs_a_readable_formula_without_a_calculation(
+    answers, formula
+):
+    row = local_entry(CLAIM, CLAIM, NO_CALCULATION)
+    if formula == "older":
+        formula = [
+            ("2019-01-01", "cost + 1", "reading group"),
+            ("2020-01-01", "cost", CLAIM),
+        ]
+    (asked,), notes = clauses(answers, [row], formula=formula)
+    assert not notes and asked.endswith(answered_elsewhere.steps(row))
+    assert "without arithmetic or a function call" in asked
+
+
+def test_the_other_clause_keeps_its_demand(answers):
+    law = f"{CLAIM} {OTHER_CLAIM}"
+    row = local_entry(law, CLAIM, NO_CALCULATION)
+    before, _ = clauses(answers, [], law)
+    after, (note,) = clauses(answers, [row], law)
+    assert len(before) == 2 and after == [before[1]] and CLAIM in note
+
+
+def test_the_cases_go_to_the_same_clauses(answers, monkeypatch):
+    from axiom_encode.harness import source_completeness as sc
+
+    law = f"{CLAIM} {CLAUSE}"
+    row = local_entry(law, CLAIM, NO_CALCULATION)
+    rules = {
+        "visits": [("2020-01-01", "cost", CLAIM)],
+        "fee": [("2020-01-01", "2 * cost", CLAUSE)],
+    }
+    cases = [("2021", {"cost": 4}, {"visits": 4, "fee": 8})]
+    assign = sc._unwitnessed_formula_branches
+    shared = []
+
+    def record(branches, **kwargs):
+        shared.append([(b.start, b.end) for b in branches])
+        return assign(branches, **kwargs)
+
+    monkeypatch.setattr(sc, "_unwitnessed_formula_branches", record)
+    before, _ = answers(law, [], rules, cases)
+    after, (note,) = answers(law, [row], rules, cases)
+    assert len(shared) == 2 and len(shared[0]) == 2 and shared[0] == shared[1]
+    assert CLAIM in note
+    assert (
+        [i for i in before if "formula branch" in i and CLAIM not in i]
+        == [i for i in after if "formula branch" in i]
+        == []
+    )
+
+
+@pytest.mark.parametrize("by", [NO_CALCULATION, FINDING])
+def test_a_character_outside_the_place_changes_nothing(answers, by):
+    law, text, read = (
+        (CLAIM, CLAIM, clauses) if by == NO_CALCULATION else (VISITS, "15", visits)
+    )
+    row = local_entry(law, text, by)
+    before = read(answers, [])
+    for change in (
+        {"physical_start": row["physical_start"] + 1},
+        {"text": text[:-1]},
+        {"text": text[:-1] + "x"},
+    ):
+        assert read(answers, [row | change]) == before
+
+
+def test_one_finding_leaves_the_other_numbers(answers):
+    law = (
+        VISITS[:-1]
+        + " and pays more than $30. The library waives a fine of more than 15 dollars."
+    )
+    row = local_entry(law, "15", FINDING)
+    (asked,), (note,) = visits(answers, [row], law)
+    assert "=30" in asked and "=15" in asked and FACT in note
+
+
+@pytest.mark.parametrize("by", [NO_CALCULATION, FINDING])
+def test_the_entry_names_only_its_fields(by):
+    row = local_entry(VISITS, "15", by)
+    for key in by:
+        missing = {k: v for k, v in by.items() if k != key}
+        for changed in (missing, by | {key: ""}):
+            assert named(row | {"answered_by": changed}) == f"answered_by.{key}"
+    assert named(row | {"answered_by": by | {"other": 1}}) == "answered_by.other"
+
+
+def test_a_condition_and_a_clause_begin_at_the_same_letter():
+    law = "A reader qualifies if the town has picked the twice-weekly story."
+    rows = [entry(law, law), local_entry(law, law, NO_CALCULATION)]
+    assert list(rr.parse("\n".join(map(json.dumps, rows)))) == rows
+
+
+@pytest.mark.parametrize("by", [NO_CALCULATION, FINDING])
+def test_the_reviewer_has_every_question_about_this_place(by):
+    row = local_entry(VISITS, "15", by)
+    questions = row["reviewer_must_verify"]
+    written = answered_elsewhere._WRITTEN.format(other="")
+    days = answered_elsewhere._DAYS
+    left = answered_elsewhere._LEFT_OUT
+    results = answered_elsewhere._RESULTS
+    if by == NO_CALCULATION:
+        expected = [
+            written,
+            "Read the whole page first, with its headings, tables, notes and examples. Does this"
+            " clause, alone or together with another place on the page, tell somebody to work out"
+            " an amount, a number, a share, a date or a rounding? Leaving something out of a total,"
+            " adding it or taking a share of it is working out. Then the entry is wrong, unless"
+            " only an official does it, inside a finding that the file asks for as a yes or no."
+            " Say in one sentence what the clause does instead.",
+            "Which rules of the file quote words of this clause, and what does each of them do?"
+            " If none does, why does nothing of it belong in the file? Does one give an amount,"
+            " or compare an amount, a share or a count, that somebody has to work out first?"
+            " Then its fact says so in its description, and names the page that tells how."
+            " Does a rule that doesn't quote the clause work out something that belongs to it?",
+            "Write out every condition, person and period in the clause, and beside each the"
+            " file's own rule or fact for it. For each printed number: what does the file give"
+            " just below, at and above it?" + left.format(these="the clause"),
+            days.format(this="the clause's conditions met"),
+        ]
+    else:
+        expected = [
+            written,
+            "Who makes this finding, about whom and for which time? Quote the words. Does this"
+            " person's or office's yes settle the number, so that nobody else states a figure?"
+            " If the household, an employer or another page states it, the entry is wrong.",
+            "Does the fact visits_confirmed ask for the whole finding: the same number with its unit,"
+            " the same person, the same period, and who finds it? Does yes mean that the"
+            " finding was made?",
+            "Does the file ask anywhere for the figure itself, or compare a stated figure"
+            " with this number? Then the entry doesn't fit the file.",
+            results + " Work it out for every combination of the finding with the other"
+            " conditions on the page. Is each one right? What do the page's own words say"
+            " when nobody has made the finding yet, and what does the file give then?"
+            + left.format(these="the finding"),
+            days.format(this="the finding made"),
+        ]
+    assert questions == expected
+    for i in range(len(expected)):
+        with pytest.raises(ValueError, match="reviewer_must_verify"):
+            rr.parse(
+                json.dumps(
+                    row | {"reviewer_must_verify": questions[:i] + questions[i + 1 :]}
+                )
+            )
+
+
+def test_both_entries_count_among_definitions(answers):
+    law = (
+        "mover means a reader who lives elsewhere now.\nstayer means any other. "
+        + CLAIM
+        + " "
+        + VISITS
+    )
+    rows = [local_entry(law, CLAIM, NO_CALCULATION), local_entry(law, "15", FINDING)]
+    assert all(answered_elsewhere.in_definitions(row, law) for row in rows)
+    assert len(visits(answers, rows, law)[1]) == 2
+
+
+@pytest.mark.parametrize("bare", [True, False])
+def test_the_entry_uses_the_page_words_at_the_printed_offsets(answers, bare):
+    law = (
+        "1\nA person is entitled if—\na\nthe person visits twice a week."
+        if bare
+        else "The twice-weekly reading group " + "with a card " * 40 + "may enter."
+    )
+
+    def edit(payload, cases):
+        if bare:
+            payload["rules"][0]["source"] = "7 USC 9999(a)(1), 7 USC 9999(a)(1)(a)"
+
+    (asked,), _ = clauses(answers, [], law, edit=edit)
+    start, end = map(int, re.search(r"characters (\d+):(\d+)", asked).groups())
+    text = law[start:end]
+    assert "\na\n" in text if bare else len(text) > 360
+    assert " ".join(text.split()) not in asked
+    row = local_entry(law, text, NO_CALCULATION)
+    asked, (note,) = clauses(answers, [row], law, edit=edit)
+    assert not asked and text in note
+
+
+def test_a_missing_formula_output_gets_no_note(answers):
+    law = CLAIM + " " + OTHER_CLAIM
+    row = local_entry(law, CLAIM, NO_CALCULATION)
+    rules = {"fee": [("2020-01-01", "cost", OTHER_CLAIM)]}
+    issues, notes = answers(law, [row], rules, [("2021", {"cost": 4}, {"fee": 4})])
+    assert any("formula-output" in issue and "clause 1" in issue for issue in issues)
+    assert not notes
+
+
+def test_the_fact_can_be_a_judgment_and_an_unreadable_case_is_passed_over(answers):
+    def edit(payload, cases):
+        payload["inputs"][0]["dtype"] = "Judgment"
+        cases.insert(0, cases[0] | {"input": {}, "name": "unknown"})
+
+    row = local_entry(VISITS, "15", FINDING)
+    asked, (note,) = visits(answers, [row], edit=edit)
+    assert not asked and FACT in note
+
+
+def test_overlapping_copies_do_not_name_one_finding():
+    words = "15 days in 15"
+    law = "The librarian confirms 15 days in 15 days in 15 weeks."
+    row = local_entry(law, "15", FINDING | {"words": words})
+    rule = pairs._rule(
+        "qualifies", [("2020-01-01", FACT, law)], True, CITATION, (), CITATION
+    )
+    file = {"rules": [rule], "inputs": [facts(FACT)[0] | {"description": words}]}
+    cases = written(
+        [("2021", {FACT: yes}, {"qualifies": yes}) for yes in (True, False)]
+    )
+    assert not counts(row, law, file, cases)
+
+
+def test_comparisons_and_conditions_leave_nothing_to_calculate():
+    row = local_entry(CLAIM, CLAIM, NO_CALCULATION)
+    formula = "if (cost >= 1 and not waived) or paid: cost else: 0"
+    rule = pairs._rule(
+        "fee", [("2020-01-01", formula, CLAIM)], 4, CITATION, (), CITATION
+    )
+    assert counts(row, CLAIM, {"rules": [rule]}, [])
