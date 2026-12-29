@@ -29,7 +29,7 @@ _LINE_LABEL = re.compile(r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=
 _CLAUSE_LABEL = re.compile(r"\([ivx]+\)")
 _LONGER_NUMERAL = re.compile(r"\([IVX]{2,}\)")
 _TWO_LABELS_OPEN_A_LINE = re.compile(r"(?m)^[ \t]*\([A-Za-z0-9]+\)\(")
-_ITEM_ENDS = re.compile(r"[.;,][)\]”]*(?:\s+(?:and|or))?\s*\Z")
+_ITEM_ENDS = re.compile(r"[.;,](?:\s+(?:and|or))?\s*\Z")
 _SINGLE_QUOTE_OPENS = re.compile(r"‘|(?<!\w)'(?=\w)")
 
 
