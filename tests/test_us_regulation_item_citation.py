@@ -479,6 +479,31 @@ def test_where_the_next_label_counts(unit, lines, quote, tail, accepted):
     assert cites(quote, CITE + tail, **where) == accepted
 
 
+@pytest.mark.parametrize(
+    ("words", "is_reference"),
+    [
+        ("paragraph (ii)", True),
+        ("paragraphs (ii) and (iv)", True),
+        ("(i) and (ii) of this section", True),
+        ("(i) or (ii)(A) of this\nsection", True),
+        # The label could begin the next item here.
+        ("paragraph (iv), or (ii)", False),
+        ("(iv) of this section, or (ii)", False),
+        ("a part (ii)", False),
+        ("a subparagraph, (ii)", False),
+        ("(ii) of this kind", False),
+        ("(ii) for a part of this section", False),
+        ("(ii) of this sectional plan", False),
+    ],
+)
+def test_a_reference_to_a_paragraph_begins_no_item(words, is_reference):
+    lines = (f"(i) A car under {words} counts, if:", "(A) old;", "(B) new.")
+    where = {"text": printed("(1) Gains:", *lines, "(ii) Hut.", "(iii) Boat.")}
+    where["unit"] = f"{SECTION}/c/1"
+    for quote, item in ((lines[0], "(c)(1)(i)"), ("(B) new.", "(c)(1)(i)(B)")):
+        assert cites(quote, CITE + item, **where) == is_reference
+
+
 def test_a_reference_with_its_levels_is_no_label():
     lines = ("(i) Not under (c)(1)(ii) here.", "(ii) A hut.")
     where = {"text": printed("(1) Gains:", *lines), "unit": f"{SECTION}/c/1"}

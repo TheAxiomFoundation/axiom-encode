@@ -225,7 +225,8 @@ class _Reading:
         The outline sees no item after "or" or a comma: in "(i) A house, or (ii) a car,
         if:" the list that comes next belongs to (ii). So the label after each level
         must not stand as plain text between the start of that level and the end of
-        ``place``. The unit itself is always read this way.
+        ``place``. The unit itself is always read this way. The label in "paragraph
+        (ii)" and in "(ii) of this section" begins no item.
         """
 
         chain = max(self.unit, chain, key=len)
@@ -236,7 +237,11 @@ class _Reading:
             order, label = _LEVELS[depth - 1], chain[depth - 1]
             if label not in order[:-1]:
                 return True
-            following = re.compile(rf"(?<![\w)])\({order[order.index(label) + 1]}\)")
+            following = re.compile(
+                r"(?<![\w)])(?<!paragraph\s)(?<!paragraphs\s)"
+                rf"\({order[order.index(label) + 1]}\)"
+                rf"(?!(?:{_LABEL})*\s+of\s+this\s+section\b)"
+            )
             start = begins.get(chain[:depth], 0)
             if any(
                 match.start() not in read
