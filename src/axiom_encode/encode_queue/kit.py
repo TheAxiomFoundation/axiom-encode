@@ -1208,16 +1208,17 @@ def rulespec_open_prs() -> dict[str, int]:
 
 
 def units_on_main(rulespec: Path, citations: list[str]) -> set[str]:
-    """Citations whose target file exists or that a module cites, a parent or a part."""
+    """Citations whose target file exists or that a module cites, or whose
+    parent or part a module with rules cites (the rule of the build)."""
 
-    from axiom_encode.encode_queue.build import _on_main, scan_rulespec
+    from axiom_encode.encode_queue.build import _on_main, scan_rulespec_landed
 
-    modules, cited = scan_rulespec(rulespec)
+    modules, cited, empty = scan_rulespec_landed(rulespec)
     ordered = sorted(cited)
     return {
         c
         for c in citations
-        if model.target_path(c) in modules or _on_main(c, cited, ordered)
+        if model.target_path(c) in modules or _on_main(c, cited, ordered, empty)
     }
 
 

@@ -1,3 +1,35 @@
+## 0.2.2584
+
+- Refer to a limit of another paragraph, do not restate it; more Illinois pages (#3455)
+
+## 0.2.2583
+
+- Release five forms of printed labels that the module does not use (#3450)
+- Read a source label by the levels of the U.S. Code [waits for the owner's decision] (#3435)
+- Accept a counted judgment about one member in the source scope check (#3433)
+
+## 0.2.2582
+
+- Release page headers and proven section references from numeric recall (#3089)
+
+## 0.2.2581
+
+- Release numbers that only point to a section, form or code (#3069)
+- Block only its own unit for a landed module with zero rules (#3446)
+- Read two exact New Zealand sentences without their label numbers (#2933)
+- Cost summary: count cached Claude input, leave long calls unpriced (#3456)
+- Parse only the modules that can matter in two repository scans (#3459)
+- Read four printed references as references, and allow one more word and one phrase in joined-words entries (#3458)
+- Compare each rule of a program with the engine's reading (#3440)
+- Read "greater than zero" in a condition as a comparison, not as a zero (#3417)
+- Add reviewed entries for four arithmetic steps of 26 U.S.C. 32 (#3431)
+
+## 0.2.2580
+
+- Let encode write a new module for a register page (#3414)
+- Run CI on 16 ordinary and three real-engine groups (#3400)
+- Leave out hold rows below a held row of the same source in a scope-all hold list (#3441)
+
 ## 0.2.2579
 
 - Export the ready members of a package assigned to another person (#3442)
