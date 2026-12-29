@@ -975,6 +975,7 @@ def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
             "NOT blocking under this point: the name leaves out a condition",
             "one item of a definition is not the whole",
             "no shown text decides the case",
+            "a general rule and its exception",
         ):
             assert point.count(words) == 1, words
     assert "naming issues" in GENERALIST_REVIEWER_PROMPT
