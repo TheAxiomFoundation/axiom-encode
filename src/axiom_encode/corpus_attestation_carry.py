@@ -26,9 +26,11 @@ release objects' signatures, and from them:
 3. Closure: for every ``(jurisdiction, document_class)`` pair of the unit, of
    its component rows, of every corpus citation in the module files that the
    manifest binds by sha256 (proof atoms, interpretation sources,
-   ``source_verification``) and of every corpus path that validation looks up
-   for the modules' imports (only imports of stub modules, and stub modules
-   themselves, are corpus lookups), each provisions artifact that A held for the pair is in B at
+   ``source_verification``), of every module that they import or whose rule a
+   ``restates`` record of theirs repeats, with what that one imports in turn,
+   and of every corpus path that validation looks up for the modules' imports
+   (only imports of stub modules, and stub modules themselves, are corpus
+   lookups), each provisions artifact that A held for the pair is in B at
    the same sha256. With both corpora (rule 4), a closed-pair file that
    changed, left or was replaced is admitted instead when no row of it, in A
    or in B, is a reference, an ancestor of one or a descendant of one, and
@@ -1873,11 +1875,48 @@ def _has_source_relation(value: object) -> bool:
     return False
 
 
+def _restated_rules(document: Mapping[str, Any]) -> tuple[str, ...]:
+    """The rules that a module's ``restates`` records point to, as written.
+
+    A ``restates`` record says that the module repeats a rule of another module.
+    The validator compares the two rules and reads no corpus text through the
+    record; the carry counts the other module's texts as cited all the same.
+    Every other ``source_relation`` is unverifiable. For a ``cites`` record
+    ``collect_referral_context`` resolves the target module's
+    ``source_verification``, which the carry does not model.
+    """
+
+    from axiom_encode.harness.validator_pipeline import _parse_rulespec_target
+
+    rules = document.get("rules")
+    targets: list[str] = []
+    rest: list[object] = [{**document, "rules": None}]
+    for rule in rules if isinstance(rules, list) else [rules]:
+        relation = rule.get("source_relation") if isinstance(rule, Mapping) else None
+        target = relation.get("target") if isinstance(relation, Mapping) else None
+        if (
+            isinstance(target, str)
+            and _parse_rulespec_target(target) is not None
+            and rule.get("kind") == "source_relation"
+            and relation.get("type") == "restates"
+            and set(relation) <= {"type", "target", "value"}
+        ):
+            targets.append(target)
+            others = {k: v for k, v in rule.items() if k != "source_relation"}
+            rest += [relation, others]
+        else:
+            rest.append(rule)
+    if _has_source_relation(rest):
+        raise UnverifiableReference("has a source_relation")
+    return tuple(targets)
+
+
 def imported_module_citations(
     module_file: Path,
     content_root: Path,
     text: str,
     visited: list[tuple[Path, str]] | None = None,
+    restated: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Every corpus citation of every module the module imports, transitively.
 
@@ -1889,6 +1928,11 @@ def imported_module_citations(
     import that does not resolve, an imported module that is not strict
     RuleSpec YAML or that has a ``source_relation``, or a closure larger than
     the bound raises ``UnverifiableReference``.
+
+    ``restated`` are the rules that the module's ``restates`` records point to
+    (``_restated_rules``). Their modules are read as imported ones are, with
+    everything that they import. A module that lacks the rule, or that cites no
+    corpus text of its own, raises ``UnverifiableReference`` too.
     """
 
     from axiom_encode.harness.validator_pipeline import (
@@ -1897,12 +1941,14 @@ def imported_module_citations(
     )
 
     content_root = content_root.resolve()
-    seen: set[Path] = set()
+    seen: dict[Path, tuple[set[str], set[str]]] = {}
     found: set[str] = set()
-    stack = [(module_file.resolve(), text)]
+    pointed: list[tuple[str, Path]] = []
+    stack = [(module_file.resolve(), text, tuple(restated))]
     while stack:
-        current, current_text = stack.pop()
-        for item in ValidatorPipeline._extract_import_items(None, current_text):  # type: ignore[arg-type]
+        current, current_text, also = stack.pop()
+        imports = ValidatorPipeline._extract_import_items(None, current_text)  # type: ignore[arg-type]
+        for item in (*imports, *also):
             target = _resolve_rulespec_import_file_static(
                 item,
                 rules_file=current,
@@ -1914,9 +1960,11 @@ def imported_module_citations(
                     f"import {item!r} does not resolve in the attested checkout"
                 )
             target = target.resolve()
+            if item in also:
+                pointed.append((item, target))
             if target in seen:
                 continue
-            seen.add(target)
+            seen[target] = (set(), set())
             if len(seen) > _MAX_IMPORT_CLOSURE:
                 raise UnverifiableReference("the import closure is too large")
             if target.stat().st_size > _MAX_RULESPEC_BYTES:
@@ -1937,13 +1985,30 @@ def imported_module_citations(
                     f"imported {target.name} has a source_relation"
                 )
             problems: list[str] = []
-            found.update(_citations(document, problems))
+            own = set(_citations(document, problems))
+            found.update(own)
             if problems:
                 raise UnverifiableReference(
                     f"imported {target.name}: " + "; ".join(problems)
                 )
-            stack.append((target, raw))
+            seen[target] = (_rule_names(document), own)
+            stack.append((target, raw, ()))
+    for item, target in pointed:
+        names, own = seen[target]
+        if item.rpartition("#")[2] not in names or not own:
+            raise UnverifiableReference(
+                f"{item!r} is no rule of a module that cites a corpus text"
+            )
     return tuple(sorted(found))
+
+
+def _rule_names(document: object) -> set[str]:
+    rules = document.get("rules") if isinstance(document, Mapping) else None
+    return {
+        str(rule.get("name"))
+        for rule in (rules if isinstance(rules, list) else ())
+        if isinstance(rule, Mapping)
+    }
 
 
 def _bound_references(
@@ -2030,10 +2095,7 @@ def _bound_references(
             if probes is not None:
                 probes.update(_derived_requested_paths(own, file_path))
             try:
-                if _has_source_relation(document):
-                    # collect_referral_context resolves the target module's
-                    # source_verification; the carry does not model it.
-                    raise UnverifiableReference("has a source_relation")
+                restated = _restated_rules(document)
                 dependencies.update(
                     encoder_import_corpus_lookups(
                         file_path, content_root, raw.decode("utf-8")
@@ -2041,7 +2103,7 @@ def _bound_references(
                 )
                 citations.update(
                     imported_module_citations(
-                        file_path, content_root, raw.decode("utf-8"), visited
+                        file_path, content_root, raw.decode("utf-8"), visited, restated
                     )
                 )
             except UnverifiableReference as exc:

@@ -454,6 +454,17 @@ ROUTES = {
             "    target: us:guidance/x\n"
         ),
     ),
+    "restates relation": (
+        {
+            "us/regulations/7-cfr/273/9.yaml": _module(
+                proof=["us/regulation/7/273/9"]
+            ).replace(UNIT.encode(), b"us/regulation/7/273/9")
+        },
+        _module(
+            extra="- name: again\n  kind: source_relation\n  source_relation:\n"
+            "    type: restates\n    target: us:regulations/7-cfr/273/9#limit\n"
+        ),
+    ),
     "promoted stub file": (
         {},
         STUB.replace(b"rules: []", b"module_extra: 1\nrules: []"),
