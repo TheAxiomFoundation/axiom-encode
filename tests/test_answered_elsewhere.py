@@ -1949,8 +1949,12 @@ def test_the_reviewer_has_every_question_about_this_place(by):
             " Then its fact says so in its description, and names the page that tells how."
             " Does a rule that doesn't quote the clause work out something that belongs to it?",
             "Write out every condition, person and period in the clause, and beside each the"
-            " file's own rule or fact for it. For each printed number: what does the file give"
-            " just below, at and above it?" + left.format(these="the clause"),
+            " file's own rule or fact for it. For each number, also one in words such as twice"
+            " or half: what does the file give just below, at and above it? Take each result"
+            " that the clause governs and work it out with all of these conditions met, with"
+            " each one alone met and with each one alone missing. Is each one right? Does one"
+            " turn on anything that the page doesn't name?"
+            + left.format(these="the clause"),
             days.format(this="the clause's conditions met"),
         ]
     else:
@@ -1965,9 +1969,13 @@ def test_the_reviewer_has_every_question_about_this_place(by):
             "Does the file ask anywhere for the figure itself, or compare a stated figure"
             " with this number? Then the entry doesn't fit the file.",
             results + " Work it out for every combination of the finding with the other"
-            " conditions on the page. Is each one right? What do the page's own words say"
+            " conditions on the page. Is each one right? Does one turn on anything that the"
+            " page doesn't name? What do the page's own words say"
             " when nobody has made the finding yet, and what does the file give then?"
             + left.format(these="the finding"),
+            "Which rules read the fact, also through a rule that hands it on, and what does"
+            " each do with it? Is each of them right by itself, also where the last result"
+            " doesn't show it? Does one that should read it not do so?",
             days.format(this="the finding made"),
         ]
     assert questions == expected
@@ -2054,3 +2062,94 @@ def test_comparisons_and_conditions_leave_nothing_to_calculate():
         "fee", [("2020-01-01", formula, CLAIM)], 4, CITATION, (), CITATION
     )
     assert counts(row, CLAIM, {"rules": [rule]}, [])
+
+
+def test_a_derived_relation_quoting_the_clause_must_not_calculate(answers):
+    row = local_entry(CLAIM, CLAIM, NO_CALCULATION)
+
+    def relation(payload, cases):
+        payload["rules"][1]["kind"] = "derived_relation"
+
+    (asked,), notes = clauses(answers, [row], edit=relation)
+    assert not notes and asked.endswith(answered_elsewhere.steps(row))
+    assert "`derived_relation`" in asked
+
+    def plain(payload, cases):
+        relation(payload, cases)
+        payload["rules"][1]["versions"][0]["formula"] = "cost"
+
+    asked, (note,) = clauses(answers, [row], edit=plain)
+    assert not asked and CLAIM in note
+
+
+def test_a_rule_quoting_the_clause_needs_dated_versions(answers):
+    row = local_entry(CLAIM, CLAIM, NO_CALCULATION)
+
+    def beside(payload, cases):
+        payload["rules"][0]["formula"] = "cost"
+
+    (asked,), notes = clauses(answers, [row], edit=beside)
+    assert not notes and asked.endswith(answered_elsewhere.steps(row))
+    assert "formulas in dated versions" in asked
+    asked, (note,) = clauses(answers, [row])
+    assert not asked and CLAIM in note
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_the_same_rule_must_give_different_results_for_the_finding(answers, split):
+    row = local_entry(VISITS, "15", FINDING)
+
+    def edit(payload, cases):
+        if split:
+            reader = payload["rules"][0]
+            payload["rules"].append(reader | {"name": "eligible"})
+            cases[1]["output"] = {f"{OWN}#eligible": "not_holds"}
+        else:
+            cases[1]["output"] = cases[0]["output"].copy()
+
+    (asked,), notes = visits(answers, [row], edit=edit)
+    assert not notes and asked.endswith(answered_elsewhere.steps(row))
+    assert "different results for the same rule" in asked
+
+
+def test_the_rule_reading_the_finding_can_give_an_amount(answers):
+    row = local_entry(VISITS, "15", FINDING)
+
+    def amount(payload, cases):
+        reader = payload["rules"][0]
+        reader["dtype"] = "Money"
+        reader["versions"][0]["formula"] = f"if {FACT}: 4 else: 0"
+        for case, value in zip(cases, (4, 0)):
+            case["output"][f"{OWN}#qualifies"] = value
+
+    asked, (note,) = visits(answers, [row], edit=amount)
+    assert not asked and FACT in note
+
+
+@pytest.mark.parametrize(
+    "run,law,text,by",
+    [(clauses, CLAIM, CLAIM, NO_CALCULATION), (visits, VISITS, "15", FINDING)],
+)
+def test_proof_words_of_every_nonparameter_rule_belong_under_excerpt(
+    answers, run, law, text, by
+):
+    row = local_entry(law, text, by)
+
+    def quoted(payload, cases):
+        extra = pairs._rule(
+            "other", [("2020-01-01", "1", law)], 1, CITATION, (), CITATION
+        )
+        source = extra["metadata"]["proof"]["atoms"][0]["source"]
+        source["quote"] = source.pop("excerpt")
+        payload["rules"].append(extra)
+
+    (asked,), notes = run(answers, [row], edit=quoted)
+    assert not notes and asked.endswith(answered_elsewhere.steps(row))
+    assert "`excerpt`, never `quote`" in asked
+
+    def parameter(payload, cases):
+        quoted(payload, cases)
+        payload["rules"][-1]["kind"] = "parameter"
+
+    asked, (note,) = run(answers, [row], edit=parameter)
+    assert not asked and text in note

@@ -393,25 +393,32 @@ has a notice only if the text is the right one, but its words at this place don'
 
 If an entry of this kind makes the list unreadable, the log names its place and the field.
 
-Take `physical_start` and the end from `characters START:END` in the finding. Copy the words
+For a clause, take `physical_start` and the end from `characters START:END` in the finding.
+The finding on a number prints no such place: count the characters of the page before the
+number, without the blanks at its start. For a clause, copy the words
 between those offsets from the page itself. The finding shortens long clauses and omits bare
 labels. Include `percent` in a percentage and leave out the `$` in a dollar amount. If the file
 defers an item of a bare list, the clause ends elsewhere and an entry for the whole clause
 doesn't fit.
 
 **The clause states no calculation.** For “The twice-weekly reading group may use the hall,”
-`answered_by` holds only `"demand": "no_calculation"`. Every version of every derived rule
-that quotes words of the clause must have a readable formula without arithmetic or a function
-call. A comparison is fine. A parameter doesn't count. A condition can start at the same place.
+`answered_by` holds only `"demand": "no_calculation"`. In any version, no rule that quotes
+the clause, a parameter aside, may do arithmetic or call a function. Each such `derived` or
+`derived_relation` rule gives its readable formulas in dated versions. A comparison is fine.
+A condition can start at the same place.
 
 **An official finds it.** For “The librarian finds that the reader visits at least 15 days
 a month,” the entry names `15`. In `answered_by`, give `"demand": "finding"`, `fact` (say,
 `visits_confirmed`) and `words`, always written out as the whole finding. It must occur once
-around the number, ignoring spacing. An item's own words suffice under an opening line.
+on the page, around the number, ignoring spacing. An item's own words suffice under an
+opening line.
 Keep the number as a parameter. Declare the fact once as Boolean or Judgment, with no rule or
 import of that name. Its description and a proof excerpt of a rule reading it must quote the
-whole finding. Cases giving such a rule's result must state the fact both ways. Each case can
-be the sole row of a table.
+whole finding. Two cases, one stating yes and one no, must give different results for
+that same rule. Each case can be the sole row of a table.
+
+For both entries, every rule of the file except a parameter gives its proof excerpts under
+`excerpt`, never `quote`.
 
 **Another module answers.** `demand` is `pair` for a condition and `case_at_number` for a
 number. `citation_path` is the text that the other module encodes.
@@ -484,7 +491,8 @@ list does to it when it is met.
 
 An entry for a condition counts only if no pair of cases of this file fits the words. If one
 does, the check pairs it as always, so that the pair can't go to another condition. Only
-`no_calculation` and `finding` count in a text that defines terms.
+`no_calculation` and `finding` count in a text that defines terms, recognised by the same
+test as for `decided_elsewhere`.
 
 **A reviewer answers the rest in writing:** whether the file uses another module's output in
 each result and the right way round, whether the rule of an item asks what the item asks,

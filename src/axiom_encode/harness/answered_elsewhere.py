@@ -111,8 +111,11 @@ _QUESTIONS = {
         " Then its fact says so in its description, and names the page that tells how."
         " Does a rule that doesn't quote the clause work out something that belongs to it?",
         "Write out every condition, person and period in the clause, and beside each the"
-        " file's own rule or fact for it. For each printed number: what does the file give"
-        " just below, at and above it?" + _LEFT_OUT,
+        " file's own rule or fact for it. For each number, also one in words such as twice"
+        " or half: what does the file give just below, at and above it? Take each result"
+        " that the clause governs and work it out with all of these conditions met, with"
+        " each one alone met and with each one alone missing. Is each one right? Does one"
+        " turn on anything that the page doesn't name?" + _LEFT_OUT,
         _DAYS,
     ),
     "finding": (
@@ -126,9 +129,13 @@ _QUESTIONS = {
         "Does the file ask anywhere for the figure itself, or compare a stated figure"
         " with this number? Then the entry doesn't fit the file.",
         _RESULTS + " Work it out for every combination of the finding with the other"
-        " conditions on the page. Is each one right? What do the page's own words say"
+        " conditions on the page. Is each one right? Does one turn on anything that the"
+        " page doesn't name? What do the page's own words say"
         " when nobody has made the finding yet, and what does the file give then?"
         + _LEFT_OUT,
+        "Which rules read the fact, also through a rule that hands it on, and what does"
+        " each do with it? Is each of them right by itself, also where the last result"
+        " doesn't show it? Does one that should read it not do so?",
         _DAYS,
     ),
     "pair": (
@@ -640,8 +647,12 @@ def _no_calculation(row, text, rules):
     """Check every version, even when only another version quotes the clause."""
     from . import reviewed_readings as rr
 
-    derived = {i: rule for i, rule in enumerate(rules) if rule.get("kind") == "derived"}
+    derived = {
+        i: rule for i, rule in enumerate(rules) if rule.get("kind") != "parameter"
+    }
     for index in rr.quoting(row, text, derived):
+        if not _is_dated(derived[index]) or not derived[index].get("versions"):
+            return False
         for tokens in _tokens(derived[index]):
             for (kind, word), (after, _) in zip(tokens, tokens[1:]):
                 if word in {"+", "-", "*", "/", "%"} or (
@@ -678,12 +689,12 @@ def _finding(row, text, payload, cases):
         return False
 
     module = _module(row["citation_path"])
-    seen = set()
     for result, rule in rules.items():
         if not any(
             rr.places(quote, words) for _, quote in sc._rule_source_excerpts(rule)
         ) or not _reads(rule, name):
             continue
+        seen = {True: [], False: []}
         for case in cases:
             try:
                 flat = sc._sole_row_witness_case(case, rule, rules)
@@ -691,15 +702,18 @@ def _finding(row, text, payload, cases):
                 if given.get("tables") and flat is None:
                     continue
                 outputs = given["output"]
-                if not isinstance(outputs, dict) or not any(
-                    outputs.get(key) is not None
-                    for key in (result, f"{module}#{result}")
-                ):
+                if not isinstance(outputs, dict):
                     continue
-                seen.add(_fact(given, name, module))
+                value = outputs.get(f"{module}#{result}", outputs.get(result))
+                if value is None:
+                    continue
+                answer = _fact(given, name, module)
+                if any(other != value for other in seen[not answer]):
+                    return True
+                seen[answer].append(value)
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue
-    return seen == {True, False}
+    return False
 
 
 def shown(row, text, payload, cases):
@@ -707,7 +721,16 @@ def shown(row, text, payload, cases):
 
     Two cases that contradict each other raise ``Contradiction``, a ``ValueError``.
     """
+    from .proof_validator import rule_proof_atoms
+
     rules, demand = payload["rules"], row["answered_by"]["demand"]
+    if demand in ("no_calculation", "finding") and any(
+        isinstance(source := atom.get("source"), dict) and "quote" in source
+        for rule in rules
+        if rule.get("kind") != "parameter"
+        for atom in rule_proof_atoms(rule)
+    ):
+        return False
     if demand == "no_calculation":
         return _no_calculation(row, text, rules)
     if demand == "finding":
@@ -725,18 +748,23 @@ def steps(row):
     """What would meet the entry, for the finding on its place."""
     by = row["answered_by"]
     fits = " The entry counts only if no pair of cases of this file fits these words."
+    excerpts = (
+        " In every proof of a rule other than a parameter, give the words under"
+        " `excerpt`, never `quote`."
+    )
     if by["demand"] == "no_calculation":
         return (
-            f" For `{row['text']}`, every version of each derived rule that quotes words"
-            " of the clause must have a readable formula without arithmetic or a function call."
+            f" For `{row['text']}`, each `derived` or `derived_relation` rule that quotes"
+            " words of the clause must give its formulas in dated versions. Each formula"
+            f" must be readable, without arithmetic or a function call.{excerpts}"
         )
     if by["demand"] == "finding":
         return (
             f" Keep `{row['text']}` as a parameter and declare `{by['fact']}` once in `inputs`"
             " as Boolean or Judgment, with no rule or import of that name."
             f" Quote `{by['words']}` (once on the page, around this number) in its description"
-            " and in the proof of a rule that reads it, and give the rule's result in cases"
-            " with the fact both `true` and `false`."
+            " and in the proof of a rule that reads it. Give different results for the same"
+            f" rule in two cases, one with the fact `true` and one with it `false`.{excerpts}"
         )
     if by["demand"] == "opening":
         return (
