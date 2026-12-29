@@ -103,7 +103,21 @@ def problems(name: str, workflow: dict) -> list[str]:
             found.append(f"{job_id}: an unexpected job key")
         if job["runs-on"] != "ubuntu-latest":
             found.append(f"{job_id}: another runner")
-        if "continue-on-error" in str(job):
+        # Only the first two tries of the uv install may fail and go on
+        # (tests/test_workflow_toolchain_pins.py, three tries).
+        if "continue-on-error" in str(
+            {key: value for key, value in job.items() if key != "steps"}
+        ) or any(
+            "continue-on-error" in str(step)
+            and not (
+                step.get("id") in {"uv-try-1", "uv-try-2"}
+                and step.get("uses", "").startswith("astral-sh/setup-uv@")
+                and set(step)
+                == {"name", "id", "if", "continue-on-error", "uses", "with"}
+                - ({"if"} if step.get("id") == "uv-try-1" else set())
+            )
+            for step in steps
+        ):
             found.append(f"{job_id}: continue-on-error")
         for step in steps:
             action = step.get("uses")
@@ -269,12 +283,14 @@ def test_the_plan_job_has_no_key_and_the_key_job_waits_for_it() -> None:
 
 
 def test_the_plan_job_restores_no_shared_cache() -> None:
-    (setup,) = (
+    tries = [
         step
         for step in _load(PUBLISH)["jobs"]["plan"]["steps"]
         if step.get("uses", "").startswith("astral-sh/setup-uv@")
-    )
-    assert setup["with"] == {"version": "0.11.7", "enable-cache": "false"}
+    ]
+    assert len(tries) == 3
+    for setup in tries:
+        assert setup["with"] == {"version": "0.11.7", "enable-cache": "false"}
 
 
 def test_the_dispatch_inputs_are_the_ones_that_the_review_machine_sends() -> None:

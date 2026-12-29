@@ -1786,7 +1786,7 @@ def test_uv_is_installed_in_three_tries():
         for step in steps
         if step.get("id") == "uv-try-1"
     }
-    assert len(conditions) == 21
+    assert len(conditions) == 22
     assert {where: value for where, value in conditions.items() if value} == {
         "snap-dispatch-queue.yml:queue": "env.ACTION == 'build'",
         "validate-snap-queue-activation.yml:validate": (
@@ -1920,18 +1920,21 @@ def test_key_bearing_jobs_are_found():
     assert ("candidate-review-publish.yml", "settings") in feeding
 
 
+@pytest.mark.parametrize("attempt", [0, 1, 2])
 @pytest.mark.parametrize("value", [None, "true", "auto"])
 def test_a_job_that_feeds_a_key_bearing_job_and_uses_a_cache_is_caught(
-    monkeypatch, value
+    monkeypatch, value, attempt
 ):
     workflows = copy.deepcopy(_workflows())
     jobs = dict(workflows)["candidate-review-publish.yml"]["jobs"]
     assert jobs["plan"].get("environment") is None
-    (setup_uv,) = (
+    tries = [
         step
         for step in jobs["plan"]["steps"]
         if step.get("uses", "").startswith("astral-sh/setup-uv@")
-    )
+    ]
+    assert len(tries) == 3
+    setup_uv = tries[attempt]
     if value is None:
         del setup_uv["with"]["enable-cache"]
     else:

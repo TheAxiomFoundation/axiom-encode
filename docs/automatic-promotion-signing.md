@@ -492,12 +492,15 @@ request does them.
 3. Revoke the unused RuleSpec repository secrets (the bulk token first).
 4. Decide R2 or R1. For R2, name the review publisher; the enrolment is a
    reviewed change of `TRUSTED_REVIEW_PUBLISHERS`. For the App: make it,
+   name it `axiom-candidate-review` (repository permissions: commit statuses
+   read and write, metadata read only, nothing else; no webhook, no events),
    install it on `rulespec-us` only, make the environment
-   `candidate-review-status` (custom branch rule: the branch `main` only;
-   administrator bypass off), save the key there as an environment secret and
-   never as a repository or organization secret, add the client ID as an
-   environment variable, and run the proof as an enrolled signing owner. Enrol
-   only after a green proof.
+   `candidate-review-status` in `axiom-encode` (custom branch rule: the branch
+   `main` only; administrator bypass off), save the key there as the
+   environment secret `AXIOM_CANDIDATE_REVIEW_APP_KEY` and never as a
+   repository or organization secret, add the App's client ID (not its App ID)
+   as the environment variable `AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID`, and run
+   the proof as an enrolled signing owner. Enrol only after a green proof.
 5. Merge pull requests 1 to 4, then a version bump. Decide whether reviewer
    changes after 0.2.2436 need a higher `REVIEW_MIN_ENCODER_VERSION`.
 6. The automatic environment: branch `main` only, no required reviewer, the
