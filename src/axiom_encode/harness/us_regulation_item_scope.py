@@ -59,8 +59,8 @@ class CitedProvision:
     """A paragraph that a source names, with its full chain below the section."""
 
     chain: Chain
-    # The source names only a part of it, such as its introductory text.
-    in_part: bool = False
+    # Words that name only a part of it, such as "introductory text".
+    part: str = ""
 
 
 def _labels(chain: str) -> Chain:
@@ -155,7 +155,7 @@ def cited_provisions(
                 return ()
             position = gap.end()
             if (words := _PART.match(text, position)) is not None:
-                found = [CitedProvision(each.chain, in_part=True) for each in found]
+                found = [CitedProvision(each.chain, words[0]) for each in found]
                 position = words.end()
                 continue
             if separator is None:
