@@ -119,6 +119,7 @@ artifacts = [
     "src/axiom_encode/harness/data/reviewed_readings.jsonl",
     "src/axiom_encode/harness/data/reviewed_date_readings.jsonl",
     "src/axiom_encode/harness/data/reviewed_existence_rows.jsonl",
+    "src/axiom_encode/harness/data/settled_questions.jsonl",
 ]
 
 [tool.hatch.build.targets.sdist]

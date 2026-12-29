@@ -247,6 +247,38 @@ the text make no other text. A unit without an entry has no such block in its pr
 The answers come back as issues of the review; no code reads them for a point. The four
 reviewers of `validate` get no source excerpt of their own and no entries.
 
+## Settled questions
+
+Some words of a source can be read in two ways, and each reading gives another result.
+When the maintainers settle such a question, an entry in
+`src/axiom_encode/harness/data/settled_questions.jsonl` shows the decision word for word to
+the encoder and to the module's reviewer. Both prompts say that it is a decision and not
+source text. This is the only kind of reviewed reading that the encoder reads.
+
+The file is separate, and no check reads it: an entry settles no demand of any check. A unit
+without an entry keeps its prompts, byte for byte. Run
+`uv run python scripts/reviewed_reading_digest.py SOURCE.txt "exact phrase"` for the digest
+and the start, and add one JSON object on one line:
+
+| Field | Meaning |
+|---|---|
+| `citation_path`, `source_text_sha256` | The corpus path of the unit and the digest of its text, without outer whitespace and with `\n` line ends. |
+| `physical_start`, `length` | The place of the words in that text, in characters. The entry doesn't repeat the words: the prompts take them from the source. Two entries can't share a character. |
+| `id`, `question`, `reading`, `basis` | What the module copies into its entry of `module.interpretations`. `basis` rests on the law alone and names no decision. |
+| `alternatives` | One or more other readings, each with `id`, `reading` and `effect`. |
+| `not_examined` | What the decision leaves open. The encoder and the reviewer take it from the source. |
+| `reviewer_must_verify` | Points for the module's reviewer. |
+| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above. The evidence file says who decided, when, and what speaks for each reading. |
+
+The module follows the adopted reading and records the question with `status: open`, the
+adopted reading and the alternatives. `ruled` needs a public record of the ruling, which an
+entry doesn't hold. The reviewer refuses a module that follows another reading or doesn't
+record the question. No code compares the module with the entry.
+
+A pending review shows nothing, also in a local run. An entry whose digest is not that of
+the present text shows nothing, and the log says so. A malformed line switches off the whole
+file. Run `uv run pytest tests/test_settled_questions.py` before you accept a review.
+
 ## Numbers that only name something
 
 A `no_amount` entry quotes the exact clause, including any square brackets.
