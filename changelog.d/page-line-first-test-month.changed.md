@@ -1,0 +1,1 @@
+The first encoder prompt now names the first test month for the date of the page line too (`page_line`), when that date is not the first day of a month: `2025-10` for `2025-09-02`. Before, a page with that line got no such sentence. A page whose line gives the first day of a month, and every unit off such a page, gets the same prompt as before. No check changes.

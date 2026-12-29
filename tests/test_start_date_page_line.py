@@ -20,6 +20,7 @@ import yaml
 from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import start_date_evidence as sde
 from axiom_encode.harness import surrounding_context as sc
+from axiom_encode.harness.eval_prompt_surface import render_start_basis_guidance
 from axiom_encode.harness.proof_validator import validate_rulespec_proofs
 from axiom_encode.harness.start_date_evidence import (
     CHECK_SNAPSHOT_START_WITH_STATED_DATE,
@@ -812,6 +813,23 @@ def test_the_prompt_names_the_date_and_the_atom(tmp_path):
     assert "Code reads no date and no dated start words in this unit's" in prompt
     assert f"gives a start: `{LINE}` under\n  `{LAST}`" in prompt
     assert "`snapshot`: the evidence floor" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("start", "months"),
+    [(date(2025, 9, 2), "`2025-10` for `2025-09-02`"), (date(2026, 3, 1), None)],
+)
+def test_the_first_test_month_of_the_line_is_named(start, months):
+    """The month's first day has no version yet when the page starts inside it."""
+
+    text = render_start_basis_guidance(
+        source_as_of=None, evidence_floor=None, page_line=(start, LAST, LINE)
+    )
+    assert ("first test period" in text) is (months is not None)
+    if months:
+        assert text.endswith(
+            f"The first test period of a `period: Month` rule is {months}.\n"
+        )
 
 
 def _notice(target: str) -> dict:
