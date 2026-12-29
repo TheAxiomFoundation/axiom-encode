@@ -1,5 +1,6 @@
 """State SNAP utility allowance places in the two federal files."""
 
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from axiom_encode.cli import (
     _try_repair_generated_delegated_policy_settings_for_apply,
 )
 from axiom_encode.harness.validator_pipeline import (
+    ValidatorPipeline,
     _authoritative_rulespec_dependency_scope,
     find_delegated_policy_setting_issues,
 )
@@ -250,4 +252,206 @@ def test_missing_kind_keeps_other_places(checkout):
         state(present, OLD, NEW),
         [missing(NEW, "limited")],
         state(present + record(NEW, "limited"), OLD, NEW),
+    )
+
+
+SHELTER = OLD + "#snap_utility_allowance_for_shelter_costs"
+PARAGRAPH_DELEGATION = place(NEW, "standard") + "_delegation"
+OTHER_KINDS = record(OLD, "limited") + record(OLD, "individual")
+
+
+def unresolved(target):
+    return (
+        "Validation failed: RuleSpec source relation `sets_snap_standard_utility_allowance` "
+        f"sets target `{target}`, but the target does not resolve to an executable "
+        "parameter or derived rule in the merged program"
+    )
+
+
+@pytest.mark.parametrize(
+    "bases,stray_first", [((OLD,), False), ((OLD, NEW), False), ((OLD, NEW), True)]
+)
+def test_stray_keeps_existing_standard_place(checkout, bases, stray_first):
+    existing = record(OLD, "standard", prefix="existing_")
+
+    def records(standard):
+        pair = standard + existing if stray_first else existing + standard
+        return state(pair + OTHER_KINDS, OLD)
+
+    checkout(
+        bases,
+        records(record(OLD, "standard", target=SHELTER)),
+        [],
+        records(record(OLD, "standard")),
+        trigger=[unresolved(SHELTER)],
+    )
+
+
+def test_other_kinds_do_not_keep_standard_at_older_place(checkout):
+    checkout(
+        (OLD, NEW),
+        state(record(OLD, "standard", target=SHELTER) + OTHER_KINDS, OLD),
+        [wrong("standard", SHELTER, NEW)],
+        state(record(NEW, "standard") + OTHER_KINDS, OLD, NEW),
+        trigger=[unresolved(SHELTER)],
+    )
+
+
+def test_dropped_standard_record_leaves_paragraph_place(checkout):
+    rest = record(NEW, "limited") + record(NEW, "individual")
+    checkout(
+        (NEW,),
+        state(
+            record(OLD, "standard", prefix="existing_")
+            + record(OLD, "standard", target=SHELTER)
+            + rest,
+            OLD,
+            NEW,
+        ),
+        [],
+        state(all_records(NEW), OLD, NEW),
+        trigger=[unresolved(SHELTER)],
+    )
+
+
+@pytest.mark.parametrize("base", [OLD, NEW])
+def test_engine_refusal_adds_only_missing_import(checkout, base):
+    before = state(all_records(base))
+    checkout(
+        (OLD, NEW),
+        before,
+        [],
+        before + f"\nimports:\n  - {base}\n",
+        trigger=[unresolved(place(base, "standard"))],
+    )
+
+
+@pytest.mark.parametrize("base", [OLD, NEW])
+def test_engine_refusal_wraps_parameter_at_either_place(checkout, base):
+    name = "snap_standard_utility_allowance"
+    value = f"us-zz:policies/snap#{name}"
+    wrapper = name + "_state_value"
+    local = LOCAL.replace(
+        "  kind: derived\n  dtype: Money\n",
+        "  kind: parameter\n  dtype: Money\n  versions:\n"
+        "  - effective_from: '2025-01-01'\n    formula: \"1\"\n",
+        1,
+    )
+    derived = f"""- name: {wrapper}
+  kind: derived
+  versions:
+  - effective_from: '2025-01-01'
+    formula: {name}
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: {value}
+          output: {name}
+          hash: sha256:local
+  dtype: Money
+"""
+    before = state(all_records(base), base).replace(LOCAL, local)
+    after = before.replace(value, value + "_state_value").replace(
+        local, derived + local
+    )
+    checkout(
+        (OLD, NEW),
+        before,
+        [],
+        after,
+        trigger=[
+            "Validator: RuleSpec source relation `sets_snap_standard_utility_allowance` "
+            f"cannot bind `{value}` (parameter) to `{place(base, 'standard')}` (derived)"
+        ],
+    )
+
+
+def test_absent_paragraph_refusal_leaves_imports_alone(checkout):
+    checkout(
+        (OLD,),
+        state(all_records(OLD)),
+        [],
+        trigger=[unresolved(place(NEW, "standard"))],
+    )
+
+
+def delegation_issue(target, right, given, prefix=""):
+    return (
+        "[rulespec:source-relation] Delegated policy setting wrong delegation record: "
+        f"`{prefix}sets_snap_standard_utility_allowance` sets `{target}`. "
+        f"The delegation record of this place is `{right}`; the State file names `{given}`."
+    )
+
+
+@pytest.mark.parametrize("bases", [(OLD,), (OLD, NEW)])
+def test_validator_passes_state_policy_path(checkout, tmp_path, monkeypatch, bases):
+    expected = (
+        [delegation_issue(place(OLD, "standard"), SHARED, PARAGRAPH_DELEGATION)]
+        if NEW in bases
+        else []
+    )
+    checkout(
+        bases,
+        state(record(OLD, "standard", PARAGRAPH_DELEGATION) + OTHER_KINDS, OLD),
+        expected,
+        trigger=["unrelated"],
+    )
+    policy = tmp_path / "rulespec-us/us-zz"
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=None,
+    )
+
+    def fake_compile(rules_file, output_path):
+        return (
+            subprocess.CompletedProcess(["axiom-rules-engine"], 0, "", ""),
+            {"program": {"parameters": [], "derived": [], "relations": []}},
+        )
+
+    monkeypatch.setattr(pipeline, "_compile_rulespec_to_artifact", fake_compile)
+    with _authoritative_rulespec_dependency_scope((policy.parent,)):
+        result = pipeline._run_rulespec_ci(policy / "policies/snap.yaml")
+    assert [
+        issue for issue in result.issues if "wrong delegation record" in issue
+    ] == expected
+
+
+def test_older_file_preserves_delegation_when_adding_limited(checkout):
+    present = record(OLD, "standard", PARAGRAPH_DELEGATION) + record(OLD, "individual")
+    checkout(
+        (OLD,),
+        state(present, OLD),
+        [missing(OLD, "limited")],
+        state(present + record(OLD, "limited"), OLD),
+    )
+
+
+def test_yaml_suffix_is_preserved_when_fixing_delegation(checkout):
+    target = place(NEW + ".yaml", "standard")
+    before = state(
+        record(NEW, "standard", SHARED, target=target) + OTHER_KINDS, NEW, OLD
+    )
+    checkout(
+        (OLD, NEW),
+        before,
+        [delegation_issue(place(NEW, "standard"), PARAGRAPH_DELEGATION, SHARED)],
+        before.replace(SHARED, PARAGRAPH_DELEGATION, 1),
+    )
+
+
+def test_second_record_at_same_place_gets_its_delegation(checkout):
+    checkout(
+        (OLD, NEW),
+        state(all_records(NEW) + record(NEW, "standard", SHARED, prefix="also_"), NEW),
+        [
+            delegation_issue(
+                place(NEW, "standard"), PARAGRAPH_DELEGATION, SHARED, "also_"
+            )
+        ],
+        state(all_records(NEW) + record(NEW, "standard", prefix="also_"), NEW),
     )

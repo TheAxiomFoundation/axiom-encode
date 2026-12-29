@@ -54993,7 +54993,10 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
     issues: list[str],
 ) -> list[str]:
     """Insert canonical state `sets` edges for generated delegated settings."""
-    if not any(_issue_mentions_delegated_policy_setting(issue) for issue in issues):
+    if not any(
+        _issue_mentions_delegated_policy_setting(issue, policy_repo_path)
+        for issue in issues
+    ):
         return []
     try:
         relative_output = _relative_generated_output_path(
@@ -55201,7 +55204,9 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
     return repaired
 
 
-def _issue_mentions_delegated_policy_setting(issue: str) -> bool:
+def _issue_mentions_delegated_policy_setting(
+    issue: str, policy_repo_path: Path | None = None
+) -> bool:
     if "Delegated policy setting missing source_relation" in issue:
         return True
     if "Delegated policy setting wrong delegation record" in issue:
@@ -55216,6 +55221,12 @@ def _issue_mentions_delegated_policy_setting(issue: str) -> bool:
         return True
     if "RuleSpec source relation" not in issue:
         return False
+    for older in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS:
+        paragraph_target = older.target.replace("#", "/d/6/iii/F#")
+        if paragraph_target in issue and older.target in _snap_paragraph_settings(
+            policy_repo_path
+        ):
+            return True
     return (
         any(
             setting_target.target in issue
@@ -55636,7 +55647,13 @@ def _repair_delegated_setting_relation_targets(
         setting_target = _delegated_setting_target_for_value_name(value_name)
         if setting_target is None:
             continue
-        setting_target = paragraph_settings.get(setting_target.target, setting_target)
+        newer = paragraph_settings.get(setting_target.target)
+        if (
+            newer
+            and _generated_source_relation_for_target(rules, setting_target.target)
+            is None
+        ):
+            setting_target = newer
         normalized_setting_target = _normalize_source_relation_target_ref(
             setting_target.target
         )
