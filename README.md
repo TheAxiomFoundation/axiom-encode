@@ -226,6 +226,17 @@ tools and sends the prompt on standard input. It ends with a clear error when
 there is no `claude` program on the run's `PATH`, or when the CLI returns no
 completed answer.
 
+`AXIOM_ENCODE_CODEX_STREAM_IDLE_SECONDS` sets how long Codex waits for a silent
+model stream before it ends it and asks again. It's off by default. A value that isn't
+a whole number above zero counts as not set. With it, the
+encoder's call gets a provider entry with this limit, never longer than the call's
+own wall limit, and needs a subscription login in `auth.json`: a saved API key
+isn't enough. The encoder's own idle limit still ends a silent call, so a longer
+wait also needs `AXIOM_ENCODE_CODEX_IDLE_TIMEOUT_SECONDS`, or for a long source
+`AXIOM_ENCODE_CODEX_LONG_IDLE_TIMEOUT_SECONDS`, up to the wall limit. A high switch
+alone can end a silent call sooner, because Codex then prints none of the
+`Reconnecting` lines that start the encoder's idle limit again.
+
 `encode` verifies the pinned corpus release before it starts a run. A protected
 run gets the trust roots from its attached signing broker. Without a broker,
 pass the public roots on the command line for a verification-only local run,

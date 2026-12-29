@@ -54,6 +54,7 @@ from axiom_encode.codex_cli import (
     DEFAULT_CODEX_REASONING_EFFORT,
     codex_auth_error,
     codex_auth_secrets,
+    codex_reports_idle_stream,
     codex_reports_refused_login,
     redact_codex_auth_secrets,
     resolve_codex_cli,
@@ -676,6 +677,23 @@ _CODEX_DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 _CODEX_LONG_SOURCE_CHAR_THRESHOLD = 4_000
 _CODEX_LONG_SOURCE_TIMEOUT_SECONDS = 1800
 _CODEX_LONG_SOURCE_IDLE_TIMEOUT_SECONDS = 900
+# How long Codex itself waits for a silent model stream; off by default. The limits
+# above still end a silent call, so whoever wants Codex to wait longer also raises
+# AXIOM_ENCODE_CODEX_IDLE_TIMEOUT_SECONDS, or for a long source
+# AXIOM_ENCODE_CODEX_LONG_IDLE_TIMEOUT_SECONDS, up to the wall limit. A high switch
+# alone can end a silent call sooner, because Codex then prints none of the
+# `Reconnecting` lines that start the encoder's idle limit again.
+_CODEX_STREAM_IDLE_ENV = "AXIOM_ENCODE_CODEX_STREAM_IDLE_SECONDS"
+_CODEX_STREAM_PROVIDER_ID = "axiom-openai"
+_CODEX_VERSION_TIMEOUT_SECONDS = 30
+_CODEX_VERSION = re.compile(r"codex-cli ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)")
+# If `auth_mode` is missing, one of these makes it another login than a subscription.
+_CODEX_OTHER_LOGINS = (
+    "personal_access_token",
+    "bedrock_api_key",
+    "bedrock_access_keys",
+    "OPENAI_API_KEY",
+)
 _EVAL_CASE_DEFAULT_TIMEOUT_SECONDS = 3600
 _DEFAULT_SUITE_RETRY_ATTEMPTS = 2
 _EMPTY_ARTIFACT_MAX_ATTEMPTS = 2
@@ -21917,6 +21935,9 @@ def _run_codex_prompt_eval(
         codex_idle_timeout_seconds,
         codex_timeout_seconds,
     )
+    stream_idle_seconds = _codex_stream_idle_seconds()
+    if stream_idle_seconds is not None:
+        stream_idle_seconds = min(stream_idle_seconds, codex_timeout_seconds)
     last_message_file = workspace.root / ".codex-last-message.txt"
     if last_message_file.exists():
         last_message_file.unlink()
@@ -21966,6 +21987,12 @@ def _run_codex_prompt_eval(
         auth_secrets = codex_auth_secrets(codex_home)
         codex_env = scrub_attestation_signing_keys()
         codex_env["CODEX_HOME"] = str(codex_home)
+        if stream_idle_seconds is not None:
+            _require_codex_subscription_login(codex_home)
+            cmd[-1:-1] = _codex_stream_provider_arguments(
+                _codex_cli_version(cmd[0], codex_env, workspace.root),
+                stream_idle_seconds,
+            )
         stdout_path = Path(stdout_file.name)
         stderr_path = Path(stderr_file.name)
         prompt_stdin.write(prompt)
@@ -22156,11 +22183,21 @@ def _run_codex_prompt_eval(
             "timed_out": timed_out,
             "timeout_stage": timeout_stage,
             "timeout_reason": timeout_reason,
+            "stream_failure": (
+                "idle"
+                if not final_text and codex_reports_idle_stream(stdout_text)
+                else None
+            ),
             "timeout_seconds": (
                 triggering_timeout_seconds if timed_out else codex_timeout_seconds
             ),
             "wall_timeout_seconds": codex_timeout_seconds,
             "idle_timeout_seconds": codex_idle_timeout_seconds,
+            **(
+                {"stream_idle_timeout_seconds": stream_idle_seconds}
+                if stream_idle_seconds is not None
+                else {}
+            ),
             "codex_fallback_kill": codex_fallback_kill,
             "events": events,
         },
@@ -22227,7 +22264,9 @@ class CodexLoginLinkError(RuntimeError):
     """The Codex login could not be linked, so no Codex process was started.
 
     The machine is at fault, not the module: this ends the run and must never
-    become a scored or retried result.
+    become a scored or retried result. A run with a limit for silent streams also
+    stops so if there is no subscription login, or if `codex --version` gives no
+    version number; then `--version` has run, but no call.
     """
 
 
@@ -22325,6 +22364,103 @@ def _link_codex_login(source_home: Path, codex_home: Path) -> None:
         ) from exc
 
 
+def _is_codex_subscription_login(login: object) -> bool:
+    """Return whether Codex would sign in with the subscription in this ``auth.json``.
+
+    By the rules with which Codex 0.177.3 reads the kind of a login (``resolved_mode``
+    in codex-rs/login/src/auth/manager.rs) and its tokens (``TokenData`` in
+    codex-rs/login/src/token_data.rs). It drops a file whose tokens it can't read and
+    goes on without a login.
+    """
+    if not isinstance(login, dict):
+        return False
+    mode = login.get("auth_mode")
+    if mode is None:
+        if any(login.get(name) is not None for name in _CODEX_OTHER_LOGINS):
+            return False
+    elif mode != "chatgpt":
+        return False
+    tokens = login.get("tokens")
+    if not isinstance(tokens, dict):
+        return False
+    for name in ("id_token", "access_token", "refresh_token"):
+        if not isinstance(tokens.get(name), str) or not tokens[name].strip():
+            return False
+    parts = tokens["id_token"].split(".")
+    return len(parts) >= 3 and all(parts[:3])
+
+
+def _require_codex_subscription_login(codex_home: Path) -> None:
+    """Raise unless ``auth.json`` in this Codex home holds a subscription login.
+
+    Codex stops a run without a login only for its own provider entry. With another
+    one it would send the request all the same.
+    """
+    try:
+        login = json.loads((codex_home / "auth.json").read_bytes())
+    except (OSError, ValueError, RecursionError):
+        login = None
+    if not _is_codex_subscription_login(login):
+        raise CodexLoginLinkError(
+            "Codex was not started: auth.json holds no subscription login, and "
+            f"{_CODEX_STREAM_IDLE_ENV} is only for one. Run `codex login`, or unset it."
+        )
+
+
+def _codex_cli_version(executable: str, env: Mapping[str, str], cwd: Path) -> str:
+    """Return the version number that this Codex says, or raise."""
+    try:
+        answer = subprocess.run(
+            [executable, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_CODEX_VERSION_TIMEOUT_SECONDS,
+            cwd=cwd,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        answer = None
+    if answer is not None and answer.returncode == 0:
+        version = _CODEX_VERSION.fullmatch(answer.stdout.strip())
+        if version is not None:
+            return version[1]
+    raise CodexLoginLinkError(
+        "Codex was not started for this call: `codex --version` gave no version "
+        f"number, and {_CODEX_STREAM_IDLE_ENV} needs one. Check the Codex CLI, or "
+        "unset it."
+    )
+
+
+def _codex_stream_provider_arguments(version: str, idle_seconds: float) -> list[str]:
+    """Return Codex's own provider entry under another id, with a stream limit.
+
+    Codex 0.177.3 takes no such limit for the id ``openai``. The rest is what its own
+    entry says (``create_openai_provider`` in codex-rs/model-provider-info/src/lib.rs).
+    Codex goes by the name ``OpenAI`` for most of what it does. Without a ``base_url``
+    it takes the address that belongs to the login. No key and no other way to sign in
+    is named here.
+    """
+    entry = (
+        '{name = "OpenAI", wire_api = "responses", requires_openai_auth = true, '
+        "supports_websockets = true, supports_standalone_web_search = true, "
+        f"http_headers = {{version = {json.dumps(version)}}}, "
+        f"stream_idle_timeout_ms = {max(1, int(idle_seconds * 1000))}}}"
+    )
+    return [
+        "-c",
+        f"model_provider={json.dumps(_CODEX_STREAM_PROVIDER_ID)}",
+        "-c",
+        f"model_providers.{_CODEX_STREAM_PROVIDER_ID}={entry}",
+    ]
+
+
+def _codex_stream_idle_seconds() -> int | None:
+    """Return how long Codex may wait for a silent stream, if somebody set it."""
+    return _positive_int_env(_CODEX_STREAM_IDLE_ENV, 0) or None
+
+
 def _codex_prompt_timeouts(workspace: EvalWorkspace) -> tuple[int, int]:
     """Return wall and idle timeouts for a Codex eval workspace."""
     try:
@@ -22376,6 +22512,11 @@ def _codex_timeout_policy() -> dict[str, object]:
             "idle_seconds": long_idle,
         },
         "long_source_char_threshold": _CODEX_LONG_SOURCE_CHAR_THRESHOLD,
+        **(
+            {"stream_idle_seconds": stream_idle}
+            if (stream_idle := _codex_stream_idle_seconds()) is not None
+            else {}
+        ),
     }
 
 

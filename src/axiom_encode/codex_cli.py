@@ -60,6 +60,20 @@ _OTHER_REASON = re.compile(
     re.IGNORECASE,
 )
 
+# What Codex says about a stream that stayed silent for the provider's
+# ``stream_idle_timeout_ms``: codex-rs/codex-api/src/endpoint/responses_websocket.rs
+# and codex-rs/codex-api/src/sse/responses.rs, Codex 0.177.3.
+_IDLE_STREAM = (
+    r"stream disconnected before completion: idle timeout waiting for (?:websocket|SSE)"
+)
+_IDLE_STREAM_ERROR = re.compile(
+    rf"{_IDLE_STREAM}|Reconnecting\.\.\. [0-9]+/[0-9]+ \({_IDLE_STREAM}\)"
+)
+# Codex prints this one as an item, before it goes on over HTTPS.
+_IDLE_STREAM_WARNING = re.compile(
+    rf"Falling back from WebSockets to HTTPS transport\. {_IDLE_STREAM}"
+)
+
 
 def stop_codex_process(process: subprocess.Popen[str]) -> bool:
     """Interrupt and reap Codex, reporting a fallback that ended in SIGKILL."""
@@ -181,6 +195,45 @@ def codex_reports_refused_login(stdout: str) -> bool:
         elif isinstance(kind, str) and kind.startswith("item."):
             refused = False
     return refused
+
+
+def codex_reports_idle_stream(stdout: str) -> bool:
+    """Return whether Codex's last word on the turn is that its stream stayed silent.
+
+    ``stdout`` is the event stream of `codex exec --json`, read as in
+    ``codex_reports_refused_login``: only Codex's own failure events and its warning
+    before the change to HTTPS count, and a turn that went on afterwards has none.
+    """
+    idle = False
+    for line in stdout.split("\n"):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind, form = event.get("type"), _IDLE_STREAM_ERROR
+        if kind == "turn.completed":
+            return False
+        if kind == "error":
+            message = event.get("message")
+        elif kind == "turn.failed":
+            failure = event.get("error")
+            message = failure.get("message") if isinstance(failure, dict) else None
+            if not message:
+                continue
+        elif isinstance(kind, str) and kind.startswith("item."):
+            item, message = event.get("item"), None
+            if (
+                kind == "item.completed"
+                and isinstance(item, dict)
+                and item.get("type") == "error"
+            ):
+                message, form = item.get("message"), _IDLE_STREAM_WARNING
+        else:
+            continue
+        idle = isinstance(message, str) and form.fullmatch(message) is not None
+    return idle
 
 
 def codex_auth_json_path() -> Path:

@@ -1207,8 +1207,9 @@ def _payload_execution_identity(payload: dict, source: str) -> tuple[dict, str]:
         or set(claude_timeout) != {"wall_seconds"}
         or not _is_positive_int(claude_wall_seconds)
         or not isinstance(codex_timeout, dict)
-        or set(codex_timeout)
+        or set(codex_timeout) - {"stream_idle_seconds"}
         != {"short_source", "long_source", "long_source_char_threshold"}
+        or not _is_positive_int(codex_timeout.get("stream_idle_seconds", 1))
         or not isinstance(codex_short, dict)
         or set(codex_short) != {"wall_seconds", "idle_seconds"}
         or not _is_positive_int(codex_short.get("wall_seconds"))
