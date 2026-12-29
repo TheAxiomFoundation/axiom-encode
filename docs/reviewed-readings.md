@@ -258,7 +258,9 @@ source text. This is the only kind of reviewed reading that the encoder reads.
 The file is separate, and no check reads it: an entry settles no demand of any check. A unit
 without an entry keeps its prompts, byte for byte. Run
 `uv run python scripts/reviewed_reading_digest.py SOURCE.txt "exact phrase"` for the digest
-and the start, and add one JSON object on one line:
+and the start. The script keeps `\r\n`, and this list needs the digest of the text with `\n`, so give it a
+copy with such line ends. `length` is the number of characters of the phrase. Add one JSON
+object on one line:
 
 | Field | Meaning |
 |---|---|
@@ -273,7 +275,13 @@ and the start, and add one JSON object on one line:
 The module follows the adopted reading and records the question with `status: open`, the
 adopted reading and the alternatives. `ruled` needs a public record of the ruling, which an
 entry doesn't hold. The reviewer refuses a module that follows another reading or doesn't
-record the question. No code compares the module with the entry.
+record the question. A module that defers every rule of the decision records nothing. No code
+compares the module with the entry.
+
+As with the other entries, the texts of the review then stand in quoted blocks, and a prompt
+above 120,000 bytes makes the review incomplete. The encoder reads the entry in each prompt of
+`encode`, retries included. `get_encoder_prompt` in `harness/backends.py`, which no command
+uses, doesn't show it.
 
 A pending review shows nothing, also in a local run. An entry whose digest is not that of
 the present text shows nothing, and the log says so. A malformed line switches off the whole

@@ -151,3 +151,8 @@
 /src/axiom_encode/harness/data/reviewed_date_readings.jsonl @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/harness/reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
+# Settled questions of reading: each entry reaches the encoder and the reviewer
+# word for word (docs/reviewed-readings.md).
+/src/axiom_encode/harness/data/settled_questions.jsonl @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/harness/settled_questions.py @PavelMakarchuk @MaxGhenis
+/tests/test_settled_questions.py @PavelMakarchuk @MaxGhenis

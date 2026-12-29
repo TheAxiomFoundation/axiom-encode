@@ -143,8 +143,19 @@ def test_the_encoder_prompt_gains_the_decision_and_nothing_else(monkeypatch):
     prompt = pd.render_target(TARGET)
     assert prompt.count(section) == 1
     assert prompt.replace(section, "") == without
-    # It stands after the whole source text, not in it.
-    assert prompt.index("=== END SOURCE.TXT ===") < prompt.index(section)
+    # It stands directly after the source text and its coverage checklist.
+    checklist = "=== END SUBPARAGRAPH COVERAGE CHECKLIST ===\n"
+    assert prompt.count("=== END SOURCE.TXT ===") == prompt.count(checklist) == 1
+    assert f"{checklist}{section}" in prompt
+
+
+def test_the_encoder_looks_up_the_corpus_path_of_the_unit(monkeypatch):
+    path = "us/regulation/7/900/1"
+    monkeypatch.setattr(evals, "_workspace_corpus_citation_path", lambda _w: path)
+    list_of(monkeypatch, SETTLED)
+    assert "BEGIN SETTLED QUESTIONS" not in pd.render_target(TARGET)
+    list_of(monkeypatch, {**SETTLED, "citation_path": path})
+    assert "BEGIN SETTLED QUESTIONS" in pd.render_target(TARGET)
 
 
 def test_the_encoder_reads_the_decision_word_for_word(monkeypatch):
@@ -159,7 +170,11 @@ def test_the_encoder_reads_the_decision_word_for_word(monkeypatch):
     ]
     for said in (
         "It is not source text and not evidence.",
-        "Encode the adopted `reading`",
+        "Encode the adopted `reading` for every case that it covers. Encode none of its "
+        "`alternatives`",
+        "The decision answers its `question` only. Every other word of the source keeps "
+        "its effect.",
+        "- `module.interpretations` holds one entry for each decision",
         "Write `status: open`.",
         "No proof atom, `source`, `description` or `module.summary` quotes or names",
     ):
@@ -236,7 +251,14 @@ def test_the_reviewer_reads_the_decision_and_its_points(monkeypatch):
         }
     ]
     assert text.count("- `blocking_issues`: ") == 2
-    assert "it excuses no other fault" in text
+    for said in (
+        "the RuleSpec gives another result than the adopted `reading`",
+        "`module.interpretations` has no entry with `status: open`",
+        "Only a call that shows `module.interpretations` or the whole module",
+        "it excuses no other fault",
+        "Check each point under `reviewer_must_verify` yourself.",
+    ):
+        assert said in text
     line = text.split("\n")[-2]
     digest = hashlib.sha256(line.encode()).hexdigest()
     assert text.endswith(f"\nEND SETTLED QUESTIONS sha256={digest}>>>")
@@ -287,6 +309,14 @@ def test_a_changed_text_shows_nothing_and_says_so_once(monkeypatch, caplog):
     assert [record.getMessage() for record in caplog.records] == [
         f"No settled question of {TARGET.citation} is about its present text"
     ]
+
+
+def test_entries_stand_in_source_order_and_inside_the_text(monkeypatch):
+    first = question(CHILD_PATH, CHILD, CHILD.strip()[:5], id="first")
+    second = question(CHILD_PATH, CHILD, CHILD.strip()[5:9], id="second")
+    outside = {**second, "id": "outside", "physical_start": len(CHILD.strip()) - 1}
+    list_of(monkeypatch, outside, second, first)
+    assert sq.applying(CHILD_PATH, CHILD) == (first, second)
 
 
 def test_a_list_that_is_not_valid_shows_nothing(monkeypatch, caplog):
@@ -398,7 +428,9 @@ def test_the_decision_on_work_programs():
     assert entry["source_text_sha256"].startswith("839da5eb79b5")
     assert (entry["physical_start"], entry["length"]) == (375, 43)
     assert entry["reading"].startswith("No. ")
-    assert "by the Secretary" in entry["reading"]
+    # The reading leaves the exception open and states no condition of its own.
+    assert "nothing about the exception" in entry["reading"]
+    assert "Secretary" not in entry["reading"]
     [other] = entry["alternatives"]
     assert other["reading"].startswith("Yes. ")
     # The module copies these words, and they rest on the law alone.

@@ -6,7 +6,7 @@ Written on 2026-12-29 (UTC) by Claude Opus 5.6, the author of the entry. `review
 
 **The question.** Item (C) asks for standards approved by the Governor. In the same sentence it names a program under subsection (d)(4) as included. Must such a program also meet the Governor's standards?
 
-**Adopted.** No. A program under subsection (d)(4) counts as a work program by name. Its approval is by the Secretary, and the Governor's standards are not a condition for it.
+**Adopted.** No. Item (C) includes a program under subsection (d)(4) also without standards approved by the Governor. This says nothing about the exception at the end of item (C). That such a program has an approval of its own, by the Secretary, is a reason for this reading and no condition in it.
 
 **The other reading.** Yes. The words about subsection (d)(4) only give an example of a program that meets the Governor's standards. Then such a program without these standards is no work program.
 
