@@ -1122,18 +1122,31 @@ def _with_reviewed_pages(
         return context
     limiting = list(context.limiting)
     for page in pages:
-        whole = [
-            *(block.citation_path for block in context.page_blocks),
-            *(item.citation_path for item in limiting if item.body_sha256),
-        ]
-        if any(f"{page}/".startswith(f"{outer}/") for outer in whole):
-            continue
         item, _reasons = _limiting_text(page, True, rows)
-        assert item is not None  # ``checked_pages`` refuses a page without text.
+        if item is None:
+            raise reviewed_context_pages.ReviewedContextPageError(
+                f"{citation_path} has a reviewed context page, {page}, that has no "
+                "text of its own."
+            )
+        # A row above a page can hold its heading only, so the text decides.
+        whole = {
+            other.citation_path: "".join(other.pieces)
+            for other in limiting
+            if other.body_sha256
+        } | {block.citation_path: block.body for block in context.page_blocks}
+        if any(
+            f"{page}/".startswith(f"{path}/") and item.pieces[0] in text
+            for path, text in whole.items()
+        ):
+            continue
         limiting = [
             other
             for other in limiting
-            if not f"{other.citation_path}/".startswith(f"{page}/")
+            if other.citation_path != page
+            and not (
+                other.citation_path.startswith(f"{page}/")
+                and all(piece in item.pieces[0] for piece in other.pieces)
+            )
         ] + [item]
     left_out = [
         replace(

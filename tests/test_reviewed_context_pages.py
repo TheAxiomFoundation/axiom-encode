@@ -204,6 +204,40 @@ def test_a_whole_page_replaces_a_part_of_it_and_its_name(tmp_path, monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("above", ["Resource limit. 01 Maximum", PAGE_TEXT])
+def test_a_row_above_the_page_replaces_it_only_with_its_text(
+    tmp_path, monkeypatch, above
+):
+    """A manual's chapter row can be a list of its pages, without their text."""
+
+    chapter = PAGE.rpartition("/")[0]
+    plain = sc.SurroundingContext(
+        limiting=(sc.LimitingText(chapter, "", (above,), body_sha256="0" * 64),)
+    )
+    monkeypatch.setattr(sc, "_text_by_position", lambda *_: plain)
+    _list(monkeypatch, _entry())
+    context = sc.surrounding_context(UNIT, _release(tmp_path))
+
+    paths = [item.citation_path for item in context.limiting]
+    assert paths == ([chapter] if above == PAGE_TEXT else [chapter, PAGE])
+    assert context.text.count(NOTE) == 1
+
+
+def test_a_row_under_the_page_stays_when_the_page_does_not_hold_its_text(
+    tmp_path, monkeypatch
+):
+    plain = sc.SurroundingContext(
+        limiting=(
+            sc.LimitingText(f"{PAGE}/a", "", ("Text that only this row has.",)),
+            sc.LimitingText(f"{PAGE}/b", "", (NOTE,)),
+        )
+    )
+    monkeypatch.setattr(sc, "_text_by_position", lambda *_: plain)
+    _list(monkeypatch, _entry())
+    context = sc.surrounding_context(UNIT, _release(tmp_path))
+    assert [item.citation_path for item in context.limiting] == [f"{PAGE}/a", PAGE]
+
+
 @pytest.mark.parametrize(("path", "accepted"), [(PAGE, True), (UNIT, False)])
 def test_the_limit_is_quoted_under_the_path_of_its_page(tmp_path, path, accepted):
     release = _release(tmp_path)
