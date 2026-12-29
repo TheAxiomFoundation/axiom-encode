@@ -1,0 +1,1 @@
+A page whose metadata holds the day on which the publisher last saved it (`sitemap_lastmod`) can take its start from the snapshot, if it wasn't saved again after the snapshot day (#3151). 31 sections of Missouri's SNAP manual that print no date had no possible start before.

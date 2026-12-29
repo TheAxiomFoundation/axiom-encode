@@ -67,9 +67,14 @@ SWITCHES = (
     (split, "REPLACEMENT_SPLIT_ENABLED"),
 )
 SWITCH_NAMES = tuple(name for _module, name in SWITCHES)
-# The shipped value of each switch: the only line of this file that a PR
+# The shipped value of each switch: the only part of this file that a PR
 # which turns a switch on changes (``docs/reviewed-replacement-activation.md``).
-SHIPPED = {name: False for name in SWITCH_NAMES}
+SHIPPED = {name: False for name in SWITCH_NAMES} | {
+    "REVIEWED_REPLACEMENT_RECEIPT_ENABLED": True,
+    "PIN_CASCADE_ENABLED": True,
+    "UNIVERSE_VALIDATION_ENABLED": True,
+    "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER": True,
+}
 # A switch declaration, with or without a trailing comment.
 _DECLARATION = re.compile(
     r"^([A-Z][A-Z0-9_]*): Final\[bool\] = (True|False)\s*(?:#.*)?$", re.M
@@ -280,6 +285,12 @@ def test_the_lane_has_exactly_the_listed_switches_each_declared_once():
     assert sorted(found) == sorted(SWITCH_NAMES)
     for module, name in SWITCHES:
         assert found[name] == [(Path(module.__file__).name, str(SHIPPED[name]))]
+
+
+def test_the_document_states_every_shipped_value():
+    text = ACTIVATION_DOC.read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `([A-Z_]+)` \| `(True|False)` \|$", text, re.M)
+    assert rows == [(name, str(SHIPPED[name])) for name in SWITCH_NAMES]
 
 
 def test_nothing_else_in_the_encoder_assigns_a_switch():
@@ -584,7 +595,7 @@ def _gate_first_functions() -> list[tuple[str, object]]:
 GATE_FIRST = _gate_first_functions()
 # The number of gate-first public functions today. A function that drops its
 # gate changes the count; a new gated function adds one (update it then).
-GATE_FIRST_COUNT = 68
+GATE_FIRST_COUNT = 72
 
 
 def test_a_public_function_that_calls_a_gate_calls_it_first():
@@ -620,6 +631,8 @@ def test_the_writers_and_readers_are_gated_first():
         "reviewed_replacement_pin_cascade.build_pin_refresh_binding",
         "reviewed_replacement_pin_cascade.pin_refresh_issues",
         "reviewed_replacement_pin_cascade.pin_refresh_base_issues",
+        "reviewed_replacement_pin_cascade.publication_set",
+        "reviewed_replacement_pin_cascade.verify_publication",
         "reviewed_replacement_universe.validate_replacement",
         "reviewed_replacement_split.split_scope",
         "reviewed_replacement_split_content.verify_split_candidate",

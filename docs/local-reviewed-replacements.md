@@ -133,8 +133,8 @@ JSON `fetch` as `verify_reviewed_pr`):
   `modified`. Its companion is `modified`, `added` (only when absent on
   `main`) or unchanged, and present at the head. The only other permitted path
   is the derived index `.axiom/index/provisions_to_rules.json` (`added` or
-  `modified`), exactly as the new-module lane permits it. Nothing is removed or
-  renamed. No other `.axiom` path changes (manifests, receipts, registries):
+  `modified`), as the new-module lane did until #3050; a candidate with a
+  pin cascade may not change it. Nothing is removed or renamed. No other `.axiom` path changes (manifests, receipts, registries):
   the signing run writes those. A segment counts as `.axiom` when it folds to
   it (NFKC, case-fold, trailing dots and spaces stripped), so `.AXIOM` and
   `.axiom.` are refused too; only the exact canonical index path is exempt.
@@ -243,11 +243,12 @@ owner manifest path or under `.axiom`) that the PR file list never shows.
 The fix belongs in `reviewed_pr_admission.py`, a signing-lane file, so it
 needs its own reviewed PR and version bump.
 
-## Slices 3–4: replacement receipt, readers and writer (inactive)
+## Slices 3–4: replacement receipt, readers and writer (writer inactive)
 
-**Switched off.** `src/axiom_encode/reviewed_replacement_receipt.py` holds
-`REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False`. The writer also needs the
-admission switch of slices 1–2. A test pins that every use of the receipt
+**The readers are on, the writer is off.**
+`src/axiom_encode/reviewed_replacement_receipt.py` holds
+`REVIEWED_REPLACEMENT_RECEIPT_ENABLED = True`. The writer also needs the
+admission switch of slices 1–2, which is `False`. A test pins that every use of the receipt
 module in `cli.py` outside its own two functions sits behind
 `_replacement_receipt.enabled()`.
 
@@ -311,10 +312,13 @@ only from the trusted runtime attestation (`reviewed_replacement_admission`),
 refuses a record that is not schema v2, requires the record's predecessor
 (base commit, old digests, and the owner census as an exact set of path,
 layout and digest) to equal what it reads from Git, takes each superseded
-owner's evidence label from the record, and re-verifies the admission live
-before validation and before signing. It uses only Git commands that the
-trusted wrapper admits (`ls-tree` for blob ids, `cat-file blob <id>`,
-`cat-file --batch`): the base tree is materialized as exact raw blobs (not
+owner's evidence label from the record, and re-verifies the admission
+before validation and before signing (`reverify_replacement_candidate`: the
+pull request and the main and branch refs live, the objects named by id from
+its own checkout of the attested base and head; the rebuilt record must
+equal the attested one). It uses only Git commands that the
+trusted wrapper admits (`ls-tree` for blob ids and the recursive trees,
+`cat-file blob <id>`, `cat-file --batch`, `merge-base --is-ancestor`): the base tree is materialized as exact raw blobs (not
 `git archive`, which honours `export-ignore`/`export-subst`), refusing
 symlinks, gitlinks, unsafe paths and over-bound files. It runs
 `replacement_check` as a hard preflight, materializes the full base and
@@ -346,10 +350,14 @@ whole-tree validation, which needs no resolver. The resolver functions
 (`resolved_program_scopes`, `dependent_closure`, `export_readers`,
 `co_scope_names`, `unsupported_program_dependencies`) are removed.
 
-**Not covered yet.** The generalist review (`--require-review` refuses);
-composition files (design below); the workflow slice, which must also turn
-on the program-engine provisioning (no replacement can be admitted without
-the program engine). Cost: whole-tree validation compiles every module and
+**Generalist review.** Made in the local step before the dispatch
+(`review-record create --replacement-base`), never by the writer: the writer
+requires `--require-review-record` and refuses `--require-review`. See
+[reviewed-replacement-review-record.md](reviewed-replacement-review-record.md).
+
+**Not covered yet.** Composition files (design below); the workflow slice,
+which must also turn on the program-engine provisioning (no replacement can
+be admitted without the program engine). Cost: whole-tree validation compiles every module and
 program twice (about 17 minutes on 12 workers for rulespec-us).
 
 **Composition files (#1723), design only.** Select by path, not citation:
@@ -363,19 +371,24 @@ source attestation for a citation whose canonical path is not the file
 (possibly another jurisdiction), which `_validate_reviewed_candidate_unit`
 and `_manifest_primary_source_verifications` do not support today.
 
-**Pinned primaries (switched off).** With `PIN_CASCADE_ENABLED = False`
-(`src/axiom_encode/reviewed_replacement_pin_cascade.py`) a primary that any
-module pins by a proof-import hash refuses. Switched on (with the three lane
-switches), the candidate PR may also change the modules that pin the primary,
+**Pinned primaries.** `PIN_CASCADE_ENABLED = True`
+(`src/axiom_encode/reviewed_replacement_pin_cascade.py`): the readers of a
+pin refresh are on. The rest needs the writer, which is off. Without this
+switch, a primary that any module pins by a proof-import hash refuses. With it
+(and the three lane switches), the candidate PR may also change the modules that pin the primary,
 but only by the derived refresh of their `hash:` values; the record becomes v3
-and the transaction signs one pin-refresh manifest per pinner. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
+and the transaction signs one pin-refresh manifest per pinner. The signing
+workflow publishes them only as the receipt names them. A second
+switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = True`, is the owner decision
+that a pin refresh may supersede a pinner owner that is not a generator owner.
+See
 `docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
 
 **Rollout order.** (1) Merge the encoder change with both switches off.
-(2) Version bump. (3) Bump `axiom_encode_ref` in rulespec-us
-`.axiom/workflow-toolchain.toml` so the guard runs these readers.
-(4) Turn the receipt switch on (readers), version bump, repin the guard.
-(5) Land the workflow slice, then turn the admission switch on (writer).
+(2) Turn the reader switches on, version bump. (3) Bump `axiom_encode_ref` in
+rulespec-us `.axiom/workflow-toolchain.toml` so the guard runs these readers.
+(4) Turn the admission switch on (writer) after a hosted trial. (5) Dispatch
+only with an enrolled review publisher.
 (6) Canary one replacement with a v1 owner, then one with no owner.
 
 ## Split scope (inactive)
@@ -419,7 +432,7 @@ The change set of a split must be exactly:
   `proven: false`: a later slice must show that the bytes are exactly the
   derived edit (the new import paths, and refreshed proof-import pins);
 - at most the derived index `.axiom/index/provisions_to_rules.json`, `added`
-  or `modified`, as the new-module lane permits it.
+  or `modified`, as the new-module lane did until #3050.
 
 Refused: a second removal; an addition outside that directory (a sibling
 section, a look-alike prefix such as `273/40.yaml`, another jurisdiction); a
@@ -444,6 +457,57 @@ What it does not do: read content, check the source pin or the citation path
 of a new module, resolve the owners of the removed module, compare behaviour,
 run whole-tree validation (which today requires equal unit sets on both
 trees), or write a receipt. Those slices come after it.
+
+## Encoding a paragraph of a split
+
+Each landed rule of the section needs a successor with the same name and
+interface below it; the split content check refuses a lost rule. A plain encode
+of a paragraph does not know the section and chooses its own names. To give it
+the names:
+
+1. Prepare a RuleSpec checkout without the section module and its companion.
+2. Keep the landed module in a file outside that checkout.
+3. Run `encode <paragraph citation> --split-section-file <file>
+   --split-section-path <its path on the base branch> --no-sync`.
+
+The path is an argument because the citation of a module does not give it:
+`us/regulations/7-cfr/273/2/j.yaml` cites `us/regulation/7/273/2`.
+
+The encode is refused with `--apply`, with a replacement path and with a repair
+candidate; when the paragraph is not below the section; and when the checkout
+holds the section, the module of the paragraph, a module between them, a module
+below the paragraph, or a companion of one of them. When at least one rule is
+offered, the workspace has `split-section.txt`: the names of the rules of the paragraph, each with its
+interface and the names that its formulas read. It has no formula and no value.
+
+The `source` of a landed rule gives its place. A rule is offered when every
+place that its source names in the section is the unit or lies below it. A rule
+that joins several paragraphs, and a rule of a paragraph above the unit, are not
+offered: they belong to the program that uses the section. No paragraph module
+states such a rule, so a section that has one cannot pass the split content
+check today. A rule whose
+place is not clear (no labels, a range, labels without a section number) is not
+offered either. The outcome of the run names the offered rules and both other groups
+under `split_offer`; read the group `unclear` before the encode counts. The run
+sync skips a run with that record, as it skips a replacement trial. A run that
+stops before its record is written has none.
+
+A listed rule can read a rule of another paragraph. The encode imports that rule
+when the module of that paragraph is in the context, and reads the name as an
+input when it is not. The split content check refuses a name that one new module
+states and another one declares as an input, so encode the paragraph that is read
+first, keep its module in the checkout, and name that module with
+`--required-import-rulespec-path` in the next encode. Without the option an
+encode copies only the first modules of its own directory into the context.
+
+The prompt says that the source text decides: a listed name is used only where
+the text of the unit states the rule.
+
+A rule that keeps its name may also keep its start (basis `carried`,
+`docs/validator-checks.md`). Only the offered names can, in the prompt and in
+the validation of the same encode. The offer decides nothing: a carried start
+needs the section as the replaced module at signing too, and split signing is
+switched off.
 
 ## Split content (inactive)
 

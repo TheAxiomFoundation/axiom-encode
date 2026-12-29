@@ -3,8 +3,8 @@
 The dispatch key, the run binding, the trusted runtime attestation members,
 the provisioner and the workflow wiring of ``promote-reviewed-candidate
 --replace``. Every test that needs the lane on replaces the two switch
-constants inside the test; the shipped values stay ``False`` and a test here
-proves that each entry point refuses while they are.
+constants inside the test; the shipped admission switch stays ``False`` and a
+test here proves that each entry point refuses while it is.
 """
 
 from __future__ import annotations
@@ -215,9 +215,10 @@ def admitted(github=None, **record_changes) -> dict:
 # --- Switched off -------------------------------------------------------------
 
 
-def test_the_shipped_switches_are_off():
+def test_the_shipped_lane_is_off():
+    """The receipt readers are on; the admission switch keeps the lane off."""
     assert admission.REVIEWED_REPLACEMENT_ENABLED is False
-    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is False
+    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is True
     assert run_binding.enabled() is False
 
 
@@ -285,6 +286,14 @@ def test_the_parser_names_the_review_binding_schema_of_the_review_module():
         {**REQUEST, "generator": None},
         {**REQUEST, "generator": {"identity": "codex"}},
         {**REQUEST, "generator": {**GENERATOR, "evidence_sha256": "3" * 63}},
+        {**REQUEST, "generator": {**GENERATOR, "evidence_sha256": "0" * 64}},
+        {
+            **REQUEST,
+            "generator": {
+                **GENERATOR,
+                "evidence_sha256": hashlib.sha256(b"").hexdigest(),
+            },
+        },
         {**REQUEST, "generator": {**GENERATOR, "identity": "bad\nname"}},
         {**REQUEST, "generator": {**GENERATOR, "identity": "axiom-encode"}},
         {
@@ -305,6 +314,28 @@ def test_the_parser_names_the_review_binding_schema_of_the_review_module():
 )
 def test_a_malformed_request_is_refused(request_value):
     assert run_binding.replacement_request_problems(request_value)
+
+
+@pytest.mark.parametrize("digest", ["0" * 64, hashlib.sha256(b"").hexdigest()])
+def test_a_placeholder_evidence_digest_is_refused_by_name(digest):
+    # The generator evidence is a dispatcher claim no step can verify; a
+    # digest that stands for no evidence is never accepted as one.
+    generator = {**GENERATOR, "evidence_sha256": digest}
+    assert run_binding.generator_problems(generator) == [
+        "replacement generator evidence_sha256 is a placeholder digest"
+    ]
+    assert run_binding.replacement_request_problems(
+        {**REQUEST, "generator": generator}
+    ) == ["replacement generator evidence_sha256 is a placeholder digest"]
+    assert run_binding.generator_problems(GENERATOR) == []
+
+
+def test_the_readers_refuse_the_placeholder_digests_of_the_parser():
+    assert (
+        receipt._PLACEHOLDER_EVIDENCE_SHA256
+        == runtime_attestation._PLACEHOLDER_EVIDENCE_SHA256
+        == run_binding.PLACEHOLDER_EVIDENCE_SHA256
+    )
 
 
 # --- The dispatch wrapper key -------------------------------------------------
@@ -682,12 +713,12 @@ def test_the_status_reads_are_in_the_read_budget():
     assert run_binding.STATUS_READS == 1
     assert run_binding.reads_after_preflight() == (
         (4 + run_binding.CANDIDATE_READS + 1)
-        + 2 * run_binding.CANDIDATE_READS
+        + 2 * run_binding.CANDIDATE_REREADS
         + (4 + 1)
         + (4 + 1)
         + 1
     )
-    assert run_binding.reads_after_preflight() == 64
+    assert run_binding.reads_after_preflight() == 39
 
 
 # --- The attestation members --------------------------------------------------
@@ -806,6 +837,8 @@ def test_an_attestation_without_a_replacement_has_no_issue():
         ("selector-fields", "selector fields are not exact"),
         ("authorizing-record", "not an admission record"),
         ("generator", "generator is malformed"),
+        ("generator-digest", "generator is malformed"),
+        ("generator-placeholder", "generator evidence is a placeholder digest"),
         ("behavior", "behaviour-change record is malformed"),
         ("binding", "review binding is malformed"),
         ("run-differs", "run admission differs"),
@@ -827,6 +860,10 @@ def test_a_malformed_replacement_attestation_is_refused(lane_on, defect, message
         member["record"]["authorizes_signing"] = True
     elif defect == "generator":
         member["generator"] = {"identity": "codex"}
+    elif defect == "generator-digest":
+        member["generator"] = {**GENERATOR, "evidence_sha256": "A" * 64}
+    elif defect == "generator-placeholder":
+        member["generator"] = {**GENERATOR, "evidence_sha256": "0" * 64}
     elif defect == "behavior":
         member["behavior_change_record"] = []
     elif defect == "binding":

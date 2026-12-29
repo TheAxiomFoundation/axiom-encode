@@ -387,18 +387,11 @@ def test_mutable_files_cannot_hide_changed_workflow(api, hide_in_comparison):
     new = {**old, "sha": "e" * 40}
     api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"].append(old)
     api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"].append(new)
-    api[PR]["changed_files"] = 3
-    api[PR + "/files?per_page=100&page=1"].append(
-        {"filename": ".axiom/index/provisions_to_rules.json", "status": "modified"}
-    )
-    api[ROOT + f"/compare/{BASE}...{HEAD}"]["files"].append(
-        {
-            "filename": ".axiom/index/provisions_to_rules.json"
-            if hide_in_comparison
-            else workflow,
-            "status": "modified",
-        }
-    )
+    # The pull request's file list names the two unit files only.
+    if not hide_in_comparison:
+        api[ROOT + f"/compare/{BASE}...{HEAD}"]["files"].append(
+            {"filename": workflow, "status": "modified"}
+        )
     with pytest.raises(AdmissionError, match="immutable tree delta"):
         receipt = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
         # The reported two-call exploit must fail before a receipt exists.
@@ -407,27 +400,36 @@ def test_mutable_files_cannot_hide_changed_workflow(api, hide_in_comparison):
         revalidate_admission(receipt, fetch=api.__getitem__)
 
 
-def test_allowed_index_delta_and_unchanged_leaves(api):
-    index = ".axiom/index/provisions_to_rules.json"
-    old = {"path": index, "type": "blob", "mode": "100644", "sha": "d" * 40}
+def test_unchanged_leaves_are_not_part_of_the_delta(api):
     unchanged = {
         "path": "unrelated.yaml",
         "type": "blob",
         "mode": "100644",
         "sha": "f" * 40,
     }
-    api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"] += [old, unchanged]
-    api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"] += [
-        {**old, "sha": "e" * 40},
-        unchanged,
-    ]
+    for commit in (BASE, HEAD):
+        api[ROOT + f"/git/trees/{commit}?recursive=1"]["tree"].append(unchanged)
+    verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+
+
+@pytest.mark.parametrize("status", ["added", "modified"])
+def test_the_derived_index_is_refused(api, status):
+    """RuleSpec does not track it; every read agrees on the change here."""
+    index = ".axiom/index/provisions_to_rules.json"
+    old = {"path": index, "type": "blob", "mode": "100644", "sha": "d" * 40}
+    if status == "modified":
+        api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"].append(old)
+    api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"].append(
+        {**old, "sha": "e" * 40}
+    )
     api[PR]["changed_files"] = 3
     for files in (
         api[PR + "/files?per_page=100&page=1"],
         api[ROOT + f"/compare/{BASE}...{HEAD}"]["files"],
     ):
-        files.append({"filename": index, "status": "modified"})
-    verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+        files.append({"filename": index, "status": status})
+    with pytest.raises(AdmissionError, match="outside its new module scope"):
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
 
 
 @pytest.mark.parametrize(
@@ -1662,6 +1664,148 @@ def test_the_read_counts_of_the_two_decisions(api):
     assert len(reads) == VERIFY_READS
     _, reads = _clean_reads(lambda f: revalidate_admission(admission, fetch=f), api)
     assert len(reads) == REVALIDATE_READS
+
+
+# --- A candidate file over 1 MB ------------------------------------------------
+#
+# GitHub's contents API answers such a file with ``encoding: none`` and an
+# empty ``content``. Admission reads it by the blob id of its tree entry.
+
+BIG = b"- name: made_up_case\n" * 60_000  # 1,260,000 bytes
+
+
+def _blob_id(raw: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+
+
+def _serve_big(api: dict, raw: bytes = BIG, path: str = SELECTOR.companion) -> dict:
+    """Answer ``path`` as GitHub answers a big file; return its blob answer."""
+    sha = _blob_id(raw)
+    for entry in api[f"{ROOT}/git/trees/{HEAD}?recursive=1"]["tree"]:
+        if entry["path"] == path:
+            entry.update(sha=sha, size=len(raw))
+    api[f"{ROOT}/contents/{path}?ref={HEAD}"].update(
+        sha=sha, size=len(raw), encoding="none", content=""
+    )
+    answer = {
+        "sha": sha,
+        "size": len(raw),
+        "encoding": "base64",
+        "content": base64.encodebytes(raw).decode(),
+    }
+    api[f"{ROOT}/git/blobs/{sha}"] = answer
+    return answer
+
+
+@pytest.mark.parametrize("path", [SELECTOR.companion, PATH], ids=["test", "module"])
+def test_a_file_over_one_megabyte_is_admitted_by_its_blob_id(api, path):
+    raw = BIG if path != PATH else PRIMARY + b"# made up\n" * 120_000
+    assert 1_000_000 < len(raw) < 10 * 1024 * 1024
+    _serve_big(api, raw, path)
+    admission, reads = _clean_reads(
+        lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api
+    )
+    binding = admission["record"]["binding"]
+    field = "rulespec_sha256" if path == PATH else "companion_sha256"
+    assert binding[field] == hashlib.sha256(raw).hexdigest()
+    # One read a file, as before: the budget of a signing run doesn't change.
+    assert len(reads) == VERIFY_READS
+    assert f"{ROOT}/git/blobs/{_blob_id(raw)}" in reads
+    assert f"{ROOT}/contents/{path}?ref={HEAD}" not in reads
+
+
+@pytest.mark.parametrize("size,by_blob_id", [(1_000_000, False), (1_000_001, True)])
+def test_the_listed_size_chooses_the_read(api, size, by_blob_id):
+    raw = b"#" * size
+    _serve_big(api, raw)
+    contents = f"{ROOT}/contents/{SELECTOR.companion}?ref={HEAD}"
+    api[contents].update(encoding="base64", content=base64.b64encode(raw).decode())
+    _, reads = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
+    assert (contents in reads) is not by_blob_id
+    assert (f"{ROOT}/git/blobs/{_blob_id(raw)}" in reads) is by_blob_id
+
+
+OTHER = BIG[:-2] + b"X\n"  # as long as BIG
+LONGER = BIG + b"#"
+BAD_BLOB_ANSWERS = {
+    "another blob id": ({"sha": "f" * 40}, "not a regular file"),
+    "no blob id": ({"sha": None}, "not a regular file"),
+    "no text": ({"encoding": "none", "content": ""}, "not a regular file"),
+    "plain text": (
+        {"encoding": "utf-8", "content": BIG.decode()},
+        "not a regular file",
+    ),
+    "no content": ({"content": ...}, "encoding is invalid"),
+    "broken base64": ({"content": "!!!!"}, "encoding is invalid"),
+    "another stated size": ({"size": len(BIG) + 1}, "size differs"),
+    "other bytes, another length": (
+        {"content": base64.b64encode(LONGER).decode(), "size": len(LONGER)},
+        "size differs",
+    ),
+    "other bytes, same length": (
+        {"content": base64.b64encode(OTHER).decode()},
+        "does not hash to its Git blob id",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", BAD_BLOB_ANSWERS)
+def test_a_wrong_blob_answer_is_refused(api, case):
+    change, message = BAD_BLOB_ANSWERS[case]
+    answer = _serve_big(api)
+    for field, value in change.items():
+        if value is ...:
+            del answer[field]
+        else:
+            answer[field] = value
+    with pytest.raises(AdmissionError, match=message):
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_a_file_over_ten_mebibytes_is_refused_before_its_read(api, extra):
+    _serve_big(api, b"#" * (10 * 1024 * 1024 + extra))
+    reads = []
+
+    def fetch(path):
+        reads.append(path)
+        return api[path]
+
+    if not extra:
+        verify_reviewed_pr(SELECTOR, fetch=fetch)
+        return
+    with pytest.raises(AdmissionError, match="exceeds its size bound"):
+        verify_reviewed_pr(SELECTOR, fetch=fetch)
+    assert not any("/git/blobs/" in path for path in reads)
+    assert not any(SELECTOR.companion in path for path in reads)
+
+
+@pytest.mark.parametrize("mode", ["100755", "120000"])
+def test_a_big_file_with_another_mode_is_refused(api, mode):
+    _serve_big(api)
+    for entry in api[f"{ROOT}/git/trees/{HEAD}?recursive=1"]["tree"]:
+        if entry["path"] == SELECTOR.companion:
+            entry["mode"] = mode
+    with pytest.raises(AdmissionError, match="regular blob"):
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+
+
+def test_an_empty_contents_answer_is_still_refused(api):
+    """No size in the tree: the contents read stays, and its answer refuses."""
+    _serve_big(api)
+    for entry in api[f"{ROOT}/git/trees/{HEAD}?recursive=1"]["tree"]:
+        entry.pop("size", None)
+    with pytest.raises(AdmissionError, match="not a regular file"):
+        verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+
+
+def test_a_limited_blob_read_waits_like_every_other_read(api, monkeypatch):
+    _serve_big(api)
+    expected, clean = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
+    limited = next(i for i, path in enumerate(clean) if "/git/blobs/" in path)
+    world = _ResetOnce(api, monkeypatch, {limited})
+    assert verify_reviewed_pr(SELECTOR, may_wait_for_reset=True) == expected
+    assert world.requests == clean[: limited + 1] + clean
 
 
 @pytest.mark.parametrize("limited", range(VERIFY_READS))

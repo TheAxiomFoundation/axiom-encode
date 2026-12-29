@@ -23,7 +23,8 @@ from axiom_encode import candidate_review_record as crr
 from axiom_encode import cli
 from axiom_encode.cli import main
 from axiom_encode.generalist_review_chunks import chunked_prompt_sha256
-from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness import evals, validator_pipeline
+from tests.reviewed_entry_fixtures import entry, list_of, places
 from tests.surrounding_context_fixtures import (
     ancestor_text_of,
     stub_surrounding_context,
@@ -270,14 +271,15 @@ def test_a_call_that_errors_is_recorded_and_is_not_a_pass(tmp_path):
     assert admit(record) != []
 
 
-def test_a_review_that_did_not_show_every_byte_is_not_passed(tmp_path):
-    """Above the chunk caps the reviewer sees the start only: ``partial``."""
+def test_a_review_that_cannot_show_every_byte_is_not_passed(tmp_path):
+    """Above the chunk caps no call is made: ``unavailable``."""
 
     record = make_record(tmp_path, output=reply(), source_text="word\n" * (8 * 24_000))
-    assert record["status"] == "partial"
-    assert record["generalist_review"]["reason"] == "review_saw_truncated_source"
-    (issue,) = admit(record)
-    assert "the review status is partial" in issue
+    assert record["status"] == "unavailable"
+    assert record["generalist_review"]["reason"] == "reviewer_error"
+    assert record["calls"] == []
+    assert record["findings"][0]["text"].startswith("review_incomplete: ")
+    assert any("the review status is unavailable" in issue for issue in admit(record))
 
 
 @pytest.mark.parametrize(
@@ -422,6 +424,30 @@ def run_create(tmp_path, repo, out, *, output, source_text, raise_in=None):
         for item in reversed(patches):
             item.stop()
     return exit_info.value.code
+
+
+def test_the_reviewer_of_a_record_reads_the_entries_of_the_unit(tmp_path, monkeypatch):
+    text = source_for(0)
+    list_of(monkeypatch, entry(CITATION, text.strip(), "source text"))
+    monkeypatch.setattr(
+        evals, "reviewed_unit_source", lambda _content, path, _release: (path, text)
+    )
+    prompts = []
+
+    def capturing(output):
+        def reviewer(prompt, **_kwargs):
+            prompts.append(prompt)
+            return output, 0
+
+        return reviewer
+
+    monkeypatch.setattr(sys.modules[__name__], "scripted", capturing)
+    repo = _Promotion(tmp_path / "p").repo
+    out = tmp_path / "record.json"
+    assert run_create(tmp_path, repo, out, output=reply(), source_text=text) == 0
+    [prompt] = prompts
+    [place] = places(prompt)
+    assert place["reviewer_must_verify"] == [f"Is it a class of {CITATION}?"]
 
 
 def test_the_live_case_now_writes_a_passed_record(tmp_path, capsys):

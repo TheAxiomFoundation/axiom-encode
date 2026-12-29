@@ -473,6 +473,96 @@ def test_a_number_beside_a_federal_citation_stays(source, kept):
     assert {abs(value) for value in demanded} >= kept
 
 
+AZ = "us-zz/statute/23/23-9791"
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "5 U.S.C. chapter 85",
+        "5 U. S. C. chapter 2",
+        "54 U.S.C. part 7",
+        "26 U.S.C. sections 3304 and 3306",
+        "49 U.S.C., chapters 21 and 23",
+        "26 United States Code section 3306(b)",
+        "5 United States Code, chapter 85",
+        "5 United\nStates Code\nchapter 85",
+        "42 U.S. Code part 7",
+        "10 U.S. Code section 2",
+    ],
+)
+def test_the_title_of_a_whole_us_code_citation_leaves_recall(citation):
+    source = f"Compensation pursuant to {citation}, payable to a claimant."
+    assert _demanded(source, AZ) == set()
+    assert forms.RULE_US_CODE_TITLE in _rules(source, AZ)
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "american recovery and reinvestment act of 2009",
+        "automotive products\ntrade act of 1965",
+        "employee retirement income security act of 1974",
+        "fair labor standards act of 1938",
+        "federal supplemental appropriations act of 2008",
+        "food stamp act of 1977",
+        "railroad retirement act of 1974",
+        "trade act of 1974",
+        "trade expansion act\nof 1962",
+        "unemployment compensation extension act of 2008",
+        "workforce investment act of\n1998",
+    ],
+)
+def test_the_year_of_a_listed_lower_case_act_leaves_recall(act):
+    source = f"Benefits under the {act}, or the like."
+    assert _demanded(source, AZ) == set()
+    assert forms.RULE_LOWER_CASE_ACT_YEAR in _rules(source, AZ)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # The same number as an amount keeps its demand.
+        ("Pursuant to 5 U.S.C. chapter 85. The fee is 5 dollars.", {5.0}),
+        ("The trade act of 1974 applies. The limit is 1974 dollars.", {1974.0}),
+        # No whole citation: no chapter or section, no title of the Code.
+        ("The 5 U.S.C. forms are due.", {5.0}),
+        ("The 5 U.S.C. forms 10 are due.", {5.0}),
+        ("The 5 United States Code books are due.", {5.0}),
+        ("The 5 state code chapter 85 forms are due.", {5.0}),
+        ("Under 5 United States Code Chapter 85 it applies.", {5.0}),
+        ("The 55 U.S.C. chapter 85 forms are due.", {55.0}),
+        # A count of sections, not a title.
+        ("Any of 3 United States Code sections 1001 and 1010 applies.", {3.0}),
+        # A number in another table cell or paragraph.
+        ("Weeks of benefits\n13\tUnited States Code section 3304.", {13.0}),
+        ("Duration: 26  United States Code section 3304.", {26.0}),
+        ("The limit is 26\n\nUnited States Code section 3304.", {26.0}),
+        ("Row 5 U.S.C.\n\nchapter 85 applies.", {5.0}),
+        ("Limit 26\nUnited States Code section 3304.", {26.0}),
+        ("Under the food stamp\n\nact of 2000 it applies.", {2000.0}),
+        ("The fair labor standards act of\n\n1980 for one person.", {1980.0}),
+        ("Under the food stamp act of\n\n2000 calories a day.", {2000.0}),
+        # A bound number before the citation.
+        ("A fee of $5 U.S.C. chapter 85 applies.", {5.0}),
+        ("From 10-20 U.S.C. chapter 85 applies.", {20.0}),
+        # A unit word after the citation.
+        ("Under 5 U.S.C. chapter 85 dollars are paid.", {5.0}),
+        ("Under the trade act of 1974 dollars are paid.", {1974.0}),
+        # No listed law, no year.
+        ("A person who may act of 1974 applies.", {1974.0}),
+        ("Under the local budget act of 1974 it applies.", {1974.0}),
+        ("Under the free trade act of 1974 it applies.", {1974.0}),
+        ("Under a trade act of 1974 it applies.", {1974.0}),
+        ("Under the trade act of 1974-A it applies.", {1974.0}),
+        ("Under the trade act of 1899 it applies.", {1899.0}),
+        ("Under the trade act of 2100 it applies.", {2100.0}),
+    ],
+)
+def test_a_number_that_is_no_state_code_citation_stays(source, kept):
+    assert {abs(value) for value in _demanded(source, AZ)} >= kept
+
+
 # -- the Virginia form code -----------------------------------------------------
 
 
@@ -583,3 +673,160 @@ def test_operative_amounts_near_a_citation_stay(source, kept, monkeypatch):
     )
     assert now == _demanded(source, REG)
     assert now & kept
+
+
+CFR_26 = "us/regulation/26/1/1"
+CFR_7 = "us/regulation/7/273/11"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "(42 U.S.C., 651 et seq.)",
+        "(42 U.S.C.,\n651 et seq.)",
+        "( 42 U.S.C., 651 et seq. )",
+        "(42 U. S. C., 651 et seq.)",
+    ],
+)
+def test_us_code_comma(source):
+    assert _demanded(source, CFR_7) == set()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "See § 1.661(c)-1.",
+        "§§ 1.162-1 and 1.1402(a)-1",
+        "§§ 1.1402(a)-1 through 1.1402(h)-1",
+        "Section 1.263(a)-2 provides rules",
+        "sections 31.3121(a)-3, 31.3306(b)-2, and 31.3401(a)-4",
+        "§ 1.401(a)(9)-9",
+    ],
+)
+def test_treasury_sections(source):
+    assert _demanded(source, CFR_26) == set()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Example 1 in paragraph (e)(5) of this section",
+        "Example 1 of paragraph (e)(5) of this section",
+    ],
+)
+def test_example_in_paragraph(source):
+    assert _demanded(source, CFR_26) == set()
+
+
+@pytest.mark.parametrize(
+    "source,citation,expected",
+    [
+        ("under 42 U.S.C., 42 persons", CFR_7, {42}),
+        ("(42 U.S.C., 42 persons)", CFR_7, {42}),
+        ("(42 U.S.C., 651)", CFR_7, {42, 651}),
+        ("(42 U.S.C., 1986 ed.)", CFR_7, {42, 1986}),
+        ("(55 U.S.C., 651 et seq.)", CFR_7, {55, 651}),
+        ("(42 U.S.C., 651.50 et seq.)", CFR_7, {42, 651.5}),
+        ("(42 U.S.C., 1,651 et seq.)", CFR_7, {42, 1651}),
+        ("(42 CFR, 651 et seq.)", CFR_7, {42, 651}),
+        ("$42 U.S.C., 651 et seq.", CFR_7, {42, 651}),
+        ("(42\tU.S.C., 651 et seq.)", CFR_7, {42, 651}),
+        ("(42\n\nU.S.C., 651 et seq.)", CFR_7, {651}),
+        ("(42 U.S.C.,\n\n651 et seq.)", CFR_7, {42, 651}),
+        ("(42 U.S.C., 651 et seq.)", FR, {42, 651}),
+        ("42 U.S.C., 651 et seq.", CFR_7, {42, 651}),
+        ("(42 U.S.C. 651 et seq.)", CFR_7, set()),
+    ],
+)
+def test_us_code_lookalikes(source, citation, expected):
+    assert _demanded(source, citation) == expected
+
+
+@pytest.mark.parametrize(
+    "source,citation,expected",
+    [
+        ("(42 U.S.C., 651 et seq.) pays 651 dollars to 42 persons", CFR_7, {42, 651}),
+        ("(42 U.S.C., 651 et seq.) 50 dollars", CFR_7, {50}),
+    ],
+)
+def test_us_code_nearby_amounts(source, citation, expected):
+    assert _demanded(source, citation) == expected
+
+
+@pytest.mark.parametrize(
+    "source,citation,expected",
+    [
+        ("§ 1.661(c)-1.5 of income", CFR_26, {1.5, -1.5}),
+        ("See § 1.661(c)-1.", CFR_7, {1, -1}),
+        ("See § 1.661(c)-1.", REG, {1, -1}),
+    ],
+)
+def test_treasury_inventory_only(source, citation, expected):
+    assert {
+        occurrence.value
+        for occurrence in sc.complete_source_numeric_recall_occurrences(
+            source, corpus_citation_path=citation, extract_numeric_occurrences=INVENTORY
+        )
+    } == expected
+
+
+@pytest.mark.parametrize(
+    "source,citation,expected",
+    [
+        ("under § 1.1402(a)-1 the limit is 5 percent", CFR_26, {0.05}),
+        ("§ 1.401(a)(9)-6(q)(2)(ii) the limit is $210,000", CFR_26, {210000}),
+        ("§ 1.661(c)-1, 2 and 3 persons", CFR_26, {2, 3}),
+        ("§ 1.661(c)-1 of the 3 members", CFR_26, {3}),
+        ("§ 1.661(c)-1 percent", CFR_26, {0.01}),
+        ("§ 1.661(c)-1 dollar", CFR_26, {1, -1}),
+        ("§ 1.661(c)-1 2,000", CFR_26, {2000}),
+        ("the amount 1.661(c)-1 is paid", CFR_26, {-1}),
+        ("§ 1.661(c) - 1 dollar", CFR_26, {1}),
+        ("§ 1.410(b)-2T", CFR_26, set()),
+        ("§ 1.61-1", CFR_26, set()),
+    ],
+)
+def test_treasury_boundaries(source, citation, expected):
+    assert _demanded(source, citation) == expected
+
+
+@pytest.mark.parametrize(
+    "source,citation,expected",
+    [
+        ("Example 3 in paragraph 5 persons", CFR_26, {3}),
+        ("Examples 1 and 2 in paragraph (e)(5) of this section", CFR_26, {1, 2}),
+        ("Example 1 in paragraph (e)(5)", CFR_26, {1}),
+        (
+            "Example 10 of paragraph (a)(4) of this section, except that the tax is $1,000",
+            CFR_26,
+            {1000},
+        ),
+        ("Example 1 in paragraph (e)(5) of this section", "us/statute/26/1", {1}),
+    ],
+)
+def test_example_boundaries(source, citation, expected):
+    assert _demanded(source, citation) == expected
+
+
+def test_plain_section_does_not_use_treasury_rule():
+    assert forms.RULE_TREASURY_SECTION not in _rules("§ 1.61-1", CFR_26)
+
+
+def test_comma_rule_requires_comma():
+    assert forms.RULE_US_CODE_COMMA not in _rules("(42 U.S.C. 651 et seq.)", CFR_7)
+
+
+@pytest.mark.parametrize("suffix", ["1.5", "123", "1a", "1ABC"])
+def test_treasury_section_end(suffix):
+    source = f"§ 1.661(c)-{suffix}"
+    assert forms.RULE_TREASURY_SECTION not in _rules(source, CFR_26)
+
+
+def test_treasury_list_continues_across_plain_sections():
+    source = "Sections 1.661(c)-1 or § 1.162-1 to § 1.1402(a)-1, or 1.1402(h)-1"
+    assert _demanded(source, CFR_26) == set()
+
+
+def test_bare_plain_section_keeps_its_demands_in_list():
+    source = "Sections 1.661(c)-1 or 1.162-1 to § 1.1402(a)-1, or 1.1402(h)-1"
+    assert _demanded(source, CFR_26) == {1.162, 1}

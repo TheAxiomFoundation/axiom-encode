@@ -399,6 +399,7 @@ def is_retired_source_metadata_plan(source_bundle_json: str) -> bool:
         "axiom-encode/retired-source-metadata-migration-plan/v1",
         "axiom-encode/retired-source-metadata-migration-plan/v2",
         "axiom-encode/retired-source-metadata-migration-plan/v3",
+        "axiom-encode/rule-end-date-migration-plan/v1",
     )
 
 

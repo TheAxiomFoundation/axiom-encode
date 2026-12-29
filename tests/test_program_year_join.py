@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -25,8 +26,8 @@ from axiom_encode.program_year_join import (
     stage_joined_checkout,
 )
 
-# tools/dated_rule_join.py of rulespec-us#4035. A change of that file needs the same change here and in this value.
-RULE_SHA256 = "f6fc07bf7730840b78a50338be10c5996f3f32389a29749d97778e157bead011"
+# tools/dated_rule_join.py of rulespec-us#4445. A change of that file needs the same change here and in this value.
+RULE_SHA256 = "500ef396ad83b5bd47c45f870b78c8e023371017e846f09e6c92c48f22a45749"
 SPEC = "programs/us/small/fy-2026.yaml"
 COMPOSITION = "us/policies/small/composition.yaml"
 
@@ -223,6 +224,25 @@ def test_the_staged_checkout_has_its_exact_path(corpus, work, tmp_path):
     assert composed_program_roots(alias / "composed.yaml", corpus, (corpus,)) == (
         joined.root,
     )
+
+
+def test_a_spec_from_outside_reads_no_program_of_the_checkout(
+    corpus, work, tmp_path, monkeypatch
+):
+    outside = tmp_path / "generated.yaml"
+    outside.write_bytes((corpus / SPEC).read_bytes())
+    (corpus / SPEC).unlink()
+    (corpus / SPEC).symlink_to("nothing")
+    read = []
+    copy = shutil.copyfile
+    monkeypatch.setattr(
+        shutil, "copyfile", lambda *paths: read.append(paths[0]) or copy(*paths)
+    )
+    joined = stage_joined_checkout(corpus, outside, work)
+    assert joined.spec == outside.resolve()
+    assert not (joined.root / "programs").exists()
+    assert read
+    assert not any("programs" in path.parts for path in read)
 
 
 def test_a_staged_checkout_of_an_earlier_program_is_removed(corpus, work):

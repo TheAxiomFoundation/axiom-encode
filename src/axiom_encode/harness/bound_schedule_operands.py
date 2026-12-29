@@ -354,6 +354,8 @@ def bind_schedule(
         if (
             not isinstance(module, dict)
             or module.get("proof_validation") != {"required": True}
+            # In Python 1 == True; only a real true makes the module require proofs.
+            or module["proof_validation"]["required"] is not True
             or module.get("source_verification")
             != {
                 "corpus_citation_path": form.citation,

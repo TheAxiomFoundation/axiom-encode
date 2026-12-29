@@ -40,8 +40,9 @@ Enforcement
 -----------
 A check is ``blocking`` unless its declaration says ``enforcement="advisory"``.
 A finding of an advisory check is still computed and recorded with the same
-detail, and it is shown to the reviewer as a warning to examine, but it does
-not refuse a candidate by itself. Only the CI gate applies this
+detail, and it is shown to the reviewer as a warning to examine (unless the
+check is one of :data:`PEOPLE_ONLY_CHECKS`), but it does not refuse a candidate
+by itself. Only the CI gate applies this
 (:func:`partition_by_enforcement`); everything that is not positively known to
 be advisory blocks: an untyped message, an unknown check id and a value other
 than ``"advisory"``. A registry entry or an issue record names the field only
@@ -85,6 +86,11 @@ ENFORCEMENTS: tuple[str, ...] = (BLOCKING, ADVISORY)
 #: The one gate that applies advisory enforcement. A check of another gate
 #: cannot be declared advisory, because that gate would still refuse on it.
 ADVISORY_GATE = "ci"
+#: Advisory checks whose findings are for a person to look at. The log and the
+#: records hold them; no model reviewer gets them.
+PEOPLE_ONLY_CHECKS: frozenset[str] = frozenset(
+    {"complete-source-unit:structure/paragraph-after-reference"}
+)
 
 #: Modules that declare checks. ``load_checks`` imports them so the registry is
 #: complete wherever it is read; a test fails when a module that calls
@@ -97,8 +103,12 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.importer_interface",
     "axiom_encode.harness.import_load_guard",
     "axiom_encode.harness.engine_read_keys",
+    "axiom_encode.harness.companion_period_start",
     "axiom_encode.harness.list_lead_in_join",
+    "axiom_encode.harness.rate_as_amount",
     "axiom_encode.harness.non_computational",
+    "axiom_encode.harness.requirement_marks",
+    "axiom_encode.harness.paragraph_after_reference",
     "axiom_encode.harness.source_statement_checks",
     "axiom_encode.harness.validator_pipeline",
     "axiom_encode.corpus_attestation_carry",
@@ -116,7 +126,9 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.reviewed_replacement_split",
     "axiom_encode.reviewed_replacement_split_content",
     "axiom_encode.reviewed_replacement_split_value",
+    "axiom_encode.reviewed_unit_rows",
     "axiom_encode.source_verification_binding",
+    "axiom_encode.start_basis_manifest",
     "axiom_encode.validation_waiver_migration",
     "axiom_encode.validation_waiver_hold_restate",
     "axiom_encode.validation_waivers",
@@ -170,10 +182,15 @@ class Check:
         return self.id.partition("/")[0]
 
     def to_dict(self) -> dict[str, Any]:
-        """The published definition; ``enforcement`` appears only when advisory."""
+        """The published definition; ``enforcement`` appears only when advisory.
+
+        ``people_only`` appears only for one of :data:`PEOPLE_ONLY_CHECKS`.
+        """
         data = {**asdict(self), "category": self.category}
         if self.enforcement == BLOCKING:
             del data["enforcement"]
+        if self.id in PEOPLE_ONLY_CHECKS:
+            data["people_only"] = True
         return data
 
 
@@ -235,6 +252,8 @@ def check_definition_problems(check: Check) -> list[str]:
             f"`enforcement` can be `{ADVISORY}` only for a check of the "
             f"`{ADVISORY_GATE}` gate"
         )
+    if check.id in PEOPLE_ONLY_CHECKS and check.enforcement != ADVISORY:
+        problems.append(f"a check of `PEOPLE_ONLY_CHECKS` must be `{ADVISORY}`")
     if ":" not in check.site:
         problems.append("`site` must be `<module path>:<function>`")
     return problems
@@ -268,6 +287,14 @@ def issue_is_advisory(issue: Any) -> bool:
         return False
     enforcement = check.enforcement
     return isinstance(enforcement, str) and enforcement == ADVISORY
+
+
+def issue_is_for_people_only(issue: Any) -> bool:
+    """True only for an advisory issue of one of :data:`PEOPLE_ONLY_CHECKS`.
+
+    An issue that blocks is never one, whatever its check id says.
+    """
+    return issue_is_advisory(issue) and issue.check in PEOPLE_ONLY_CHECKS
 
 
 def partition_by_enforcement(issues: Iterable[Any]) -> tuple[list[Any], list[Any]]:
@@ -757,6 +784,8 @@ def referenced_checks(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         check = get_check(str(check_id))
         if check is not None:
             checks[check.id] = check.to_dict()
+            # Said in the registry; here it could push a record out of the bound.
+            checks[check.id].pop("people_only", None)
     return checks
 
 
@@ -808,19 +837,29 @@ def advisory_issue_records(
 
     Each record carries ``"enforcement": "advisory"`` and the whole message.
     An issue that is not advisory is left out: it belongs in the blocking
-    issue list, never here.
+    issue list, never here. There are at most ``MAX_RECORDED_ISSUES`` records.
+    Findings for people only get the places that the others leave, so the other
+    records are the same as without them. The same message is recorded once in
+    each of the two groups. ``issues`` has to be finite: it is read to its end
+    unless the others fill the list.
     """
     records: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: dict[bool, set[str]] = {False: set(), True: set()}
     for issue in issues:
-        if not issue_is_advisory(issue) or str(issue) in seen:
+        if not issue_is_advisory(issue):
             continue
-        seen.add(str(issue))
-        if len(records) >= MAX_RECORDED_ISSUES:
-            break
+        group = seen[issue_is_for_people_only(issue)]
+        if str(issue) in group or len(group) >= MAX_RECORDED_ISSUES:
+            continue
+        group.add(str(issue))
         records.append(
             issue_record(issue, gate=gate, message_limit=MAX_ADVISORY_MESSAGE_CHARS)
         )
+        if len(seen[False]) >= MAX_RECORDED_ISSUES:
+            break
+    people = [r for r in records if r["check"] in PEOPLE_ONLY_CHECKS]
+    for record in people[MAX_RECORDED_ISSUES - len(seen[False]) :]:
+        records.remove(record)
     return records
 
 
@@ -905,10 +944,24 @@ REVIEW_ADVISORY_INSTRUCTION_WITHOUT_SOURCE = (
 )
 
 
+def reviewer_advisory_records(records: Iterable[Any]) -> list[Mapping[str, Any]]:
+    """The advisory finding records that a model reviewer may read."""
+    return [
+        record
+        for record in records
+        if isinstance(record, Mapping)
+        and record.get("enforcement") == ADVISORY
+        and isinstance(record.get("message"), str)
+        and str(record.get("check") or "") not in PEOPLE_ONLY_CHECKS
+    ]
+
+
 def advisory_review_context(
     records: Sequence[Mapping[str, Any]], *, source_in_prompt: bool = False
 ) -> str:
     """Reviewer-prompt text for advisory finding records; empty when none.
+
+    Findings for people only are neither shown nor counted.
 
     The text names each check with its requirement and reason, then the
     validator's own message between two marker lines. ``source_in_prompt``
@@ -918,13 +971,7 @@ def advisory_review_context(
     structure, and to report when it could not verify the warning. Both tell
     the reviewer to fail the review when the finding is a real defect.
     """
-    shown: list[Mapping[str, Any]] = [
-        record
-        for record in records
-        if isinstance(record, Mapping)
-        and record.get("enforcement") == ADVISORY
-        and isinstance(record.get("message"), str)
-    ]
+    shown = reviewer_advisory_records(records)
     if not shown:
         return ""
     lines = [

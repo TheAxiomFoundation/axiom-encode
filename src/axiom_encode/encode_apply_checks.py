@@ -13,6 +13,7 @@ from .harness.validator_pipeline import (
     RuleSpecCompanionActuals,
     _safe_load_unique_keys,
 )
+from .yaml_serialization import safe_dump_yaml
 
 _REVIEW_FIX = (
     "Make the change requested by the finding or record the genuinely blocked "
@@ -44,6 +45,22 @@ _UNREAD_INPUT = declare_check(
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:unread_input_issue",
 )
+_PROOF_REQUIREMENT_DROPPED = declare_check(
+    "rulespec:proof-requirement-dropped",
+    title="Replacement drops the strict-proof requirement",
+    requires=(
+        "A replacement keeps `module.proof_validation.required: true` when the "
+        "module that it replaces has it."
+    ),
+    why=(
+        "Without the flag the test-input check skips the module, and its own "
+        "repository no longer asks for a proof on each policy rule."
+    ),
+    fix="Add `required: true` under `module.proof_validation`.",
+    cause="encoder_output",
+    gate="overlay",
+    site="axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
+)
 _APPLY_PLAN_VALIDATION_BINDING = declare_check(
     "apply-plan:validation-binding",
     title="Apply plan cannot be bound to validated artifacts",
@@ -54,6 +71,71 @@ _APPLY_PLAN_VALIDATION_BINDING = declare_check(
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
 )
+
+
+def proof_requirement_preservation_issues(
+    existing_content: str,
+    generated_content: str,
+) -> list[str]:
+    """Return an issue when generated content drops the strict-proof requirement.
+
+    Without `module.proof_validation.required: true` the test-input check skips the
+    module, and the default proof validation of its repository no longer asks for a
+    proof on each policy rule. It still checks the proofs that are there.
+    """
+    generated = _loaded_mapping(generated_content)
+    # A generated file that is no mapping is refused where it is validated. One
+    # without rules has nothing to prove: apply refuses it for that, and adding
+    # the requirement would not help.
+    if generated is None or not generated.get("rules"):
+        return []
+    if _requires_proof_validation(generated) or not _requires_proof_validation(
+        _loaded_mapping(existing_content)
+    ):
+        return []
+    return [
+        ValidationIssue(
+            "Generated RuleSpec dropped `module.proof_validation.required: true`, "
+            "which the module that it replaces has. Regenerate with the requirement "
+            "under `module`; without it the test-input check skips the module and "
+            "its policy rules need no proof in its repository.",
+            check=_PROOF_REQUIREMENT_DROPPED,
+            subject=IssueSubject(field="module.proof_validation.required"),
+            expected="true",
+        )
+    ]
+
+
+def with_proof_requirement(content: str) -> str:
+    """The module with the requirement set, or unchanged when it cannot be rewritten."""
+    try:
+        payload = _safe_load_unique_keys(content)
+        module = payload.get("module") if isinstance(payload, dict) else None
+        if not isinstance(module, dict):
+            return content
+        proof = module.get("proof_validation")
+        module["proof_validation"] = {
+            **(proof if isinstance(proof, dict) else {}),
+            "required": True,
+        }
+        # Writing can fail too: Python refuses to print a very large integer.
+        return safe_dump_yaml(payload, sort_keys=False, allow_unicode=True)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return content
+
+
+def _loaded_mapping(content: str) -> dict[str, Any] | None:
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _requires_proof_validation(payload: dict[str, Any] | None) -> bool:
+    module = payload.get("module") if payload is not None else None
+    proof = module.get("proof_validation") if isinstance(module, dict) else None
+    return isinstance(proof, dict) and proof.get("required") is True
 
 
 def _named_items(items: object, key: str) -> list[dict[str, Any]]:

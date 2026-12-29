@@ -48,6 +48,7 @@ from axiom_encode.constants import DEFAULT_OPENAI_MODEL
 from axiom_encode.judges import statutory_fidelity
 from axiom_encode.judges.client import (
     DEFAULT_MAX_TOKENS,
+    VALID_EFFORTS,
     JudgeClient,
     model_family,
     truncate_provision,
@@ -107,6 +108,25 @@ def verdict_score_from(verdict: str, confidence: float) -> float:
     return round(conf if verdict == VERDICT_FLAG else 1.0 - conf, 6)
 
 
+def normalize_effort(value: Optional[str]) -> Optional[str]:
+    """Return the effort level, or None (blank too) for the model's default.
+
+    An unknown level raises ``ValueError``. ``JudgeClient`` would report it as
+    a configuration error on every case instead.
+    """
+
+    effort = str(value).strip().lower() if value else ""
+    if not effort:
+        return None
+    if effort not in VALID_EFFORTS:
+        raise ValueError(
+            f"{value!r} is not a valid effort; use one of "
+            f"{', '.join(sorted(VALID_EFFORTS))}, or leave it blank for the "
+            "model's own default"
+        )
+    return effort
+
+
 class RefereeRunner:
     family = "referee"
     supports_localization = True
@@ -129,7 +149,7 @@ class RefereeRunner:
         self.provision_chars = provision_chars
         self.max_tokens = max_tokens
         # None is the model's own default effort, whatever the environment says.
-        self.effort = (str(effort).strip().lower() or None) if effort else None
+        self.effort = normalize_effort(effort)
         self.max_attempts = max_attempts
         self.retry_seconds = retry_seconds
         self._api_key = api_key

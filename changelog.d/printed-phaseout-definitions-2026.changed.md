@@ -1,0 +1,1 @@
+Take the two printed phaseout definitions of the earned income amounts as shown for the 2026 section too (Rev. Proc. 2025-32, section 4.06), and bind both yearly sections to the SHA-256 of their whole text.

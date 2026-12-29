@@ -1,0 +1,1 @@
+A failed signed re-encode keeps its diagnostics when the protected base has the attestation carry switch: the packaging step accepts the `attestation_carry` report of `guard-generated`, and no other new key.

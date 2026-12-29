@@ -80,7 +80,13 @@ def _readings(source: str, citation: str, profile: str):
 
 @pytest.fixture
 def switched_off(monkeypatch):
-    """The readings of a source with both flattened run rules switched off."""
+    """The readings of a source with both flattened run rules switched off.
+
+    The rules of ``numeric_recall_document_labels`` release some of the same labels on
+    another proof, so they are off in both readings of a test that uses this fixture.
+    """
+
+    monkeypatch.setattr(sc, "document_label_discharges", lambda *a, **k: ())
 
     def readings(source: str, citation: str, profile: str):
         with monkeypatch.context() as patch:
@@ -407,9 +413,9 @@ def test_a_label_value_stated_as_a_quantity_elsewhere_keeps_that_demand():
         assert 1.0 not in view and 3.0 not in view
 
 
-def test_a_member_beyond_the_window_ends_the_run():
-    filler = "The office keeps the record. " * 45
-    assert len(filler) > labels.INLINE_RUN_WINDOW
+def test_a_member_beyond_the_longer_window_ends_the_run():
+    filler = "The office keeps the record. " * 420
+    assert len(filler) > labels.LONG_RUN_WINDOW
     source = (
         "The office checks the following: 1. Identity of the applicant. "
         f"2. Residence. {filler}3. Income of each member."
@@ -947,9 +953,38 @@ def test_whole_run_look_alike_keeps_its_demand(switched_off, monkeypatch, source
     assert not _inline_labels(source, BLOCK)
 
 
-def test_a_whole_run_member_beyond_the_window_voids_the_run():
-    filler = "The office keeps the record. " * 45
-    assert len(filler) > labels.INLINE_RUN_WINDOW
+#: `document_label_discharges` proves the label 3 of these by the label 2 before it.
+READ_ONE_BY_ONE = (
+    "gap-after-three-members",
+    "another-number-token-inside-the-run",
+    "another-number-token-after-the-run",
+)
+
+
+@pytest.mark.parametrize(
+    "source", [param for param in WHOLE_KEPT if param.id not in READ_ONE_BY_ONE]
+)
+def test_the_document_labels_release_no_more_of_a_look_alike(source):
+    def demanded(content):
+        return [
+            (item.start, item.end)
+            for item in sc.complete_source_numeric_recall_occurrences(
+                source,
+                corpus_citation_path=BLOCK,
+                extract_numeric_occurrences=functools.partial(
+                    extract_typed_numeric_inventory_occurrences_from_text,
+                    profile="legacy",
+                ),
+                rulespec_content=content,
+            )
+        ]
+
+    assert demanded("rules: []") == demanded(None)
+
+
+def test_a_whole_run_member_beyond_the_longer_window_voids_the_run():
+    filler = "The office keeps the record. " * 420
+    assert len(filler) > labels.LONG_RUN_WINDOW
     source = (
         "Reporting Requirements 1. All applicants report. 2. The office records it. "
         f"{filler}3. The unit files it."

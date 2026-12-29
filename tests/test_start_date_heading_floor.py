@@ -18,9 +18,7 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode.harness import evals
-from axiom_encode.harness.eval_prompt_surface import (
-    render_date_silent_start_guidance,
-)
+from axiom_encode.harness.eval_prompt_surface import render_start_basis_guidance
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.harness.start_date_evidence import (
     SCAFFOLD_START,
@@ -443,42 +441,36 @@ def test_a_snapshot_on_the_first_of_a_month_is_still_source_as_of():
     assert start_issues(FLOOR.isoformat(), first) == []
 
 
-def test_preferred_start_leaves_the_barred_floor():
-    assert evidence(None).preferred_start == FLOOR
+def test_a_barred_floor_is_no_supported_date():
+    assert FLOOR in evidence(None).supported_corpus_dates
     barred = evidence("Effective: October 1, 2024")
-    assert barred.preferred_start == SNAPSHOT
-    no_expression = StartDateEvidence(
-        source_as_of=SNAPSHOT,
-        expression_date=None,
-        publisher_heading="Effective: October 1, 2024",
-    )
-    assert no_expression.preferred_start == SCAFFOLD_START
     assert FLOOR not in barred.supported_corpus_dates
+    assert SNAPSHOT in barred.supported_corpus_dates
+
+
+HEADING_BARS_SNAPSHOT = (
+    "is not a basis for this unit, because the unit's recorded publisher "
+    "heading dates the unit's text"
+)
+FLOOR_PREFERRED = "Without a printed or heading date, use `2026-08-01`."
 
 
 def test_start_rule_does_not_offer_a_barred_floor():
-    text = render_date_silent_start_guidance(
+    text = render_start_basis_guidance(
         source_as_of=SNAPSHOT,
-        expression_date=SNAPSHOT,
         evidence_floor=FLOOR,
-        preferred_start=SNAPSHOT,
-        floor_barred_by_heading=True,
+        snapshot_barriers=(
+            "the unit's recorded publisher heading dates the unit's text",
+        ),
     )
-    assert "the evidence floor `2026-08-01`" not in text
-    assert (
-        "The unit's recorded publisher heading in the corpus dates the unit's "
-        "text (a month with a year, a full date, a year after a temporal "
-        "label, or another stated start), so the evidence floor is not "
-        "support: without a "
-        "printed date, use the corpus `expression_date` `2026-07-21`." in text
+    assert "`snapshot`: the evidence floor `2026-08-01`" not in text
+    assert HEADING_BARS_SNAPSHOT in text
+    assert "stop with an explicit unresolved-context blocker" in text
+    unbarred = render_start_basis_guidance(
+        source_as_of=SNAPSHOT, evidence_floor=FLOOR, preferred_start=FLOOR
     )
-    unbarred = render_date_silent_start_guidance(
-        source_as_of=SNAPSHOT,
-        expression_date=SNAPSHOT,
-        evidence_floor=FLOOR,
-        preferred_start=FLOOR,
-    )
-    assert "Without one, use the evidence floor `2026-08-01`." in unbarred
+    assert "`snapshot`: the evidence floor `2026-08-01`" in unbarred
+    assert FLOOR_PREFERRED in unbarred
 
 
 def test_encoder_prompt_matches_the_check_for_a_dated_heading(tmp_path):
@@ -487,9 +479,9 @@ def test_encoder_prompt_matches_the_check_for_a_dated_heading(tmp_path):
     # the floor of the snapshot.
     unit = resolve_corpus_source_unit(block(2), release)
     _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
-    assert "the evidence floor `2026-08-01`: the first day" not in prompt
-    assert "so the evidence floor is not support" in prompt
-    assert "Without one, use the evidence floor" not in prompt
+    assert "`snapshot`: the evidence floor `2026-08-01`" not in prompt
+    assert HEADING_BARS_SNAPSHOT in prompt
+    assert FLOOR_PREFERRED not in prompt
 
 
 @pytest.mark.parametrize(
@@ -511,8 +503,8 @@ def test_encoder_bars_the_floor_also_when_the_file_does_not_show_the_heading(
     workspace, prompt = _workspace_and_prompt(tmp_path, unit)
     assert workspace.publisher_heading is None
     assert workspace.witnessed_heading == unit.witnessed_heading
-    assert "so the evidence floor is not support" in prompt
-    assert "Without one, use the evidence floor" not in prompt
+    assert HEADING_BARS_SNAPSHOT in prompt
+    assert FLOOR_PREFERRED not in prompt
     # The check bars the same floor for the same unit.
     pipeline = _pipeline(release)
     refused = _pipeline_start_issues(pipeline, module("2026-08-01", block(2)), block(2))
@@ -531,7 +523,7 @@ def test_encoder_bars_the_floor_when_a_cut_render_hides_the_heading(tmp_path):
     workspace, prompt = _workspace_and_prompt(tmp_path, hidden)
     assert workspace.publisher_heading is None
     assert workspace.witnessed_heading == unit.witnessed_heading
-    assert "so the evidence floor is not support" in prompt
+    assert HEADING_BARS_SNAPSHOT in prompt
 
 
 def test_encoder_offers_the_floor_for_a_dateless_heading(tmp_path):
@@ -539,7 +531,7 @@ def test_encoder_offers_the_floor_for_a_dateless_heading(tmp_path):
     release = _write_test_corpus_release(tmp_path, _release_rows(dateless))
     unit = resolve_corpus_source_unit(block(1), release)
     _workspace, prompt = _workspace_and_prompt(tmp_path, unit)
-    assert "Without one, use the evidence floor `2026-08-01`." in prompt
+    assert FLOOR_PREFERRED in prompt
 
 
 class _Stop(Exception):
@@ -608,4 +600,4 @@ def test_workspace_falls_back_to_the_shown_heading(tmp_path):
     shown_only = dataclasses.replace(unit, witnessed_heading=None)
     workspace, prompt = _workspace_and_prompt(tmp_path, shown_only)
     assert workspace.witnessed_heading == unit.publisher_heading
-    assert "so the evidence floor is not support" in prompt
+    assert HEADING_BARS_SNAPSHOT in prompt

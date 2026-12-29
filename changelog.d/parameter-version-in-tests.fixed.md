@@ -1,0 +1,1 @@
+A companion case that asserts a parameter now reads the version whose dates hold the first day of its period, as the engine does. Both test runners (`axiom-encode test` and `validate`) ignored `effective_to`, so a case for a later month passed with the ended amount. `axiom-encode test` also answered a period before the first version with that version. (#3138)

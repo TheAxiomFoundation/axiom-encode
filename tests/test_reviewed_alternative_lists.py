@@ -144,7 +144,7 @@ def test_every_entry_has_an_owner_review_outside_a_draft():
     problems = registry.owner_review_problems(
         entries,
         codeowners_text=(ROOT / ".github" / "CODEOWNERS").read_text(),
-        today=datetime.date.today(),
+        today=registry.utc_today(),
         review_required=registry.owner_review_is_required(),
     )
     assert problems == []

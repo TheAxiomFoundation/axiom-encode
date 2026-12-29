@@ -1,0 +1,9 @@
+- name: only_active_people_count
+  period: 2026-01
+  input:
+    us:statutes/7/9999#relation.people:
+    - us:statutes/7/9999#input.is_active: true
+    - us:statutes/7/9999#input.is_active: true
+    - us:statutes/7/9999#input.is_active: false
+  output:
+    us:statutes/7/9999#club_size: 2

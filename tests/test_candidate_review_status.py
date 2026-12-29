@@ -1300,6 +1300,9 @@ def test_a_record_reader_that_raises_refuses_the_plan(
     def fail(_record: object) -> list[str]:
         raise TypeError("unhashable type: 'list'")
 
+    # Building the record calls the reader too. Do it first, so the test passes
+    # in a shard where no earlier test has cached the record.
+    record()
     monkeypatch.setattr(crr, "record_issues", fail)
     with pytest.raises(crs.PublishRefused, match="was not judged"):
         plan()

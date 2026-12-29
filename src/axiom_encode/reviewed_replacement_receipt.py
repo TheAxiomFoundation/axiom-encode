@@ -1,7 +1,9 @@
 """The signed receipt of a reviewed same-path RuleSpec replacement.
 
-INACTIVE. ``REVIEWED_REPLACEMENT_RECEIPT_ENABLED`` is ``False``. While it is
-not exactly ``True``, no reader in ``cli`` calls this module and the field
+``REVIEWED_REPLACEMENT_RECEIPT_ENABLED`` is ``True``: the readers accept a
+signed receipt. No writer makes one while
+``reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED`` is ``False``.
+While the switch is not exactly ``True``, no reader in ``cli`` calls this module and the field
 below is an unsupported field of the reviewed-candidate v5 manifest, refused
 with the error that the readers give today.
 
@@ -51,13 +53,13 @@ from typing import Callable, Final, Iterable, Mapping
 
 from .checks import ValidationIssue, declare_check
 
-# --- The switch. OFF. ---------------------------------------------------------
+# --- The switch. ON. ----------------------------------------------------------
 #
 # A constant on encoder main, read at call time. Turning it on is a reviewed
 # change of this line in an encoder version that rulespec-us pins for its
 # guard. The writer needs this switch AND the admission switch
 # (``reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED``).
-REVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = False
+REVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = True
 SWITCHED_OFF: Final = "reviewed replacement receipt is switched off"
 
 BINDING_FIELD: Final = "reviewed_replacement"
@@ -164,6 +166,17 @@ _DEPENDENT_KINDS: Final = frozenset({"module", "program"})
 _DEPENDENT_STATUSES: Final = frozenset({"identical", "changed", "newly-compiles"})
 _IGNORED_KEYS: Final = frozenset({"path", "sha256"})
 _GENERATOR_KEYS: Final = frozenset({"identity", "evidence_sha256"})
+# Generator evidence digests that stand for no evidence (all zeros, the
+# digest of empty input). The evidence is a dispatcher claim the lane cannot
+# verify against an encoder run; a receipt never signs a placeholder.
+# Equal to ``reviewed_replacement_run.PLACEHOLDER_EVIDENCE_SHA256`` (a test
+# keeps them equal); repeated here so this reader imports no run module.
+_PLACEHOLDER_EVIDENCE_SHA256: Final = frozenset(
+    {
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    }
+)
 _VALIDATOR_KEYS: Final = frozenset({"axiom_encode_version", "axiom_encode_commit"})
 
 
@@ -722,6 +735,18 @@ def _shape_issues(binding: object) -> list[str]:
                 record, "reviewed_replacement"
             )
         )
+        if not issues:
+            # Every field read here has its shape: any earlier issue refuses.
+            issues.extend(
+                ValidationIssue(str(item), check=CHECK_RECEIPT_SHAPE)
+                for item in pin_cascade.rewrite_target_issues(
+                    record,
+                    "reviewed_replacement",
+                    primary=primary,
+                    old_sha256=predecessor["primary_sha256"],
+                    new_sha256=candidate["primary_sha256"],
+                )
+            )
         engine = record.get("engine_gate") if isinstance(record, dict) else None
         whole_tools = (
             binding["cross_jurisdiction"].get("tools")
@@ -774,6 +799,13 @@ def _shape_issues(binding: object) -> list[str]:
         issues.append(
             ValidationIssue(
                 "reviewed_replacement generator is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    elif generator["evidence_sha256"] in _PLACEHOLDER_EVIDENCE_SHA256:
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement generator evidence is a placeholder digest",
+                check=CHECK_RECEIPT_SHAPE,
             )
         )
     validator = binding["validator"]

@@ -1,0 +1,1 @@
+A companion test looks up each input name at first use and once more when the case is complete, however many rows name it. If a file change makes a name invalid or changes its meaning, the case fails. A change undone before the final lookup goes unnoticed.

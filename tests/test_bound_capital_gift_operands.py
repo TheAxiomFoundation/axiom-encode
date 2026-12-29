@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from axiom_encode.harness import bound_capital_gift_operands as operands
 from axiom_encode.harness.bound_capital_gift_operands import (
     CapitalGiftBinding,
     bind_capital_gift,
@@ -528,3 +529,18 @@ def test_inline_conditional_keeps_predicate_and_arm_identity():
         "land_interest", "share"
     )
     assert bind(value) is None
+
+
+def test_a_loaded_policy_is_parsed_once_and_never_shared(monkeypatch):
+    content = "rules: [{name: kept}]\n"
+    operands._parsed.cache_clear()
+    first = operands._load(content)
+    first["rules"][0]["name"] = "changed"
+    monkeypatch.setattr(operands.yaml, "scan", None)
+
+    assert operands._load(content) == {"rules": [{"name": "kept"}]}
+    for refused in ("a: &x 1\nb: *x\n", "a: 1\na: 2\n", "[]"):
+        monkeypatch.undo()
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                operands._load(refused)

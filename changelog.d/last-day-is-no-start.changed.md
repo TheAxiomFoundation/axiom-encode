@@ -1,0 +1,1 @@
+A date that a text prints only as the last day of something ("through September 30, 2009", "shall expire not later than December 31, 2028", "will sunset June 30, 2024", "beginning January 1, 2024 and ending December 31, 2025") is no longer a printed start, in statutes and every other document class. Known case: 7 U.S.C. 2015(o)(7)(D).

@@ -757,7 +757,8 @@ def test_encoder_sees_the_heading_and_source_txt_keeps_its_bytes(tmp_path):
     # The start-date rule names the heading as support and prefers its date.
     assert workspace.publisher_heading == HEADINGS[1]
     assert f"recorded publisher heading {json.dumps(HEADINGS[1])}" in prompt
-    assert "Prefer a printed date (in `./source.txt` or in that heading)." in prompt
+    assert "`heading`: the start date `" in prompt
+    assert "Prefer a printed date, then the heading's date" in prompt
 
 
 def test_start_rule_is_unchanged_without_a_witnessed_heading(tmp_path):
@@ -769,7 +770,8 @@ def test_start_rule_is_unchanged_without_a_witnessed_heading(tmp_path):
     workspace, prompt = _workspace_and_prompt(tmp_path, unit)
     assert workspace.publisher_heading is None
     assert 'recorded publisher heading "' not in prompt
-    assert "Prefer a printed date. Without one, use the evidence floor" in prompt
+    assert "`heading`: the start date" not in prompt
+    assert "Without a printed or heading date, use `2026-08-01`." in prompt
 
 
 def test_encoder_shows_only_a_witnessed_heading(tmp_path):
@@ -841,7 +843,8 @@ def test_start_rule_names_only_a_heading_that_prints_a_date(tmp_path):
     assert workspace.publisher_heading == dateless[1]
     # ... but the start rule names no heading that prints no date.
     assert 'recorded publisher heading "' not in prompt
-    assert "Prefer a printed date. Without one, use the evidence floor" in prompt
+    assert "`heading`: the start date" not in prompt
+    assert "Without a printed or heading date, use `2026-08-01`." in prompt
 
 
 def test_start_rule_names_no_limit_heading(tmp_path):

@@ -12,6 +12,7 @@ from axiom_encode import checks
 from axiom_encode.harness import evals
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.evals import EvalWorkspace
+from tests.reviewed_row_fixtures import duty_rows
 
 
 def _normalized(text: str) -> str:
@@ -281,7 +282,7 @@ _ADMINISTRATIVE_REASON = (
 )
 
 
-def _coverage(output, reason, citation=_GUIDANCE_CITATION):
+def _coverage(output, reason, citation=_GUIDANCE_CITATION, reviewed_duty_rows=None):
     payload = {
         "format": "rulespec/v1",
         "module": {
@@ -295,14 +296,19 @@ def _coverage(output, reason, citation=_GUIDANCE_CITATION):
         corpus_citation_path=citation,
         source_text=_GUIDANCE_SOURCE,
         branches=sc.recognize_source_structure(_GUIDANCE_SOURCE),
+        reviewed_duty_rows=reviewed_duty_rows,
     )
 
 
 def test_guidance_agrees_with_validator_on_administrative_runtime_gap():
-    """Ground (3) in the stated form and slash path is accepted as coverage."""
+    """Ground (3) at the stated slash path is coverage once the branch is reviewed."""
 
     anchor = evals._complete_source_deferral_anchor(_GUIDANCE_CITATION)
-    covered, issues = _coverage(f"{anchor}/a#hearing_notice", _ADMINISTRATIVE_REASON)
+    covered, issues = _coverage(
+        f"{anchor}/a#hearing_notice",
+        _ADMINISTRATIVE_REASON,
+        reviewed_duty_rows=duty_rows(_GUIDANCE_CITATION, _GUIDANCE_SOURCE, ("a",)),
+    )
 
     assert covered == {("a",)}
     assert issues == []

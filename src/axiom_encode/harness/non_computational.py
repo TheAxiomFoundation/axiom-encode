@@ -1,7 +1,8 @@
 """The ``non_computational`` outcome: a unit that states nothing to compute.
 
 A RuleSpec module with no rules and no ``module.deferred_outputs`` claims that
-its source unit states no computable rule (an *empty claim*). Such a module is
+its source unit states no computable rule (an *empty claim*). A
+``source_relation`` record of type ``delegates`` is not a rule. Such a module is
 never a pass: it encodes nothing, so counting it as an encoded rule, or landing
 it, would claim coverage of law it does not encode. It is not a refusal either
 when the claim is true.
@@ -59,13 +60,15 @@ A ``non_computational`` unit never enters the landing lane:
 :func:`non_computational_admission_refusal` refuses an empty claim at apply,
 at reviewed-candidate promotion and in a review record.
 :func:`zero_rule_admission_refusal` refuses, at the same points, every module
-with zero rules: an empty claim, and a ``deferred_only`` module (owner decision
-2026-12-09: no new zero-rule module lands; modules already on the base branch
-stay until they are re-encoded).
+with zero rules: an empty claim, a ``deferred_only`` module (owner decision
+2026-12-09: no new zero-rule module lands), and a module that holds only
+pointers to other rules (:func:`holds_only_pointers`, #3182). Modules already on
+the base branch stay until they are re-encoded.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
@@ -103,7 +106,8 @@ CHECK_NON_COMPUTATIONAL_UNPROVEN = declare_check(
         "the whole unit text is a recognized non-computational form: a blank "
         "page, or, under the matching corpus heading, a references block, a "
         "document header or a regulation's authority note, or a navigation "
-        "list whose every item names a sibling unit's corpus heading."
+        "list whose every item names a sibling unit's corpus heading. A "
+        "`source_relation` record of type `delegates` is not a rule."
     ),
     why=(
         "An empty module encodes no law. Without structural proof the "
@@ -161,18 +165,75 @@ class NonComputationalProof:
 # -- empty claim ---------------------------------------------------------------
 
 
+#: Said in a refusal of a module that holds only ``delegates`` records.
+DELEGATES_RECORD_NOTE = (
+    " A `source_relation` record of type `delegates` says which authority sets a "
+    "value; it is not a rule and encodes no branch."
+)
+
+
+def is_delegates_record(rule: object) -> bool:
+    """A ``source_relation`` record that only says who may set a value."""
+
+    if not isinstance(rule, Mapping):
+        return False
+    relation = rule.get("source_relation")
+    return (
+        str(rule.get("kind") or "").strip().lower() == "source_relation"
+        and isinstance(relation, Mapping)
+        and str(relation.get("type") or "").strip().lower() == "delegates"
+    )
+
+
+def has_no_rules(payload: Mapping[str, Any]) -> bool:
+    """Whether ``rules`` is absent, null, empty, or only ``delegates`` records.
+
+    A ``delegates`` record names the authority that sets a value. It computes
+    nothing, so a module does not have a rule because it has the record.
+    """
+
+    rules = payload.get("rules")
+    if rules is None:
+        return True
+    return isinstance(rules, list) and all(map(is_delegates_record, rules))
+
+
+def holds_only_pointers(payload: Mapping[str, Any]) -> bool:
+    """Whether every entry of a nonempty ``rules`` list is a pointer.
+
+    A pointer is a ``source_relation`` record: it names another rule and states
+    none. ``sets`` is no pointer here, because the engine acts on it: it puts a
+    rule into the slot that another rule leaves open.
+    """
+
+    rules = payload.get("rules")
+    return (
+        isinstance(rules, list) and bool(rules) and all(map(_is_pointer_record, rules))
+    )
+
+
+def _is_pointer_record(rule: object) -> bool:
+    if not isinstance(rule, Mapping):
+        return False
+    relation = rule.get("source_relation")
+    return (
+        str(rule.get("kind") or "").strip().lower() == "source_relation"
+        and isinstance(relation, Mapping)
+        and str(relation.get("type") or "").strip().lower() != "sets"
+    )
+
+
 def is_empty_module_claim(payload: object) -> bool:
     """Whether a loaded RuleSpec document encodes nothing and defers nothing.
 
-    True for a ``rulespec/v1`` mapping whose ``rules`` is absent, null or an
-    empty list and whose ``module.deferred_outputs`` is absent or empty. A
+    True for a ``rulespec/v1`` mapping without rules (:func:`has_no_rules`)
+    whose ``module.deferred_outputs`` is absent or empty. A
     module that defers outputs is a deferral, not an empty claim.
     """
 
     if not isinstance(payload, Mapping):
         return False
-    rules = payload.get("rules")
-    if rules not in (None, []):
+    if not has_no_rules(payload):
         return False
     module = payload.get("module")
     deferred = module.get("deferred_outputs") if isinstance(module, Mapping) else None
@@ -632,6 +693,7 @@ def non_computational_unit_issues(
     )
     if proof is not None:
         return (), proof
+    record_note = DELEGATES_RECORD_NOTE if payload.get("rules") else ""
     issue = ValidationIssue(
         "[complete-source-unit:non-computational] The module has no rules and "
         "no `module.deferred_outputs`, so it claims that "
@@ -640,12 +702,12 @@ def non_computational_unit_issues(
         "(a blank page, or, under the matching corpus heading, a references "
         "block, a document header or an authority note, or a navigation list "
         "whose every item names a sibling unit's corpus heading), "
-        "so the claim is not accepted. Encode every rule the unit states, or "
+        f"so the claim is not accepted.{record_note} Encode every rule the unit states, or "
         "defer each operative branch with a precise reason; do not invent a "
         "rule the source does not state.",
         check=CHECK_NON_COMPUTATIONAL_UNPROVEN,
         expected="a rule, a precise deferral, or a recognized non-computational form",
-        found="rules: [] without deferred_outputs",
+        found="no rule and no deferred_outputs",
     )
     return (issue,), None
 
@@ -700,7 +762,7 @@ DEFERRED_ONLY_STATUS = "standalone_deferred_only"
 def is_deferred_only_module(payload: object) -> bool:
     """A module with no rules and at least one ``module.deferred_outputs`` entry."""
 
-    if not isinstance(payload, Mapping) or payload.get("rules") not in (None, []):
+    if not isinstance(payload, Mapping) or not has_no_rules(payload):
         return False
     module = payload.get("module")
     return isinstance(module, Mapping) and bool(module.get("deferred_outputs"))
@@ -792,13 +854,70 @@ CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION = declare_check(
 )
 
 
+CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION = declare_check(
+    "admission:zero-rule-module/pointers-only",
+    title="A module that only points to other rules cannot land",
+    requires=(
+        "A module offered for apply, reviewed-candidate promotion (new or "
+        "replacement) or a review record has at least one rule beside its "
+        "`source_relation` records. A record of type `sets` counts as a rule."
+    ),
+    why=(
+        "A `restates` record names a rule of another module and states none. A "
+        "module that holds only such records encodes no law, so its signature "
+        "would count text as encoded that has no rule. Modules already on the "
+        "base branch stay until they are re-encoded; no new one lands, and "
+        "none replaces another module."
+    ),
+    fix=(
+        "Encode the whole section, page or letter as one module: its own rules "
+        "beside the `source_relation` records of the amounts and terms that it "
+        "repeats. A text that has no rule of its own needs no module."
+    ),
+    cause="encoder_output",
+    gate="workflow",
+    site=f"{_SITE}:zero_rule_admission_refusal",
+)
+
+
+#: What an apply that refuses such a module is called in its outcome.
+_ZERO_RULE_BLOCKS: tuple[tuple[str, str], ...] = (
+    (CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION.id, DEFERRED_ONLY),
+    (CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION.id, "pointers_only"),
+)
+
+
+def zero_rule_block(refusal: str) -> str:
+    """The short name of a :func:`zero_rule_admission_refusal`."""
+
+    return next(
+        (name for check, name in _ZERO_RULE_BLOCKS if refusal.startswith(f"[{check}]")),
+        NON_COMPUTATIONAL,
+    )
+
+
+def _pointer_targets(payload: Mapping[str, Any]) -> str:
+    """The first targets of the records, escaped and cut, for the refusal."""
+
+    targets = [
+        json.dumps(target[:200])
+        for rule in payload["rules"]
+        if isinstance(target := rule["source_relation"].get("target"), str)
+    ]
+    shown = ", ".join(targets[:3])
+    more = f" and {len(targets) - 3} more" if len(targets) > 3 else ""
+    return f" ({shown}{more})" if shown else ""
+
+
 def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
     """The landing refusal of a module with zero rules, or None.
 
     An empty claim keeps its own reason
     (:func:`non_computational_admission_refusal`); a module with no rule and
     at least one ``module.deferred_outputs`` entry gets
-    :data:`CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION`. Called on the exact bytes
+    :data:`CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION`; a module that only points
+    to other rules, with or without a deferral, gets
+    :data:`CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION`. Called on the exact bytes
     to be signed, so it never reads a module that the landing does not write.
     """
 
@@ -810,12 +929,22 @@ def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
         payload = yaml.safe_load(text)
     except (UnicodeError, yaml.YAMLError, ValueError, TypeError, RecursionError):
         return None
-    if (
-        not isinstance(payload, Mapping)
-        or payload.get("format") != "rulespec/v1"
-        or not is_deferred_only_module(payload)
-    ):
+    if not isinstance(payload, Mapping) or payload.get("format") != "rulespec/v1":
         return None
+    if not is_deferred_only_module(payload):
+        if not holds_only_pointers(payload):
+            return None
+        return (
+            f"[{CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION.id}] Every entry of `rules` "
+            "is a `source_relation` record that points to another rule"
+            f"{_pointer_targets(payload)}, so the module states no rule of its own "
+            "and cannot be applied, promoted or signed. If this text is a part of "
+            "a section, page or letter, request the whole one: its module holds "
+            "the text's own rules beside these records. A page that only repeats "
+            "amounts of such a rule has to hold each amount as a parameter of its "
+            "own, under another name than the rule's, with the record beside it. A "
+            "text that only refers to other law needs no module."
+        )
     return (
         f"[{CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION.id}] The module has no rules "
         "and only `module.deferred_outputs`: a deferred_only module is not an "
