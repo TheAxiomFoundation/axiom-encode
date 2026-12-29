@@ -21,6 +21,8 @@ Everything else is refused: a new or renamed program, another order of lines, a 
 
 These are refused anywhere in the repository, because a path could lead around the check: a symlink, a submodule, and a program file in another folder. The content says what a program file is: a document with `program` and `outputs` at its top, whatever the file is called. The one exception is a request of the composer (a slot map), which names a program and its outputs too. The request for `programs/us-xx/snap/fy-2026.yaml` stands at `.axiom/composer/us-xx/snap/fy-2026.slot-map.yaml`, where `programs assemble --check-all` looks for it. It passes there if `programs assemble` can read it. That reader takes no other key, so a program file doesn't pass as one.
 
+A request with `tests_only: true` is for our own tests. It stands under `.axiom/composer/tests-only/`, for example at `.axiom/composer/tests-only/us-xx/snap/fy-2026.slot-map.yaml`. The test writes the program from it. The program itself is refused in the repository, because it can't be written again here yet.
+
 **Marked tests.** A page can mark a rule as a requirement (`metadata.requirement`). The check parses the page to find its marks. If a program on main names a marked rule, the program after the change has to name it too, and the rule has to keep its mark. This also holds for a version that is put back and for a file that a script writes. A program that was deleted and comes back is compared with its last version on main. If a mark is wrong, delete the program, correct the page, and put the program back.
 
 ## Rule files

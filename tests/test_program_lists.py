@@ -17,6 +17,7 @@ from axiom_encode.program_facts import FACTS_FILE, FactsError, load_lists
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_stand_in import (
     TOOLS,
+    with_filters,  # noqa: F401
     without_the_tools,  # noqa: F401
 )
 from tests.test_program_assemble import STATE, write_facts
@@ -152,8 +153,9 @@ def test_two_entries_of_the_script_have_two_names(program: Program) -> None:
     ]
     write_facts(program.root, FACTS, lists)
     assert program.reasons() == [
-        "scope stated_in_people_1: is a name that two entries of the script's own would "
-        "get: a list needs another name"
+        f"scope stated_in_people_1{end}: is a name that two entries of the script's own "
+        "would get: a list needs another name"
+        for end in ("", "_by_person", "_once")
     ]
 
 
@@ -218,7 +220,10 @@ def test_somebody_who_was_counted_in_a_household_has_one(program: Program) -> No
     assert other == _other_side("kin#passes")
 
 
-def test_a_filter_that_asks_another_relation_is_refused(program: Program) -> None:
+def test_a_filter_that_asks_another_relation_is_refused(
+    program: Program,
+    with_filters,  # noqa: F811
+) -> None:
     grown = {
         "name": "grown_people",
         "kind": "derived_relation",

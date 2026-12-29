@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode import program_build
+from axiom_encode import program_build, program_forms
 from axiom_encode.harness import formula_nodes as fn
 from axiom_encode.program_assemble import program_scope_targets
 from axiom_encode.program_build import Means
@@ -31,6 +31,7 @@ _OPS = {"==": "eq", "!=": "ne", "<": "lt", "<=": "lte", ">": "gt", ">=": "gte"}
 _RELATIONS = ("data_relation", "derived_relation")
 _FIRST_ROW = {"kind": "literal", "value": {"kind": "integer", "value": 0}}
 _SLOTS = {"current_slot": 1, "related_slot": 0}
+_DERIVED = ("source_relation", *_SLOTS, "slot_entities")
 _SAYS = ("versions", "semantics", "expr")
 
 
@@ -227,7 +228,7 @@ def _own(entry: Mapping) -> dict:
     fields = ("name", "entity", "dtype", "period", "unit", "source")
     rule = {key: entry[key] for key in fields if key in entry} | {"kind": "derived"}
     if entry["pattern"] == "derived_relation":
-        relation = {"source_relation": entry["source_relation"]}
+        relation = {key: entry[key] for key in _DERIVED if key in entry}
         rule |= {"kind": "derived_relation", "derived_relation": relation}
     return rule | {"versions": [version]}
 
@@ -307,7 +308,10 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
                 raise CompileError(f"{address} filters {source}, which isn't there")
             [version] = rule["versions"]
             predicate = _asked_for_yes(names.tree(_tree(str(version["formula"]))))
-            made["derivation"] = {"source_relation": source, **_SLOTS}
+            stated = rule["derived_relation"]
+            made["derivation"] = _SLOTS | {
+                k: stated[k] for k in _DERIVED if k in stated
+            }
             made["derivation"]["predicate"] = predicate
         compiled["relations"].append(made)
     compiled["relations"] += [{"name": name, "arity": 2} for name in sorted(made_up)]
@@ -323,3 +327,14 @@ def without_the_tools(monkeypatch) -> None:
     """A test file that imports this builds its programs with the stand-in."""
 
     monkeypatch.setattr(program_build, "compile_program", stand_in)
+
+
+@pytest.fixture
+def with_filters(monkeypatch) -> None:
+    """No page's own filter is on the list of forms. What the assembler makes of one is
+    tested all the same."""
+
+    keys = frozenset("name kind derived_relation source versions".split())
+    monkeypatch.setitem(program_forms.RULES, "derived_relation", keys)
+    keys = frozenset("arity arguments predicate source_relation slot_entities".split())
+    monkeypatch.setitem(program_forms.BODIES, "derived_relation", keys)

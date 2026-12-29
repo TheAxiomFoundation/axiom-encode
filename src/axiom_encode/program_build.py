@@ -5,6 +5,9 @@ This command doesn't ask which commit it was given. An engine may forget the day
 rule, and a composer may drop the last one. A stop without its day is 0 at any time, and
 then the program would answer 0 for people whom nobody stated.
 
+The compiled program also says which numbers each output reads. The older ones among
+them have to be shown to hold (``program_older_amounts``).
+
 So each program that the assembler writes is built once. The composed file has to have
 the assembler's own rules and lists as a whole, as it wrote them, and no other ones. It
 has to load the files that the assembler has read, and it may have only four keys at its
@@ -17,24 +20,28 @@ and for the rest of a compiled formula, the engine's pinned commit has to be rig
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import tempfile
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from axiom_encode.corpus_resolver import CorpusResolutionError
 from axiom_encode.program_amounts import _is_a_stop
 from axiom_encode.program_assemble import (
     NOT_BUILT,
+    TESTS_ONLY,
     Assembly,
     Module,
     Refusal,
     SlotMap,
     _load,
+    _render,
     assemble,
     input_modules,
     is_inside,
@@ -47,8 +54,16 @@ from axiom_encode.program_compiled import (
     Tools,
     compile_program,
 )
+from axiom_encode.program_entries import (
+    Entry,
+    Law,
+    Sources,
+    load_entries,
+    stored_law,
+)
 from axiom_encode.program_forms import FORM
 from axiom_encode.program_formula_use import formula_names
+from axiom_encode.program_older_amounts import Papers, older_amounts
 from axiom_encode.program_readings import other_readings
 from axiom_encode.program_stops import _NEVER, ANSWER
 from axiom_encode.program_year_join import imported_files
@@ -56,17 +71,28 @@ from axiom_encode.program_years import Years
 from axiom_encode.yaml_serialization import is_yaml12_core_non_string, safe_dump_yaml
 
 
+def no_law(path: str) -> str:
+    raise CorpusResolutionError(f"without --corpus nobody can compare {path}")
+
+
 @dataclass(frozen=True)
 class Means:
-    """What the command needs besides the checkout: the tools that build a program."""
+    """What the command needs besides the modules: the tools that build a program, and the
+    list of older numbers that stay, with the stored law to check it."""
 
     tools: Tools
+    entries: Mapping[tuple[str, ...], Entry] = field(default_factory=dict)
+    law: Law = no_law
 
 
-def load_means(options: argparse.Namespace) -> Means:
-    """Both tools have to be there. Without one, nobody knows what came out."""
+def load_means(root: Path, options: argparse.Namespace) -> Means:
+    """Both tools have to be there, and the stored law too if there are entries."""
 
-    return Means(Tools(options.composer.absolute(), options.engine.absolute()))
+    tools = Tools(options.composer.absolute(), options.engine.absolute())
+    entries = load_entries(root)
+    if entries and options.corpus is None:
+        raise CompileError("the entries for older numbers need the law: give --corpus")
+    return Means(tools, entries, stored_law(options) if entries else no_law)
 
 
 def need_as_written(program: Program, assembly: Assembly) -> None:
@@ -76,28 +102,40 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
     people whom nobody stated.
     """
 
-    entries = {
-        entry["name"]: entry
-        for entry in assembly.spec["transformations"]
-        if entry["pattern"] == "derived_formula"
+    entries = {entry["name"]: entry for entry in assembly.spec["transformations"]}
+    kinds = {
+        name: RELATION if entry["pattern"] == "derived_relation" else DERIVED
+        for name, entry in entries.items()
     }
     for name, entry in entries.items():
-        item = DERIVED, name
-        days = [(one.begins, one.ends) for one in program.versions(item)]
-        as_written = days == [(entry["effective_from"], entry["effective_to"])]
-        if as_written and entry["effective_from"] == _NEVER:
-            as_written = _is_a_stop(program, item)
-        elif as_written:
-            # An answer names its page's rule and its checks, and each check its stops.
-            reads = formula_names(entry["formula"])
-            own = {(DERIVED, read) for read in reads or ()}
-            own &= {(DERIVED, other) for other in entries}
-            if name in assembly.spec["outputs"]:
-                own.add((DERIVED, name.removeprefix(ANSWER)))
-            as_written = reads is not None and own <= set(
-                program.versions(item)[0].reads
+        item = kinds[name], name
+        versions = program.versions(item)
+        reads = {read for version in versions for read in version.reads}
+        if item[0] == RELATION:
+            formula, filters = entry["predicate"], program.rule(item).get("derivation")
+            # Without a word about the slots, a list is read from the household's side.
+            sides = {"current_slot": 1, "related_slot": 0, **entry}
+            as_written = filters is not None and all(
+                filters.get(key) == sides[key]
+                for key in (
+                    *("source_relation", "slot_entities"),
+                    *("current_slot", "related_slot"),
+                )
             )
-        if not as_written:
+        else:
+            formula = entry["formula"]
+            days = [(one.begins, one.ends) for one in versions]
+            as_written = days == [(entry["effective_from"], entry["effective_to"])]
+            as_written &= program.rule(item)["entity"] == entry["entity"]
+            if as_written and entry["effective_from"] == _NEVER:
+                as_written = _is_a_stop(program, item)
+        # An answer names its page's rule and its checks, each check its stops and its
+        # lists, and a list the question who is on it.
+        names = formula_names(formula)
+        own = {(kinds[one], one) for one in names or () if one in kinds}
+        if name in assembly.spec["outputs"]:
+            own.add((DERIVED, name.removeprefix(ANSWER)))
+        if not as_written or names is None or not own <= reads:
             raise CompileError(
                 f"{name}, a rule that the assembler writes, is another one in the "
                 "compiled program, so the program might answer where it has to stop. "
@@ -216,6 +254,17 @@ def _as_composed(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {**rule, "kind": kind, "versions": [version]}
 
 
+def _for_the_composer(assembly: Assembly) -> bytes:
+    """The program without the mark that it's for tests: the composer knows no such key.
+    It's the first one, after the comments."""
+
+    if TESTS_ONLY not in assembly.spec:
+        return assembly.text
+    mark = f"\n{TESTS_ONLY}: true\n".encode()
+    before, _, after = assembly.text.partition(mark)
+    return before + b"\n" + after
+
+
 def build(
     root: Path, assembly: Assembly, modules: Mapping[str, Module], means: Means
 ) -> Program:
@@ -238,7 +287,7 @@ def build(
 
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "program.yaml"
-            file.write_bytes(assembly.text)
+            file.write_bytes(_for_the_composer(assembly))
             program = compile_program(root, file, means.tools, check)
         need_as_written(program, assembly)
     except CompileError:
@@ -248,15 +297,16 @@ def build(
     return program
 
 
-def refuse(assembly: Assembly, more: Sequence[Refusal]) -> Assembly:
-    """The assembly with refusals more, after its own."""
+def _refuse(assembly: Assembly, slot_map: SlotMap, more: Sequence[Refusal]) -> Assembly:
+    """The assembly with refusals more. Its file is only a preview then."""
 
-    refusals = [*assembly.refusals, *more]
+    text, refusals = _render(slot_map, assembly.spec, []), [*assembly.refusals, *more]
     report = {**assembly.report, "refusals": [item.to_dict() for item in refusals]}
-    return replace(assembly, refusals=refusals, report=report)
+    report["program_sha256"] = hashlib.sha256(text).hexdigest()
+    return replace(assembly, text=text, refusals=refusals, report=report)
 
 
-def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
+def _unbuilt(assembly: Assembly, slot_map: SlotMap, error: Exception) -> Assembly:
     """The assembly with one refusal more: it can't be built, after what may be why."""
 
     # A tool may say something that this terminal can't print.
@@ -265,30 +315,45 @@ def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
         for sign in str(error)
     )
     failed = Refusal(str(assembly.report["program"]), NOT_BUILT, why)
-    return refuse(assembly, [failed])
+    return _refuse(assembly, slot_map, [failed])
 
 
 def assemble_and_build(
     root: Path, slot_map: SlotMap, inputs: Sequence[Any], means: Means
 ) -> Assembly:
-    """The program for the slot map, once it could be built.
+    """The program for the slot map, once it could be built, and what it reads that may be
+    last year's."""
 
-    ``inputs`` are the modules, facts, lists, facts that are worked out elsewhere, and
-    years that ``assemble`` takes.
+    return assembled(root, slot_map, inputs, means)[0]
+
+
+def assembled(
+    root: Path, slot_map: SlotMap, inputs: Sequence[Any], means: Means
+) -> tuple[Assembly, Program | None]:
+    """As ``assemble_and_build``, and the compiled program if one came out.
+
+    ``inputs`` are the modules, facts, lists, facts that are worked out elsewhere, lists
+    of open sections, and years that ``assemble`` takes, in this order.
     """
 
     assembly = assemble(slot_map, *inputs)
     if any(item.op == FORM for item in assembly.refusals):
-        return assembly
+        return assembly, None
     try:
         program = build(root, assembly, inputs[0], means)
-    except CompileError as error:
-        return unbuilt(assembly, error)
-    years = next((one for one in inputs[1:] if isinstance(one, Years)), Years())
-    loaded = _load(assembly.report["scope"], inputs[0], years)
-    own = {
-        (RELATION if entry["pattern"] == "derived_relation" else DERIVED, entry["name"])
-        for entry in assembly.spec["transformations"]
-    }
-    more = other_readings(program, loaded, own)
-    return refuse(assembly, more) if more else assembly
+        years = next((one for one in inputs[1:] if isinstance(one, Years)), Years())
+        loaded = _load(assembly.report["scope"], inputs[0], years)
+        own = {
+            (
+                RELATION if entry["pattern"] == "derived_relation" else DERIVED,
+                entry["name"],
+            )
+            for entry in assembly.spec["transformations"]
+        }
+        more = other_readings(program, loaded, own)
+        papers = Papers(imported_files(assembly.report["scope"], root), years)
+        sources = Sources(root, means.law, papers.replaced)
+        more += older_amounts(program, assembly, papers, means.entries, sources)
+    except ValueError as error:
+        return _unbuilt(assembly, slot_map, error), None
+    return _refuse(assembly, slot_map, more) if more else assembly, program
