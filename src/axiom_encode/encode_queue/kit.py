@@ -416,8 +416,8 @@ class Probe:
     # whether HEAD contains it. None: not read, which preflight refuses.
     checkout: dict[str, Any] | None = None
     # Opens the pinned corpus release as an encode does
-    # (:func:`corpus_release_state`). Preflight calls it only when the corpus
-    # and RuleSpec checkouts are usable. The default refuses: not opened.
+    # (:func:`corpus_release_state`). Preflight calls it last, and only when
+    # nothing else refuses. The default refuses: not opened.
     open_corpus: Callable[[], dict[str, Any]] = lambda: {"error": "it was not opened"}
 
     @classmethod
@@ -623,7 +623,8 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
     same placement first, and with more sources: the signing supervisor gives
     the encode the runtime's folder as HOME, so the encode finds only files
     that are already placed or in git, not the local cache or R2 credentials.
-    ``missing`` counts the files that no source has; one stops every unit.
+    ``missing`` counts the files that could not be placed; one stops every
+    unit. The R2 variables that preflight forbids are not used as a source.
     ``unreadable`` counts files that differ from the release (the checkout's
     lock pins other bytes, or a local edit): an encode opens the release
     without them and stops only when it reads one. ``error`` is set when the
@@ -637,10 +638,28 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
         materialize_release_artifacts,
         release_sources,
     )
+    from axiom_encode.signing_cli import resolve_explicit_existing_directory
     from axiom_encode.toolchain import load_rulespec_corpus_release_pin
+
+    def sources() -> Any:  # opened only when a file is missing
+        print("kit: placing missing corpus files; this can take minutes", flush=True)
+        return release_sources(
+            root,
+            git_commit=verified.git_commit,
+            r2_bucket=verified.r2_bucket,
+            environ={
+                name: value
+                for name, value in os.environ.items()
+                if not name.upper().startswith("R2_")
+            },
+        )
 
     state: dict[str, Any] = {"release": None, "content_sha256": None, "error": None}
     try:
+        # The encode refuses a symlink in any part of the path.
+        corpus_path = resolve_explicit_existing_directory(
+            corpus_path, label="Axiom Corpus"
+        )
         name, content_sha256 = load_rulespec_corpus_release_pin(rulespec_path)
         state.update(release=name, content_sha256=content_sha256)
         root, verified = load_pinned_release(corpus_path, name, content_sha256)
@@ -648,23 +667,25 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
         state["provisions"] = len(artifacts)
         state["uses_locks"] = corpus_uses_lock_files(root)
         if not state["uses_locks"]:  # git tracks the files; an encode places none
+            if not (root / "data" / "corpus" / "provisions").is_dir():
+                state["error"] = "it has neither lock files nor data/corpus/provisions"
             return state
         placed = materialize_release_artifacts(
             root,
             artifacts,
-            sources=lambda: release_sources(
-                root, git_commit=verified.git_commit, r2_bucket=verified.r2_bucket
-            ),
+            sources=sources,
             release_commit=verified.git_commit,
             note_present=False,
         )
     except (ValueError, RuntimeError, OSError) as error:
         state["error"] = str(error) or type(error).__name__
         return state
+    unreadable = {**placed.notes, **placed.skipped, **placed.modified}
     state.update(
         present=len(placed.present),
         placed=len(placed.materialized),
-        unreadable=len(placed.skipped) + len(placed.modified),
+        unreadable=len(unreadable),
+        first_unreadable=dict(sorted(unreadable.items())[:3]),
         missing=len(placed.failed),
         first_missing=dict(sorted(placed.failed.items())[:3]),
     )
@@ -687,20 +708,42 @@ def _corpus_release_problems(
             f"the corpus release that {cfg.rulespec_path} pins cannot be opened "
             f"in {cfg.corpus_path}: {state['error']}"
         ]
-    missing = state.get("missing")
-    if not missing:
-        return []
-    first = "; ".join(
-        f"{path} ({why})" for path, why in state.get("first_missing", {}).items()
+    total = state.get("provisions")
+    if state.get("missing"):
+        return [
+            f"{state['missing']} of {total} provisions files of corpus release "
+            f"{state.get('release')} are missing in {cfg.corpus_path} and could "
+            "not be placed. Every encode opens the whole release, all "
+            "jurisdictions, so every unit would stop. See "
+            'docs/contributor-encode-queue.md ("Corpus files"). '
+            f"First: {_reasons(state.get('first_missing'))}"
+        ]
+    if total and state.get("unreadable") == total:
+        return [
+            f"no provisions file in {cfg.corpus_path} can be read as corpus release "
+            f"{state.get('release')}: every unit would stop. Check out "
+            "axiom-corpus at the commit that rulespec-us pins. "
+            f"First: {_reasons(state.get('first_unreadable'))}"
+        ]
+    return []
+
+
+def _reasons(paths: dict[str, str] | None) -> str:
+    return "; ".join(f"{path} ({why})" for path, why in (paths or {}).items())
+
+
+def corpus_release_warning(report: dict[str, Any]) -> str | None:
+    """A line about files that an encode can open the release without, but not
+    read. They do not refuse the start: only units that read them stop."""
+
+    state = report.get("corpus_release") or {}
+    if not state.get("unreadable"):
+        return None
+    return (
+        f"{state['unreadable']} of {state.get('provisions')} provisions files "
+        "differ from the pinned corpus release; a unit that reads one stops. "
+        f"Tell the queue owner. First: {_reasons(state.get('first_unreadable'))}"
     )
-    return [
-        f"{missing} of {state.get('provisions')} provisions files of corpus "
-        f"release {state.get('release')} are missing in {cfg.corpus_path}, and no "
-        "source on this machine has them. Every encode opens the whole release, "
-        "all jurisdictions, so every unit would stop. Get the files as "
-        'docs/contributor-encode-queue.md says ("Corpus files"). '
-        f"First: {first}"
-    ]
 
 
 def _checkout_commit_problems(
@@ -892,15 +935,13 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
     ):
         if not path.is_dir():
             problems.append(f"{label} {path} is not a directory")
-    usable = cfg.corpus_path.is_dir() and cfg.rulespec_path.is_dir()
-    usable = usable and probe.free_gb >= cfg.min_free_gb
-    if usable and (state is None or state.get("head") == state.get("origin_main")):
-        problems.extend(_corpus_release_problems(cfg, probe, report))
-    else:  # already refused above; another RuleSpec commit may pin another release
-        report["corpus_release"] = None
     for label, path in (("results_root", cfg.results_root),):
         if _inside_git(path):
             problems.append(f"{label} {path} is inside a git checkout")
+    # Last, and only on a machine that nothing else refuses: it writes files.
+    report["corpus_release"] = None
+    if not problems:
+        problems.extend(_corpus_release_problems(cfg, probe, report))
     return problems, report
 
 
@@ -2576,6 +2617,9 @@ def run_contributor(argv: list[str]) -> int:
         cfg.allow_env_names = bool(getattr(args, "allow_env_names", False))
         problems, report = preflight(cfg, Probe.live(cfg))
         print(json.dumps(report, indent=1, sort_keys=True))
+        warning = corpus_release_warning(report)
+        if warning:
+            print(f"kit: warning: {warning}", file=sys.stderr)
         if problems:
             for problem in problems:
                 print(f"kit: refused: {problem}", file=sys.stderr)

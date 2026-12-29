@@ -171,19 +171,23 @@ your runtime.
 
 An encode opens the whole corpus release that `rulespec-us` pins: every
 provisions file of every jurisdiction, not only the scopes of your units. It
-stops before the model call when one is missing. Git holds only part of these
-files. `contributor preflight` places the missing ones in `corpus_path`, from
-the local cache (`~/.axiom/corpus-cache`), from git, or from R2 when you have
-read credentials, and refuses the start when a file has no source. The encode
-itself sees neither the cache nor the credentials, so run preflight, or this
-command, after you fill the cache:
+stops before the model call when one is missing and cannot be placed. Git holds
+only part of these files. `contributor preflight` places the missing ones in
+`corpus_path`, from the local cache (`~/.axiom/corpus-cache`), from git, or
+from R2 when you have a read credential file (never from `R2_*` variables), and
+refuses the start when a file has no source. It warns when a file differs from
+the release: a unit that reads such a file stops. It places files only when
+nothing else refuses the machine. The encode itself sees neither the cache nor
+the credentials, so run preflight, or this command, after you fill the cache:
 
 ```text
 uv run axiom-encode corpus-fetch --corpus-path ~/axiom-kit/axiom-corpus \
   --rulespec-root ~/axiom-kit/rulespec-us --verify
 ```
 
-It must end with `0 failed`. The release object
+It must exit 0 and report `0 skipped, 0 modified, 0 failed`. Preflight compares
+present files by size only; `--verify` hashes them. No part of `corpus_path`
+may be a symlink. The release object
 (`releases/<release>/<content_sha256>.json` in the corpus checkout) is not in
 git either. Without R2 credentials, ask the queue owner for both: a bundle of
 the missing files that you unpack into the cache is enough, because each file

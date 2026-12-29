@@ -593,7 +593,44 @@ def test_preflight_refuses_when_nothing_opened_the_corpus_release(
     assert len(problems) == 1 and "it was not opened" in problems[0]
 
 
-@pytest.mark.parametrize("case", ["no corpus", "rulespec behind", "disk"])
+def test_preflight_refuses_when_no_provisions_file_can_be_read(tmp_path: Path) -> None:
+    def state(unreadable: int) -> dict:
+        return {
+            "release": "test-release",
+            "error": None,
+            "provisions": 3,
+            "missing": 0,
+            "unreadable": unreadable,
+            "first_unreadable": {"data/corpus/provisions/us/a.jsonl": "other bytes"},
+        }
+
+    cfg = make_cfg(tmp_path)
+    problems, _ = kit.preflight(cfg, probe(open_corpus=lambda: state(3)))
+    assert len(problems) == 1 and "us/a.jsonl (other bytes)" in problems[0]
+
+    problems, report = kit.preflight(cfg, probe(open_corpus=lambda: state(1)))
+    assert problems == []
+    assert "1 of 3 provisions files" in (kit.corpus_release_warning(report) or "")
+
+    _, report = kit.preflight(cfg, probe())
+    assert kit.corpus_release_warning(report) is None
+
+
+def test_the_live_probe_opens_the_configured_checkouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = []
+    monkeypatch.setattr(
+        kit, "corpus_release_state", lambda *paths: seen.append(paths) or {}
+    )
+    cfg = make_cfg(tmp_path)
+    kit.Probe.live(cfg).open_corpus()
+    assert seen == [(cfg.corpus_path, cfg.rulespec_path)]
+
+
+@pytest.mark.parametrize(
+    "case", ["no corpus", "rulespec behind", "rulespec dirty", "disk", "R2 variable"]
+)
 def test_preflight_places_no_corpus_file_on_a_machine_it_refuses_anyway(
     tmp_path: Path, case: str
 ) -> None:
@@ -605,6 +642,10 @@ def test_preflight_places_no_corpus_file_on_a_machine_it_refuses_anyway(
         cfg.corpus_path = tmp_path / "absent"
     elif case == "rulespec behind":
         extra["rulespec"] = {**probe().rulespec, "head": "9" * 40}
+    elif case == "rulespec dirty":
+        extra["rulespec"] = {**probe().rulespec, "dirty": True}
+    elif case == "R2 variable":
+        extra["environ"] = {"HOME": "/h", "R2_ACCESS_KEY_ID": "test"}
     else:
         extra["free_gb"] = 1.0
     problems, report = kit.preflight(cfg, probe(open_corpus=never, **extra))
