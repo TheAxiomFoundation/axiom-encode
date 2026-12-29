@@ -267,6 +267,9 @@ class SurroundingContext:
     #: The unit's own publisher heading as the encoder input shows it. Only a
     #: review has it; empty otherwise.
     unit_heading: str = ""
+    #: Output names of this unit that an oracle mapping reads, so that a validator
+    #: check can require them. Only a review has them, and only with a text.
+    kept_names: tuple[str, ...] = ()
     #: The page has text outside its blocks (a section below it, for example),
     #: which ``page_blocks`` does not give. Never set without ``page_blocks``.
     text_outside_blocks: bool = False
@@ -1190,20 +1193,25 @@ _NAME_OF_ONE_ITEM = """\
 - Name each output for what this unit alone decides. When this unit is one item of a
   list, or one of several paragraphs or blocks that can each bear on the same result,
   the name says which payment, person, document or route this unit is about.
-  - Use the unit's own noun, not a wider one: a rule about parking fees is not named
-    for fees.
-  - Test the name: take the case that another shown item describes, in that item's
-    own words, and add no fact to it. When the name, read alone, fits that case, it is
-    too broad. Example: under "No deposit is due for:" stand (1) "a hall that a school
-    rents during term" and (2) "a hall that is rented for one hour". For item (1),
-    `deposit_waived_for_school_rental` is right, although it leaves out the term;
-    `deposit_waived` and `hall_rental_deposit_waived` are too broad.
+  - Name what the unit's rule covers, not a wider class, also when the unit's heading
+    names the wider class: under the heading "Fees", a rule about parking fees is not
+    named for fees. The word for a class is right when the unit covers the whole class
+    or lists its members.
+  - Test the name: take the case that another shown item describes, in that item's own
+    words together with the lead-in that it completes, and add no other fact. When the
+    name, read alone, fits that case, it is too broad. Example: under "No deposit is
+    due for:" stand (1) "a hall that a school rents during term" and (2) "a hall that
+    is rented for one hour". For item (1), `deposit_waived_for_school_rental` is right,
+    although it leaves out the term; `deposit_waived` and `hall_rental_deposit_waived`
+    are too broad.
   - Words that the other items share, such as the lead-in of the list, do not set
     this unit apart. Do not list every condition in the name.
   - A unit that states the whole definition of a term gives the term as its name. One
-    item of a definition does not: `senior_member_by_age`, not `senior_member`.
-  - A name that another rule of this prompt tells you to keep, to use or to end with
-    a paragraph stays.
+    item of a definition does not: for "a senior member is a person who (1) is 60 or
+    older, or (2) draws a pension", item (1) gives `senior_member_by_age`.
+  - A name that another rule of this prompt tells you to keep or to use stays. An
+    ending such as `_before_paragraph_h_limit` stays too; the words before it follow
+    this rule.
 """
 
 
@@ -1316,7 +1324,7 @@ Publisher heading of the source slice: {heading}. It stands over the slice, or o
 #: The general rule calls a naming issue non-blocking. This one gives a wrong
 #: answer: whoever uses the output by its name reads "false" as the whole answer.
 _NAME_OF_ONE_ITEM_QUESTION = """
-- Name of one item. The slice can be one item of a list, or one of several paragraphs or blocks that can each bear on the same result. ALSO BLOCKING, although naming issues and omitted siblings are otherwise non-blocking: an output's name fits a case that another shown item, paragraph or block decides, and the RuleSpec gives another result for that case than that text. Read the name as a person who sees the name alone, without the formula, the summary or the citation. Build the case from the words of the other text and add no fact to it. When the name fits only after you add a fact, the point does not block. Your issue must give (1) the output's name; (2) a quote of the other text; (3) the case, the result by that text and the result by the RuleSpec; and (4) the words of the slice that the name lacks. Example: under "No deposit is due for:" the slice is "a hall that a school rents during term" and another item is "a hall that is rented for one hour". `hall_rental_deposit_waived` is false for the hall that is rented for one hour: blocking. `deposit_waived_for_school_rental` is not: nothing says that a school rents that hall.
+- Name of one item. The slice can be one item of a list, or one of several paragraphs or blocks that can each bear on the same result. ALSO BLOCKING, although naming issues and omitted siblings are otherwise non-blocking: an output's name fits a case that another shown item, paragraph or block decides, and the RuleSpec gives another result for that case than that text. Read the name as a person who sees the name alone, without the formula, the summary or the citation. Build the case from the words of the other text, together with the lead-in that it completes, and add no other fact. When the name fits only after you add one, the point does not block. When all items of the list must be met, the case is: the slice is met and the other item is not. Your issue must give (1) the output's name; (2) a quote of the other text; (3) the case, the result by that text and the result by the RuleSpec; and (4) the words of the slice that the name lacks. Example: under "No deposit is due for:" the slice is "a hall that a school rents during term" and another item is "a hall that is rented for one hour". `hall_rental_deposit_waived` is false for the hall that is rented for one hour: blocking. `deposit_waived_for_school_rental` is not: nothing says that a school rents that hall.
   NOT blocking under this point: the name leaves out a condition of the slice but does not fit the other text's case; no shown text decides the case; the slice states the whole definition of a term and the name is that term (one item of a definition is not the whole); the other text is a heading, a lead-in or a summary of the slice's own rule; the other text changes or limits the slice's result (the points above judge that); or another wording is only clearer. Do not ask for a paragraph number in the name."""
 
 
@@ -1380,6 +1388,13 @@ Text beside the source slice that is NOT SHOWN, because it is too long or cannot
         )
     what, blocking = ", and ".join(whats), " Also blocking: ".join(blockings)
     whole = "; or ".join(wholes)
+    kept = ""
+    if context.kept_names:
+        names = ", ".join(f"`{name}`" for name in context.kept_names)
+        kept = (
+            f" An output with one of these names is also not blocking under this "
+            f"point, because other files read the name: {names}."
+        )
     given = f"""=== BEGIN SURROUNDING CONTEXT ===
 {text.rstrip()}
 === END SURROUNDING CONTEXT ==="""
@@ -1390,7 +1405,7 @@ Text beside the source slice that is NOT SHOWN, because it is too long or cannot
 Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
-- For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.{_NAME_OF_ONE_ITEM_QUESTION}
+- For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.{_NAME_OF_ONE_ITEM_QUESTION}{kept}
 - A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit, or is the name that a module outside the import targets gives to that outcome. When the slice itself cites the paragraph in an exception, a name such as `paragraph_h_applies` or `credit_excepted_as_provided_in_subsection_c` carries it too. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
 {given}{left_out}"""

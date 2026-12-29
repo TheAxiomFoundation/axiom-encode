@@ -948,7 +948,8 @@ def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
         encoder = " ".join(sc.encoder_guidance(context).split())
         for words in (
             "Name each output for what this unit alone decides",
-            "in that item's own words, and add no fact to it",
+            "Name what the unit's rule covers, not a wider class",
+            "together with the lead-in that it completes, and add no other fact",
             "Do not list every condition in the name",
             "One item of a definition does not",
             "A name that another rule of this prompt tells you to keep",
@@ -961,13 +962,45 @@ def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
         for words in (
             "ALSO BLOCKING, although naming issues and omitted siblings are",
             "(2) a quote of the other text; (3) the case",
-            "When the name fits only after you add a fact, the point does not block",
+            "When the name fits only after you add one, the point does not block",
+            "gives another result for that case than that text",
+            "the slice is met and the other item is not",
+            "a heading, a lead-in or a summary of the slice's own rule",
             "NOT blocking under this point: the name leaves out a condition",
             "one item of a definition is not the whole",
             "no shown text decides the case",
         ):
             assert point.count(words) == 1, words
     assert "naming issues" in GENERALIST_REVIEWER_PROMPT
+
+
+def test_the_reviewer_gets_the_names_that_a_check_keeps(monkeypatch):
+    """A name that the replacement contract requires cannot block a review."""
+
+    page = sc.SurroundingContext(
+        ancestors=(sc.AncestorText("us-ny/regulation/18-nycrr/387/12/f/3/v", ("T:",)),)
+    )
+    monkeypatch.setattr(sc, "surrounding_context", lambda _path, _release: page)
+    unit = "us-ny/regulation/18-nycrr/387/12/f/3/v/a"
+    context = evals.review_surrounding_context(unit, None)
+    assert context.kept_names == ("snap_standard_utility_allowance",)
+    # The registry owns the name, so the contract of a replacement keeps it too.
+    contract = evals.build_existing_target_oracle_contract(
+        "format: rulespec/v1\nrules:\n  - name: snap_standard_utility_allowance\n"
+        "    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n"
+        "    unit: USD\n    versions:\n      - effective_from: 2026-01-01\n        formula: 1\n",
+        target="us-ny:regulations/18-nycrr/387/12/f/3/v/a",
+        policyengine_registry=evals.load_policyengine_registry(),
+    )
+    assert [x.name for x in contract.surfaces] == list(context.kept_names)
+    words = "because other files read the name: `snap_standard_utility_allowance`."
+    assert words in sc.reviewer_guidance(context)
+    # A unit without a mapped name, a path without a module, and the encoder.
+    other = evals.review_surrounding_context("us/regulation/7/273/9/c/3/ii/A", None)
+    assert other.kept_names == ()
+    assert "other files read the name" not in sc.reviewer_guidance(other)
+    assert evals.review_surrounding_context("us", None).kept_names == ()
+    assert "snap_standard_utility" not in sc.encoder_guidance(context)
 
 
 @pytest.mark.parametrize(
