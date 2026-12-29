@@ -86,8 +86,12 @@ class ContextPriority(IntEnum):
     PRECEDENT = 3
     # Everything else: transitive imports, imports of precedents.
     OTHER = 4
-    # Companion tests of any context module, the lowest class.
+    # Companion tests of any context module.
     TEST = 5
+    # Modules of the other text shown beside a unit, and what they import. They
+    # come after every other file. `prepare_eval_workspace` leaves them all out when
+    # the plan for the other files would change.
+    LIMITING = 6
 
 
 ContextAction = Literal["full", "interface", "dropped"]
@@ -139,7 +143,7 @@ def plan_context_budget(
 
     FIXED files are counted first, because they are kept in any case. The
     others are taken in priority order: REQUIRED_IMPORT > TARGET > CITED > DIRECT_IMPORT > PRECEDENT > OTHER >
-    TEST. Within a class the original workspace order holds; tests are taken
+    TEST > LIMITING. Within a class the original workspace order holds; tests are taken
     in the priority order of their modules. Each file is kept in full when
     it fits the remaining total characters and file count.
 
@@ -149,7 +153,7 @@ def plan_context_budget(
       fit in full use interface form (``interface_chars(index)``
       gives its size; None means no interface can be rendered) when the
       interface fits; otherwise it is dropped.
-    - A PRECEDENT or OTHER module that does not fit is dropped.
+    - A PRECEDENT, OTHER or LIMITING module that does not fit is dropped.
     - A test is kept only when its module is kept in full and the test fits.
 
     When every file fits and no module is over the cap, every file is kept
