@@ -187,7 +187,13 @@ def test_a_source_that_is_no_plain_citation_of_the_unit_says_nothing(source):
         ("(c)(1), (v)", None),
         ("(c)(1)(iv), (ii)", None),
         ("(c)(1)(i)(A), (3)", None),
+        ("(c)(1)(i)(A), (2)", None),
         ("(c)(1)(i)(A)(1), (2)", None),
+        ("(c)(2)(i)(B)(1), (3)", None),
+        ("(c)(3)(i)(B)(4), (2)", None),
+        ("(c)(2)(i)(B)(1) and (3)", None),
+        ("(c)(2)(i)(B)(4), (3)", ["(c)(2)(i)(B)(4)", "(c)(3)"]),
+        ("(c)(2)(i)(B)(1), (2)", ["(c)(2)(i)(B)(1)", "(c)(2)(i)(B)(2)"]),
         ("(c)(1)(i)(A)(1)(i)(A)", None),
     ],
 )
@@ -216,6 +222,32 @@ def test_words_for_a_part_mark_the_provisions_before_them(words):
         ("2", part),
         ("3", ""),
     ]
+
+
+def test_a_provision_keeps_the_words_after_it():
+    tail = "(c)(1), second sentence, and (2), first sentence; (3) chapeau"
+    found = cited_provisions(CITE + tail, UNIT)
+    assert [provision.part for provision in found] == [
+        "second sentence",
+        "first sentence",
+        "chapeau",
+    ]
+
+
+def test_an_item_is_not_left_out_if_its_label_can_stand_at_two_levels():
+    text = printed(
+        "(c) Gains:",
+        "(1) First.",
+        "(2) Second:",
+        "(i) wages:",
+        "(A) old;",
+        "(B) paid:",
+        *(f"({number}) kind {number};" for number in range(1, 5)),
+        "(3) Third.",
+    )
+    quote = "(3) kind 3;"
+    assert left_out(quote, f"{CITE}(c)(2)(i)(B)(1), (3)", text=text) is None
+    assert left_out(quote, f"{CITE}(c)(2)(i)(B)(1), (2)", text=text) == "3"
 
 
 @pytest.mark.parametrize(

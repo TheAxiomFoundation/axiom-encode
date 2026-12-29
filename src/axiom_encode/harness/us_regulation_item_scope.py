@@ -90,8 +90,10 @@ def _place_after(
     """Return the level of a label that a source cites without its section.
 
     The label stands at most one level below ``anchor``, the provision before it. If
-    its form fits two levels, it must go on from ``anchor`` or open the list under it
-    at one of them only: in "(c)(1)(iv), (v)" and in "(c)(1), (i)" it is a clause.
+    its form fits two levels, it must be the next label of a list, or the first one
+    under ``anchor``, at one of them only: in "(c)(1)(iv), (v)" and in "(c)(1), (i)" it
+    is a clause. A list below that level must not go on to the label either: in
+    "(c)(2)(i)(B)(1), (3)" it can be (c)(3) or (c)(2)(i)(B)(3).
     """
 
     labels = _labels(item["chain"])
@@ -104,14 +106,16 @@ def _place_after(
             span is None or span["last"].strip("()") in _LEVELS[level + len(labels) - 1]
         )
     ]
-    if len(places) > 1:
-        places = [
-            level
-            for level in places
-            if _LEVELS[level].index(labels[0])
-            == (_LEVELS[level].index(anchor[level]) + 1 if level < len(anchor) else 0)
-        ]
-    return places[0] if len(places) == 1 else None
+    if len(places) < 2:
+        return places[0] if places else None
+    steps = {
+        level: _LEVELS[level].index(labels[0])
+        - (_LEVELS[level].index(anchor[level]) if level < len(anchor) else -1)
+        for level in places
+    }
+    later = [level for level, step in steps.items() if step > 0]
+    following = [level for level in later if steps[level] == 1]
+    return later[-1] if later and following == later[-1:] else None
 
 
 def cited_provisions(
@@ -155,7 +159,10 @@ def cited_provisions(
                 return ()
             position = gap.end()
             if (words := _PART.match(text, position)) is not None:
-                found = [CitedProvision(each.chain, words[0]) for each in found]
+                # A provision keeps the words that already stand after it.
+                found = [
+                    CitedProvision(each.chain, each.part or words[0]) for each in found
+                ]
                 position = words.end()
                 continue
             if separator is None:
