@@ -1,0 +1,1 @@
+Ask for no computed test case on a US clause that states no operation in a closed list of printed forms, if no rule that quotes the clause computes or copies an amount. A dash before a title or a slash in a form number no longer makes such a clause a computation.

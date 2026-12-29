@@ -207,6 +207,7 @@ from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .unstated_computation import states_no_computation
 from .us_code_source_labels import read_unit_source_label
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
@@ -34639,6 +34640,17 @@ def _companion_test_issues(
                 formula_output_binding_details[branch] = source_binding_detail
             if absorbed_demand_sink is not None:
                 absorbed_demand_sink.append((branch, None))
+            continue
+        if (
+            not branch.schedule
+            and branch not in allocation_gaps
+            and states_no_computation(
+                corpus_citation_path,
+                source_text[branch.start : branch.end],
+                module_payload,
+                test_cases,
+            )
+        ):
             continue
         source_excerpt = _bounded_source_feedback_excerpt(branch.text)
         source_location = f"characters {branch.start}:{branch.end}"

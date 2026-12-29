@@ -1940,6 +1940,35 @@ and limit of the list, the printed formula can stand in a rule without branches 
 quotes the formula and the list, and the rule with the condition reads that rule. It
 still needs a case of its own for each clause that it is evidence for.
 
+## Clauses that state no operation
+
+`complete-source-unit:tests/formula-branch-unwitnessed` reads some signs and words as
+arithmetic that are none, such as a dash before a title, a slash in a form number or "or
+less" in a limit. For a US citation it drops its finding on a clause if both hold:
+
+- The clause states no operation in a closed list of printed forms: a sign between two
+  amounts, "minus", "sum of", "percent of", "divided by", "rounded to", "whichever is
+  less", "the first $20 … disregarded", "computed after the deduction" and the like.
+- No derived rule that quotes the clause does arithmetic, and no numeric one copies a
+  single input. A rule quotes the clause if a proof excerpt lies in it, holds it or shares
+  six words in a row with it.
+
+The tests play no part: a clause that states an operation keeps its finding until a case
+proves it. A module or a test file that can't be read keeps it too, and so does a clause
+with a tax schedule or an allocation of its own. Every other finding stays as it is.
+
+One line in `unstated_computation.py` was added after the measurement: a clause with "Add …
+to" keeps its finding in capital letters too. It can only keep more findings.
+
+The list can miss a computation in other words. If no rule quotes that clause either, this
+check no longer asks for it. The reviewer still reads the whole source.
+
+The rule was frozen before it was measured on units that it had not seen. Its two files,
+`unstated_computation_rule.py` and `unstated_computation_forms.py`, keep those bytes, and
+`tests/test_unstated_computation.py` checks their hashes. Measure again before a change:
+known-bad modules must keep their findings, and two independent readers have to read a
+new sample of refused units.
+
 ## Counts of rows
 
 A rule can count related rows, for example the days on which something holds:
