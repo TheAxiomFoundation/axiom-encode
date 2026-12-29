@@ -300,13 +300,13 @@ class _Reading:
         first item on, and the list that the unit stands in from the unit on.
         """
 
-        for depth in range(max(len(self.unit) - 1, 0), len(item)):
-            order, above, label = _LEVELS[depth], item[:depth], item[depth]
-            if label not in order:
+        for depth, label in enumerate(item):
+            order, above = _LEVELS[depth], item[:depth]
+            holds_the_unit = depth < len(self.unit) and above == self.unit[:depth]
+            start = self.unit[depth] if holds_the_unit else order[0]
+            if label not in order or start not in order:
                 return True
-            holds_the_unit = depth < len(self.unit) and above == self.unit[:-1]
-            first = order.index(self.unit[-1]) if holds_the_unit else 0
-            labels = order[first : order.index(label) + 1]
+            labels = order[order.index(start) : order.index(label) + 1]
             begins = [self.begins.get((*above, one)) for one in labels]
             if holds_the_unit:
                 # The text begins with the unit, also if its label isn't printed.
