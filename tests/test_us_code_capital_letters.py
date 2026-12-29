@@ -6,6 +6,7 @@ All source text here is synthetic.
 import pytest
 
 from axiom_encode.harness import proof_validator as pv
+from axiom_encode.harness.us_code_item_scope import cites_the_capital_letter_that_opens
 
 UNIT = "us/statute/20/9999/o/3"
 TEXT = (
@@ -173,6 +174,9 @@ def test_a_numeral_at_the_level_of_the_subclauses_stays_refused(label):
         # A clause inside the line of the item before, and a longer numeral after it.
         ("in a case where (i) the State elects this option:", ""),
         ("either:", "(II) subclause two."),
+        ("either:", "or (II) subclause two."),
+        ("either (I) or (II);", ""),
+        ("either:", ""),
     ],
 )
 def test_a_subclause_after_an_inline_clause_or_before_a_longer_numeral(
@@ -184,6 +188,35 @@ def test_a_subclause_after_an_inline_clause_or_before_a_longer_numeral(
     text = "\n\n".join([*items, after])
     cited = f"20 U.S.C. 9999(o)(3)({letter})"
     assert len(refusals(letter, cited, text=text, excerpt=items[-1])) == 1
+
+
+@pytest.mark.parametrize("letter", "IVX")
+def test_two_subclauses_on_one_line_stay_refused(letter):
+    # Known bad: the line after "(H) either:" holds subclauses (I) and (II) of (H).
+    items = lettered(ord(letter) - 65)
+    line = f"({letter}) sub one; or ({letter}I) sub two."
+    text = f"{items}\n\n{line}"
+    cited = f"20 U.S.C. 9999(o)(3)({letter})"
+    for quote in (line, f"({letter}) sub one;"):
+        assert len(refusals(letter, cited, text=text, excerpt=quote)) == 1
+
+
+@pytest.mark.parametrize("quote", ["(C) a parent; and (D) a student.", "(C) a parent;"])
+def test_a_line_that_holds_the_next_item_too_stays_refused(quote):
+    # Known bad: the last line of the list holds item (C) and item (D).
+    text = f"{lettered(2)}\n\n(C) a parent; and (D) a student."
+    assert len(refusals("C", CITED, text=text, excerpt=quote)) == 1
+
+
+@pytest.mark.parametrize("mark", ["\r", "\r\n", "\v", "\f", "\x85", "\u2028", "\u2029"])
+def test_each_line_break_character_ends_the_line_of_an_item(mark):
+    both = f"{ITEM['C']}{mark}{ITEM['D']}"
+    text = TEXT.replace("\n\n", mark)
+    assert refusals("C", CITED, text=text) == []
+    assert len(refusals("C", CITED, text=text, excerpt=both)) == 1
+    quote = f"{ITEM['C']}{mark}A State may waive this paragraph."
+    text = lettered(2) + "\n\n" + quote
+    assert len(refusals("C", CITED, text=text, excerpt=quote)) == 1
 
 
 C_LINE = "(C) item number 2 of the list;"
@@ -208,8 +241,11 @@ def test_an_excerpt_that_leaves_the_line_of_the_item_stays_refused(tail):
     [
         "(1) one;\n\n(2) two:",
         "(i) clause one:",
+        "(3)(A) one; and",
         "The section is applied as if it read: “It is one of these:",
         'The section is applied as if it read: "It is one of these:',
+        "The section is applied as if it read: ‘It is one of the State’s:",
+        "The section is applied as if it read: 'It is one of the State's:",
     ],
 )
 def test_a_list_of_another_provision_stays_refused(opening):
@@ -231,3 +267,20 @@ def test_a_label_inside_a_line_is_no_item_of_the_list():
 )
 def test_a_small_letter_and_a_citation_with_a_remark_stay_refused(source):
     assert len(refusals("C", source)) == 1
+
+
+def test_the_reading_as_a_letter_is_for_paragraph_units_only():
+    clauses = "It is:\n\n(i) one;\n\n(ii) two."
+    for unit, text, quote, cited, answer in [
+        ("us/statute/20/9999/o/3/A", clauses, "(ii) two.", "(A)(ii)", False),
+        (UNIT, TEXT, ITEM["C"], "(C)", True),
+    ]:
+        assert (
+            cites_the_capital_letter_that_opens(
+                source_text=text,
+                evidence_text=quote,
+                rule_source=f"20 U.S.C. 9999(o)(3){cited}",
+                corpus_citation_path=unit,
+            )
+            is answer
+        )
