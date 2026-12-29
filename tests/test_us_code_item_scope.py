@@ -1,0 +1,153 @@
+"""The item that an excerpt of a U.S. Code unit opens must be one that the rule cites.
+
+All source text here is synthetic.
+"""
+
+import pytest
+
+from axiom_encode.harness import proof_validator as pv
+from axiom_encode.harness.us_code_item_scope import item_that_the_source_leaves_out
+
+PARAGRAPH = ("us/statute/20/9999/o/3", "20 U.S.C. 9999(o)(3)")
+SUBPARAGRAPH = ("us/statute/20/9999/o/3/A", "20 U.S.C. 9999(o)(3)(A)")
+NO_SUBSECTION = ("us/statute/38/101/4", "38 USC 101(4)")
+CLAUSES = ["i", "ii", "iii", "iv", "v"]
+
+
+def printed(labels, opening="It is one of these:"):
+    lines = [f"({label}) item {label} of the list;" for label in labels]
+    return "\n\n".join([opening, *lines])
+
+
+def excerpt(label):
+    return f"({label}) item {label} of the list;"
+
+
+def left_out(label, source, *, text, unit, quote=None):
+    values = {
+        "source_text": text,
+        "evidence_text": quote or excerpt(label),
+        "rule_source": source,
+        "corpus_citation_path": unit,
+    }
+    item = item_that_the_source_leaves_out(**values)
+    issues = pv._proof_excerpt_subsection_scope_issues(
+        **values, label="rule `r` proof atom 0", field="excerpt"
+    )
+    # The proof check gives one finding for each item that is left out.
+    assert item is None or (
+        len(issues) == 1 and f"excerpt begins at `({item})`" in str(issues[0])
+    )
+    return item
+
+
+@pytest.mark.parametrize(
+    ("unit", "labels"),
+    [(PARAGRAPH, "ABCDEF"), (NO_SUBSECTION, "ABCD"), (SUBPARAGRAPH, CLAUSES)],
+)
+def test_the_quoted_item_must_be_a_cited_one(unit, labels):
+    address, base = unit
+    text = printed(labels)
+    for quoted in labels:
+        for cited in labels:
+            for source in (f"{base}({cited})", f"{address}/{cited}"):
+                found = left_out(quoted, source, text=text, unit=address)
+                assert found == (None if quoted == cited else quoted)
+
+
+@pytest.mark.parametrize("tail", ["", "(B)", "(B)(i)", "(A), (B)", "(A)-(C)"])
+def test_the_unit_a_deeper_level_and_a_list_cover_the_item(tail):
+    address, base = PARAGRAPH
+    assert left_out("B", base + tail, text=printed("ABCD"), unit=address) is None
+
+
+@pytest.mark.parametrize("tail", ["(A), (C)", "(C)-(D)", "(A)(ii)"])
+def test_lists_and_ranges_without_the_item_leave_it_out(tail):
+    address, base = PARAGRAPH
+    assert left_out("B", base + tail, text=printed("ABCD"), unit=address) == "B"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "20 U.S.C. 9999(o)(3)(C), applicable amount",
+        "20 U.S.C. 9998(o)(3)(C)",
+        "20 U.S.C. 9999(o)(3)(C); 7 CFR 273.9(a)",
+        "the Act",
+    ],
+)
+def test_a_source_that_is_no_plain_citation_of_the_unit_says_nothing(source):
+    address, _ = PARAGRAPH
+    assert left_out("B", source, text=printed("ABCD"), unit=address) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        printed("ACD") + "\n\n(B) item B of the list;",
+        printed("BCD"),
+        printed("ABC") + "\n\n" + printed("AB").replace("item", "new item"),
+        printed("ABCD").replace("(C)", "  (C)"),
+        printed("ABCD", "(1) one;\n\n(2) two:"),
+        printed("ABCD", "It reads: “It is one of these:"),
+        printed("ABCD", 'It reads: "It is one of these:'),
+        printed("ABCD") + "\n\nIt says: (B) item B of the list;",
+        "(B) item B of the list;",
+    ],
+)
+def test_a_list_that_is_not_plain_says_nothing(text):
+    address, base = PARAGRAPH
+    assert left_out("B", f"{base}(C)", text=text, unit=address) is None
+
+
+def test_one_item_is_no_list():
+    address, base = PARAGRAPH
+    assert left_out("A", f"{base}(C)", text=printed("A"), unit=address) is None
+    assert left_out("A", f"{base}(C)", text=printed("AB"), unit=address) == "A"
+
+
+def test_the_own_number_of_the_unit_may_stand_before_the_list():
+    address, base = PARAGRAPH
+    text = printed("ABCD", "(3) It is one of these:")
+    assert left_out("B", f"{base}(C)", text=text, unit=address) == "B"
+
+
+def test_a_quote_that_opens_inside_an_item_says_nothing():
+    address, base = PARAGRAPH
+    text = printed("ABCD").replace("item A of", "the sum of (B) other amounts and")
+    quote = "(B) other amounts and the list;"
+    source = f"{base}(A)"
+    assert left_out("B", source, text=text, unit=address, quote=quote) is None
+
+
+@pytest.mark.parametrize("letter", "IVX")
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("in a case where (i) the State agrees:", ""), ("either:", "(II) another;")],
+)
+def test_a_subclause_is_not_the_next_letter(letter, before, after):
+    # The quote is subclause (I) of the item before, which the source cites.
+    address, base = PARAGRAPH
+    letters = [chr(65 + n) for n in range(ord(letter) - 64)]
+    lines = printed(letters).split("\n\n")
+    lines[-2] = f"({letters[-2]}) {before}"
+    text = "\n\n".join([*lines, after])
+    source = f"{base}({letters[-2]})"
+    assert left_out(letter, source, text=text, unit=address) is None
+    # In a plain list the same quote is the item.
+    assert left_out(letter, source, text=printed(letters), unit=address) == letter
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["us/statute/20/9999/o/3/A/i", "us/statute/20/9999/o", "us-md/statute/gtg/10/3"],
+)
+def test_other_levels_and_other_documents_say_nothing(address):
+    values = {"source_text": printed("ABCD"), "evidence_text": excerpt("B")}
+    source = f"{address}/C"
+    assert (
+        item_that_the_source_leaves_out(
+            **values, rule_source=source, corpus_citation_path=address
+        )
+        is None
+    )
