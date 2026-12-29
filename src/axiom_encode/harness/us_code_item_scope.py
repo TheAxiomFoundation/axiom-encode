@@ -24,9 +24,11 @@ _LEVELS = (
     (re.compile(_SECTION + r"[1-9]\d*[A-Z]?"), _CAPITALS),
     (re.compile(_SECTION + r"[1-9]\d*[A-Z]?/[A-Z]{1,2}"), _CLAUSES),
 )
+_LINE_BREAK = re.compile(r"\r\n|[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 _LINE_LABEL = re.compile(r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=\s)")
 _CLAUSE_LABEL = re.compile(r"\([ivx]+\)")
-_LONGER_NUMERAL = re.compile(r"[IVX]{2,}")
+_LONGER_NUMERAL = re.compile(r"\([IVX]{2,}\)")
+_SINGLE_QUOTE_OPENS = re.compile(r"‘|(?<!\w)'(?=\w)")
 
 
 def _labels_under(corpus_citation_path: str) -> tuple[str, ...]:
@@ -36,22 +38,26 @@ def _labels_under(corpus_citation_path: str) -> tuple[str, ...]:
     return ()
 
 
-def _item_that_opens(
+def item_that_opens(
     source_text: str, evidence_text: str, corpus_citation_path: str
-) -> str | None:
+) -> tuple[str, bool] | None:
     """Return the label of the unit's own item at which the excerpt begins.
+
+    The second value tells whether the excerpt ends on the first line of the item.
 
     The unit prints its list once, from the first label on, without a gap and at one
     indent. Before the list stands no label but the unit's own, and no open quotation
-    mark. The excerpt stands once in the unit and begins where an item begins.
+    mark. The excerpt stands once in the unit and begins where an item begins. Neither
+    the item's first line nor the excerpt holds the next label of the list.
 
     A list of clauses under an item can hold subclauses (I), (V) and (X). So for these
     letters, no clause label may stand between the start of the item before and the
-    item, and no line may begin with a longer numeral such as (II).
+    item, and the unit may hold no longer numeral such as (II) at any place.
     """
 
     labels = _labels_under(corpus_citation_path)
-    lines = list(_LINE_LABEL.finditer(source_text))
+    text = _LINE_BREAK.sub("\n", source_text)
+    lines = list(_LINE_LABEL.finditer(text))
     items = [line for line in lines if line["label"] in labels]
     found = tuple(item["label"] for item in items)
     if (
@@ -60,28 +66,37 @@ def _item_that_opens(
         or len({item["indent"] for item in items}) != 1
     ):
         return None
-    before = source_text[: items[0].start()]
+    before = text[: items[0].start()]
     own = corpus_citation_path.rsplit("/", 1)[1]
     if any(line["label"] != own for line in _LINE_LABEL.finditer(before)):
         return None
-    if before.count("“") != before.count("”") or before.count('"') % 2:
+    if (
+        before.count("“") != before.count("”")
+        or before.count('"') % 2
+        or _SINGLE_QUOTE_OPENS.search(before)
+    ):
         return None
     excerpt = r"\s+".join(map(re.escape, evidence_text.split()))
-    places = [match.start() for match in re.finditer(excerpt, source_text)]
+    places = [match.span() for match in re.finditer(excerpt, text)]
     starts = [item.end("indent") for item in items]
-    if len(places) != 1 or places[0] not in starts:
+    if len(places) != 1 or places[0][0] not in starts:
         return None
-    at = starts.index(places[0])
+    start, end = places[0]
+    at = starts.index(start)
+    line_end = text.find("\n", start) if "\n" in text[start:] else len(text)
+    following = labels[at + 1 : at + 2]
+    if any(f"({label})" in text[start : max(line_end, end)] for label in following):
+        return None
     if (
         labels is _CAPITALS
         and found[at] in ("I", "V", "X")
         and (
-            _CLAUSE_LABEL.search(source_text, items[at - 1].start(), items[at].start())
-            or any(_LONGER_NUMERAL.fullmatch(line["label"]) for line in lines)
+            _CLAUSE_LABEL.search(text, items[at - 1].start(), items[at].start())
+            or _LONGER_NUMERAL.search(text)
         )
     ):
         return None
-    return found[at]
+    return found[at], end <= line_end
 
 
 def item_that_the_source_leaves_out(
@@ -98,9 +113,10 @@ def item_that_the_source_leaves_out(
 
     if not evidence_text.strip():
         return None
-    item = _item_that_opens(source_text, evidence_text, corpus_citation_path)
-    if item is None:
+    opened = item_that_opens(source_text, evidence_text, corpus_citation_path)
+    if opened is None:
         return None
+    item = opened[0]
     cited = read_unit_source_label(rule_source, corpus_citation_path)
     if cited is None or cited.remarks or not cited.paths:
         return None

@@ -91,6 +91,8 @@ def test_a_source_that_is_no_plain_citation_of_the_unit_says_nothing(source):
         printed("ABCD", "(1) one;\n\n(2) two:"),
         printed("ABCD", "It reads: “It is one of these:"),
         printed("ABCD", 'It reads: "It is one of these:'),
+        printed("ABCD", "It reads: ‘It is one of the State’s:"),
+        printed("ABCD", "It reads: 'It is one of the State's:"),
         printed("ABCD") + "\n\nIt says: (B) item B of the list;",
         "(B) item B of the list;",
     ],
@@ -123,7 +125,12 @@ def test_a_quote_that_opens_inside_an_item_says_nothing():
 @pytest.mark.parametrize("letter", "IVX")
 @pytest.mark.parametrize(
     ("before", "after"),
-    [("in a case where (i) the State agrees:", ""), ("either:", "(II) another;")],
+    [
+        ("in a case where (i) the State agrees:", ""),
+        ("either:", "(II) another;"),
+        ("either:", "or (II) another."),
+        ("either (I) or (II):", ""),
+    ],
 )
 def test_a_subclause_is_not_the_next_letter(letter, before, after):
     # The quote is subclause (I) of the item before, which the source cites.
@@ -151,3 +158,38 @@ def test_other_levels_and_other_documents_say_nothing(address):
         )
         is None
     )
+
+
+@pytest.mark.parametrize("letter", "IVX")
+def test_two_subclauses_on_one_line_are_no_letters(letter):
+    address, base = PARAGRAPH
+    letters = [chr(65 + n) for n in range(ord(letter) - 65)]
+    line = f"({letter}) sub one; or ({letter}I) sub two."
+    text = f"{printed(letters)}\n\n{line}"
+    source = f"{base}({letters[-1]})"
+    for quote in (line, f"({letter}) sub one;"):
+        assert left_out(letter, source, text=text, unit=address, quote=quote) is None
+
+
+@pytest.mark.parametrize("gap", [" ", "\nand ", "\n\nand "])
+def test_a_quote_that_holds_the_next_label_too_says_nothing(gap):
+    # The quote holds item (C) and item (D), and the source cites (D).
+    address, base = PARAGRAPH
+    last = f"(C) a parent;{gap}(D) a student."
+    text = f"{printed('AB')}\n\n{last}"
+    source = f"{base}(D)"
+    assert left_out("C", source, text=text, unit=address, quote=last) is None
+    # Without the next label the item is plain.
+    alone = "(C) a parent."
+    text = f"{printed('AB')}\n\n{alone}"
+    assert left_out("C", source, text=text, unit=address, quote=alone) == "C"
+
+
+@pytest.mark.parametrize("mark", ["\r", "\r\n", "\v", "\f", "\x85", "\u2028", "\u2029"])
+def test_each_line_break_character_ends_a_line(mark):
+    address, base = PARAGRAPH
+    plain = printed("ABCD").replace("\n", mark)
+    assert left_out("B", f"{base}(C)", text=plain, unit=address) == "B"
+    # A label of an inner list, after such a break, before the lettered list.
+    text = printed("ABCD", f"It has these parts:{mark}(1) one:")
+    assert left_out("B", f"{base}(C)", text=text, unit=address) is None
