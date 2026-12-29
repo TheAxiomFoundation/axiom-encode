@@ -191,6 +191,7 @@ def test_a_source_that_is_no_plain_citation_of_the_unit_says_nothing(source):
         ("(c)(1)(i)(A)(1), (2)", None),
         ("(c)(2)(i)(B)(1), (3)", None),
         ("(c)(3)(i)(B)(4), (2)", None),
+        ("(c)(2)(i)(B)(3), (3)", ["(c)(2)(i)(B)(3)", "(c)(3)"]),
         ("(c)(2)(i)(B)(1) and (3)", None),
         ("(c)(2)(i)(B)(4), (3)", ["(c)(2)(i)(B)(4)", "(c)(3)"]),
         ("(c)(2)(i)(B)(1), (2)", ["(c)(2)(i)(B)(1)", "(c)(2)(i)(B)(2)"]),
@@ -377,3 +378,48 @@ def test_the_whole_address_must_be_a_unit_of_a_section():
 
 def test_a_text_that_the_outline_refuses_says_nothing():
     assert left_out("(C) x.", f"{CITE}(c)(1)", text="No label here (C) x.") is None
+
+
+@pytest.mark.parametrize("gap", ["; ", "; or ", ", ", ", and ", " or ", ". ", "\n"])
+def test_a_list_that_begins_inside_a_line_can_hold_the_item(gap):
+    lines = ["(c) Gains:", "(1) Pay.", "(2) Costs:", "(i) rent, for:", "(A) a house:"]
+    text = printed(*lines, f"(1) old{gap}(2) new; or", "(3) lent.")
+    for tail in ("(c)(2)(i)(A)", "(c)(2)(i)", "(c)(1)"):
+        assert left_out("(3) lent.", CITE + tail, text=text) is None
+
+
+def test_a_reference_to_the_label_before_hides_no_list():
+    for words, item in [
+        ("see paragraph (2).", "3"),
+        ("see paragraphs (2) and (4).", "3"),
+        ("see (1) and (2) of this section.", "3"),
+        ("see (2)(i) of this section.", "3"),
+        ("see (c)(2).", "3"),
+        ("see 9.9(2).", "3"),
+        ("see (2).", None),
+        ("see (2)(i).", None),
+    ]:
+        text = printed("(c) Gains:", "(1) Pay.", f"(2) Costs, {words}", "(3) Rent.")
+        assert left_out("(3) Rent.", f"{CITE}(c)(1)", text=text) == item
+
+
+def test_a_reference_before_the_label_before_hides_no_list():
+    text = printed("(c) Gains, but see (2):", "(1) Pay.", "(2) Costs.", "(3) Rent.")
+    assert left_out("(3) Rent.", f"{CITE}(c)(1)", text=text) == "3"
+    assert left_out("(1) Pay.", f"{CITE}(c)(2)", text=text) == "1"
+
+
+def test_a_list_without_its_first_item_has_no_plain_place():
+    # The outline takes (2) and (3) for items under (C).
+    lines = ["(c) Gains:", "(1) Pay:", "(i) wages, if:", "(A) old;", "(B) new;"]
+    text = printed(*lines, "(C) lent. (2) Costs.", "(3) Tips.")
+    assert left_out("(3) Tips.", f"{CITE}(c)(1)(i)(B)", text=text) is None
+    assert left_out("(2) Costs.", f"{CITE}(c)(1)(i)(B)", text=text) is None
+    assert left_out("(C) lent.", f"{CITE}(c)(1)(i)(B)", text=text) == "C"
+
+
+def test_a_label_past_the_known_ones_says_nothing():
+    lines = [f"({number}) Kind {number}." for number in range(1, 102)]
+    text = printed("(c) Kinds:", *lines)
+    assert left_out(lines[97], f"{CITE}(c)(1)", text=text) == "98"
+    assert left_out(lines[99], f"{CITE}(c)(1)", text=text) is None
