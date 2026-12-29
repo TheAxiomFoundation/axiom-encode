@@ -642,7 +642,9 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
     from axiom_encode.toolchain import load_rulespec_corpus_release_pin
 
     def sources() -> Any:  # opened only when a file is missing
-        print("kit: placing missing corpus files; this can take minutes", flush=True)
+        print(
+            "kit: placing missing corpus files; this can take minutes", file=sys.stderr
+        )
         return release_sources(
             root,
             git_commit=verified.git_commit,
@@ -667,8 +669,12 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
         state["provisions"] = len(artifacts)
         state["uses_locks"] = corpus_uses_lock_files(root)
         if not state["uses_locks"]:  # git tracks the files; an encode places none
-            if not (root / "data" / "corpus" / "provisions").is_dir():
-                state["error"] = "it has neither lock files nor data/corpus/provisions"
+            try:
+                resolve_explicit_existing_directory(
+                    root / "data" / "corpus" / "provisions", label="provisions"
+                )
+            except ValueError as error:
+                state["error"] = f"it has no lock files, and the {error}"
             return state
         placed = materialize_release_artifacts(
             root,
@@ -2618,7 +2624,7 @@ def run_contributor(argv: list[str]) -> int:
         problems, report = preflight(cfg, Probe.live(cfg))
         print(json.dumps(report, indent=1, sort_keys=True))
         warning = corpus_release_warning(report)
-        if warning:
+        if warning and not problems:
             print(f"kit: warning: {warning}", file=sys.stderr)
         if problems:
             for problem in problems:

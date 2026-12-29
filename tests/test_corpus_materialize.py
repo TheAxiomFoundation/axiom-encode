@@ -2158,7 +2158,12 @@ def test_contributor_preflight_never_places_in_a_checkout_without_lock_files(
     state = kit.corpus_release_state(root, rulespec)
     assert state["error"] is None and state["uses_locks"] is False
     shutil.rmtree(root / "data")
-    assert "neither lock files" in kit.corpus_release_state(root, rulespec)["error"]
+    assert "no lock files" in kit.corpus_release_state(root, rulespec)["error"]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "data" / "corpus").mkdir(parents=True)
+    (root / "data" / "corpus" / "provisions").symlink_to(elsewhere)
+    assert "contains a symlink" in kit.corpus_release_state(root, rulespec)["error"]
 
 
 @needs_git

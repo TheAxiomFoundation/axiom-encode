@@ -623,9 +623,29 @@ def test_the_live_probe_opens_the_configured_checkouts(
     monkeypatch.setattr(
         kit, "corpus_release_state", lambda *paths: seen.append(paths) or {}
     )
+    monkeypatch.setattr(kit, "_git_out", lambda *_args: None)  # no fetch
+    monkeypatch.setattr(kit, "_gh_login", lambda: None)
     cfg = make_cfg(tmp_path)
     kit.Probe.live(cfg).open_corpus()
     assert seen == [(cfg.corpus_path, cfg.rulespec_path)]
+
+
+def test_the_preflight_command_prints_the_corpus_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    state = {"error": None, "provisions": 3, "missing": 0, "unreadable": 1}
+    ready = probe(open_corpus=lambda: state)
+    cfg = make_cfg(tmp_path)
+    monkeypatch.setattr(kit, "load_config", lambda _path: cfg)
+    monkeypatch.setattr(kit.Probe, "live", lambda _cfg: ready)
+    argv = ["--config", str(tmp_path / "contributor.toml"), "preflight"]
+    assert kit.run_contributor(argv) == 0
+    assert "kit: warning: 1 of 3 provisions files" in capsys.readouterr().err
+
+    state["unreadable"] = 3
+    assert kit.run_contributor(argv) == 1
+    err = capsys.readouterr().err
+    assert "kit: warning" not in err and "kit: refused: no provisions file" in err
 
 
 @pytest.mark.parametrize(
