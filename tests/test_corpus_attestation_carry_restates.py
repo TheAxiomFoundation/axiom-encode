@@ -165,27 +165,27 @@ def _next(scope):
     return (*scope[:2], f"{scope[2]}-next")
 
 
-def _checkout(root, modules=None):
+def _checkout(root, modules=None, *, rows=ROWS, unit=PAGE, signed=PAGE_FILE):
     """The signed page and the modules beside it; returns the checkout and holder."""
 
     repo = root / "rulespec-us"
-    files = {**MODULES, **(modules or {})}
+    files = {**(MODULES if rows is ROWS else {}), **(modules or {})}
     bound = {
         path: _bind(repo, path, text.encode())
         for path, text in files.items()
         if text is not None
     }
-    attestation = _real_attestation(root, list(ROWS), PAGE)
-    attestation["rulespec_root"] = "rulespec-us/us-mt"
-    holder = {"source_attestation": attestation, "applied_files": [bound[PAGE_FILE]]}
+    attestation = _real_attestation(root, list(rows), unit)
+    attestation["rulespec_root"] = f"rulespec-us/{signed.partition('/')[0]}"
+    holder = {"source_attestation": attestation, "applied_files": [bound[signed]]}
     (repo / "page-4.json").write_text(json.dumps(holder), encoding="utf-8")
     return repo, holder
 
 
-def _open(root, repo, new, changed=(TOOLCHAIN,)):
-    """The guard's carry from the release of ROWS to one that holds ``new``."""
+def _open(root, repo, new, changed=(TOOLCHAIN,), rows=ROWS):
+    """The guard's carry from the release of ``rows`` to one that holds ``new``."""
 
-    old = bind_test_corpus_release(root, "rel-a", list(ROWS))
+    old = bind_test_corpus_release(root, "rel-a", list(rows))
     later = _release(root, "rel-b", list(new), "2026-08-01T00:00:00Z")
     base = {WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}
     opened, report = carry.open_guard_carry(
@@ -200,18 +200,22 @@ def _open(root, repo, new, changed=(TOOLCHAIN,)):
     return opened, report
 
 
-def _decide(root, *, modules=None, moved=(), changes=None, head=None):
+def _decide(
+    root, *, modules=None, moved=(), changes=None, added=None, head=None, **world
+):
     """What the guard decides on the page: ``carried`` or the status of a refusal.
 
     The sets in ``moved`` get a new name in the new release. ``changes`` gives rows
-    other fields there, or takes them out (None).
+    other fields there, or takes them out (None); ``added`` are rows that only the
+    new release has. ``world`` is another signed page (``_checkout``).
     """
 
-    for scope, texts in ROWS.items():
+    rows = world.get("rows", ROWS)
+    for scope, texts in rows.items():
         _write_rows(root, scope, _rows(scope, texts))
-    repo, holder = _checkout(root, modules)
+    repo, holder = _checkout(root, modules, **world)
     new = []
-    for scope, texts in ROWS.items():
+    for scope, texts in rows.items():
         if scope not in moved:
             new.append(scope)
             continue
@@ -219,10 +223,10 @@ def _decide(root, *, modules=None, moved=(), changes=None, head=None):
             path: {**fields, **((changes or {}).get(path) or {})}
             for path, fields in texts.items()
             if (changes or {}).get(path, {}) is not None
-        }
+        } | (added or {}).get(scope, {})
         new.append(_next(scope))
         _write_rows(root, new[-1], _rows(new[-1], texts))
-    opened, report = _open(root, repo, new)
+    opened, report = _open(root, repo, new, rows=rows)
     assert opened is not None, report
     if head is not None:
         opened.head_blob = head(repo)
@@ -273,7 +277,7 @@ def test_the_texts_of_the_repeated_rule_count_as_cited(tmp_path):
     assert set(cited) == {PAGE, MEMO_PAGE, f"{STATUTE}/e"}
     assert dict(visited) == {
         (repo / path).resolve(): hashlib.sha256((repo / path).read_bytes()).hexdigest()
-        for path in (MEMO_FILE, STATUTE_FILE)
+        for path in (PAGE_FILE, MEMO_FILE, STATUTE_FILE)
     }
 
 
@@ -324,7 +328,7 @@ REFERRAL = "  - name: referral\n    kind: source_relation\n    source_relation:\
 OTHER_FORMS = {
     "cites": _record(type="cites", target=TARGET),
     "cites, without a rule": _record(type="cites", target=TARGET.partition("#")[0]),
-    "sets": _record(type="sets", target=TARGET, value=f"us-mt:policies/{FOLDER}#x"),
+    "sets, without a basis": _record(type="sets", target=TARGET, value=TARGET),
     "unknown type": _record(type="repeats", target=TARGET),
     "type in capitals": _record(type="Restates", target=TARGET),
     "no type": _record(target=TARGET),
@@ -382,23 +386,17 @@ TARGETS = {
         MEMO_FILE: MEMO_MODULE.replace("corpus_citation_path", "note")
         + "imports:\n- us:statutes/7/2014/e\n"
     },
-    "has a relation of its own": {
+    "repeats a rule that no module has": {
         MEMO_FILE: MEMO_MODULE + RELATION + "    target: us:statutes/7/2014/e#x\n"
     },
-    "imports a module with a relation": {
+    "imports a module with a cites record": {
         MEMO_FILE: MEMO_MODULE + "imports:\n- us:statutes/7/2014/e\n",
         STATUTE_FILE: STATUTE_MODULE.replace("rules: []\n", "rules:\n")
-        + RELATION
+        + RELATION.replace("restates", "cites")
         + f"    target: {TARGET}\n",
     },
     "imports a module that is missing": {
         MEMO_FILE: MEMO_MODULE + "imports:\n- us:statutes/7/2015\n"
-    },
-    "is the page itself": {
-        PAGE_FILE: _record(
-            type="restates",
-            target=f"us-mt:policies/{FOLDER}/page-4#mt_snap_homeless_shelter_deduction_amount",
-        )
     },
     "is good, but the second one lacks its rule": {
         PAGE_FILE: PAGE_MODULE + SECOND.replace(TARGET, TARGET + "_alaska")
@@ -436,15 +434,6 @@ def test_a_target_without_a_jurisdiction_is_no_rule_of_the_page_s_own_state(tmp_
     modules = {
         PAGE_FILE: _record(type="restates", target=target),
         MEMO_FILE.replace("us/", "us-mt/"): MEMO_MODULE,
-    }
-    assert _decide(tmp_path, modules=modules) == NOT_VERIFIABLE
-
-
-def test_an_imported_module_with_a_restates_record_stays_unverifiable(tmp_path):
-    page = PAGE_MODULE.replace(RECORD, "")
-    modules = {
-        PAGE_FILE: page + "imports:\n- us:policies/usda/fns/snap-fy2027-cola/page-6\n",
-        MEMO_FILE: MEMO_MODULE + RELATION + "    target: us:statutes/7/2014/e#x\n",
     }
     assert _decide(tmp_path, modules=modules) == NOT_VERIFIABLE
 

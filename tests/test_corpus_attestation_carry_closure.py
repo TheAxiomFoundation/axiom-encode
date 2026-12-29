@@ -409,6 +409,14 @@ def _module(*, imports=(), proof=(), interpretation=(), extra="") -> bytes:
     return ("\n".join(lines) + "\n" + extra).encode()
 
 
+SECTION_9 = {
+    "us/regulations/7-cfr/273/9.yaml": _module(proof=["us/regulation/7/273/9"]).replace(
+        UNIT.encode(), b"us/regulation/7/273/9"
+    )
+}
+RECORD = "- name: again\n  kind: source_relation\n  source_relation:\n"
+TARGET = "    target: us:regulations/7-cfr/273/9#limit\n"
+
 ROUTES = {
     "own citations": (
         {},
@@ -455,14 +463,23 @@ ROUTES = {
         ),
     ),
     "restates relation": (
-        {
-            "us/regulations/7-cfr/273/9.yaml": _module(
-                proof=["us/regulation/7/273/9"]
-            ).replace(UNIT.encode(), b"us/regulation/7/273/9")
-        },
+        SECTION_9,
+        _module(extra=RECORD + "    type: restates\n" + TARGET),
+    ),
+    "sets relation": (
+        SECTION_9,
         _module(
-            extra="- name: again\n  kind: source_relation\n  source_relation:\n"
-            "    type: restates\n    target: us:regulations/7-cfr/273/9#limit\n"
+            extra=RECORD
+            + "    type: sets\n    authority: state\n"
+            + TARGET
+            + "    value: us:statutes/7/2014/e#limit\n    basis:\n"
+            "      delegation: us:regulations/7-cfr/273/9#limit\n"
+        ),
+    ),
+    "delegates relation": (
+        SECTION_9,
+        _module(
+            extra=RECORD + "    type: delegates\n    authority: federal\n" + TARGET
         ),
     ),
     "promoted stub file": (

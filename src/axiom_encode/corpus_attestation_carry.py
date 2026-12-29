@@ -26,12 +26,13 @@ release objects' signatures, and from them:
 3. Closure: for every ``(jurisdiction, document_class)`` pair of the unit, of
    its component rows, of every corpus citation in the module files that the
    manifest binds by sha256 (proof atoms, interpretation sources,
-   ``source_verification``), of every module that they import or whose rule a
-   ``restates`` record of theirs repeats, with what that one imports in turn,
-   and of every corpus path that validation looks up for the modules' imports
-   (only imports of stub modules, and stub modules themselves, are corpus
-   lookups), each provisions artifact that A held for the pair is in B at
-   the same sha256. With both corpora (rule 4), a closed-pair file that
+   ``source_verification``), of every module that they import or that a
+   ``restates``, ``sets`` or ``delegates`` record of theirs points to, with
+   what that one imports or points to in turn, and of every corpus path that
+   validation looks up for the modules' imports (only imports of stub modules,
+   and stub modules themselves, are corpus lookups), each provisions artifact
+   that A held for the pair is in B at the same sha256. With both corpora
+   (rule 4), a closed-pair file that
    changed, left or was replaced is admitted instead when no row of it, in A
    or in B, is a reference, an ancestor of one or a descendant of one, and
    every reference resolves identically, or when rule 5 proves it and its
@@ -1875,40 +1876,71 @@ def _has_source_relation(value: object) -> bool:
     return False
 
 
-def _restated_rules(document: Mapping[str, Any]) -> tuple[str, ...]:
-    """The rules that a module's ``restates`` records point to, as written.
+# The types of source relation whose rules the carry follows, and what a record of
+# each has to hold and may hold besides its type.
+_FOLLOWED_RELATIONS = {
+    "restates": ({"target"}, {"value", "authority"}),
+    "sets": ({"target", "value", "basis"}, {"authority"}),
+    "delegates": ({"target"}, {"authority"}),
+}
 
-    A ``restates`` record says that the module repeats a rule of another module.
-    The validator compares the two rules and reads no corpus text through the
-    record; the carry counts the other module's texts as cited all the same.
-    Every other ``source_relation`` is unverifiable. For a ``cites`` record
-    ``collect_referral_context`` resolves the target module's
-    ``source_verification``, which the carry does not model.
+
+def _pointers(relation: object) -> list[object] | None:
+    """Every address that a followed relation holds, or ``None`` for another one."""
+
+    if not isinstance(relation, Mapping):
+        return None
+    needed, others = _FOLLOWED_RELATIONS.get(str(relation.get("type")), (set(), set()))
+    fields = set(relation) - {"type"}
+    if (
+        not needed
+        or not needed <= fields <= needed | others
+        or relation.get("authority", "state") not in ("federal", "state")
+    ):
+        return None
+    found = [relation[key] for key in ("target", "value") if key in fields]
+    if "basis" in fields:
+        basis = relation["basis"]
+        if not isinstance(basis, Mapping) or set(basis) != {"delegation"}:
+            return None
+        found.append(basis["delegation"])
+    return found
+
+
+def _related_rules(document: Mapping[str, Any]) -> tuple[str, ...]:
+    """The rules that a module's source relations point to, as written.
+
+    A record says that the module repeats a rule (``restates``), fills one that
+    another module leaves open (``sets``), or leaves one open (``delegates``). The
+    validator and the engine compare or join the rules; neither reads corpus text
+    through such a record. The carry counts the texts behind every rule that it
+    names as cited all the same: ``target``, ``value`` and ``basis.delegation``.
+    ``authority`` names no rule. Every other ``source_relation`` is unverifiable.
+    For a ``cites`` record ``collect_referral_context`` resolves the target
+    module's ``source_verification``, which the carry does not model.
     """
 
     from axiom_encode.harness.validator_pipeline import _parse_rulespec_target
 
     rules = document.get("rules")
-    targets: list[str] = []
+    related: list[str] = []
     rest: list[object] = [{**document, "rules": None}]
     for rule in rules if isinstance(rules, list) else [rules]:
         relation = rule.get("source_relation") if isinstance(rule, Mapping) else None
-        target = relation.get("target") if isinstance(relation, Mapping) else None
+        found = _pointers(relation)
         if (
-            isinstance(target, str)
-            and _parse_rulespec_target(target) is not None
+            found is not None
             and rule.get("kind") == "source_relation"
-            and relation.get("type") == "restates"
-            and set(relation) <= {"type", "target", "value"}
+            and all(isinstance(x, str) and _parse_rulespec_target(x) for x in found)
         ):
-            targets.append(target)
+            related += found
             others = {k: v for k, v in rule.items() if k != "source_relation"}
             rest += [relation, others]
         else:
             rest.append(rule)
     if _has_source_relation(rest):
         raise UnverifiableReference("has a source_relation")
-    return tuple(targets)
+    return tuple(dict.fromkeys(related))
 
 
 def imported_module_citations(
@@ -1916,7 +1948,7 @@ def imported_module_citations(
     content_root: Path,
     text: str,
     visited: list[tuple[Path, str]] | None = None,
-    restated: Sequence[str] = (),
+    related: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Every corpus citation of every module the module imports, transitively.
 
@@ -1926,13 +1958,14 @@ def imported_module_citations(
     Imports are resolved exactly as ``ValidatorPipeline`` resolves them (no
     dependency roots); the closure is transitive, which is a superset. An
     import that does not resolve, an imported module that is not strict
-    RuleSpec YAML or that has a ``source_relation``, or a closure larger than
-    the bound raises ``UnverifiableReference``.
+    RuleSpec YAML, or a closure larger than the bound raises
+    ``UnverifiableReference``.
 
-    ``restated`` are the rules that the module's ``restates`` records point to
-    (``_restated_rules``). Their modules are read as imported ones are, with
-    everything that they import. A module that lacks the rule, or that cites no
-    corpus text of its own, raises ``UnverifiableReference`` too.
+    ``related`` are the rules that the module's source relations point to
+    (``_related_rules``). Their modules are read as imported ones are, and so are
+    those that the relations of any module of the closure point to. A module that
+    lacks the rule, or that cites no corpus text of its own, raises
+    ``UnverifiableReference`` too, and so does any other source relation.
     """
 
     from axiom_encode.harness.validator_pipeline import (
@@ -1944,7 +1977,7 @@ def imported_module_citations(
     seen: dict[Path, tuple[set[str], set[str]]] = {}
     found: set[str] = set()
     pointed: list[tuple[str, Path]] = []
-    stack = [(module_file.resolve(), text, tuple(restated))]
+    stack = [(module_file.resolve(), text, tuple(related))]
     while stack:
         current, current_text, also = stack.pop()
         imports = ValidatorPipeline._extract_import_items(None, current_text)  # type: ignore[arg-type]
@@ -1956,8 +1989,9 @@ def imported_module_citations(
                 rulespec_dependency_roots=(),
             )
             if target is None:
+                what = "import" if item in imports else "rule"
                 raise UnverifiableReference(
-                    f"import {item!r} does not resolve in the attested checkout"
+                    f"{what} {item!r} does not resolve in the attested checkout"
                 )
             target = target.resolve()
             if item in also:
@@ -1980,10 +2014,10 @@ def imported_module_citations(
                 raise UnverifiableReference(
                     f"imported {target.name} is not strict YAML: {exc}"
                 ) from exc
-            if _has_source_relation(document):
-                raise UnverifiableReference(
-                    f"imported {target.name} has a source_relation"
-                )
+            try:
+                follow = _related_rules(document)
+            except UnverifiableReference as exc:
+                raise UnverifiableReference(f"imported {target.name} {exc}") from exc
             problems: list[str] = []
             own = set(_citations(document, problems))
             found.update(own)
@@ -1992,7 +2026,7 @@ def imported_module_citations(
                     f"imported {target.name}: " + "; ".join(problems)
                 )
             seen[target] = (_rule_names(document), own)
-            stack.append((target, raw, ()))
+            stack.append((target, raw, follow))
     for item, target in pointed:
         names, own = seen[target]
         if item.rpartition("#")[2] not in names or not own:
@@ -2095,7 +2129,7 @@ def _bound_references(
             if probes is not None:
                 probes.update(_derived_requested_paths(own, file_path))
             try:
-                restated = _restated_rules(document)
+                related = _related_rules(document)
                 dependencies.update(
                     encoder_import_corpus_lookups(
                         file_path, content_root, raw.decode("utf-8")
@@ -2103,7 +2137,7 @@ def _bound_references(
                 )
                 citations.update(
                     imported_module_citations(
-                        file_path, content_root, raw.decode("utf-8"), visited, restated
+                        file_path, content_root, raw.decode("utf-8"), visited, related
                     )
                 )
             except UnverifiableReference as exc:
