@@ -145,3 +145,33 @@ def item_that_the_source_leaves_out(
     if any(not path or path[0] == item.lower() for path in cited.paths):
         return None
     return item
+
+
+def cites_the_capital_letter_that_opens(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Tell whether ``rule_source`` names the lettered item that the excerpt opens.
+
+    The letters C, D, I, L, M, V and X are Roman numerals too. The list directly under a
+    paragraph can only be subparagraphs (A), (B), (C), so there "(C)" is the third
+    letter. The excerpt must end on the line of its item, and the source must name that
+    item itself with a capital letter. If one part doesn't fit, the caller keeps the
+    reading that it has.
+    """
+
+    if _labels_under(corpus_citation_path) is not _CAPITALS:
+        return False
+    opened = item_that_opens(source_text, evidence_text, corpus_citation_path)
+    if opened is None:
+        return False
+    letter, on_one_line = opened
+    if not on_one_line or not (
+        f"({letter})" in rule_source or rule_source.endswith(f"/{letter}")
+    ):
+        return False
+    cited = read_unit_source_label(rule_source, corpus_citation_path)
+    return cited is not None and not cited.remarks and (letter.lower(),) in cited.paths
