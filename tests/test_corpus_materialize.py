@@ -2191,9 +2191,7 @@ def test_contributor_preflight_counts_files_that_differ_as_unreadable(tmp_path):
 
 
 @needs_git
-def test_contributor_preflight_uses_no_r2_variable_and_catches_os_errors(
-    tmp_path, monkeypatch
-):
+def test_contributor_preflight_uses_no_r2_variable(tmp_path, monkeypatch):
     root = tmp_path / "axiom-corpus"
     _, release_sha = _pre_switch_corpus(root)
     rulespec = _rulespec_pinning(tmp_path, release_sha)
@@ -2201,13 +2199,30 @@ def test_contributor_preflight_uses_no_r2_variable_and_catches_os_errors(
     monkeypatch.setenv("R2_ACCESS_KEY_ID", "test")
     seen = []
 
-    def sources(*_args, environ, **_kwargs):
-        seen.append("HOME" in environ and "R2_ACCESS_KEY_ID" not in environ)
-        raise IsADirectoryError("a folder in place of a cache object")
+    @hides_environment
+    def sources(*_args, **keywords):
+        names = keywords["environ"]
+        seen.extend(n for n in ("HOME", "R2_ACCESS_KEY_ID") if n in names)
+        return nullcontext([])
 
     monkeypatch.setattr(cm, "release_sources", sources)
+    assert kit.corpus_release_state(root, rulespec)["missing"] == 1
+    assert seen == ["HOME"]
+
+
+@needs_git
+def test_contributor_preflight_turns_an_os_error_into_a_refusal(tmp_path, monkeypatch):
+    root = tmp_path / "axiom-corpus"
+    _, release_sha = _pre_switch_corpus(root)
+    rulespec = _rulespec_pinning(tmp_path, release_sha)
+    _switch(root)
+
+    @hides_environment
+    def broken(*_args, **_keywords):
+        raise IsADirectoryError("a folder in place of a cache object")
+
+    monkeypatch.setattr(cm, "materialize_release_artifacts", broken)
     state = kit.corpus_release_state(root, rulespec)
-    assert seen == [True]
     assert "a folder in place" in state["error"]
 
 
