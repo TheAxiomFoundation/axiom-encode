@@ -219,20 +219,31 @@ class _Reading:
         )
         return not is_lone and bool(self.spans(item))
 
-    def prints_the_next_label(self, item: Chain, place: Span) -> bool:
-        """Tell whether the label after ``item`` stands there as plain text."""
+    def hides_the_next_item(self, chain: Chain, place: Span) -> bool:
+        """Tell whether plain text up to ``place`` can end ``chain`` or a level above it.
 
-        level = _LEVELS[len(item) - 1]
-        if item[-1] not in level[:-1]:
-            return True
-        following = level[level.index(item[-1]) + 1]
+        The outline sees no item after "or" or a comma: in "(i) A house, or (ii) a car,
+        if:" the list that comes next belongs to (ii). So the label after each level
+        must not stand as plain text between the start of that level and the end of
+        ``place``. The unit itself is always read this way.
+        """
+
+        chain = max(self.unit, chain, key=len)
+        _, end = place
         read = {start for start, _ in self.outline.openings}
-        return any(
-            label.start() not in read
-            for label in re.compile(rf"(?<![\w)])\({following}\)").finditer(
-                self.text, *place
-            )
-        )
+        begins = {path: start for start, path in self.outline.openings}
+        for depth in range(max(len(self.unit), 1), len(chain) + 1):
+            order, label = _LEVELS[depth - 1], chain[depth - 1]
+            if label not in order[:-1]:
+                return True
+            following = re.compile(rf"(?<![\w)])\({order[order.index(label) + 1]}\)")
+            start = begins.get(chain[:depth], 0)
+            if any(
+                match.start() not in read
+                for match in following.finditer(self.text, start, end)
+            ):
+                return True
+        return False
 
     def spans(self, chain: Chain) -> list[Span] | None:
         """Return the spans of ``chain`` and the levels above it inside the unit.
@@ -333,22 +344,25 @@ def _stands_in_a_cited_provision(reading: _Reading, place: Span) -> bool:
         items.insert(0, reading.unit)
     elif not printed or printed[0][0] != first or not all(map(reading.proves, items)):
         return False
-    if any(
-        not _is_under(item, reading.unit) or reading.prints_the_next_label(item, place)
-        for item in items
-    ):
+    if not all(_is_under(item, reading.unit) for item in items):
         return False
     for cited in reading.cited:
-        if cited.chain == items[0] and one_line and len(items) == 1:
-            if not cited.part or _OPENING.search(cited.part):
-                return True
-        if (
+        is_opening_line = (
+            cited.chain == items[0]
+            and one_line
+            and len(items) == 1
+            and (not cited.part or _OPENING.search(cited.part) is not None)
+        )
+        is_inside = (
             not cited.part
             and all(_is_under(item, cited.chain) for item in items)
             and not any(
                 other.chain != cited.chain and _is_under(other.chain, cited.chain)
                 for other in reading.cited
             )
+        )
+        if (is_opening_line or is_inside) and not reading.hides_the_next_item(
+            cited.chain, place
         ):
             return True
     return False

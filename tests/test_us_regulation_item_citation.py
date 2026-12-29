@@ -245,6 +245,8 @@ def test_text_after_the_end_of_the_unit_is_not_in_the_unit(tail):
     assert not cites("(2) tips. (c) Costs:", CITE + tail, **where)
     assert not cites("(1) rent.", CITE + tail, **where)
     assert cites("(2) tips.", f"{CITE}(b)", **where)
+    where["text"] = "(b) Income: pay. (c) Costs: rent."
+    assert not cites(where["text"], CITE + tail, **where)
 
 
 def test_a_part_of_the_unit_or_of_a_level_above_it_is_not_the_unit():
@@ -361,9 +363,141 @@ def test_a_reference_to_the_next_item_is_read_as_its_label():
 def test_a_list_longer_than_the_known_labels_stays_refused():
     lines = [f"({number}) Kind {number}." for number in range(1, 102)]
     where = {"text": printed("(a) Kinds:", *lines), "unit": f"{SECTION}/a"}
-    assert cites(lines[96], f"{CITE}(a)", **where)
-    assert not cites(lines[98], f"{CITE}(a)", **where)
-    assert not cites(lines[99], f"{CITE}(a)", **where)
+    assert cites(lines[97], f"{CITE}(a)(98)", **where)
+    # The label after (99) isn't known, so its end could stand unseen in the quote.
+    assert not cites(lines[98], f"{CITE}(a)(99)", **where)
+    assert not cites(lines[99], f"{CITE}(a)(100)", **where)
+
+
+UNSEEN = [", or ", " or ", ", and ", ", "]
+
+
+@pytest.mark.parametrize("gap", [*UNSEEN, "\n", ". ", "; ", ": ", "; or "])
+@pytest.mark.parametrize(
+    ("text", "quote", "tail"),
+    [
+        # The quote goes on into the next item of a list above.
+        (
+            "(1) Gains:/(i) A house:/(A) new;/(B) old;/(C) lent{}(ii) a hut.",
+            "(C) lent{}(ii) a hut.",
+            "(c)(1)(i)(C)",
+        ),
+        (
+            "(1) Gains:/(i) A house:/(A) new;/(B) old;/(C) lent{}(ii) a hut.",
+            "(C) lent{}(ii) a hut.",
+            "(c)(1)(i)",
+        ),
+        (
+            "(1) Gains:/(i) A house:/(A) new;/(B) lent{}(2) a hut.",
+            "(B) lent{}(2) a hut.",
+            "(c)(1)(i)(B)",
+        ),
+        # The list belongs to an item that begins inside a line.
+        (
+            "(1) Gains:/(i) A house{}(ii) a car, if:/(A) old;/(B) new;/(C) lent.",
+            "(C) lent.",
+            "(c)(1)(i)(C)",
+        ),
+        (
+            "(1) Gains:/(i) A house{}(ii) a car, if:/(A) old;/(B) new;/(C) lent.",
+            "(C) lent.",
+            "(c)(1)(i)",
+        ),
+        (
+            "(1) Gains:/(i) A house:/(A) new{}(ii) a hut:/(B) old;/(C) lent.",
+            "(C) lent.",
+            "(c)(1)(i)(C)",
+        ),
+        ("(1) Gains{}(2) costs, if:/(i) paid;/(ii) kept.", "(ii) kept.", "(c)(1)(ii)"),
+        # The opening line of the unit, with two of its items.
+        (
+            "(1) A house{}(2) a hut, if:/(i) old;/(ii) new.",
+            "(1) A house{}(2) a hut, if: (i) old;",
+            "(c)(1)",
+        ),
+    ],
+)
+def test_an_item_that_begins_inside_a_line_is_not_cited(gap, text, quote, tail):
+    where = {"text": text.format(gap).replace("/", "\n\n"), "unit": f"{SECTION}/c/1"}
+    assert not cites(quote.format(gap), CITE + tail, **where)
+
+
+@pytest.mark.parametrize("gap", UNSEEN)
+def test_the_level_that_holds_both_items_covers_the_quote(gap):
+    lines = f"(1) Gains:/(i) A house{gap}(ii) a car, if:/(A) old;/(B) new."
+    where = {"text": lines.replace("/", "\n\n"), "unit": f"{SECTION}/c/1"}
+    assert cites("(B) new.", f"{CITE}(c)(1)", **where)
+    assert not cites("(B) new.", f"{CITE}(c)(1)(i)", **where)
+
+
+def test_the_same_label_at_a_deeper_level_is_not_the_next_item():
+    lines = ["(1) Gains:", "(i) A car:", "(A) old:", "(1) lent:", "(i) paid;"]
+    lines += ["(ii) free.", "(2) kept.", "(B) new.", "(ii) A hut.", "(iii) A boat."]
+    where = {"text": printed(*lines), "unit": f"{SECTION}/c/1"}
+    assert cites("(ii) free.", f"{CITE}(c)(1)(i)", **where)
+    assert not cites("(ii) free.", f"{CITE}(c)(1)(ii)", **where)
+
+
+@pytest.mark.parametrize(
+    ("unit", "lines", "quote", "tail", "accepted"),
+    [
+        # The label after a level counts from the start of that level on.
+        (
+            "/c/1",
+            ("(1) Gains, but see (ii):", "(i) A house;", "(ii) A hut."),
+            "(i) A house;",
+            "(c)(1)(i)",
+            True,
+        ),
+        # The unit ends before the paragraph after it, so "(2)" is a reference.
+        (
+            "/c/1/i",
+            ("(i) Old, as (2) says:", "(A) new;", "(B) lent."),
+            "(B) lent.",
+            "(c)(1)(i)(B)",
+            True,
+        ),
+        # A unit without its own label: the list can belong to (d).
+        (
+            "/c",
+            ("Gains count, or (d) costs, if:", "(1) old;", "(2) new."),
+            "(1) old;",
+            "(c)(1)",
+            False,
+        ),
+        (
+            "/c",
+            ("Gains count, if:", "(1) old;", "(2) new."),
+            "(1) old;",
+            "(c)(1)",
+            True,
+        ),
+    ],
+)
+def test_where_the_next_label_counts(unit, lines, quote, tail, accepted):
+    where = {"text": printed(*lines), "unit": SECTION + unit}
+    assert cites(quote, CITE + tail, **where) == accepted
+
+
+def test_a_reference_with_its_levels_is_no_label():
+    lines = ("(i) Not under (c)(1)(ii) here.", "(ii) A hut.")
+    where = {"text": printed("(1) Gains:", *lines), "unit": f"{SECTION}/c/1"}
+    assert cites(lines[0], f"{CITE}(c)(1)(i)", **where)
+
+
+def test_each_provision_keeps_its_own_words_for_a_part():
+    text = printed(
+        "(c) Gains:",
+        "(1) Old:",
+        "(i) a hut. It is wood.",
+        "(ii) a car. It is lent.",
+        "(2) New.",
+    )
+    where = {"text": text, "unit": f"{SECTION}/c"}
+    quote = "(ii) a car."
+    rest = "(c)(2), first sentence"
+    assert not cites(quote, f"{CITE}(c)(1)(ii), second sentence, and {rest}", **where)
+    assert cites(quote, f"{CITE}(c)(1)(ii), first sentence, and {rest}", **where)
 
 
 def test_a_quote_must_begin_at_an_item_and_not_only_reach_one():
