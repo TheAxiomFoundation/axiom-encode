@@ -256,12 +256,21 @@ def test_a_list_of_another_provision_stays_refused(opening):
     assert refusals("C", CITED, text=own, excerpt=C_LINE) == []
 
 
-@pytest.mark.parametrize("mark", ["“", '"', "‘", "'"])
-def test_an_item_inside_quoted_law_stays_refused(mark):
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "“One is",
+        '"One is',
+        "‘One is",
+        "'One is",
+        "“One is:\n\n“Also",
+        '"One is:\n\n"Also',
+        "a card” or “one is",
+    ],
+)
+def test_an_item_inside_quoted_law_stays_refused(quoted):
     # Known bad: item (B) ends with an open quotation, and "(C)" is quoted.
-    text = lettered(2).replace(
-        "item number 1 of the list;", f"as if it read: {mark}One is"
-    )
+    text = lettered(2).replace("item number 1 of the list;", f"as if it read: {quoted}")
     text = f"{text}\n\n{C_LINE}"
     assert len(refusals("C", CITED, text=text, excerpt=C_LINE)) == 1
 
