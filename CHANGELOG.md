@@ -1,3 +1,7 @@
+## 0.2.2584
+
+- Refer to a limit of another paragraph, do not restate it; more Illinois pages (#3455)
+
 ## 0.2.2583
 
 - Release five forms of printed labels that the module does not use (#3450)
