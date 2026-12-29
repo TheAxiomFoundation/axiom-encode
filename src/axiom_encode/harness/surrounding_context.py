@@ -1195,8 +1195,8 @@ _NAME_OF_ONE_ITEM = """\
   the name says which payment, person, document or route this unit is about.
   - Name what the unit's rule covers, not a wider class, also when the unit's heading
     names the wider class: under the heading "Fees", a rule about parking fees is not
-    named for fees. The word for a class is right when the unit covers the whole class
-    or lists its members.
+    named for fees. The word for a class is right when the unit covers the whole class,
+    or lists its members and no other shown item covers a part of the class.
   - Test the name: take the case that another shown item describes, in that item's own
     words together with the lead-in that it completes, and add no other fact. When the
     name, read alone, fits that case, it is too broad. Example: under "No deposit is
@@ -1204,6 +1204,8 @@ _NAME_OF_ONE_ITEM = """\
     is rented for one hour". For item (1), `deposit_waived_for_school_rental` is right,
     although it leaves out the term; `deposit_waived` and `hall_rental_deposit_waived`
     are too broad.
+  - Two outputs of this module can give one result by two routes, for example one for
+    each sentence of the unit. Then each name says its route.
   - Words that the other items share, such as the lead-in of the list, do not set
     this unit apart. Do not list every condition in the name.
   - A unit that states the whole definition of a term gives the term as its name. One
@@ -1324,7 +1326,7 @@ Publisher heading of the source slice: {heading}. It stands over the slice, or o
 #: The general rule calls a naming issue non-blocking. This one gives a wrong
 #: answer: whoever uses the output by its name reads "false" as the whole answer.
 _NAME_OF_ONE_ITEM_QUESTION = """
-- Name of one item. The slice can be one item of a list, or one of several paragraphs or blocks that can each bear on the same result. ALSO BLOCKING, although naming issues and omitted siblings are otherwise non-blocking: an output's name fits a case that another shown item, paragraph or block decides, and the RuleSpec gives another result for that case than that text. Read the name as a person who sees the name alone, without the formula, the summary or the citation. Build the case from the words of the other text, together with the lead-in that it completes, and add no other fact. When the name fits only after you add one, the point does not block. When all items of the list must be met, the case is: the slice is met and the other item is not. Your issue must give (1) the output's name; (2) a quote of the other text; (3) the case, the result by that text and the result by the RuleSpec; and (4) the words of the slice that the name lacks. Example: under "No deposit is due for:" the slice is "a hall that a school rents during term" and another item is "a hall that is rented for one hour". `hall_rental_deposit_waived` is false for the hall that is rented for one hour: blocking. `deposit_waived_for_school_rental` is not: nothing says that a school rents that hall.
+- Name of one item. The slice can be one item of a list, or one of several paragraphs or blocks that can each bear on the same result. ALSO BLOCKING, although naming issues and omitted siblings are otherwise non-blocking: an output's name fits a case that another shown item, paragraph or block, or another sentence of the slice with an output of its own, decides, and this output gives another result for that case than that text. Read the name as a person who sees the name alone, without the formula, the summary or the citation. Build the case from the words of the other text, together with the lead-in that it completes, and add no other fact. When the name fits only after you add one, the point does not block. When all items of the list must be met, the case is: the slice is met and the other item is not. It blocks only a name that states the result of the whole list (`household_eligible`), not a name that says that the slice's own condition is met (`household_meets_residence_condition`). Your issue must give (1) the output's name; (2) a quote of the other text; (3) the case, the result by that text and the result by the RuleSpec; and (4) the words of the slice that the name lacks. Example: under "No deposit is due for:" the slice is "a hall that a school rents during term" and another item is "a hall that is rented for one hour". `hall_rental_deposit_waived` is false for the hall that is rented for one hour: blocking. `deposit_waived_for_school_rental` is not: nothing says that a school rents that hall.
   NOT blocking under this point: the name leaves out a condition of the slice but does not fit the other text's case; no shown text decides the case; the slice states the whole definition of a term and the name is that term (one item of a definition is not the whole); the other text is a heading, a lead-in or a summary of the slice's own rule; the other text changes or limits the slice's result (the points above judge that); or another wording is only clearer. Do not ask for a paragraph number in the name."""
 
 
@@ -1393,7 +1395,7 @@ Text beside the source slice that is NOT SHOWN, because it is too long or cannot
         names = ", ".join(f"`{name}`" for name in context.kept_names)
         kept = (
             f" An output with one of these names is also not blocking under this "
-            f"point, because other files read the name: {names}."
+            f"point, because an oracle mapping reads the name and a check can require it: {names}."
         )
     given = f"""=== BEGIN SURROUNDING CONTEXT ===
 {text.rstrip()}

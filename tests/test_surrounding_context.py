@@ -13,6 +13,7 @@ import json
 import re
 import types
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -949,6 +950,9 @@ def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
         for words in (
             "Name each output for what this unit alone decides",
             "Name what the unit's rule covers, not a wider class",
+            "no other shown item covers a part of the class",
+            "Then each name says its route",
+            "the words before it follow this rule",
             "together with the lead-in that it completes, and add no other fact",
             "Do not list every condition in the name",
             "One item of a definition does not",
@@ -963,7 +967,9 @@ def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
             "ALSO BLOCKING, although naming issues and omitted siblings are",
             "(2) a quote of the other text; (3) the case",
             "When the name fits only after you add one, the point does not block",
-            "gives another result for that case than that text",
+            "this output gives another result for that case than that text",
+            "another sentence of the slice with an output of its own",
+            "not a name that says that the slice's own condition is met",
             "the slice is met and the other item is not",
             "a heading, a lead-in or a summary of the slice's own rule",
             "NOT blocking under this point: the name leaves out a condition",
@@ -993,13 +999,36 @@ def test_the_reviewer_gets_the_names_that_a_check_keeps(monkeypatch):
         policyengine_registry=evals.load_policyengine_registry(),
     )
     assert [x.name for x in contract.surfaces] == list(context.kept_names)
-    words = "because other files read the name: `snap_standard_utility_allowance`."
+    words = "a check can require it: `snap_standard_utility_allowance`."
     assert words in sc.reviewer_guidance(context)
     # A unit without a mapped name, a path without a module, and the encoder.
     other = evals.review_surrounding_context("us/regulation/7/273/9/c/3/ii/A", None)
     assert other.kept_names == ()
-    assert "other files read the name" not in sc.reviewer_guidance(other)
+    assert "an oracle mapping reads" not in sc.reviewer_guidance(other)
+    # A mapping that is not comparable requires no name.
+    legal_id = "us:statutes/26/3306/b/16"
+    mapped = evals.load_policyengine_registry().mappings_by_legal_id
+    assert any(x.startswith(f"{legal_id}#") for x in mapped)
+    other = evals.review_surrounding_context("us/statute/26/3306/b/16", None)
+    assert other.kept_names == ()
     assert evals.review_surrounding_context("us", None).kept_names == ()
+    # An input of a mapped output is not an output name.
+    registry = SimpleNamespace(
+        mappings_by_legal_id={
+            f"us-ny:regulations/18-nycrr/387/12/f/3/v/a#{name}": SimpleNamespace(
+                mapping_type="direct_variable"
+            )
+            for name in ("allowance", "input.region")
+        }
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(evals, "load_policyengine_registry", lambda: registry)
+        assert evals._oracle_mapped_names(unit) == ("allowance",)
+    # No shown text: nothing to compare a name with, so no list either.
+    with monkeypatch.context() as patch:
+        empty = sc.SurroundingContext()
+        patch.setattr(sc, "surrounding_context", lambda _path, _release: empty)
+        assert evals.review_surrounding_context(unit, None) == empty
     assert "snap_standard_utility" not in sc.encoder_guidance(context)
 
 
