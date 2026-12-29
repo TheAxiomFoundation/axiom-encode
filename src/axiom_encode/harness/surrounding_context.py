@@ -1172,16 +1172,23 @@ def _with_reviewed_pages(
                 and all(piece in item.pieces[0] for piece in other.pieces)
             )
         ] + [item]
-    # A path is still missing unless the pages hold each text at and under it.
-    given = [rows[page].body for page in pages]
 
+    # A path is still missing unless each text at and under it is part of a page:
+    # the row stands at or under the page, and the page's text holds it. The same
+    # words in an unrelated row are another text.
     def held(path: str) -> bool:
-        texts = [
-            row.body.strip()
+        texts = {
+            other: row.body.strip()
             for other, row in rows.items()
             if f"{other}/".startswith(f"{path}/") and row.body.strip()
-        ]
-        return bool(texts) and all(any(t in body for body in given) for t in texts)
+        }
+        return bool(texts) and all(
+            any(
+                f"{other}/".startswith(f"{page}/") and text in rows[page].body
+                for page in pages
+            )
+            for other, text in texts.items()
+        )
 
     missing = {path for path in named if not held(path)}
     left_out = [

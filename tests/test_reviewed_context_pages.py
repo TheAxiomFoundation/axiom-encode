@@ -289,6 +289,26 @@ def test_only_a_text_that_no_page_holds_stays_named_as_not_shown(tmp_path, monke
     assert "NOT SHOWN" not in sc.encoder_guidance(context)
 
 
+def test_the_same_words_in_an_unrelated_row_do_not_drop_its_name(tmp_path, monkeypatch):
+    strike = "us-az/manual/des/faa4/strikers/block-1"
+    rows = [
+        *_rows(),
+        {
+            "citation_path": strike,
+            "heading": "Participants on strike",
+            "body": "is not eligible.",
+        },
+    ]
+    assert "is not eligible." in PAGE_TEXT
+    plain = sc.SurroundingContext(
+        left_out=(sc.LeftOutText("pages-on-the-subject", (strike,)),)
+    )
+    monkeypatch.setattr(sc, "_text_by_position", lambda *_: plain)
+    _list(monkeypatch, _entry())
+    [item] = sc.surrounding_context(UNIT, _release(tmp_path, rows)).left_out
+    assert item.citation_paths == (strike,)
+
+
 @pytest.mark.parametrize(("path", "accepted"), [(PAGE, True), (UNIT, False)])
 def test_the_limit_is_quoted_under_the_path_of_its_page(tmp_path, path, accepted):
     release = _release(tmp_path)
