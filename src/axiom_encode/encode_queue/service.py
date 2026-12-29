@@ -347,6 +347,103 @@ def _plan(
     return [*batches, files]
 
 
+def _covered_holds(
+    classes: dict[tuple[str, str], list[str]], sources: dict[str, dict[str, str]]
+) -> set[tuple[str, str]]:
+    """The holds (citation, source) on a citation below a hold of the same
+    source, when that source's match closes the units below
+    (:data:`model.HOLD_MATCHES_CLOSING_BELOW`). The hold above holds all
+    that they hold (:class:`model.HoldIndex`), so a ``scope: all`` list
+    leaves them out. Derived from the rows of this publish only: when the
+    row above goes, the rows below it are in the next list again. A row
+    below a hold of another source is kept (its own source and class are
+    shown by ``queue check``)."""
+
+    held: dict[str, set[str]] = {}
+    for citation, label in classes:
+        held.setdefault(label, set()).add(citation)
+    return {
+        (citation, label)
+        for citation, label in classes
+        if sources[label]["match"] in model.HOLD_MATCHES_CLOSING_BELOW
+        and any(a in held[label] for a in model.citation_ancestors(citation))
+    }
+
+
+def _read_holds_guard(
+    work: _Work, previous: dict[str, Any] | None, *, repair: bool
+) -> dict[str, Any] | None:
+    """The guard file of the stored hold list ``previous``, or ``None`` when
+    there is none or it names another list (``list_sha256``).
+
+    A guard file that is not valid, or that names ``previous`` with a count
+    below the stored holds of a source, refuses the publish (unless
+    ``repair``): a damaged file must not weaken the shrink guard without a
+    word. With ``repair`` it counts as absent and the publish writes a new
+    one.
+    """
+
+    try:
+        document = work.snapshot.read(model.HOLDS_GUARD_DOC)
+        if document is not None:
+            model.validate_holds_guard(document)
+            if previous is None or document["list_sha256"] != model.holds_list_digest(
+                previous
+            ):
+                return None
+            model.check_holds_guard_counts(document, previous)
+    except QueueError as error:
+        if repair:
+            return None
+        raise QueueError(
+            f"{model.HOLDS_GUARD_DOC}, the shrink guard's counts of the hold "
+            f"list, is damaged: {error}. Check the hold files, then publish "
+            "with repair; the guard then counts the stored holds"
+        ) from None
+    return document
+
+
+def _holds_before(
+    previous: dict[str, Any] | None, guard: dict[str, Any] | None
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Per source of the stored hold list: the holds that its files named at
+    the last publish, and how the shrink guard knows it.
+
+    - ``exact``: the guard file of that list gives the count.
+    - ``stored``: the stored holds are the count. That is so when there is no
+      list, a list filtered to the queue (it leaves out nothing), a source
+      with no stored hold or with a match that drops nothing, and a
+      ``scope: all`` list that still has a row below a held row of the same
+      source in any source: this code leaves out every such row of every
+      source, so the whole list was written without the drop.
+    - ``refused``: a ``scope: all`` list without such a row and without a
+      guard file of it. Its rows below a held row may have been left out, so
+      the count is unknown; a publish is refused unless ``repair``, which
+      counts the stored holds.
+    """
+
+    before: dict[str, int] = {}
+    for hold in (previous or {}).get("holds", []):
+        before[hold["source"]] = before.get(hold["source"], 0) + 1
+    if previous is None:
+        return before, {}
+    sources = previous["sources"]
+    if guard is not None:
+        for label in sources:
+            before[label] = guard["named"].get(label, before.get(label, 0))
+        return before, dict.fromkeys(sources, "exact")
+    modes = dict.fromkeys(sources, "stored")
+    if previous.get("scope") != model.LIST_SCOPE_ALL:
+        return before, modes
+    keys = {(h["citation"], h["source"]) for h in previous["holds"]}
+    if _covered_holds(keys, sources):
+        return before, modes  # written by code that kept every row
+    for label, source in sources.items():
+        if before.get(label) and source["match"] in model.HOLD_MATCHES_CLOSING_BELOW:
+            modes[label] = "refused"
+    return before, modes
+
+
 def _additions(changes: dict[str, Document | None]) -> int:
     return sum(
         shards.text_bytes(model.document_text(d))
@@ -1077,14 +1174,27 @@ class EncodeQueue:
         (:class:`model.HoldIndex`). The filtered list also names each member
         below a held member as a hold of its own, so that code which reads a
         unit hold as one unit holds them too; a list with ``scope: all``
-        keeps the row as the file names it.
+        keeps the row as the file names it, except a row on a citation below
+        a row of the same source (:func:`_covered_holds`): the row above
+        holds all that it holds. That is derived from ``rows`` at each
+        publish, never from the list before, so the row is back when the row
+        above it goes. The list itself keeps its format, so code that does
+        not know this rule reads it as before.
 
         Guards, because a publish replaces the whole list:
 
         - a source of the published list that is not in ``sources`` is
           refused unless ``drop_sources`` names it;
         - a source whose holds shrink by more than 20 percent is refused
-          unless ``allow_shrink``;
+          unless ``allow_shrink``. The guard counts the holds that the files
+          name (``named``, before the rows below a held row are left out),
+          against the ``named`` of the last publish in its guard file
+          (:data:`model.HOLDS_GUARD_DOC`, written in the commit of the
+          index). Without a guard file of that list it counts the stored
+          holds where they are the count, and refuses (unless ``repair``) a
+          ``scope: all`` list whose dropped rows it cannot know
+          (:func:`_holds_before`; ``per_source[label]["guard"]``). A damaged
+          guard file refuses the publish unless ``repair``;
         - only ``clear`` (with no source) publishes an empty list;
         - when the stored list fails its check, or is missing although
           ``packages.json`` says the queue has one, every publish (``clear``
@@ -1162,9 +1272,23 @@ class EncodeQueue:
                     "with repair"
                 )
             previous = None if lost else work.readable_list(model.HOLDS_LIST)
-            before: dict[str, int] = {}
-            for hold in (previous or {}).get("holds", []):
-                before[hold["source"]] = before.get(hold["source"], 0) + 1
+            # A clear has no shrink guard, so neither an unknown count nor a
+            # damaged guard file stops it (``repair`` keeps its own meaning:
+            # with ``clear`` it removes the ``holds: required`` marker).
+            before, guard_of = _holds_before(
+                previous, _read_holds_guard(work, previous, repair=repair or clear)
+            )
+            ambiguous = sorted(k for k, v in guard_of.items() if v == "refused")
+            if ambiguous and not repair and not clear:
+                raise QueueError(
+                    "the stored hold list is a scope all list with no guard "
+                    f"file of it ({model.HOLDS_GUARD_DOC} is missing or names "
+                    "another list), so the holds that the files of "
+                    f"{ambiguous} named before the rows below a held row were "
+                    "left out are unknown, and the shrink guard cannot "
+                    "compare. Check the hold files, then publish with repair; "
+                    "the guard then counts the stored holds"
+                )
             if previous is not None and not clear:
                 missing = sorted(set(previous["sources"]) - set(sources) - drops)
                 if missing:
@@ -1208,6 +1332,12 @@ class EncodeQueue:
                     outside[label] += 1
                 for target in targets:
                     classes.setdefault((target, label), []).extend(row_classes)
+            named: dict[str, int] = dict.fromkeys(sources, 0)
+            for _citation, label in classes:
+                named[label] += 1
+            covered = _covered_holds(classes, sources) if scope_all else set()
+            for key in covered:
+                del classes[key]
             kept: list[dict[str, Any]] = []
             for (citation, label), row_classes in sorted(classes.items()):
                 hold_class = model.join_hold_classes(row_classes)
@@ -1226,20 +1356,32 @@ class EncodeQueue:
             if len(kept) > model.MAX_HOLDS:
                 raise QueueError(
                     f"{len(kept)} holds "
-                    + ("in the files" if scope_all else "apply to units of the queue")
+                    + (
+                        "to store (the rows of the files, without a row below "
+                        "a held row of the same source)"
+                        if scope_all
+                        else "apply to units of the queue"
+                    )
                     + f"; at most {model.MAX_HOLDS}"
                 )
-            after: dict[str, int] = dict.fromkeys(sources, 0)
+            stored: dict[str, int] = dict.fromkeys(sources, 0)
             for hold in kept:
-                after[hold["source"]] += 1
+                stored[hold["source"]] += 1
+            # The guard compares what the files name (``named``), never what
+            # is stored: leaving out a covered row is no loss, and it must
+            # not hide one.
             per_source = {
-                label: {"before": before.get(label, 0), "after": after.get(label, 0)}
-                for label in sorted(set(before) | set(after))
+                label: {
+                    "before": before.get(label, 0),
+                    "after": named.get(label, 0),
+                    "guard": guard_of.get(label, "stored"),
+                }
+                for label in sorted(set(before) | set(named))
             }
             shrunk = sorted(
                 label
                 for label in sources
-                if before.get(label, 0) and after[label] < 0.8 * before[label]
+                if before.get(label, 0) and named[label] < 0.8 * before[label]
             )
             if shrunk and not allow_shrink:
                 counts = ", ".join(
@@ -1264,6 +1406,21 @@ class EncodeQueue:
             changed = work.replace_list(
                 model.HOLDS_LIST, document, volatile=("published_at", "published_by")
             )
+            # The guard file of the list now stored (this one, or the one
+            # before when only the time and person differ). It goes in the
+            # commit of the index (``_plan`` writes the index and the other
+            # documents last).
+            new_guard = {
+                "schema": model.HOLDS_GUARD_SCHEMA,
+                "list_sha256": model.holds_list_digest(
+                    work.docs[model.list_doc(model.HOLDS_LIST)]
+                ),
+                "named": {label: named[label] for label in sorted(sources)},
+            }
+            guard_changed = not _stored(work.snapshot, model.HOLDS_GUARD_DOC, new_guard)
+            if guard_changed:
+                work.docs[model.HOLDS_GUARD_DOC] = new_guard
+                work.touch(model.HOLDS_GUARD_DOC)
             index = work.hold_index()
             blocked, freed, refreshed, encoding = [], [], [], []
             for package in packages:
@@ -1316,6 +1473,7 @@ class EncodeQueue:
             result = {
                 "changed": changed
                 or marker_changed
+                or guard_changed
                 or bool(blocked or freed or refreshed),
                 "holds_required": model.PACKAGES_HOLDS_FIELD in packages_doc,
                 "repair_freed": freed if lost else [],
@@ -1324,6 +1482,9 @@ class EncodeQueue:
                 "per_source": per_source,
                 "outside_queue": outside,
                 "held_below": held_below,
+                "covered": {
+                    label: named[label] - stored[label] for label in sorted(sources)
+                },
                 "blocked": blocked,
                 "freed": freed,
                 "refreshed": refreshed,
@@ -1526,6 +1687,11 @@ class EncodeQueue:
                     lost_set.add(entry["citation"])
                 elif (
                     _ATTEMPT_RANK[new[key]["outcome"]] > _ATTEMPT_RANK[entry["outcome"]]
+                ) or (
+                    # A move from the tree rule to its own unit only
+                    # (model.ATTEMPT_UNIT_ONLY_SOURCES) blocks less too.
+                    not model.attempt_unit_only(entry)
+                    and model.attempt_unit_only(new[key])
                 ):
                     downgraded_set.add(entry["citation"])
             lost_attempts = sorted(lost_set)
@@ -1657,7 +1823,7 @@ class EncodeQueue:
 
         return _Work(self._store.snapshot()).attempt_index()
 
-    def central_attempts(self) -> dict[str, Any]:
+    def central_attempts(self, *, person: str | None = None) -> dict[str, Any]:
         """Every unit that the queue claimed, attempted or decided, for machine 1.
 
         One row per unit whose state is not plain ``ready``: claimed
@@ -1667,15 +1833,31 @@ class EncodeQueue:
         ``encoding`` lease (``attempted``). With the encoder versions that
         the ledger names. Also one row per direct claim that is not
         released, with package ``direct`` and state ``direct-live``,
-        ``direct-expired`` or ``direct-reported``. Read only.
+        ``direct-expired`` or ``direct-reported``. Also one row, state
+        ``assigned``, per plain ``ready`` member of a package assigned to
+        another person than ``person`` (every assigned package when it is
+        ``None``), as :meth:`check` judges a member. Read only.
         """
 
-        return self._central_rows(_Work(self._store.snapshot()), direct=True)
+        if person is not None:
+            model.check_person(person)
+        return self._central_rows(
+            _Work(self._store.snapshot()), direct=True, assigned=True, person=person
+        )
 
     @staticmethod
-    def _central_rows(work: _Work, *, direct: bool = False) -> dict[str, Any]:
+    def _central_rows(
+        work: _Work,
+        *,
+        direct: bool = False,
+        assigned: bool = False,
+        person: str | None = None,
+    ) -> dict[str, Any]:
         """The rows of :meth:`central_attempts` from one snapshot. ``direct``:
-        with the rows of the direct claims."""
+        with the rows of the direct claims. ``assigned``: with a row per
+        plain ``ready`` member of a package assigned to another person than
+        ``person``; :meth:`check` and a direct claim judge those members
+        themselves, so they read the rows without them."""
 
         now = work.now
         rows: list[dict[str, Any]] = []
@@ -1730,6 +1912,37 @@ class EncodeQueue:
                         "match": model.EXPORT_MATCH_TREE,
                     }
                 )
+        if assigned:
+            # A member of a package assigned to another person blocks every
+            # other party (``check``, a direct claim). A member that has a
+            # row already keeps it; a plain ``ready`` one gets this row.
+            # ``apply_build`` keeps a unit in one package only (the first by
+            # rank); ``seen`` keeps a hand-edited store to one row too.
+            for package in work.ranked():
+                assignee = package.get("assigned_to")
+                if assignee is None or assignee == person:
+                    continue
+                units = work.units(package["id"])
+                for unit in (units or {}).get("units", []):
+                    citation = unit["citation"]
+                    if citation in seen:
+                        continue
+                    seen.add(citation)
+                    rows.append(
+                        {
+                            "citation": citation,
+                            "package": package["id"],
+                            "state": "assigned",
+                            "attempts": 0,
+                            "versions": [],
+                            "category": "",
+                            "candidate_pr": None,
+                            "assigned_to": assignee,
+                            # ``validate_units`` requires a parsed time.
+                            "updated_at": units["built_at"],
+                            "match": model.EXPORT_MATCH_TREE,
+                        }
+                    )
         if direct:
             # Every claim that is not released is a row of its own, also on
             # a citation that has a row already: a live claim never hides
@@ -1770,7 +1983,8 @@ class EncodeQueue:
         holds and the attempts that apply to it (by the rules of
         :class:`model.HoldIndex` and :class:`model.AttemptIndex`), and the
         units of the queue that are claimed, encoding, decided or attempted
-        (the rows of :meth:`central_attempts`), the direct claims (live,
+        (the rows of :meth:`central_attempts` except its ``assigned`` rows,
+        which ``members`` judges here), the direct claims (live,
         expired or reported) and the members of a package. ``free`` is true
         when nothing of that blocks it: no hold, no attempt or direct claim
         that blocks ``encoder_version`` (every one when it is ``None``), no

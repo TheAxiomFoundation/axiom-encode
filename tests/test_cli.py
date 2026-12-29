@@ -6,6 +6,7 @@ All external dependencies are mocked.
 """
 
 import atexit
+import contextlib
 import copy
 import functools
 import hashlib
@@ -15819,6 +15820,498 @@ rules:
             ):
                 cmd_encode(args)
         generate.assert_not_called()
+
+    _NEW_MODULE = "us/policies/rulemaking/federal-register/2026-02-25/2026-03829"
+
+    def _new_rulemaking_module_attempt(self, args):
+        """Run one attempt up to the model call; return that call's arguments."""
+        from axiom_encode import cli as cli_module
+
+        class _Stop(Exception):
+            pass
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", side_effect=_Stop) as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            try:
+                cli_module._run_encode_attempt(
+                    args,
+                    model="test-model",
+                    apply_signing_broker=MagicMock(spec=cli_module.SigningBroker),
+                )
+            except _Stop:
+                pass
+        generate.assert_called_once()
+        return generate.call_args.kwargs
+
+    def _new_rulemaking_module_args(self, tmp_path, **overrides):
+        overrides.setdefault("citation", self._FR_CITATION)
+        overrides.setdefault("corpus_metadata", {"effective_date": "2026-02-24"})
+        args = self._make_args(tmp_path, **overrides)
+        args.new_rulemaking_module = True
+        return args
+
+    @pytest.mark.parametrize("apply", (False, True))
+    def test_encode_new_rulemaking_module_runs_as_any_other_new_file(
+        self, tmp_path, apply
+    ):
+        metadata = {
+            "effective_date": "2026-02-24",
+            "action": "Final rule implementing Proposition 65.",
+        }
+        args = self._new_rulemaking_module_args(
+            tmp_path, apply=apply, corpus_metadata=metadata
+        )
+        # A module on another document does not count.
+        self._write_policy_module(
+            args,
+            "policies/usitc/overlays/termination.yaml",
+            "us/rulemaking/federal-register/2026-02-25/2026-03832",
+        )
+        call = self._new_rulemaking_module_attempt(args)
+        assert call["target_relative_output"] == Path(
+            f"{self._NEW_MODULE}.yaml"
+        ).relative_to("us")
+        # Nothing that only a replacement gets.
+        assert call["replacement_overlay_scope"] is False
+        assert call["legacy_replacement"] is None
+        assert call["validation_retry_candidate"] is None
+        assert call["extra_context_paths"] == []
+
+    def test_encode_new_rulemaking_module_leaves_the_replacement_as_it_was(
+        self, tmp_path
+    ):
+        relative = "policies/cbp/de-minimis/postal-flat-rate.yaml"
+        args = self._make_args(
+            tmp_path,
+            citation=self._FR_CITATION,
+            apply=True,
+            replace_rulespec_path=Path("us") / relative,
+        )
+        args.new_rulemaking_module = False
+        self._write_policy_module(args, relative, self._FR_CITATION)
+        call = self._new_rulemaking_module_attempt(args)
+        assert call["target_relative_output"] == Path(relative)
+        assert call["replacement_overlay_scope"] is True
+
+    @pytest.mark.parametrize(
+        ("overrides", "present", "message"),
+        (
+            (
+                {"replace_rulespec_path": Path("us/policies/a/b.yaml"), "apply": True},
+                None,
+                "cannot be used with --replace-rulespec-path",
+            ),
+            (
+                {"replace_legacy_rulespec_path": Path("us/policies/a/b.yaml")},
+                None,
+                "cannot be used with --replace-legacy-rulespec-path",
+            ),
+            ({"citation": "26 USC 1(j)(2)"}, None, "not for us/statute/26/1/j/2"),
+            ({"citation": "us/policy/rulemaking/b"}, None, "not for us/policy/rule"),
+            ({"corpus_metadata": None}, None, "exactly one first day in force"),
+            (
+                {
+                    "corpus_metadata": {
+                        "effective_date": "2026-02-24",
+                        "type": "Proposed Rule",
+                    }
+                },
+                None,
+                "that something is proposed",
+            ),
+            (
+                {
+                    "corpus_metadata": {
+                        "effective_date": "2026-02-24",
+                        "status": "proposed",
+                    }
+                },
+                None,
+                "that something is proposed",
+            ),
+            ({}, f"{_NEW_MODULE}.yaml", "there is already a file at"),
+            ({}, f"{_NEW_MODULE}.test.yaml", "there is already a file at"),
+            (
+                {},
+                f".axiom/encoding-manifests/{_NEW_MODULE}.json",
+                "there is already a file at",
+            ),
+        ),
+    )
+    def test_encode_new_rulemaking_module_refusals(
+        self, tmp_path, overrides, present, message
+    ):
+        args = self._new_rulemaking_module_args(tmp_path, **overrides)
+        if present is not None:
+            path = args.policy_repo_path / present
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}\n")
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(ValueError, match=re.escape(message)) as refused:
+                cmd_encode(args)
+        assert "--new-rulemaking-module" in str(refused.value)
+        assert present is None or present in str(refused.value)
+        assert "default" not in str(refused.value)
+        generate.assert_not_called()
+
+    def _refused_new_rulemaking_module(self, args, message):
+        """The switch's refusal before any model call."""
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(ValueError, match=message) as refused:
+                cmd_encode(args)
+        generate.assert_not_called()
+        return str(refused.value)
+
+    def test_encode_new_rulemaking_module_sees_a_citation_above_without_a_row(
+        self, tmp_path
+    ):
+        # The corpus has a row for the page alone, none for its document.
+        args = self._new_rulemaking_module_args(
+            tmp_path, citation=f"{self._FR_CITATION}/page-4"
+        )
+        self._write_policy_module(args, "policies/cbp/amounts.yaml", self._FR_CITATION)
+        message = self._refused_new_rulemaking_module(args, "is cited already by")
+        assert "us/policies/cbp/amounts.yaml" in message
+
+    @pytest.mark.parametrize(
+        "relative",
+        (
+            "regulations/7-cfr/1.yaml",
+            "statutes/26/1.yaml",
+            "legislation/2026/act.yaml",
+        ),
+    )
+    def test_encode_new_rulemaking_module_sees_a_citation_under_every_root(
+        self, tmp_path, relative
+    ):
+        args = self._new_rulemaking_module_args(tmp_path)
+        self._write_policy_module(args, relative, self._FR_CITATION)
+        message = self._refused_new_rulemaking_module(args, "is cited already by")
+        assert f"us/{relative}" in message
+
+    @pytest.mark.parametrize("damage", ("too long", "not YAML"))
+    def test_encode_new_rulemaking_module_stops_at_a_file_it_cannot_read(
+        self, tmp_path, damage
+    ):
+        args = self._new_rulemaking_module_args(tmp_path)
+        relative = "policies/cbp/amounts.yaml"
+        self._write_policy_module(args, relative, self._FR_CITATION)
+        path = args.policy_repo_path / "us" / relative
+        more = "#" * (10 * 1024 * 1024) if damage == "too long" else "a: ["
+        path.write_text(path.read_text() + more + "\n")
+        self._refused_new_rulemaking_module(args, f"us/{relative} can't be searched")
+
+    @pytest.mark.parametrize(
+        "link",
+        ("us/policies", "us/policies/rulemaking", ".axiom/encoding-manifests"),
+    )
+    def test_encode_new_rulemaking_module_refuses_a_link_on_the_way(
+        self, tmp_path, link
+    ):
+        args = self._new_rulemaking_module_args(tmp_path)
+        folder = args.policy_repo_path / link
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "elsewhere").mkdir()
+        folder.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+        self._refused_new_rulemaking_module(
+            args, "cannot inspect new rulemaking module"
+        )
+
+    def test_encode_new_rulemaking_module_reads_rows_without_a_body(self, tmp_path):
+        from axiom_encode import cli as cli_module
+
+        rows = cli_module.iter_active_local_corpus_rows
+
+        def with_the_document(*args, **kwargs):
+            yield from rows(*args, **kwargs)
+            if kwargs["include_bodyless"]:
+                row = SimpleNamespace(citation_path=self._FR_CITATION, body=None)
+                yield SimpleNamespace(row=row, metadata={"status": "proposed"})
+
+        args = self._new_rulemaking_module_args(
+            tmp_path, citation=f"{self._FR_CITATION}/page-4"
+        )
+        with patch("axiom_encode.cli.iter_active_local_corpus_rows", with_the_document):
+            message = self._refused_new_rulemaking_module(args, "something is proposed")
+        assert f"the corpus row {self._FR_CITATION} says in status" in message
+
+    def _install_new_rulemaking_module(self, tmp_path, meanwhile=None, besides=None):
+        """Run the command to its end. ``meanwhile`` writes during the model call.
+
+        ``besides`` are further files of the draft, relative to the jurisdiction.
+        """
+        args = self._new_rulemaking_module_args(
+            tmp_path, apply=True, corpus_body="test source\n"
+        )
+        output = args.output / "codex-test-model" / f"{self._NEW_MODULE[3:]}.yaml"
+        output.parent.mkdir(parents=True)
+        output.write_text(
+            "format: rulespec/v1\nmodule:\n  source_verification:\n"
+            f"    corpus_citation_path: {self._FR_CITATION}\n"
+            "rules:\n- name: probe_value\n"
+        )
+        output.with_name("2026-03829.test.yaml").write_text("[]\n")
+        result = self._make_eval_result(True)
+        result.citation = self._FR_CITATION
+        result.output_file = str(output)
+        result.context_manifest_file = str(tmp_path / "context.json")
+        result.trace_file = str(tmp_path / "trace.json")
+        result.generation_prompt_sha256 = None
+        self._write_result_context(result, tmp_path)
+        Path(result.trace_file).write_text("{}\n")
+        source = resolve_corpus_source_unit(self._FR_CITATION, args.corpus_release)
+        result.source_attestation = {
+            **source.source_attestation,
+            "generation_input_sha256": hashlib.sha256(b"test source\n").hexdigest(),
+        }
+
+        def generate(**_kwargs):
+            if meanwhile is not None:
+                meanwhile(args.policy_repo_path)
+            return [result]
+
+        def validate(result, *, output_root, policy_repo_path, **_kwargs):
+            self._record_apply_validation(
+                result,
+                output_root=output_root,
+                policy_repo_path=policy_repo_path,
+                corpus_path=args.corpus_path,
+                supplemental_files=besides,
+            )
+            return True, [], dict(besides or {})
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", side_effect=generate),
+            patch(
+                "axiom_encode.cli._run_generated_encoding_overlay_validation",
+                side_effect=validate,
+            ),
+            patch(
+                "axiom_encode.cli._git_repo_provenance",
+                return_value={
+                    "root": "/repo/axiom-encode",
+                    "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
+                    "dirty_tracked": False,
+                },
+            ),
+            patch(
+                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                return_value={
+                    "version": AXIOM_ENCODE_TEST_VERSION,
+                    "version_commit": "a" * 40,
+                    "identity_source": "git",
+                },
+            ),
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            contextlib.suppress(SystemExit),
+        ):
+            cmd_encode(args)
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        return args.policy_repo_path, run.outcome
+
+    def _new_rulemaking_files(self):
+        return (
+            f"{self._NEW_MODULE}.yaml",
+            f"{self._NEW_MODULE}.test.yaml",
+            f".axiom/encoding-manifests/{self._NEW_MODULE}.json",
+        )
+
+    def test_encode_new_rulemaking_module_is_installed(self, tmp_path):
+        repo, outcome = self._install_new_rulemaking_module(tmp_path)
+        assert outcome["status"] == "apply_applied", outcome
+        assert outcome["applied_files"] == [
+            str(repo / path) for path in self._new_rulemaking_files()
+        ]
+        for path in self._new_rulemaking_files():
+            assert (repo / path).stat().st_nlink == 1
+        assert not list(repo.rglob("*.apply-*"))
+        assert not list(repo.rglob("*.part"))
+
+    @pytest.mark.parametrize("which", (0, 1, 2))
+    def test_encode_new_rulemaking_module_keeps_a_file_written_in_the_meantime(
+        self, tmp_path, which
+    ):
+        """The snapshot of the validation has the other file as the original."""
+        relative = self._new_rulemaking_files()[which]
+        theirs = (
+            "format: rulespec/v1\nmodule:\n  source_verification:\n"
+            f"    corpus_citation_path: {self._FR_CITATION}\nrules: []\n# theirs\n",
+            "- name: theirs\n",
+            json.dumps({"applied_files": [{"path": f"{self._NEW_MODULE}.yaml"}]}),
+        )[which]
+
+        def write(repo):
+            path = repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(theirs)
+
+        repo, outcome = self._install_new_rulemaking_module(tmp_path, write)
+        assert outcome["status"] == "apply_blocked_manifest", outcome
+        assert f"there is already a file at {relative}" in outcome["apply_error"]
+        assert (repo / relative).read_text() == theirs
+        for path in self._new_rulemaking_files():
+            assert path == relative or not (repo / path).exists()
+
+    def test_encode_new_rulemaking_module_looks_for_citations_again(self, tmp_path):
+        relative = "us/regulations/7-cfr/1.yaml"
+
+        def write(repo):
+            path = repo / relative
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "module:\n  source_verification:\n"
+                f"    corpus_citation_path: {self._FR_CITATION}\n"
+            )
+
+        repo, outcome = self._install_new_rulemaking_module(tmp_path, write)
+        assert outcome["status"] == "apply_blocked_manifest", outcome
+        assert f"is cited already by {relative}" in outcome["apply_error"]
+        assert not any((repo / path).exists() for path in self._new_rulemaking_files())
+
+    @pytest.mark.parametrize(
+        ("which", "theirs"),
+        ((0, "theirs\n"), (1, "theirs\n"), (1, "[]\n"), (2, "{}\n")),
+    )
+    def test_encode_new_rulemaking_module_never_replaces_at_the_last_moment(
+        self, tmp_path, which, theirs
+    ):
+        """A file that appears after the second look stays, also one like ours."""
+        from axiom_encode import cli as cli_module
+
+        repo = tmp_path / "rulespec-us"
+        files = self._new_rulemaking_files()
+        target = repo / files[which]
+        look = cli_module.require_new
+
+        def then_somebody_writes(*args, **kwargs):
+            look(*args, **kwargs)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(theirs)
+
+        with patch("axiom_encode.cli.require_new", then_somebody_writes):
+            _repo, outcome = self._install_new_rulemaking_module(tmp_path)
+        assert outcome["status"] == "apply_blocked_manifest", outcome
+        error = outcome["apply_error"]
+        assert f"there is already a file at {files[which]}." in error
+        assert ", ".join(files[:which]) in error
+        assert target.read_text() == theirs
+        # What this run has created stays, and nothing comes after the refusal.
+        assert [(repo / path).exists() for path in files] == [
+            position <= which for position in range(3)
+        ]
+
+    def test_encode_new_rulemaking_module_creates_the_manifest_last(self, tmp_path):
+        created = []
+        link = os.link
+
+        def watch(source, name, **kwargs):
+            link(source, name, **kwargs)
+            created.append(name)
+
+        with patch("os.link", watch):
+            _repo, outcome = self._install_new_rulemaking_module(tmp_path)
+        assert outcome["status"] == "apply_applied", outcome
+        assert created == ["2026-03829.yaml", "2026-03829.test.yaml", "2026-03829.json"]
+
+    def test_encode_new_rulemaking_module_sees_a_citation_in_a_proof(self, tmp_path):
+        args = self._new_rulemaking_module_args(tmp_path)
+        path = args.policy_repo_path / "us/statutes/7/2014.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            "rules:\n- metadata:\n    proof:\n      atoms:\n      - source:\n"
+            f"          corpus_citation_path: {self._FR_CITATION}\n"
+        )
+        message = self._refused_new_rulemaking_module(args, "is cited already by")
+        assert "us/statutes/7/2014.yaml" in message
+
+    def test_encode_new_rulemaking_module_writes_no_other_file(self, tmp_path):
+        """Not signed and not installed: a draft with a test of another module."""
+        other = "policies/usitc/overlays/termination.test.yaml"
+
+        def write(repo):
+            path = repo / "us" / other
+            path.parent.mkdir(parents=True)
+            path.write_text("- name: theirs\n")
+
+        with patch("axiom_encode.cli._stage_signed_apply_manifest") as sign:
+            repo, outcome = self._install_new_rulemaking_module(
+                tmp_path, write, {Path(other): "[]\n"}
+            )
+        sign.assert_not_called()
+        assert outcome["status"] == "apply_blocked_manifest", outcome
+        assert f"besides: us/{other}" in outcome["apply_error"]
+        assert (repo / "us" / other).read_text() == "- name: theirs\n"
+        assert not any((repo / path).exists() for path in self._new_rulemaking_files())
+
+    @pytest.mark.parametrize("form", ("page", "part", "notice", "list"))
+    def test_encode_new_rulemaking_module_names_the_module_that_cites_it(
+        self, tmp_path, form
+    ):
+        page = f"{self._FR_CITATION}/page-1"
+        args = self._new_rulemaking_module_args(tmp_path, citation=page)
+        # The document's own row stands above the page.
+        release = _write_active_corpus_row(args.corpus_path, self._FR_CITATION, "Text")
+        _write_test_rulespec_toolchain(
+            args.policy_repo_path, release_content_sha256=release.content_sha256
+        )
+        cited = {
+            "page": (page, ()),
+            "part": (f"{page}/part-a", ()),
+            "notice": (self._FR_CITATION, ()),
+            "list": (None, (self._FR_CITATION,)),
+        }[form]
+        self._write_policy_module(
+            args, "policies/cbp/amounts.yaml", cited[0], plural=cited[1]
+        )
+        # A sibling page is another page.
+        self._write_policy_module(args, "policies/cbp/page-10.yaml", f"{page}0")
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(ValueError, match="is cited already by") as refused:
+                cmd_encode(args)
+        message = str(refused.value)
+        assert "us/policies/cbp/amounts.yaml" in message
+        assert "page-10.yaml" not in message
+        assert "--replace-rulespec-path" in message
+        generate.assert_not_called()
+
+    def test_encode_help_names_the_new_rulemaking_module_switch(self, capsys):
+        with (
+            patch("sys.argv", ["axiom_encode", "encode", "--help"]),
+            pytest.raises(SystemExit),
+        ):
+            main()
+        help_text = " ".join(capsys.readouterr().out.split())
+        assert "--new-rulemaking-module" in help_text
+        assert (
+            "Whether the document is in force remains a question for the judge"
+        ) in help_text
 
     def test_encode_federal_register_target_through_real_replace_flag(self, tmp_path):
         # The real --replace-rulespec-path check, against an existing Federal

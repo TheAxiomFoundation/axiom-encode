@@ -34,6 +34,15 @@ Rules (registered in ``numeric_recall_structural_labels``):
 ``citation/us-code-hyphen-section``
     ``Section <n><letters>-<n> et seq. of [the] [U.S. Code] Title <n>``: the
     section number (``300x-21``).
+``citation/us-code-comma-et-seq``
+    The title and section in a parenthesized citation such as
+    ``(42 U.S.C., 651 et seq.)``, including the comma and closing words.
+``citation/treasury-regulation-section``
+    In 26 CFR, a section with a parenthesized letter before the hyphen,
+    such as ``§ 1.661(c)-1``. A plain section can lead or continue the list.
+``reference/example-in-paragraph``
+    In federal regulations, the example number in a complete reference
+    such as ``Example 1 in paragraph (e)(5) of this section``.
 ``citation/us-code-title``
     ``<title> U.S.C. chapter <n>`` (also ``part``, ``section`` and their
     plurals) or ``<title> United States Code section <n>`` (also ``U.S.
@@ -97,6 +106,9 @@ RULE_ENGLISH_ARTICLE = "unit-reading/english-article-an"
 RULE_PARAGRAPH_RUN = "list-ordinal/paragraph-run"
 RULE_PUBLIC_LAW = "citation/public-law-number"
 RULE_US_CODE_SECTION = "citation/us-code-hyphen-section"
+RULE_US_CODE_COMMA = "citation/us-code-comma-et-seq"
+RULE_TREASURY_SECTION = "citation/treasury-regulation-section"
+RULE_EXAMPLE_PARAGRAPH = "reference/example-in-paragraph"
 RULE_US_CODE_TITLE = "citation/us-code-title"
 RULE_FEDERAL_GUIDANCE = "citation/federal-guidance-number"
 RULE_AMENDMENTS_YEAR = "citation/amendments-act-year"
@@ -112,6 +124,9 @@ CLOSED_FORM_RULES = {
     RULE_PARAGRAPH_RUN: "a label of a consecutive run whose labels open paragraphs",
     RULE_PUBLIC_LAW: "the number of a Public Law citation",
     RULE_US_CODE_SECTION: "the hyphenated section of a whole U.S. Code citation",
+    RULE_US_CODE_COMMA: "the title and section in a parenthesized U.S.C., et seq. citation",
+    RULE_TREASURY_SECTION: "a Treasury regulation section with a letter before the hyphen",
+    RULE_EXAMPLE_PARAGRAPH: "the example number in a paragraph of this section",
     RULE_US_CODE_TITLE: "the title of a U.S. Code citation of a chapter or section",
     RULE_FEDERAL_GUIDANCE: "the number of an administrative notice or policy memo",
     RULE_AMENDMENTS_YEAR: "the year in the name of an amendments act",
@@ -228,7 +243,7 @@ def paragraph_run_labels(
 
 # -- citations, form codes and addresses ---------------------------------------
 
-_PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
+_PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.?[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
 _LAW_NUMBER = r"[1-9][0-9]{0,2}[ \t]?[-–][ \t]?[1-9][0-9]{0,3}"
 # A further number of a list has no `P.L.` of its own: its Congress is 60 or
 # later, so that a range of ages or days (`18-49`) is not one.
@@ -249,6 +264,22 @@ _US_CODE_SECTION = re.compile(
 # One space or one line break: a tab, a run of spaces and a blank line can part
 # two cells or paragraphs.
 _ONE_GAP = r"(?: | ?\n ?)"
+_US_CODE_COMMA = re.compile(
+    r"\( ?(?P<title>[1-9]|[1-4][0-9]|5[0-4]) (?:U\.S\.C\.|U\. S\. C\.),"
+    rf"{_ONE_GAP}(?P<section>[1-9][0-9]{{0,4}}) et seq\. ?\)"
+)
+_TREASURY_START = re.compile(r"(?:§§?[ \t]*|\b[Ss]ections?[ \t]+)")
+_TREASURY_JOIN = re.compile(
+    r"(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|through|to)[ \t]+)(?:§[ \t]*)?"
+)
+_TREASURY_SECTION = re.compile(
+    r"[0-9]{1,3}\.[0-9]{1,4}[A-Z]?(?P<letter>\([a-z]{1,2}\))?(?:\([0-9]+\))?"
+    r"-[0-9]{1,2}[A-Z]{0,2}(?!\w|\.\d)(?:\([A-Za-z0-9]+\))*"
+)
+_EXAMPLE_PARAGRAPH = re.compile(
+    r"\bExample (?P<number>[0-9]{1,2}) (?:in|of) paragraph (?:\([A-Za-z0-9]+\))+"
+    r" of this section\b"
+)
 _US_CODE_TITLE = re.compile(
     r"(?<!\w)(?P<title>[1-9]|[1-4][0-9]|5[0-4]) "
     rf"(?:U\. ?S\. ?C\.,?{_ONE_GAP}(?:chapter|part|section)s?"
@@ -379,12 +410,32 @@ _STATE = (
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|D\.[ \t]?C\.(?=[ \t]+20[0-9]{3})|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|"
     r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
 )
+# A state name in full proves less than its code (`in Salem, Oregon 12000 people`),
+# so that the end of the address must stand behind the ZIP code.
+_STATE_NAME = (
+    r"(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware"
+    r"|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana"
+    r"|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana"
+    r"|Nebraska|Nevada|New[ \t]+(?:Hampshire|Jersey|Mexico|York)"
+    r"|(?:North|South)[ \t]+(?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania"
+    r"|Rhode[ \t]+Island|Tennessee|Texas|Utah|Vermont|(?:West[ \t]+)?Virginia"
+    r"|Washington|Wisconsin|Wyoming)"
+)
+_ADDRESS_ENDS = (
+    r"(?=[ \t]*(?:\Z|\r?\n|[.;)](?!\d)|\(?(?:Phone|Telephone|Tel|Fax|TTY)\b))"
+)
+_ADDRESS_CUE = re.compile(
+    r"\b(?:(?:P\.?[ \t]?O\.?|Post[ \t]+Office)[ \t]+Box|Room|Suite)[ \t]+[0-9]{1,6}[A-Z]?"
+    r"[ \t]*(?:,|\r?\n)?\s*\Z"
+)
 # A word of a place name. Only initials and a short abbreviation end in a full
 # stop (`N.W.`, `St.`); another word before one ends a sentence.
 _NAME = r"(?:(?:[A-Z]\.){1,3}|[A-Z][a-z]{1,2}\.|[A-Z][A-Za-z'’-]*(?![A-Za-z'’.-]))"
 _CITY_STATE_ZIP = (
-    rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*{_STATE}[ \t]+"
+    rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*"
+    rf"(?:{_STATE}|(?P<named>{_STATE_NAME}))[ \t]+"
     r"(?P<zip>[0-9]{5}(?:-[0-9]{4})?)(?![\w-])(?![.,][0-9])"
+    rf"(?(named){_ADDRESS_ENDS})"
 )
 _CITY_ZIP = re.compile(rf"(?<![\w.'’-]){_CITY_STATE_ZIP}")
 _STREET_ADDRESS = re.compile(
@@ -432,6 +483,27 @@ def citation_and_address_spans(
     for match in _US_CODE_SECTION.finditer(text):
         if _is_free(text, match.start(), match.end()):
             yield RULE_US_CODE_SECTION, match.span("section"), match.span()
+    for match in _US_CODE_COMMA.finditer(text):
+        if _is_free(text, match.start(), match.end()):
+            for group in ("title", "section"):
+                yield RULE_US_CODE_COMMA, match.span(group), match.span()
+    if corpus_citation_path.startswith("us/regulation/26/"):
+        pos = 0
+        for opening in _TREASURY_START.finditer(text):
+            if opening.start() < pos:
+                continue
+            pos = opening.end()
+            while section := _TREASURY_SECTION.match(text, pos):
+                if section["letter"] and _is_free(text, section.start(), section.end()):
+                    yield RULE_TREASURY_SECTION, section.span(), section.span()
+                join = _TREASURY_JOIN.match(text, section.end())
+                if not join:
+                    break
+                pos = join.end()
+    if corpus_citation_path.startswith("us/regulation/"):
+        for match in _EXAMPLE_PARAGRAPH.finditer(text):
+            if _is_free(text, match.start(), match.end()):
+                yield RULE_EXAMPLE_PARAGRAPH, match.span("number"), match.span()
     for rule, patterns in (
         (RULE_US_CODE_TITLE, (_US_CODE_TITLE, _US_CODE_TITLE_BEFORE_SEC)),
         (RULE_FEDERAL_GUIDANCE, _FEDERAL_GUIDANCE),
@@ -458,6 +530,15 @@ def citation_and_address_spans(
             if _is_free(text, match.start(), match.end()):
                 yield RULE_VIRGINIA_FORM, match.span(), match.span()
     for match in _CITY_ZIP.finditer(text):
+        # A row of an area table looks the same (`Portland, Oregon 45000`), so
+        # behind a full State name the box or the room must stand directly before
+        # the city. `_STREET_ADDRESS` reads the address with its street.
+        if (
+            match["named"]
+            and "-" not in match["zip"]
+            and not _ADDRESS_CUE.search(text, max(0, match.start() - 40), match.start())
+        ):
+            continue
         if _is_free(text, match.start("zip"), match.end()):
             yield RULE_STATE_ZIP, match.span("zip"), match.span()
     for match in _STREET_ADDRESS.finditer(text):

@@ -2424,8 +2424,8 @@ def test_a_publish_that_leaves_out_a_source_is_refused(store):
     assert queue.hold_list()["sources"].keys() == {"one"}
     result = publish(queue, [B], source="two", drop_sources=["one"])
     assert result["per_source"] == {
-        "one": {"before": 1, "after": 0},
-        "two": {"before": 0, "after": 1},
+        "one": {"before": 1, "after": 0, "guard": "exact"},
+        "two": {"before": 0, "after": 1, "guard": "stored"},
     }
     assert result["freed"] == [] and queue.hold_list()["sources"].keys() == {"two"}
     # Only clear empties the list.
@@ -2433,7 +2433,7 @@ def test_a_publish_that_leaves_out_a_source_is_refused(store):
         queue.publish_holds({}, [], person="alice", drop_sources=["two"])
     cleared = queue.publish_holds({}, [], person="alice", clear=True)
     assert cleared["holds"] == 0
-    assert cleared["per_source"] == {"two": {"before": 1, "after": 0}}
+    assert cleared["per_source"] == {"two": {"before": 1, "after": 0, "guard": "exact"}}
 
 
 def test_a_shrink_of_a_source_by_more_than_a_fifth_is_refused(store):
@@ -2443,7 +2443,7 @@ def test_a_shrink_of_a_source_by_more_than_a_fifth_is_refused(store):
     publish(queue, units)
     # 10 -> 8 is a 20 percent shrink: accepted.
     assert publish(queue, units[:8])["per_source"] == {
-        "corpus-holds": {"before": 10, "after": 8}
+        "corpus-holds": {"before": 10, "after": 8, "guard": "exact"}
     }
     # 8 -> 6 is 25 percent: refused, the list is unchanged.
     with pytest.raises(QueueError, match=r"corpus-holds 8 -> 6 shrink by more"):
@@ -2467,7 +2467,9 @@ def test_the_cli_publish_guards_and_prints_holds_before_and_after(tmp_path, caps
         capsys, store_dir, "holds", "publish", "--signing-file", str(one),
         "--person", "alice",
     )  # fmt: skip
-    assert code == 0 and result["per_source"] == {"one": {"before": 0, "after": 2}}
+    assert code == 0 and result["per_source"] == {
+        "one": {"before": 0, "after": 2, "guard": "stored"}
+    }
     argv = ("holds", "publish", "--signing-file", str(two), "--person", "alice")
     assert run_queue(["--store-dir", str(store_dir), *argv]) == 1
     assert "leaves out" in capsys.readouterr().err

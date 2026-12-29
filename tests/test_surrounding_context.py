@@ -36,6 +36,17 @@ from tests.release_object_fixtures import bind_test_corpus_release
 from tests.test_corpus_attestation_carry import _write_rows
 from tests.test_evals import _canonical_rulespec_content_root
 
+
+@pytest.fixture(autouse=True)
+def _no_text_beside_the_unit(monkeypatch):
+    """These tests are about the text above a unit and the blocks of its page.
+
+    ``tests/test_limiting_text.py`` tests the other text that can limit it.
+    """
+
+    monkeypatch.setattr(sc, "limiting_groups", lambda *_: ())
+
+
 SCOPE = ("us", "regulation", "2026-01-01-snap")
 SECTION = "us/regulation/7/900/9"
 LEAD = "(c) Income exclusions. Only the following items shall be excluded:"
@@ -574,8 +585,6 @@ def test_a_sliced_unit_reports_the_row_it_is_cut_from(tmp_path):
 @pytest.mark.parametrize(
     "path",
     [
-        "us-xx/manual/agency/snap/chapter-1/page-2",
-        "us-xx/manual/agency/snap/chapter-1",
         "us-xx/policy/agency/snap/block-2",
         "us-xx/guidance/agency/snap/block-2",
         "us/form/irs/1040/block-2",
@@ -674,7 +683,7 @@ def test_a_page_block_gives_no_start_date():
     guidance = " ".join(sc.encoder_guidance(context).split())
     assert guidance.count(START_EXCEPTION) == 1
     assert guidance.index(START_EXCEPTION) < guidance.index("effective 09/02/2025")
-    assert "not an amount, not a start date and not an `else: 0`" in guidance
+    assert "not a printed amount, not a start date and not an `else: 0`" in guidance
 
 
 def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
