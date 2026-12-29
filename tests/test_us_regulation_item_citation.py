@@ -554,6 +554,7 @@ def test_where_the_next_label_counts(unit, lines, quote, tail, accepted):
         # The label could begin the next item here.
         ("paragraph (iv), or (ii)", False),
         ("(iv) of this section, or (ii)", False),
+        ("this paragraph (ii)", False),
         ("a part (ii)", False),
         ("a subparagraph, (ii)", False),
         ("(ii) of this kind", False),
