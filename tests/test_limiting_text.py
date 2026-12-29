@@ -747,7 +747,9 @@ def test_a_limit_outside_its_own_cases_blocks_with_a_quote_and_a_case(tmp_path):
         "one concrete case, the value of the input in that case",
         # An encoder tests both values, so a test alone does not clear a module.
         "A test shows the value only when its name or its other inputs put the case",
+        "grants, permits or allows something",
         "is false in a case that the part does not cover",
+        "A part that defines a word of the slice does decide its result",
         "the name leaves the value open in that case",
         "the outcome is an import whose rule is not shown",
         "the slice itself makes its rule subject to the part",
