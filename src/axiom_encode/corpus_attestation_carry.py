@@ -65,6 +65,11 @@ release objects' signatures, and from them:
    a text that is cut out of a row above it. A cited text composed of several
    rows may move, unlike the unit's own. Amendment documents, import candidates
    and probe paths get no such proof of their own.
+   A replaced file may also hold no cited text, but rows above one: the title of
+   a code, whose sections stand in other files. When every row that it holds near
+   a reference is above a cited text, each of these rows is proven as a cited
+   row is (``_successor_above``), and the lineage rows of the two files must be
+   twins. A file that holds any other row near a reference gets no such proof.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -301,8 +306,9 @@ class CarryVerdict:
     # The new release's provisions file when the unit carried from a
     # successor file (rule 5); None for a same-file carry or a refusal.
     successor_file: str | None = None
-    # (attested file, successor file) of every citation that carried from a
-    # successor of its own file (rule 5); empty for a refusal.
+    # (attested file, successor file) of every citation, and of every file with
+    # rows above a cited text, that carried from a successor of its own file
+    # (rule 5); empty for a refusal.
     cited_successor_files: tuple[tuple[str, str], ...] = ()
 
 
@@ -970,6 +976,24 @@ def classify_attestation_carry(
         *amendment_citations,
         *read_rows,
     )
+    for path in sorted(replaced_a):
+        if path in new_files:
+            continue
+        above = _successor_above(
+            (path, old_files[path]),
+            references=lineage_references,
+            cited_paths=cited_paths,
+            attested=attested,
+            target=target,
+            old_files=old_files,
+            new_files=new_files,
+            view_a=view_a,
+            view_b=view_b,
+        )
+        if isinstance(above, str):
+            reasons.append(above)
+        elif above is not None:
+            cited_successors.append(above)
     pairs = [pair for pair in (successor, *cited_successors) if pair is not None]
     for pair in pairs:
         # The attested file and its successor are compared row by row on
@@ -1245,6 +1269,99 @@ def _cited_successor(
         if isinstance(found, tuple):
             return str(found[1])
     return pair
+
+
+def _successor_above(
+    a_file: tuple[str, str],
+    *,
+    references: Iterable[str],
+    cited_paths: Iterable[str],
+    attested: Any,
+    target: Any,
+    old_files: Mapping[str, str],
+    new_files: Mapping[str, str],
+    view_a: CorpusView,
+    view_b: CorpusView,
+) -> _SuccessorPair | str | None:
+    """Rule 5 for a file that left B and holds only rows above a cited text.
+
+    No reading takes a row from such a file, so ``_cited_successor`` never sees
+    it. Each of its rows near a reference is proven against its counterpart as
+    ``_successor_pair`` proves the attested unit's row. Returns the pair, the
+    reason for a refusal, or None when the file is not of this kind: then
+    ``_replaced_file_reasons`` decides. The caller compares the lineage rows.
+    """
+
+    path, _digest = a_file
+    refs = {ref for ref in references if isinstance(ref, str) and ref}
+    if view_a.row_records is None or view_b.row_records is None:
+        return None
+    pair: _SuccessorPair | None = None
+    try:
+        near = [
+            row
+            for row in view_a.row_records(path)
+            if _in_lineage(row.get("citation_path"), refs)
+        ]
+        if not all(_above(row["citation_path"], cited_paths, refs) for row in near):
+            return None
+        for row in near:
+            citation = row["citation_path"]
+            holders = [
+                (file in old_files, file, counterpart)
+                for file in new_files
+                if _scope_pair(file) == _scope_pair(path)
+                for counterpart in view_b.row_records(file)
+                if counterpart.get("citation_path") == citation
+            ]
+            if not holders:
+                return _successor_reason(
+                    SuccessorRefusal.LINEAGE_ROWS_DIFFER,
+                    f"{citation}, above a cited text, is in no file of the new release",
+                )
+            # A file that A did not hold comes first; _successor_pair refuses
+            # any other one, and a second holder.
+            _held, file, counterpart = min(holders, key=lambda holder: holder[:2])
+            b_file = (file, new_files[file])
+            found = _successor_pair(
+                _row_evidence(_located(row, a_file)),
+                _row_evidence(_located(counterpart, b_file)),
+                attested=attested,
+                target=target,
+                old_files=old_files,
+                new_files=new_files,
+                view_b=view_b,
+                unit_file=a_file,
+            )
+            if isinstance(found, tuple):
+                return str(found[1])
+            pair = found
+    except (OSError, ValueError):
+        return None
+    return pair
+
+
+def _in_lineage(row: object, refs: Iterable[str]) -> bool:
+    """Whether a row is a reference, an ancestor of one or a descendant of one."""
+
+    return isinstance(row, str) and any(
+        row == ref or ref.startswith(row + "/") or row.startswith(ref + "/")
+        for ref in refs
+    )
+
+
+def _above(row: str, cited_paths: Iterable[str], refs: Iterable[str]) -> bool:
+    """Whether a row is above a cited text, and neither a reference nor below one."""
+
+    return any(cited.startswith(row + "/") for cited in cited_paths) and not any(
+        row == ref or row.startswith(ref + "/") for ref in refs
+    )
+
+
+def _located(row: Mapping[str, Any], file: tuple[str, str]) -> dict[str, Any]:
+    """A row of a provisions file with the file that it was read from."""
+
+    return {**row, "provision_file": file[0], "provision_file_sha256": file[1]}
 
 
 def _read_rows(result: ResolvedCitationEvidence) -> list[Mapping[str, Any]]:

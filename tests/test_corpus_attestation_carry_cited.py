@@ -748,6 +748,336 @@ def test_a_changed_row_above_an_amendment_document_that_stays_refuses(tmp_path):
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
+# --- a replaced file that holds only rows above a cited text -------------------
+
+TITLE = "us/statute/8"
+CHAPTER = TITLE + "/1641"
+
+
+def _title(**fields) -> dict:
+    return {TITLE: {"body": "Title 8. Aliens and nationality.", **fields}}
+
+
+def _titles(
+    root: Path,
+    first=None,
+    second=None,
+    *,
+    old=(),
+    new=(),
+    cited_moves=False,
+    **options,
+):
+    """The title of the cited section stands in a file of its own, SECOND.
+
+    SECOND is replaced by SECOND_NEXT. The file of the cited text stays, or is
+    replaced too. ``old`` and ``new`` are further files of the two releases.
+    """
+
+    _world(root)
+    first = _title() if first is None else first
+    _write_rows(root, SECOND, _rows(SECOND, {**first, NINTH: "Title 9."}))
+    second = first if second is None else second
+    _write_rows(root, SECOND_NEXT, _rows(SECOND_NEXT, {**second, NINTH: "New."}))
+    held = [MANUAL, STATUTES, SECOND, *old]
+    statutes = STATUTES_NEXT if cited_moves else STATUTES
+    return _classify(
+        root,
+        _real_attestation(root, held, UNIT),
+        old=held,
+        new=[MANUAL, statutes, SECOND_NEXT, *new],
+        **options,
+    )
+
+
+def _near(scope) -> str:
+    return f"{_file(scope)} changed and holds rows near a reference in "
+
+
+def _assert_title_refused(verdict, code: SuccessorRefusal):
+    """The proof gives its reason, and the rule for replaced files stands."""
+
+    _assert_refused(verdict, code)
+    assert any(reason.startswith(_near(SECOND)) for reason in verdict.reasons)
+
+
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+def test_a_title_above_a_cited_text_moves_to_a_new_file(tmp_path, cited_moves):
+    verdict = _titles(tmp_path, cited_moves=cited_moves)
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+    assert verdict.resolution_checked is True
+    assert verdict.successor_file is None
+    cited = ((_file(STATUTES), _file(STATUTES_NEXT)),) if cited_moves else ()
+    assert verdict.cited_successor_files == (
+        *cited,
+        (_file(SECOND), _file(SECOND_NEXT)),
+    )
+
+
+def test_a_title_above_a_cited_text_and_an_import_candidate_moves(tmp_path):
+    verdict = _titles(tmp_path, dependency_paths=[OTHER])
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"body": "Title 8. Immigration and nationality."},
+        {"heading": "Another heading"},
+        {"metadata": {"effective_date": "2027-01-01"}},
+        {"status": "repealed"},
+    ],
+    ids=["word", "heading", "day", "status"],
+)
+def test_a_changed_title_above_a_cited_text_refuses(tmp_path, changed, cited_moves):
+    verdict = _titles(tmp_path, second=_title(**changed), cited_moves=cited_moves)
+    _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+
+
+@pytest.mark.parametrize("side", ["old", "new"])
+@pytest.mark.parametrize(
+    "note",
+    [
+        {"amendment_targets": [CITED]},
+        {"amends": [CITED]},
+        {"document_type": "amendment"},
+    ],
+    ids=["targets", "amends", "type"],
+)
+def test_an_amendment_on_one_side_of_the_title_refuses(tmp_path, note, side):
+    marked, plain = _title(metadata=note), _title(metadata={})
+    first, second = (marked, plain) if side == "old" else (plain, marked)
+    verdict = _titles(tmp_path, first, second)
+    _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+
+
+def test_a_title_that_the_new_release_lacks_refuses(tmp_path):
+    verdict = _titles(tmp_path, second={})
+    _assert_title_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+    assert any(f"{TITLE}, above a cited text, is in no" in r for r in verdict.reasons)
+
+
+def test_one_of_two_rows_above_that_the_new_file_lacks_refuses(tmp_path):
+    chapter = {**_title(), CHAPTER: {"body": None, "heading": "Definitions"}}
+    _world(tmp_path)
+    below = {CITED: "(b) A qualified person."}
+    _write_rows(tmp_path, THIRD, _rows(THIRD, below))
+    for scope, texts in ((SECOND, chapter), (SECOND_NEXT, _title())):
+        _write_rows(tmp_path, scope, _rows(scope, texts))
+    old = [MANUAL, THIRD, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, THIRD, SECOND_NEXT],
+    )
+    _assert_title_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+
+
+def test_two_rows_above_that_go_to_two_new_files_refuse(tmp_path):
+    """Each row has one new holder, but no single file follows the old one."""
+
+    chapter = {CHAPTER: {"body": None, "heading": "Definitions"}}
+    _world(tmp_path)
+    _write_rows(tmp_path, THIRD, _rows(THIRD, {CITED: "(b) A qualified person."}))
+    for scope, texts in (
+        (SECOND, {**_title(), **chapter}),
+        (SECOND_NEXT, _title()),
+        (STATUTES_NEXT, chapter),
+    ):
+        _write_rows(tmp_path, scope, _rows(scope, texts))
+    old = [MANUAL, THIRD, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, THIRD, SECOND_NEXT, STATUTES_NEXT],
+    )
+    _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+
+
+def test_a_row_above_that_only_the_new_file_has_refuses(tmp_path):
+    _world(tmp_path)
+    chapter = {**_title(), CHAPTER: {"body": None, "heading": "Definitions"}}
+    _write_rows(tmp_path, THIRD, _rows(THIRD, {CITED: "(b) A qualified person."}))
+    for scope, texts in ((SECOND, _title()), (SECOND_NEXT, chapter)):
+        _write_rows(tmp_path, scope, _rows(scope, texts))
+    old = [MANUAL, THIRD, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, THIRD, SECOND_NEXT],
+    )
+    _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
+
+
+def test_a_second_file_that_holds_the_title_refuses(tmp_path):
+    """The second holder is in both releases, so no other rule looks at it."""
+
+    _write_rows(tmp_path, THIRD, _rows(THIRD, _title()))
+    verdict = _titles(tmp_path, old=[THIRD], new=[THIRD])
+    _assert_title_refused(verdict, SuccessorRefusal.AMBIGUOUS)
+
+
+def test_another_source_document_of_the_title_refuses(tmp_path):
+    _source(tmp_path, SECOND_NEXT)
+    verdict = _titles(tmp_path)
+    _assert_title_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
+
+
+def test_every_row_above_a_cited_text_needs_its_source_document(tmp_path):
+    """The second row above comes from a document of its own."""
+
+    def texts(scope):
+        source = "sources/{}/{}/{}/second.txt".format(*scope)
+        row = {"body": None, "heading": "Definitions", "source_path": source}
+        return {**_title(), CHAPTER: row}
+
+    _source(tmp_path, SECOND, "second.txt", "one document\n")
+    _source(tmp_path, SECOND_NEXT, "second.txt", "another document\n")
+    _world(tmp_path)
+    _write_rows(tmp_path, THIRD, _rows(THIRD, {CITED: "(b) A qualified person."}))
+    for scope in (SECOND, SECOND_NEXT):
+        _write_rows(tmp_path, scope, _rows(scope, texts(scope)))
+    old = [MANUAL, THIRD, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, THIRD, SECOND_NEXT],
+    )
+    _assert_title_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
+
+
+def test_a_title_in_a_file_that_the_old_release_held_refuses(tmp_path):
+    """THIRD is in both releases, and only its new bytes hold the title."""
+
+    root_a, root_b = tmp_path / "a", tmp_path / "b"
+    for root in (root_a, root_b):
+        _world(root)
+    _write_rows(root_a, SECOND, _rows(SECOND, _title()))
+    _write_rows(root_a, THIRD, _rows(THIRD, {NINTH: "Title 9."}))
+    _write_rows(root_b, THIRD, _rows(THIRD, {NINTH: "Title 9.", **_title()}))
+    old = [MANUAL, STATUTES, SECOND, THIRD]
+    verdict = _classify(
+        root_a,
+        _real_attestation(root_a, old, UNIT),
+        old=old,
+        new=[MANUAL, STATUTES, THIRD],
+        root_b=root_b,
+        view_root=root_b,
+    )
+    _assert_title_refused(verdict, SuccessorRefusal.NOT_IN_LINEAGE)
+    assert any("already in the attested release" in item for item in verdict.reasons)
+
+
+def test_a_title_in_a_file_with_other_bytes_under_the_same_name_refuses(tmp_path):
+    """The old file has not left: this is no successor, as today."""
+
+    root_a, root_b = tmp_path / "a", tmp_path / "b"
+    for root, other in ((root_a, "Title 9."), (root_b, "New.")):
+        _world(root)
+        _write_rows(root, SECOND, _rows(SECOND, {**_title(), NINTH: other}))
+    held = [MANUAL, STATUTES, SECOND]
+    verdict = _classify(
+        root_a,
+        _real_attestation(root_a, held, UNIT),
+        old=held,
+        new=held,
+        root_b=root_b,
+        view_root=root_b,
+    )
+    _assert_refused(verdict)
+    assert verdict.reasons == (
+        f"{_near(SECOND)}A: {TITLE}",
+        f"{_near(SECOND)}B: {TITLE}",
+    )
+
+
+def test_a_title_that_stays_and_stands_in_a_new_file_too_refuses(tmp_path):
+    _world(tmp_path)
+    for scope in (SECOND, SECOND_NEXT):
+        _write_rows(tmp_path, scope, _rows(scope, _title()))
+    old = [MANUAL, STATUTES, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, STATUTES_NEXT, SECOND, SECOND_NEXT],
+    )
+    _assert_refused(verdict)
+    assert verdict.reasons == (f"{_near(SECOND_NEXT)}B: {TITLE}",)
+
+
+def test_the_title_of_an_import_candidate_alone_still_refuses(tmp_path):
+    verdict = _titles(tmp_path, cited_paths=[UNIT], dependency_paths=[CITED])
+    _assert_refused(verdict)
+    assert verdict.reasons == (
+        f"{_near(SECOND)}A: {TITLE}",
+        f"{_near(SECOND_NEXT)}B: {TITLE}",
+    )
+
+
+def test_the_title_of_an_amendment_document_alone_still_refuses(tmp_path):
+    _amended_world(tmp_path)
+    law = {"us/statute/pl-119-99": {"body": None, "heading": "A law"}}
+    for scope in (THIRD, SECOND_NEXT):
+        _write_rows(tmp_path, scope, _rows(scope, law))
+    old = [SECOND, STATUTES, AMENDING, THIRD]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, AMENDED_UNIT),
+        old=old,
+        new=[SECOND, STATUTES, AMENDING, SECOND_NEXT],
+        cited_paths=[AMENDED_UNIT, CITED],
+    )
+    _assert_refused(verdict)
+    assert not _codes(verdict) & {code.value for code in SuccessorRefusal}
+
+
+@pytest.mark.parametrize("beside", [{}, _title()], ids=["alone", "with the title"])
+def test_a_row_below_a_cited_text_in_another_file_still_refuses(tmp_path, beside):
+    """Such a row could be read with the text: no proof for it, as today."""
+
+    verdict = _titles(tmp_path, first={**beside, CITED + "/9": "(9) one more."})
+    _assert_refused(verdict)
+    assert not _codes(verdict) & {code.value for code in SuccessorRefusal}
+    assert any(reason.startswith(_near(SECOND_NEXT)) for reason in verdict.reasons)
+
+
+def test_a_row_above_one_cited_text_and_below_another_still_refuses(tmp_path):
+    """The section has its own words, so no reading takes the row between."""
+
+    section = {SECTION: "The section.", CITED + "/1": "(1) a permanent resident,"}
+    _world(tmp_path)
+    _write_rows(tmp_path, THIRD, _rows(THIRD, section))
+    for scope in (SECOND, SECOND_NEXT):
+        _write_rows(tmp_path, scope, _rows(scope, {CITED: "(b) A person."}))
+    old = [MANUAL, THIRD, SECOND]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT),
+        old=old,
+        new=[MANUAL, THIRD, SECOND_NEXT],
+        cited_paths=[UNIT, SECTION, CITED + "/1"],
+    )
+    _assert_refused(verdict)
+    assert verdict.reasons == (
+        f"{_near(SECOND)}A: {CITED}",
+        f"{_near(SECOND_NEXT)}B: {CITED}",
+    )
+
+
+def test_a_row_of_a_third_set_beside_a_moved_title_refuses(tmp_path):
+    texts = {**_title(), "us/statute/9/2": {"body": "Row.", "version": THIRD[2]}}
+    _write_rows(tmp_path, THIRD, _rows(THIRD, {"us/statute/10/1": "Title 10."}))
+    verdict = _titles(tmp_path, first=texts, new=[THIRD])
+    _assert_refused(verdict)
+    assert verdict.reasons == (_dormant_reason(SECOND_NEXT, THIRD),)
+
+
 # --- one reading, condition by condition ---------------------------------------
 
 _A = (_file(STATUTES), "1" * 64)
