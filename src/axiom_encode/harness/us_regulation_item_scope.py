@@ -229,17 +229,9 @@ class _Reading:
 
     @cached_property
     def read(self) -> frozenset[int]:
-        """Return the places of the labels that are surely read at their own level.
+        """Return the places of the labels that the outline reads as items."""
 
-        The outline can take the next item of a list above for an item under the one
-        before it. Then the first label of that list is missing.
-        """
-
-        return frozenset(
-            start
-            for start, path in self.outline.openings
-            if (*path[:-1], _LEVELS[len(path) - 1][0]) in self.begins
-        )
+        return frozenset(start for start, _ in self.outline.openings)
 
     def prints_unread(self, label: str, start: int, end: int) -> bool:
         """Tell whether an item with this label can begin unseen from start to end.
@@ -257,21 +249,27 @@ class _Reading:
             for match in plain.finditer(self.text, start, end)
         )
 
-    def can_follow_an_unread_item(self, item: Chain, start: int) -> bool:
-        """Tell whether the item can go on a list that the outline doesn't see.
+    def can_follow_an_unread_item(self, item: Chain) -> bool:
+        """Tell whether the item can stand on a list that the outline doesn't see.
 
         If "(1) old; or (2) new;" stands in one line and "(3) lent." in the next one,
-        the outline can take (3) for a paragraph far above.
+        the outline can take (3) for a paragraph far above, with all that comes after
+        it. So the lists of the item and of each level above it are read from their
+        first item on.
         """
 
-        order, label = _LEVELS[len(item) - 1], item[-1]
-        if start not in self.read or label not in order:
-            return True
-        if label == order[0]:
-            return False
-        before = order[order.index(label) - 1]
-        begin = self.begins.get((*item[:-1], before), 0)
-        return self.prints_unread(before, begin, start)
+        for depth in range(len(self.unit), len(item)):
+            order, above = _LEVELS[depth], item[:depth]
+            if item[depth] not in order:
+                return True
+            labels = order[: order.index(item[depth]) + 1]
+            begins = [self.begins.get((*above, label)) for label in labels]
+            if None in begins or any(
+                self.prints_unread(label, start, end)
+                for label, start, end in zip(labels, begins, begins[1:], strict=False)
+            ):
+                return True
+        return False
 
 
 def _read(
@@ -314,7 +312,7 @@ def item_that_the_regulation_source_leaves_out(
     if any(start not in labels or start in above for start in starts):
         return None
     if any(
-        start in starts and reading.can_follow_an_unread_item(path, start)
+        start in starts and reading.can_follow_an_unread_item(path)
         for start, path in openings
     ):
         return None
