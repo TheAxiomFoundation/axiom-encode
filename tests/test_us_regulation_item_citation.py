@@ -254,3 +254,31 @@ def test_a_part_of_the_unit_or_of_a_level_above_it_is_not_the_unit():
     assert not cites(opening, f"{CITE}(c)(3), first sentence", **where)
     assert cites("(C) Group C;", f"{CITE}(c)(3)", **where)
     assert cites(opening, f"{CITE}(c)(3)(i), first sentence", **where)
+    # A blank before the first label, and a first line with the levels above.
+    where["text"] = f"\n {CLAUSE}"
+    assert cites(opening, f"{CITE}(c)(3)(i), first sentence", **where)
+    text = printed("(c)(1) Income:", "(i) pay;", "(ii) tips.")
+    assert cites("(ii) tips.", f"{CITE}(c)", text=text, unit=f"{SECTION}/c/1")
+
+
+@pytest.mark.parametrize(
+    ("items", "quote", "accepted"),
+    [
+        (("(i) One.",), "(i) One.", False),
+        (("(i) One.", "(ii) Two."), "(i) One.", True),
+        # (A) has one level only, and under the lone (i) the letters are a list.
+        (("(i) One:", "(A) old;", "(B) new."), "(i) One:", False),
+        (("(i) One:", "(A) old;", "(B) new."), "(B) new.", True),
+    ],
+)
+def test_a_lone_label_that_fits_two_levels_stays_refused(items, quote, accepted):
+    where = {"text": printed("(3) Text.", *items), "unit": f"{SECTION}/a/3"}
+    for tail in ("(a)", "(a)(3)", "(a)(3)(i)"):
+        assert cites(quote, CITE + tail, **where) == accepted
+
+
+def test_a_lone_letter_that_is_no_numeral_has_one_level():
+    where = {"text": printed("(i) Text:", "(A) old."), "unit": f"{SECTION}/a/3/i"}
+    assert cites("(A) old.", f"{CITE}(a)(3)(i)(A)", **where)
+    where = {"text": printed("(a) Text:", "(1) old."), "unit": SECTION}
+    assert cites("(a) Text:", f"{CITE}(a)", **where)

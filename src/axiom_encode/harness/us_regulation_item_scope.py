@@ -198,6 +198,23 @@ class _Reading:
     places: tuple[Span, ...]
     cited: tuple[CitedProvision, ...]
 
+    def is_a_lone_item(self, place: int) -> bool:
+        """Tell whether a label that fits two levels has no other item beside it.
+
+        A single "(i)" can be a clause or the paragraph after (h).
+        """
+
+        return any(
+            path[-1] in _ROMAN
+            and not _is_under(self.unit, path)
+            and not any(
+                other[:-1] == path[:-1] and other != path
+                for _, other in self.outline.openings
+            )
+            for start, path in self.outline.openings
+            if start == place
+        )
+
     def unit_span(self) -> Span:
         """Return the unit's own text, which ends where the outline leaves the unit."""
 
@@ -306,7 +323,9 @@ def stands_in_what_the_regulation_source_cites(
         else:
             continue
         for first, last in reading.places:
+            if reading.is_a_lone_item(first):
+                continue
             opens = first == start and "\n" not in source_text[first:last]
-            if (whole and start <= first and last <= end) or (opens and last <= end):
+            if start <= first and last <= end and (whole or opens):
                 return True
     return False
