@@ -63,10 +63,13 @@ SETTLED = question(TARGET.citation, TARGET.source, WORDS)
 
 
 def list_of(monkeypatch, *entries):
-    # A pending entry is allowed here, also in a CI run that asks for the review.
-    monkeypatch.setattr(registry, "owner_review_is_required", lambda: False)
     raw = "\n".join(json.dumps(entry) for entry in entries)
-    monkeypatch.setattr(sq, "load", lambda: sq.parse(raw))
+    # A pending entry is allowed here, also in a CI run that asks for the review.
+    # Only while these rows are read: another list keeps its first answer.
+    with monkeypatch.context() as local:
+        local.setattr(registry, "owner_review_is_required", lambda: False)
+        rows = sq.parse(raw)
+    monkeypatch.setattr(sq, "load", lambda: rows)
 
 
 def decisions(text, end="\n=== END SETTLED QUESTIONS ==="):
