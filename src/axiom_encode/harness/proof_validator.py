@@ -53,6 +53,7 @@ from .leaf_paragraph_roman import (
 )
 from .unique_key_yaml import safe_load_unique_keys_with_position
 from .us_code_item_scope import item_that_the_source_leaves_out
+from .us_regulation_item_scope import item_that_the_regulation_source_leaves_out
 
 
 @dataclass(frozen=True)
@@ -2945,11 +2946,23 @@ def _proof_excerpt_subsection_scope_issues(
         )
     ):
         return []
-    left_out = item_that_the_source_leaves_out(
-        source_text=source_text,
-        evidence_text=evidence_text,
-        rule_source=rule_source,
-        corpus_citation_path=corpus_citation_path,
+    left_out = next(
+        filter(
+            None,
+            (
+                leaves_out(
+                    source_text=source_text,
+                    evidence_text=evidence_text,
+                    rule_source=rule_source,
+                    corpus_citation_path=corpus_citation_path,
+                )
+                for leaves_out in (
+                    item_that_the_source_leaves_out,
+                    item_that_the_regulation_source_leaves_out,
+                )
+            ),
+        ),
+        None,
     )
     if left_out is not None:
         return [
