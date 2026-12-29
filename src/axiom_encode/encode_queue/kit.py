@@ -15,7 +15,9 @@ Per batch it
    ``CONTRIBUTOR_RUNTIME_FLOOR_COMMIT``, and this
    checkout is the signing version and contains the merge of that version's
    bump on origin/main (not only the bump's own commit); no API key, provider, R2 or Supabase variable is
-   set; the Codex subscription login file exists (it is never read); no other
+   set; the pinned corpus release can be opened (its provisions files are
+   placed in the corpus checkout, as an encode does); the Codex subscription
+   login file exists (it is never read); no other
    encode, runner or signing supervisor runs; enough disk; the lid is open
    and the battery is not low;
 2. claims units from the packages assigned to the person (a lease, an atomic
@@ -413,6 +415,10 @@ class Probe:
     # is shallow, the merge of the signing version's bump on origin/main, and
     # whether HEAD contains it. None: not read, which preflight refuses.
     checkout: dict[str, Any] | None = None
+    # Opens the pinned corpus release as an encode does
+    # (:func:`corpus_release_state`). Preflight calls it only when the corpus
+    # and RuleSpec checkouts are usable. The default refuses: not opened.
+    open_corpus: Callable[[], dict[str, Any]] = lambda: {"error": "it was not opened"}
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -457,6 +463,9 @@ class Probe:
             declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
             main_fetched=main_fetched,
             checkout=checkout_state(REPO_ROOT, signing_version),
+            open_corpus=lambda: corpus_release_state(
+                cfg.corpus_path, cfg.rulespec_path
+            ),
         )
 
 
@@ -602,6 +611,96 @@ def checkout_state(repo: Path, signing_version: str | None) -> dict[str, Any]:
         if merge:
             state["contains"] = commit_is_ancestor(repo, merge, state["head"])
     return state
+
+
+def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, Any]:
+    """Place the pinned release's provisions as an encode does, and count them.
+
+    An encode opens the whole release that ``rulespec_path`` pins: in a corpus
+    checkout with lock files it places every provisions file of every
+    jurisdiction, and stops when one has no source
+    (:class:`axiom_encode.corpus_resolver.LocalCorpusRelease`). This does the
+    same placement first, and with more sources: the signing supervisor gives
+    the encode the runtime's folder as HOME, so the encode finds only files
+    that are already placed or in git, not the local cache or R2 credentials.
+    ``missing`` counts the files that no source has; one stops every unit.
+    ``unreadable`` counts files that differ from the release (the checkout's
+    lock pins other bytes, or a local edit): an encode opens the release
+    without them and stops only when it reads one. ``error`` is set when the
+    release cannot be loaded. The signature is not checked here; the encode
+    checks it.
+    """
+
+    from axiom_encode.corpus_materialize import (
+        corpus_uses_lock_files,
+        load_pinned_release,
+        materialize_release_artifacts,
+        release_sources,
+    )
+    from axiom_encode.toolchain import load_rulespec_corpus_release_pin
+
+    state: dict[str, Any] = {"release": None, "content_sha256": None, "error": None}
+    try:
+        name, content_sha256 = load_rulespec_corpus_release_pin(rulespec_path)
+        state.update(release=name, content_sha256=content_sha256)
+        root, verified = load_pinned_release(corpus_path, name, content_sha256)
+        artifacts = [a for a in verified.artifacts if a.artifact_class == "provisions"]
+        state["provisions"] = len(artifacts)
+        state["uses_locks"] = corpus_uses_lock_files(root)
+        if not state["uses_locks"]:  # git tracks the files; an encode places none
+            return state
+        placed = materialize_release_artifacts(
+            root,
+            artifacts,
+            sources=lambda: release_sources(
+                root, git_commit=verified.git_commit, r2_bucket=verified.r2_bucket
+            ),
+            release_commit=verified.git_commit,
+            note_present=False,
+        )
+    except (ValueError, RuntimeError, OSError) as error:
+        state["error"] = str(error) or type(error).__name__
+        return state
+    state.update(
+        present=len(placed.present),
+        placed=len(placed.materialized),
+        unreadable=len(placed.skipped) + len(placed.modified),
+        missing=len(placed.failed),
+        first_missing=dict(sorted(placed.failed.items())[:3]),
+    )
+    return state
+
+
+def _corpus_release_problems(
+    cfg: KitConfig, probe: Probe, report: dict[str, Any]
+) -> list[str]:
+    """Problems when an encode could not open the pinned corpus release.
+
+    Every encode opens it before the model call, and the queue allows one
+    attempt per unit, so a gap must refuse the start and not use up claims.
+    """
+
+    state = probe.open_corpus()
+    report["corpus_release"] = state
+    if state.get("error"):
+        return [
+            f"the corpus release that {cfg.rulespec_path} pins cannot be opened "
+            f"in {cfg.corpus_path}: {state['error']}"
+        ]
+    missing = state.get("missing")
+    if not missing:
+        return []
+    first = "; ".join(
+        f"{path} ({why})" for path, why in state.get("first_missing", {}).items()
+    )
+    return [
+        f"{missing} of {state.get('provisions')} provisions files of corpus "
+        f"release {state.get('release')} are missing in {cfg.corpus_path}, and no "
+        "source on this machine has them. Every encode opens the whole release, "
+        "all jurisdictions, so every unit would stop. Get the files as "
+        'docs/contributor-encode-queue.md says ("Corpus files"). '
+        f"First: {first}"
+    ]
 
 
 def _checkout_commit_problems(
@@ -793,6 +892,12 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
     ):
         if not path.is_dir():
             problems.append(f"{label} {path} is not a directory")
+    usable = cfg.corpus_path.is_dir() and cfg.rulespec_path.is_dir()
+    usable = usable and probe.free_gb >= cfg.min_free_gb
+    if usable and (state is None or state.get("head") == state.get("origin_main")):
+        problems.extend(_corpus_release_problems(cfg, probe, report))
+    else:  # already refused above; another RuleSpec commit may pin another release
+        report["corpus_release"] = None
     for label, path in (("results_root", cfg.results_root),):
         if _inside_git(path):
             problems.append(f"{label} {path} is inside a git checkout")

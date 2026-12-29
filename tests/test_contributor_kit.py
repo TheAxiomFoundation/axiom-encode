@@ -543,6 +543,13 @@ def probe(**extra) -> kit.Probe:
             "signing_merge": "d" * 40,
             "contains": True,
         },
+        open_corpus=lambda: {
+            "release": "test-release",
+            "error": None,
+            "provisions": 3,
+            "present": 3,
+            "missing": 0,
+        },
     )
     values.update(extra)
     if "declared_version" not in values:
@@ -553,6 +560,56 @@ def probe(**extra) -> kit.Probe:
             )
         )
     return kit.Probe(**values)
+
+
+def test_preflight_refuses_a_corpus_release_that_an_encode_cannot_open(
+    tmp_path: Path,
+) -> None:
+    gap = {
+        "release": "test-release",
+        "error": None,
+        "provisions": 1050,
+        "missing": 690,
+        "first_missing": {"data/corpus/provisions/us-ak/a.jsonl": "git: absent"},
+    }
+    problems, report = kit.preflight(make_cfg(tmp_path), probe(open_corpus=lambda: gap))
+    (problem,) = problems
+    assert "690 of 1050 provisions files" in problem
+    assert "us-ak/a.jsonl (git: absent)" in problem
+    assert report["corpus_release"] == gap
+
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(open_corpus=lambda: {"error": "no release object"})
+    )
+    assert len(problems) == 1 and "no release object" in problems[0]
+
+
+def test_preflight_refuses_when_nothing_opened_the_corpus_release(
+    tmp_path: Path,
+) -> None:
+    ready = probe()
+    ready.open_corpus = kit.Probe.open_corpus  # the field's default
+    problems, _ = kit.preflight(make_cfg(tmp_path), ready)
+    assert len(problems) == 1 and "it was not opened" in problems[0]
+
+
+@pytest.mark.parametrize("case", ["no corpus", "rulespec behind", "disk"])
+def test_preflight_places_no_corpus_file_on_a_machine_it_refuses_anyway(
+    tmp_path: Path, case: str
+) -> None:
+    def never() -> dict:
+        raise AssertionError("the corpus release was opened")
+
+    cfg, extra = make_cfg(tmp_path), {}
+    if case == "no corpus":
+        cfg.corpus_path = tmp_path / "absent"
+    elif case == "rulespec behind":
+        extra["rulespec"] = {**probe().rulespec, "head": "9" * 40}
+    else:
+        extra["free_gb"] = 1.0
+    problems, report = kit.preflight(cfg, probe(open_corpus=never, **extra))
+    assert len(problems) == 1
+    assert report["corpus_release"] is None
 
 
 def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:

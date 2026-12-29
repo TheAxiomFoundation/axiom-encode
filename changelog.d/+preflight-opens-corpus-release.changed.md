@@ -1,0 +1,1 @@
+`contributor preflight` opens the corpus release that `rulespec-us` pins, as every encode does: it places the missing provisions files in the corpus checkout and refuses the start when one has no source or the release object is missing. Before, such a machine passed preflight, claimed units, and every encode stopped before the model call.
