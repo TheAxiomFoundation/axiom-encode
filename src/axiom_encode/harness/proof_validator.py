@@ -52,6 +52,7 @@ from .leaf_paragraph_roman import (
     us_code_unit_chain,
 )
 from .unique_key_yaml import safe_load_unique_keys_with_position
+from .us_code_capital_letters import cites_capital_letter_of_unit
 
 
 @dataclass(frozen=True)
@@ -2941,6 +2942,7 @@ def _proof_excerpt_subsection_scope_issues(
         for in_scope in (
             _leaf_paragraph_roman_excerpt_is_in_scope,
             _us_code_unit_excerpt_is_in_scope,
+            cites_capital_letter_of_unit,
         )
     ):
         return []
