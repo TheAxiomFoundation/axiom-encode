@@ -933,6 +933,34 @@ def test_the_reviewer_context_says_which_defect_blocks():
     assert "Surrounding context" not in GENERALIST_REVIEWER_PROMPT
 
 
+def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
+    """One item's output name must not promise the result of the whole list."""
+
+    items = sc.SurroundingContext(
+        ancestors=(sc.AncestorText(f"{SECTION}/c", (LEAD_TEXT,)),)
+    )
+    block = sc.SurroundingContext(
+        page_blocks=(
+            sc.PageBlock("us-il/manual/x/1/block-2", "", "B", after_unit=True),
+        )
+    )
+    for context in (items, block):
+        encoder = sc.encoder_guidance(context)
+        assert encoder.count("Name each output for what this unit alone decides") == 1
+        reviewer = sc.reviewer_guidance(context)
+        [point] = [x for x in reviewer.splitlines() if x.startswith("- Name of one")]
+        # The shared template calls naming issues non-blocking; this point says
+        # that it decides, and asks for a quote of the other text and a case.
+        assert "ALSO BLOCKING, although naming issues are otherwise" in point
+        assert "a quote of the other text" in point
+        assert "one concrete case" in point
+    assert "naming issues" in GENERALIST_REVIEWER_PROMPT
+    # Nothing beside the unit is shown: no other item to compare the name with.
+    for context in (None, sc.SurroundingContext(unit_heading="Vehicles")):
+        assert "Name each output" not in sc.encoder_guidance(context)
+        assert "Name of one item" not in sc.reviewer_guidance(context)
+
+
 def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch):
     release = _release(tmp_path, _rows())
     unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)

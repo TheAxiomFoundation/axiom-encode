@@ -1,0 +1,1 @@
+When a unit is one item of a list, or one of several paragraphs or blocks that can give the same result, the encoder is told to name each output for the item's own case, and the reviewer refuses a name that includes a case that another shown text covers and for which the module gives false or zero.

@@ -1184,6 +1184,29 @@ def _left_out_note(context: SurroundingContext) -> str:
     return "; ".join(notes)
 
 
+#: An item of a list decides its own case only. A name that states the shared
+#: result turns its "false" into an answer for the cases of the other items.
+_NAME_OF_ONE_ITEM = """\
+- Name each output for what this unit alone decides. Often this unit is one item of
+  a list, or one of several paragraphs or blocks that can each give the same result.
+  Its output is then false for a case that another of them covers, so a name that
+  states the shared result alone gives a wrong answer for that case. Put into the
+  name the words of this unit that set it apart: which payment, person, document or
+  route it is about. Test the name: take a case that another shown item covers and
+  this unit does not, and read the name alone, without the formula. When the name
+  includes that case, it is too broad. Example: under "No deposit is due for:" stand
+  (1) "a hall that a school rents" and (2) "a hall that is rented for one hour". For
+  item (1), `deposit_waived_for_school_rental` is right; `deposit_waived` and
+  `hall_rental_deposit_waived` are too broad.
+  - The words of the text above this unit cannot set it apart; the other items
+    share them.
+  - Set the unit apart from the other shown items; do not list every condition.
+  - A unit that defines a term gives the term as its name. A name that another rule
+    of this prompt tells you to keep or to use stays. A paragraph number does not
+    set a rule name apart.
+"""
+
+
 def encoder_guidance(context: SurroundingContext | None) -> str:
     """The encoder prompt section; empty when there is nothing to say."""
 
@@ -1234,7 +1257,7 @@ unit applies.
 - The unit to encode is still `./source.txt` alone. Do not encode the other
   items, amounts or results that the surrounding context states.
 {use}
-{_REFER_TO_LIMITS}- Each rule still needs its proof excerpt from this unit. When the surrounding
+{_REFER_TO_LIMITS}{_NAME_OF_ONE_ITEM}- Each rule still needs its proof excerpt from this unit. When the surrounding
   context decides the effect of a rule, add one more source proof atom that
   quotes it verbatim, with `corpus_citation_path` set to that {owner}'s path
   below. Never quote it under this unit's own path: that excerpt is refused.
@@ -1288,6 +1311,13 @@ Publisher heading of the source slice: {heading}. It stands over the slice, or o
 - A scope says for whom, where, when or under which program the slice applies: a program, a group of people, a State or an area, a kind of case, a stage of a case, an old or a new process. A subject says what the slice is about: a fact, an item, a document, an action, or a term that the slice defines. When you can read the heading both ways, treat it as a subject and give at most a non-blocking note. A word such as "Application" is a stage only when the page has a heading for another stage.
 - BLOCKING only when your issue gives all three: (1) a quote of the words of the heading that state the condition or the scope; (2) one concrete case outside it to which the RuleSpec gives the slice's effect and no other shown text gives the same effect; (3) that nothing in the RuleSpec carries the condition or the scope: no condition, import or input, and no name, label or entity. Example: the heading "Self-employed applicants" over a deduction that the RuleSpec gives to an employee.
 - NOT blocking: the heading names the subject of the slice ("Vehicles", "Proof of age"), its position in the document or its type of text ("Exceptions", "Procedures", "Part 3"). A case about another fact, item or document is no concrete case for (2). What the citation of the source already says (its State, a manual for one program) needs no other carrier. Do not ask that a name, a label or the summary repeats a word of the heading. An effective date, a revision date or a section number in the heading is by itself no condition (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading.{block}"""
+
+
+#: The general rule calls a naming issue non-blocking. This one gives a wrong
+#: answer: whoever uses the output by its name reads "false" as the whole answer.
+_NAME_OF_ONE_ITEM_QUESTION = """
+- Name of one item. The slice can be one item of a list, or one of several paragraphs or blocks that can each give the same result. ALSO BLOCKING, although naming issues are otherwise non-blocking: an output's name includes a case that another shown item, paragraph or block covers, and the RuleSpec gives false or zero for that case. Read the name as a person who sees the name alone, without the formula, the summary or the citation. Your issue must give (1) the output's name; (2) a quote of the other text that gives the result; (3) one concrete case that this other text covers and the slice does not, with the result by the text and the result by the RuleSpec; and (4) the words of the slice that the name lacks.
+  NOT blocking under this point: the name has words that put the case outside it, also when it leaves out other conditions of the slice; no shown text gives the result in the case; the slice defines a term and the name is that term; the other text changes or limits the slice's result (the points above judge that); or another wording is only clearer. Do not ask for a paragraph number in the name."""
 
 
 def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:
@@ -1360,7 +1390,7 @@ Text beside the source slice that is NOT SHOWN, because it is too long or cannot
 Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
-- For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
+- For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.{_NAME_OF_ONE_ITEM_QUESTION}
 - A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit, or is the name that a module outside the import targets gives to that outcome. When the slice itself cites the paragraph in an exception, a name such as `paragraph_h_applies` or `credit_excepted_as_provided_in_subsection_c` carries it too. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
 {given}{left_out}"""
