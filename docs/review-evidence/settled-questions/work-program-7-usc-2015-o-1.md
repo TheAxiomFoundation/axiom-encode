@@ -1,6 +1,6 @@
 # 7 U.S.C. 2015(o)(1)(C): a program under subsection (d)(4)
 
-Written on 2026-12-29 (UTC) by Claude Opus 5.6, the author of the entry. `reviewer` and `reviewed_at` name the independent reader who approved the entry and the day. Until then they say `pending-owner-review` and null, and the entry isn't shown to anyone.
+Written on 2026-12-29 (UTC) by Claude Opus 5.6, the author of the entry. An independent reader, another session of the same model, checked it on the same day against the points at the end of this page. The reader refused the first wording, because it also answered what the exception at the end of item (C) does. The text below is the corrected one.
 
 **The unit.** `us/statute/7/2015/o/1`, corpus version `2026-07-22-rulespec-title-7-consolidated`. The SHA-256 of its text is `839da5eb79b5e14788f1f9ca14e627951cf2b4c3c01a7e67ef59a99552f20577`. The passage starts at character 375 and has 43 characters: the words of item (C) that name subsection (d)(4). This page doesn't print them. Take the text from the stored row and compare the digest and the place with `scripts/reviewed_reading_digest.py`.
 
@@ -10,7 +10,7 @@ Written on 2026-12-29 (UTC) by Claude Opus 5.6, the author of the entry. `review
 
 **The other reading.** Yes. The words about subsection (d)(4) only give an example of a program that meets the Governor's standards. Then such a program without these standards is no work program.
 
-**Who decided.** The maintainers of the encodings, on 2026-12-29. The publisher has not answered the question. So a module records it with `status: open`, the adopted reading and the other one as its alternative.
+**Who decided.** The owner of the project settled the question for the encodings and approved the words under "Adopted", both on 2026-12-29. The publisher has not answered the question. So a module records it with `status: open`, the adopted reading and the other one as its alternative.
 
 **What speaks for each reading**
 
