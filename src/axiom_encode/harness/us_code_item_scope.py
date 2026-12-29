@@ -48,9 +48,10 @@ def item_that_opens(
     The second value tells whether the excerpt ends on the first line of the item.
 
     The unit prints its list once, from the first label on, without a gap and at one
-    indent. Before the list, no line opens with a label but the unit's own, and no
-    quotation mark is open. The excerpt stands once in the unit and begins where an item begins. Neither
-    the item's first line nor the excerpt holds the next label of the list.
+    indent. Before the list, no line opens with a label but the unit's own. The excerpt
+    stands once in the unit and begins where an item begins. No quotation mark is open
+    at that place. Neither the item's first line nor the excerpt holds the next label
+    of the list.
 
     A list of clauses under an item can hold subclauses (I), (V) and (X). So for these
     letters, the item before must end with a full stop, a semicolon or a comma (then
@@ -73,12 +74,7 @@ def item_that_opens(
     own = corpus_citation_path.rsplit("/", 1)[1]
     if any(line["label"] != own for line in _LINE_LABEL.finditer(before)):
         return None
-    if (
-        _TWO_LABELS_OPEN_A_LINE.search(before)
-        or before.count("“") != before.count("”")
-        or before.count('"') % 2
-        or _SINGLE_QUOTE_OPENS.search(before)
-    ):
+    if _TWO_LABELS_OPEN_A_LINE.search(before):
         return None
     excerpt = r"\s+".join(map(re.escape, evidence_text.split()))
     places = [match.span() for match in re.finditer(excerpt, text)]
@@ -87,6 +83,13 @@ def item_that_opens(
         return None
     start, end = places[0]
     at = starts.index(start)
+    until_item = text[:start]
+    if (
+        until_item.count("“") != until_item.count("”")
+        or until_item.count('"') % 2
+        or _SINGLE_QUOTE_OPENS.search(until_item)
+    ):
+        return None
     line_end = text.find("\n", start) if "\n" in text[start:] else len(text)
     following = labels[at + 1 : at + 2]
     if any(f"({label})" in text[start : max(line_end, end)] for label in following):
