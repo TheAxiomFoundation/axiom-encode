@@ -151,3 +151,8 @@
 /src/axiom_encode/harness/data/reviewed_date_readings.jsonl @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/harness/reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
+# Reviewed context pages: each entry adds a page of the release to the input of the
+# encoder and the reviewer (docs/reviewed-readings.md).
+/src/axiom_encode/harness/data/reviewed_context_pages.jsonl @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/harness/reviewed_context_pages.py @PavelMakarchuk @MaxGhenis
+/tests/test_reviewed_context_pages.py @PavelMakarchuk @MaxGhenis

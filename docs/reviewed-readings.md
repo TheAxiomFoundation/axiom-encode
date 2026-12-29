@@ -247,6 +247,37 @@ the text make no other text. A unit without an entry has no such block in its pr
 The answers come back as issues of the review; no code reads them for a point. The four
 reviewers of `validate` get no source excerpt of their own and no entries.
 
+## Reviewed context pages
+
+A unit's limit can stand on another page of the release that no rule for the text around a
+unit finds, for example in another part of the manual. An entry in
+`src/axiom_encode/harness/data/reviewed_context_pages.jsonl` names that page for one unit. The
+encoder and every review of the unit then get the page's row, whole, after the other text that
+can limit the unit, under the same instructions. The entry holds no source text and settles no
+demand of any check. A unit without an entry keeps its input, byte for byte.
+
+| Field | Meaning |
+|---|---|
+| `citation_path`, `source_text_sha256` | The corpus path of the unit and the digest of its text, without outer whitespace and with `\n` line ends. |
+| `page_citation_path`, `page_text_sha256` | The same two for the page. It belongs to the jurisdiction of the unit, and neither path contains the other. |
+| `physical_start`, `length` | The place of the words of the limit in the page's text, in characters. They tell the next reviewer what to look for. The prompts give the whole page and do not point at the words. |
+| `reason` | How those words limit the unit. No prompt shows it. |
+| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above. |
+
+`scripts/reviewed_reading_digest.py` prints digests and places. It keeps `\r\n`, so give it a
+copy with `\n` line ends. Name the smallest row that states the limit: all pages of one unit
+together have at most 20,000 characters.
+
+A changed text stops the encode and the review, with the name of the page. This is stricter
+than the other lists, which show nothing then: a module written without the page could lose the
+limit in silence. A list that cannot be read stops every encode for the same reason. A reviewer
+reads both texts again and renews the entry. A pending entry adds nothing. An entry about an
+amount that only another page states does not help: no check accepts an amount because the page
+is given.
+
+Add an entry only when two readers find that the words limit the unit. Run
+`uv run pytest tests/test_reviewed_context_pages.py` before you accept a review.
+
 ## Numbers that only name something
 
 A `no_amount` entry quotes the exact clause, including any square brackets.

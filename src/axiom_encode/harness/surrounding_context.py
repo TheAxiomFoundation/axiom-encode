@@ -71,6 +71,10 @@ A unit of a manual with printed page numbers gets more pages: whole pages, in th
 order of ``subject_pages``, while all given pages stay within
 ``SUBJECT_TEXT_LIMIT``. A page that does not fit is named with its heading.
 
+A reviewed entry can name one more page of the release for a unit
+(``reviewed_context_pages``). Its row is given whole, after the other text that can
+limit the unit. A changed text of the unit or of the page stops the run.
+
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
 excerpt. A proof atom may quote it only under the citation path that prints
@@ -116,6 +120,7 @@ from axiom_encode.corpus_resolver import (
 )
 from axiom_encode.generalist_review_chunks import quoted_block
 
+from . import reviewed_context_pages
 from .limiting_text import GROUP_NAMES, SUBJECT, limiting_groups, subject_pages
 
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
@@ -264,6 +269,8 @@ class SurroundingContext:
     incomplete: IncompleteContext | None = None
     limiting: tuple[LimitingText, ...] = ()
     left_out: tuple[LeftOutText, ...] = ()
+    #: The pages that a reviewed entry names. Their text stands in the parts above.
+    reviewed_pages: tuple[str, ...] = ()
     #: The unit's own publisher heading as the encoder input shows it. Only a
     #: review has it; empty otherwise.
     unit_heading: str = ""
@@ -345,6 +352,8 @@ class SurroundingContext:
                 }
                 for item in self.limiting
             ]
+        if self.reviewed_pages:
+            payload["reviewed_context_pages"] = list(self.reviewed_pages)
         if self.left_out:
             payload["left_out"] = [
                 {
@@ -1079,6 +1088,78 @@ def surrounding_context(
 
     if citation_path is None:
         return SurroundingContext()
+    entries = reviewed_context_pages.on_path(citation_path)
+    context = _text_by_position(citation_path, release)
+    if not entries:
+        return context
+    return _with_reviewed_pages(citation_path, entries, release, context)
+
+
+def _with_reviewed_pages(
+    citation_path: str,
+    entries: Sequence[Mapping[str, object]],
+    release: LocalCorpusRelease,
+    context: SurroundingContext,
+) -> SurroundingContext:
+    """``context`` with the pages that reviewed entries name for the unit."""
+
+    wanted = {citation_path, *(str(row["page_citation_path"]) for row in entries)}
+    rows = {
+        row.row.citation_path: row
+        for jurisdiction, document_class in sorted(
+            {tuple(path.split("/")[:2]) for path in wanted}
+        )
+        for row in iter_active_local_corpus_rows(
+            release, jurisdiction=jurisdiction, document_class=document_class
+        )
+        if row.row.citation_path in wanted
+    }
+    pages = reviewed_context_pages.checked_pages(
+        citation_path, entries, {path: row.body for path, row in rows.items()}
+    )
+    if context.incomplete:
+        # The encode stops before any model call, whatever the entry says.
+        return context
+    limiting = list(context.limiting)
+    for page in pages:
+        whole = [
+            *(block.citation_path for block in context.page_blocks),
+            *(item.citation_path for item in limiting if item.body_sha256),
+        ]
+        if any(f"{page}/".startswith(f"{outer}/") for outer in whole):
+            continue
+        item, _reasons = _limiting_text(page, True, rows)
+        assert item is not None  # ``checked_pages`` refuses a page without text.
+        limiting = [
+            other
+            for other in limiting
+            if not f"{other.citation_path}/".startswith(f"{page}/")
+        ] + [item]
+    left_out = [
+        replace(
+            item,
+            citation_paths=tuple(p for p in item.citation_paths if p not in pages),
+            headings=tuple(
+                title
+                for path, title in zip(item.citation_paths, item.headings)
+                if path not in pages
+            ),
+        )
+        for item in context.left_out
+    ]
+    return replace(
+        context,
+        limiting=tuple(limiting),
+        left_out=tuple(item for item in left_out if item.citation_paths),
+        reviewed_pages=pages,
+    )
+
+
+def _text_by_position(
+    citation_path: str, release: LocalCorpusRelease
+) -> SurroundingContext:
+    """The text around one unit that position and printed references select."""
+
     parents = parent_citation_paths(citation_path)
     if parents:
         top, build = parents[-1], ancestor_texts
