@@ -26426,14 +26426,42 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
-# Names of programs and of one kind of office that contain a unit noun but name no
-# unit. Illinois calls its local office a Family Community Resource Center.
+# Program names that contain a unit noun but name no unit.
 _UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
     r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
-    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b"
-    r"|\bfamily\s+(?:and\s+)?community\s+resource\s+centers?\b",
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
     flags=re.IGNORECASE,
 )
+# The proper name of an office that opens with "Family", such as a Family Support
+# Division: on one line, "Family", one to four more words and an office noun, each
+# with a capital letter.
+_FAMILY_OFFICE_NAME_PATTERN = re.compile(
+    r"\b(?P<unit>Family)(?:[ \t]+(?:and[ \t]+)?[A-Z][a-z]+){1,4}[ \t]+"
+    r"(?:Centers?|Offices?|Divisions?|Departments?|Bureaus?|Agency|Agencies"
+    r"|Administration)\b"
+)
+
+
+def _mask_family_in_office_names(text: str) -> str:
+    """Hide the word "Family" that opens the proper name of an office.
+
+    Capital letters mark a name only where the text around it has none. So most of
+    the other words of four or more letters on the line must begin with a small
+    letter, which a heading in title case doesn't pass.
+    """
+
+    def hide(match: re.Match[str]) -> str:
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", match.end())
+        line_end = len(text) if line_end < 0 else line_end
+        rest = _FAMILY_OFFICE_NAME_PATTERN.sub(" ", text[line_start:line_end])
+        words = re.findall(r"\b[A-Za-z][a-z]{3,}\b", rest)
+        small = sum(word[0].islower() for word in words)
+        if 2 * small <= len(words):
+            return match.group(0)
+        return " " * len(match["unit"]) + match.group(0)[len(match["unit"]) :]
+
+    return _FAMILY_OFFICE_NAME_PATTERN.sub(hide, text)
 
 
 def _mask_household_filing_statuses(text: str) -> str:
@@ -26443,7 +26471,10 @@ def _mask_household_filing_statuses(text: str) -> str:
     """
     blank = lambda match: " " * len(match.group(0))  # noqa: E731
     return _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(
-        blank, _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(blank, text)
+        blank,
+        _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(
+            blank, _mask_family_in_office_names(text)
+        ),
     )
 
 

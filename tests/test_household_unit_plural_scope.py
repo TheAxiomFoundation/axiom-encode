@@ -231,7 +231,9 @@ OFFICE_NAMES = [
     "Family Community Resource Center",
     "Family Community Resource Centers",
     "Family and Community Resource Center",
-    "Family Community\nResource Center",
+    # The rule reads the form and holds no name.
+    "Family Support Division",
+    "Family Well Being Office",
 ]
 
 
@@ -254,6 +256,17 @@ def test_an_office_name_is_not_the_family_unit(office):
         # Other names and the unit itself keep the old reading.
         "A family in the community is eligible for the resource center.",
         "Each family is eligible for the community resource.",
+        "The family community resource center staff is eligible.",
+        # A name in the same sentence as a real family test, before and after it.
+        "The Family Support Division finds that the family is eligible.",
+        "If the family moves, the Family Support Division finds it eligible.",
+        # Title case, where capital letters mark no name.
+        "The Family Between Local Offices Is Eligible",
+        "When the Family Contacts Another Office It Is Eligible",
+        # A break in the run of capital letters, a line break and no word between.
+        "The Family must tell the Local Office to be eligible.",
+        "A Family\nCommunity Office staff member says the family is eligible.",
+        "The Family Office is eligible when it reports the income.",
     ],
 )
 @pytest.mark.parametrize("entity", ["Person", "Household"])
