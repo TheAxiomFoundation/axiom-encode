@@ -28,6 +28,8 @@ _LINE_BREAK = re.compile(r"\r\n|[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 _LINE_LABEL = re.compile(r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=\s)")
 _CLAUSE_LABEL = re.compile(r"\([ivx]+\)")
 _LONGER_NUMERAL = re.compile(r"\([IVX]{2,}\)")
+_TWO_LABELS_OPEN_A_LINE = re.compile(r"(?m)^[ \t]*\([A-Za-z0-9]+\)\(")
+_ITEM_ENDS = re.compile(r"[.;,][)\]”]*(?:\s+(?:and|or))?\s*\Z")
 _SINGLE_QUOTE_OPENS = re.compile(r"‘|(?<!\w)'(?=\w)")
 
 
@@ -46,13 +48,14 @@ def item_that_opens(
     The second value tells whether the excerpt ends on the first line of the item.
 
     The unit prints its list once, from the first label on, without a gap and at one
-    indent. Before the list stands no label but the unit's own, and no open quotation
-    mark. The excerpt stands once in the unit and begins where an item begins. Neither
+    indent. Before the list, no line opens with a label but the unit's own, and no
+    quotation mark is open. The excerpt stands once in the unit and begins where an item begins. Neither
     the item's first line nor the excerpt holds the next label of the list.
 
     A list of clauses under an item can hold subclauses (I), (V) and (X). So for these
-    letters, no clause label may stand between the start of the item before and the
-    item, and the unit may hold no longer numeral such as (II) at any place.
+    letters, the item before must end with a full stop, a semicolon or a comma (then
+    perhaps "and" or "or"). It may hold no clause label, and the unit may hold no
+    longer numeral such as (II) at any place.
     """
 
     labels = _labels_under(corpus_citation_path)
@@ -71,7 +74,8 @@ def item_that_opens(
     if any(line["label"] != own for line in _LINE_LABEL.finditer(before)):
         return None
     if (
-        before.count("“") != before.count("”")
+        _TWO_LABELS_OPEN_A_LINE.search(before)
+        or before.count("“") != before.count("”")
         or before.count('"') % 2
         or _SINGLE_QUOTE_OPENS.search(before)
     ):
@@ -93,6 +97,7 @@ def item_that_opens(
         and (
             _CLAUSE_LABEL.search(text, items[at - 1].start(), items[at].start())
             or _LONGER_NUMERAL.search(text)
+            or not _ITEM_ENDS.search(text[: items[at].start()])
         )
     ):
         return None
@@ -111,14 +116,12 @@ def item_that_the_source_leaves_out(
     A source that `read_unit_source_label` can't read in full says nothing here.
     """
 
-    if not evidence_text.strip():
-        return None
     opened = item_that_opens(source_text, evidence_text, corpus_citation_path)
     if opened is None:
         return None
     item = opened[0]
     cited = read_unit_source_label(rule_source, corpus_citation_path)
-    if cited is None or cited.remarks or not cited.paths:
+    if cited is None or cited.remarks:
         return None
     if any(not path or path[0] == item.lower() for path in cited.paths):
         return None

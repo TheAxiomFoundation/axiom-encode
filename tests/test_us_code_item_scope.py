@@ -89,6 +89,7 @@ def test_a_source_that_is_no_plain_citation_of_the_unit_says_nothing(source):
         printed("ABC") + "\n\n" + printed("AB").replace("item", "new item"),
         printed("ABCD").replace("(C)", "  (C)"),
         printed("ABCD", "(1) one;\n\n(2) two:"),
+        printed("ABCD", "(3)(A) one; and"),
         printed("ABCD", "It reads: “It is one of these:"),
         printed("ABCD", 'It reads: "It is one of these:'),
         printed("ABCD", "It reads: ‘It is one of the State’s:"),
@@ -106,6 +107,35 @@ def test_one_item_is_no_list():
     address, base = PARAGRAPH
     assert left_out("A", f"{base}(C)", text=printed("A"), unit=address) is None
     assert left_out("A", f"{base}(C)", text=printed("AB"), unit=address) == "A"
+
+
+@pytest.mark.parametrize(
+    "opening", ["It is one of the State's or States' items:", "“It” is one of these:"]
+)
+def test_an_apostrophe_and_a_closed_quotation_are_no_open_quotation(opening):
+    address, base = PARAGRAPH
+    text = printed("ABCD", opening)
+    assert left_out("B", f"{base}(C)", text=text, unit=address) == "B"
+
+
+@pytest.mark.parametrize("quote", [" ", "\n"])
+def test_an_empty_quote_says_nothing(quote):
+    address, base = PARAGRAPH
+    source = f"{base}(C)"
+    assert (
+        left_out("B", source, text=printed("ABCD"), unit=address, quote=quote) is None
+    )
+
+
+@pytest.mark.parametrize(
+    "end", [".", ";", ",", "; and", ", or", " (a part).", " [x.]."]
+)
+def test_the_item_before_a_letter_that_is_a_numeral_too_ends_plainly(end):
+    address, base = PARAGRAPH
+    text = printed("ABCDEFGHI").replace(
+        "item H of the list;", f"item H of the list{end}"
+    )
+    assert left_out("I", f"{base}(H)", text=text, unit=address) == "I"
 
 
 def test_the_own_number_of_the_unit_may_stand_before_the_list():
@@ -129,7 +159,10 @@ def test_a_quote_that_opens_inside_an_item_says_nothing():
         ("in a case where (i) the State agrees:", ""),
         ("either:", "(II) another;"),
         ("either:", "or (II) another."),
-        ("either (I) or (II):", ""),
+        ("either (I) or (II);", ""),
+        ("either:", ""),
+        ("in this case—", ""),
+        ("the parts and", ""),
     ],
 )
 def test_a_subclause_is_not_the_next_letter(letter, before, after):
