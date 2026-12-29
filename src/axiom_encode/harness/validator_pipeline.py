@@ -38323,6 +38323,9 @@ class _DelegatedPolicySettingTarget:
     label: str
     target: str
     rule_name_patterns: tuple[str, ...]
+    delegation: str = (
+        "us:regulations/7-cfr/273/9#snap_state_standard_utility_allowance_delegation"
+    )
 
 
 _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS = (
@@ -38788,10 +38791,118 @@ def find_source_relation_issues(
     return issues
 
 
+CHECK_DELEGATED_SETTING_PLACE = declare_check(
+    "rulespec:source-relation/delegated-setting-place",
+    title="A State's utility allowance names one place and that place's delegation record",
+    requires="A State file sets each kind of utility allowance at one federal place and names the delegation record of that place.",
+    why="Each federal file reads only its own place. The delegation record has to come from the same file and the same kind.",
+    fix="Set one place for each kind. Under source_relation.basis.delegation name the delegation record that stands in the same federal file for the same kind.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/validator_pipeline.py:find_delegated_policy_setting_issues",
+)
+
+
+def _snap_paragraph_settings(
+    policy_repo_path: Path | None,
+) -> dict[str, _DelegatedPolicySettingTarget]:
+    """Map each older place to its executable paragraph (F) counterpart."""
+    if policy_repo_path is None:
+        return {}
+    paragraph = "us:regulations/7-cfr/273/9/d/6/iii/F"
+    ref = _parse_rulespec_target(paragraph)
+    if ref is None:
+        return {}
+    path = _resolve_rulespec_target_file(ref, policy_repo_path)
+    if path is None:
+        return {}
+    payload = _rulespec_payload_from_file(path)
+    rules = payload.get("rules") if payload else None
+    if not isinstance(rules, list):
+        return {}
+    names = {
+        _rulespec_rule_name(rule)
+        for rule in rules
+        if _is_executable_rulespec_rule(rule)
+    }
+    settings = {}
+    for older in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS:
+        symbol = older.target.split("#")[1]
+        if symbol in names:
+            target = f"{paragraph}#{symbol}"
+            settings[older.target] = dataclass_replace(
+                older, target=target, delegation=f"{target}_delegation"
+            )
+    return settings
+
+
+def _check_utility_allowance_places(
+    rules: list[Any],
+    older: _DelegatedPolicySettingTarget,
+    newer: _DelegatedPolicySettingTarget,
+    issues: list[str],
+) -> bool:
+    """Report delegation conflicts and return whether either place is set."""
+    places = {place.target: place for place in (older, newer)}
+    used = set()
+    for rule in rules:
+        if (
+            not isinstance(rule, dict)
+            or str(rule.get("kind")).lower() != "source_relation"
+        ):
+            continue
+        relation = rule.get("source_relation")
+        if (
+            not isinstance(relation, dict)
+            or str(relation.get("type")).strip().lower() != "sets"
+        ):
+            continue
+        target = _normalize_relation_target(relation.get("target"))
+        if target not in places:
+            continue
+        used.add(target)
+        basis = relation.get("basis")
+        given = (
+            _normalize_relation_target(basis.get("delegation"))
+            if isinstance(basis, dict)
+            else None
+        )
+        right = places[target].delegation
+        if given and given != right:
+            name = _rulespec_rule_name(rule)
+            issues.append(
+                ValidationIssue(
+                    "[rulespec:source-relation] Delegated policy setting wrong delegation record: "
+                    f"`{name}` sets `{target}`. The delegation record of this place is "
+                    f"`{right}`; the State file names `{given}`.",
+                    check=CHECK_DELEGATED_SETTING_PLACE,
+                    subject=IssueSubject(
+                        rule=name, field="source_relation.basis.delegation"
+                    ),
+                    expected=right,
+                    found=given,
+                )
+            )
+    if len(used) == 2:
+        issues.append(
+            ValidationIssue(
+                "[rulespec:source-relation] Delegated policy setting sets two places: "
+                f"the SNAP {older.label} is set at `{newer.target}` "
+                f"and at `{older.target}`. Set one of them.",
+                check=CHECK_DELEGATED_SETTING_PLACE,
+                subject=IssueSubject(rule=newer.target, field="source_relation.target"),
+                expected="one place",
+                found=sorted(used),
+            )
+        )
+    return bool(used)
+
+
 def find_delegated_policy_setting_issues(
     content: str,
     *,
     rules_file: Path | None = None,
+    policy_repo_path: Path | None = None,
 ) -> list[str]:
     """Require downstream state settings to use the canonical delegated hook."""
     payload = _rulespec_payload(content)
@@ -38804,7 +38915,13 @@ def find_delegated_policy_setting_issues(
         return []
 
     issues: list[str] = []
+    paragraph_settings = _snap_paragraph_settings(policy_repo_path)
     for setting_target in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS:
+        newer = paragraph_settings.get(setting_target.target)
+        if newer:
+            if _check_utility_allowance_places(rules, setting_target, newer, issues):
+                continue
+            setting_target = newer
         local_rule_names = _matching_delegated_setting_rule_names(
             rules,
             setting_target.rule_name_patterns,
@@ -44221,7 +44338,9 @@ class ValidatorPipeline:
             )
         )
         issues.extend(
-            find_delegated_policy_setting_issues(content, rules_file=rules_file)
+            find_delegated_policy_setting_issues(
+                content, rules_file=rules_file, policy_repo_path=self.policy_repo_path
+            )
         )
         issues.extend(
             find_rule_name_path_suffix_issues(

@@ -3095,6 +3095,16 @@ rule belongs to each amount. A computation can read another local parameter
 while the record names a correct copy. Swapped limits can pass if their
 records also swap targets. A later upstream change triggers no recheck.
 
+## SNAP utility allowance places
+
+For each kind (`standard`, `limited`, `individual`), a State file sets
+`snap_<kind>_utility_allowance_state_option` in one of two federal files.
+In `us:regulations/7-cfr/273/9` all three kinds share
+`snap_state_standard_utility_allowance_delegation`. In
+`us:regulations/7-cfr/273/9/d/6/iii/F` each kind uses its own
+`snap_<kind>_utility_allowance_state_option_delegation` from that file.
+The newer place counts only when the checkout has its executable rule.
+
 ## Requirement marks
 
 A page can state a requirement: "A household must live in the State in which it

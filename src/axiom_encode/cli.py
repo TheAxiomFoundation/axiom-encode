@@ -414,6 +414,7 @@ from .harness.validator_pipeline import (
     _candidate_upstream_rulespec_roots,
     _canonical_rulespec_compile_path,
     _canonical_rulespec_target,
+    _DelegatedPolicySettingTarget,
     _extract_import_items_from_content,
     _extract_source_verification_text,
     _filing_status_rule_source_context,
@@ -442,6 +443,7 @@ from .harness.validator_pipeline import (
     _rulespec_rule_formula_rule_records,
     _rulespec_target_is_descendant_of,
     _safe_load_unique_keys,
+    _snap_paragraph_settings,
     _symlink_audit_memo_scope,
     _table_row_id_keys,
     extract_embedded_source_text,
@@ -54991,7 +54993,10 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
     issues: list[str],
 ) -> list[str]:
     """Insert canonical state `sets` edges for generated delegated settings."""
-    if not any(_issue_mentions_delegated_policy_setting(issue) for issue in issues):
+    if not any(
+        _issue_mentions_delegated_policy_setting(issue, policy_repo_path)
+        for issue in issues
+    ):
         return []
     try:
         relative_output = _relative_generated_output_path(
@@ -55018,8 +55023,9 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
         relative_output,
         policy_repo_path=policy_repo_path,
     )
+    paragraph_settings = _snap_paragraph_settings(policy_repo_path)
     resolved_setting_targets = _resolved_executable_delegated_setting_targets(
-        _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
+        (*_SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS, *paragraph_settings.values()),
         current_payload=payload,
         current_rules_file=rules_file,
         policy_repo_path=policy_repo_path,
@@ -55055,6 +55061,7 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
             target_anchor=target_anchor,
             existing_names=existing_names,
             resolvable_targets=set(resolved_setting_targets),
+            paragraph_settings=paragraph_settings,
         )
     )
     if retargeted_wrappers:
@@ -55065,6 +55072,13 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
                 existing_names.add(wrapper_name)
     repaired.extend(retargeted_relations)
     for setting_target in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS:
+        newer = paragraph_settings.get(setting_target.target)
+        if (
+            newer
+            and _generated_source_relation_for_target(rules, setting_target.target)
+            is None
+        ):
+            setting_target = newer
         normalized_setting_target = _normalize_source_relation_target_ref(
             setting_target.target
         )
@@ -55139,7 +55153,7 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
                 "authority": "state",
                 "value": f"{target_anchor}#{value_name}",
                 "basis": {
-                    "delegation": "us:regulations/7-cfr/273/9#snap_state_standard_utility_allowance_delegation",
+                    "delegation": setting_target.delegation,
                 },
             },
         }
@@ -55190,8 +55204,12 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
     return repaired
 
 
-def _issue_mentions_delegated_policy_setting(issue: str) -> bool:
+def _issue_mentions_delegated_policy_setting(
+    issue: str, policy_repo_path: Path | None = None
+) -> bool:
     if "Delegated policy setting missing source_relation" in issue:
+        return True
+    if "Delegated policy setting wrong delegation record" in issue:
         return True
     if "Delegated policy setting wrong source_relation target" in issue:
         return True
@@ -55203,6 +55221,12 @@ def _issue_mentions_delegated_policy_setting(issue: str) -> bool:
         return True
     if "RuleSpec source relation" not in issue:
         return False
+    for older in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS:
+        paragraph_target = older.target.replace("#", "/d/6/iii/F#")
+        if paragraph_target in issue and older.target in _snap_paragraph_settings(
+            policy_repo_path
+        ):
+            return True
     return (
         any(
             setting_target.target in issue
@@ -55568,13 +55592,19 @@ def _repair_delegated_setting_relation_targets(
     policy_repo_path: Path | None,
     target_anchor: str,
     existing_names: set[str],
+    paragraph_settings: dict[str, _DelegatedPolicySettingTarget],
     resolvable_targets: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Retarget generated SNAP utility `sets` relations to canonical hooks."""
-    canonical_targets = {
-        _normalize_source_relation_target_ref(setting_target.target)
-        for setting_target in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS
+    older_targets = {place.target for place in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS}
+    delegations = {
+        place.target: place.delegation
+        for place in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS
+        if place.target in paragraph_settings
     }
+    delegations.update(
+        (place.target, place.delegation) for place in paragraph_settings.values()
+    )
     wrapper_additions: list[dict[str, Any]] = []
     repaired: list[str] = []
     for rule in rules:
@@ -55590,7 +55620,17 @@ def _repair_delegated_setting_relation_targets(
         target_ref = _normalize_source_relation_target_ref(
             source_relation.get("target")
         )
-        if not target_ref or target_ref in canonical_targets:
+        if not target_ref:
+            continue
+        if target_ref in delegations:
+            basis = source_relation.get("basis")
+            if isinstance(basis, dict):
+                given = _normalize_source_relation_target_ref(basis.get("delegation"))
+                if given and given != delegations[target_ref]:
+                    basis["delegation"] = delegations[target_ref]
+                    repaired.append(str(rule.get("name") or target_ref))
+            continue
+        if target_ref in older_targets:
             continue
         value_ref = str(source_relation.get("value") or "").strip()
         if not value_ref:
@@ -55607,6 +55647,13 @@ def _repair_delegated_setting_relation_targets(
         setting_target = _delegated_setting_target_for_value_name(value_name)
         if setting_target is None:
             continue
+        newer = paragraph_settings.get(setting_target.target)
+        if (
+            newer
+            and _generated_source_relation_for_target(rules, setting_target.target)
+            is None
+        ):
+            setting_target = newer
         normalized_setting_target = _normalize_source_relation_target_ref(
             setting_target.target
         )
@@ -55648,10 +55695,7 @@ def _repair_delegated_setting_relation_targets(
         if not isinstance(basis, dict):
             basis = {}
             source_relation["basis"] = basis
-        basis["delegation"] = (
-            "us:regulations/7-cfr/273/9#"
-            "snap_state_standard_utility_allowance_delegation"
-        )
+        basis["delegation"] = setting_target.delegation
         relation_name = str(rule.get("name") or f"sets_{relation_stem}").strip()
         if relation_name:
             repaired.append(relation_name)

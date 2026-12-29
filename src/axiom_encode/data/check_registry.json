@@ -2420,6 +2420,18 @@
     {
       "category": "rulespec:source-relation",
       "cause": "encoder_output",
+      "fix": "Set one place for each kind. Under source_relation.basis.delegation name the delegation record that stands in the same federal file for the same kind.",
+      "gate": "ci",
+      "id": "rulespec:source-relation/delegated-setting-place",
+      "requires": "A State file sets each kind of utility allowance at one federal place and names the delegation record of that place.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_delegated_policy_setting_issues",
+      "title": "A State's utility allowance names one place and that place's delegation record",
+      "why": "Each federal file reads only its own place. The delegation record has to come from the same file and the same kind."
+    },
+    {
+      "category": "rulespec:source-relation",
+      "cause": "encoder_output",
       "fix": "Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
       "gate": "ci",
       "id": "rulespec:source-relation/named-parameter-differs",
