@@ -48,6 +48,11 @@ _ITEM = re.compile(
     rf"(?P<including>including\s+)?(?:paragraphs?\s+)?(?P<chain>(?:{_LABEL})+)"
 )
 _ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|last|final)"
+_NO_REFERENCE = "".join(
+    rf"(?<!{no_determiner}{word}\s)"
+    for no_determiner in [r"(?<!\bthis\s)(?<!\bthat\s)(?<!\beach\s)(?<!\bthe\s)"]
+    for word in ("paragraph", "paragraphs")
+)
 # Words for a part of the provision before them.
 _PART = re.compile(
     rf"(?:(?:the\s+)?{_ORDINAL}(?:(?:,\s*(?:and\s+)?|\s+and\s+){_ORDINAL})*\s+sentences?"
@@ -237,12 +242,13 @@ class _Reading:
         """Tell whether an item with this label can begin unseen from start to end.
 
         The outline sees no item after "or" or a comma. The label in "paragraph (ii)"
-        and in "(ii) of this section" begins no item.
+        and in "(ii) of this section" begins no item. In "under this paragraph (ii)"
+        it can begin one.
         """
 
         plain = re.compile(
-            r"(?<![\w)])(?<!paragraph\s)(?<!paragraphs\s)"
-            rf"\({label}\)(?!(?:{_LABEL})*\s+of\s+this\s+section\b)"
+            rf"(?<![\w)]){_NO_REFERENCE}\({label}\)"
+            rf"(?!(?:{_LABEL})*\s+of\s+this\s+section\b)"
         )
         return any(
             match.start() not in self.read
@@ -255,18 +261,23 @@ class _Reading:
         If "(1) old; or (2) new;" stands in one line and "(3) lent." in the next one,
         the outline can take (3) for a paragraph far above, with all that comes after
         it. So the lists of the item and of each level above it are read from their
-        first item on.
+        first item on, and the list that the unit stands in from the unit on.
         """
 
-        for depth in range(len(self.unit), len(item)):
-            order, above = _LEVELS[depth], item[:depth]
-            if item[depth] not in order:
+        for depth in range(max(len(self.unit) - 1, 0), len(item)):
+            order, above, label = _LEVELS[depth], item[:depth], item[depth]
+            if label not in order:
                 return True
-            labels = order[: order.index(item[depth]) + 1]
-            begins = [self.begins.get((*above, label)) for label in labels]
+            holds_the_unit = depth < len(self.unit) and above == self.unit[:-1]
+            first = order.index(self.unit[-1]) if holds_the_unit else 0
+            labels = order[first : order.index(label) + 1]
+            begins = [self.begins.get((*above, one)) for one in labels]
+            if holds_the_unit:
+                # The text begins with the unit, also if its label isn't printed.
+                begins[:1] = [0]
             if None in begins or any(
-                self.prints_unread(label, start, end)
-                for label, start, end in zip(labels, begins, begins[1:], strict=False)
+                self.prints_unread(one, start, end)
+                for one, start, end in zip(labels, begins, begins[1:], strict=False)
             ):
                 return True
         return False

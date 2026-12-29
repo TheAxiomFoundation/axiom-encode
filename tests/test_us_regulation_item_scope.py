@@ -400,6 +400,50 @@ def test_an_unseen_list_hides_all_that_comes_after_it():
         assert left_out(quote, f"{CITE}(c)(2)(i)(A)", text=text) == item
 
 
+@pytest.mark.parametrize(
+    ("unit", "lines", "quote", "tail"),
+    [
+        # (iii) can stand under (1), or be the clause after the unit (ii).
+        (
+            "/c/1/ii",
+            ["(ii) Costs:", "(A) a car:", "(1) rent:", "(i) old, or (ii) new;"],
+            "(iii) lent.",
+            "(c)(1)(ii)(A)(1)",
+        ),
+        # (3) can stand under (A), or be the paragraph after the unit (2).
+        (
+            "/c/2",
+            ["(2) Costs:", "(i) rent:", "(A) a car:", "(1) old, or (2) new;"],
+            "(3) lent.",
+            "(c)(2)(i)(A)",
+        ),
+    ],
+)
+def test_a_list_inside_a_line_can_go_on_after_the_unit(unit, lines, quote, tail):
+    where = {"text": printed(*lines, quote), "unit": SECTION + unit}
+    assert left_out(quote, CITE + tail, **where) is None
+
+
+def test_a_whole_section_can_be_the_unit():
+    where = {"text": printed("(a) Pay.", "(b) Tips."), "unit": SECTION}
+    assert left_out("(b) Tips.", f"{CITE}(a)", **where) == "b"
+    assert left_out("(b) Tips.", CITE, **where) is None
+
+
+def test_the_paragraph_after_the_unit_is_left_out():
+    for first in ("(b) Income:", "Income:"):
+        text = printed(first, "(1) pay;", "(2) tips.", "(c) Costs:", "(1) rent.")
+        where = {"text": text, "unit": f"{SECTION}/b"}
+        assert left_out("(c) Costs:", f"{CITE}(b)(1)", **where) == "c"
+        assert left_out("(1) rent.", f"{CITE}(b)(1)", **where) == "1"
+    lines = ("(1) Costs, not (1):", "(i) rent;", "(ii) gas.", "(d) Tips:", "(1) pay;")
+    where = {"text": printed(*lines, "(2) x;", "(3) y."), "unit": f"{SECTION}/c/1"}
+    assert left_out("(3) y.", f"{CITE}(c)(1)(i)", **where) == "3"
+    text = printed("(b) Income under (c) or (b):", "(1) pay;", "(2) tips.")
+    where = {"text": text, "unit": f"{SECTION}/b"}
+    assert left_out("(2) tips.", f"{CITE}(b)(1)", **where) == "2"
+
+
 def test_a_reference_to_the_label_before_hides_no_list():
     for words, item in [
         ("see paragraph (2).", "3"),
@@ -408,6 +452,11 @@ def test_a_reference_to_the_label_before_hides_no_list():
         ("see (2)(i) of this section.", "3"),
         ("see (c)(2).", "3"),
         ("see 9.9(2).", "3"),
+        ("as in this paragraph (2).", None),
+        ("as in that paragraph (2).", None),
+        ("as in each paragraph (2).", None),
+        ("as in the paragraph (2).", None),
+        ("as in these paragraphs, (2).", None),
         ("see (2).", None),
         ("see (2)(i).", None),
     ]:
