@@ -1187,23 +1187,23 @@ def _left_out_note(context: SurroundingContext) -> str:
 #: An item of a list decides its own case only. A name that states the shared
 #: result turns its "false" into an answer for the cases of the other items.
 _NAME_OF_ONE_ITEM = """\
-- Name each output for what this unit alone decides. Often this unit is one item of
-  a list, or one of several paragraphs or blocks that can each give the same result.
-  Its output is then false for a case that another of them covers, so a name that
-  states the shared result alone gives a wrong answer for that case. Put into the
-  name the words of this unit that set it apart: which payment, person, document or
-  route it is about. Test the name: take a case that another shown item covers and
-  this unit does not, and read the name alone, without the formula. When the name
-  includes that case, it is too broad. Example: under "No deposit is due for:" stand
-  (1) "a hall that a school rents" and (2) "a hall that is rented for one hour". For
-  item (1), `deposit_waived_for_school_rental` is right; `deposit_waived` and
-  `hall_rental_deposit_waived` are too broad.
-  - The words of the text above this unit cannot set it apart; the other items
-    share them.
-  - Set the unit apart from the other shown items; do not list every condition.
-  - A unit that defines a term gives the term as its name. A name that another rule
-    of this prompt tells you to keep or to use stays. A paragraph number does not
-    set a rule name apart.
+- Name each output for what this unit alone decides. When this unit is one item of a
+  list, or one of several paragraphs or blocks that can each bear on the same result,
+  the name says which payment, person, document or route this unit is about.
+  - Use the unit's own noun, not a wider one: a rule about parking fees is not named
+    for fees.
+  - Test the name: take the case that another shown item describes, in that item's
+    own words, and add no fact to it. When the name, read alone, fits that case, it is
+    too broad. Example: under "No deposit is due for:" stand (1) "a hall that a school
+    rents during term" and (2) "a hall that is rented for one hour". For item (1),
+    `deposit_waived_for_school_rental` is right, although it leaves out the term;
+    `deposit_waived` and `hall_rental_deposit_waived` are too broad.
+  - Words that the other items share, such as the lead-in of the list, do not set
+    this unit apart. Do not list every condition in the name.
+  - A unit that states the whole definition of a term gives the term as its name. One
+    item of a definition does not: `senior_member_by_age`, not `senior_member`.
+  - A name that another rule of this prompt tells you to keep, to use or to end with
+    a paragraph stays.
 """
 
 
@@ -1316,8 +1316,8 @@ Publisher heading of the source slice: {heading}. It stands over the slice, or o
 #: The general rule calls a naming issue non-blocking. This one gives a wrong
 #: answer: whoever uses the output by its name reads "false" as the whole answer.
 _NAME_OF_ONE_ITEM_QUESTION = """
-- Name of one item. The slice can be one item of a list, or one of several paragraphs or blocks that can each give the same result. ALSO BLOCKING, although naming issues are otherwise non-blocking: an output's name includes a case that another shown item, paragraph or block covers, and the RuleSpec gives false or zero for that case. Read the name as a person who sees the name alone, without the formula, the summary or the citation. Your issue must give (1) the output's name; (2) a quote of the other text that gives the result; (3) one concrete case that this other text covers and the slice does not, with the result by the text and the result by the RuleSpec; and (4) the words of the slice that the name lacks.
-  NOT blocking under this point: the name has words that put the case outside it, also when it leaves out other conditions of the slice; no shown text gives the result in the case; the slice defines a term and the name is that term; the other text changes or limits the slice's result (the points above judge that); or another wording is only clearer. Do not ask for a paragraph number in the name."""
+- Name of one item. The slice can be one item of a list, or one of several paragraphs or blocks that can each bear on the same result. ALSO BLOCKING, although naming issues and omitted siblings are otherwise non-blocking: an output's name fits a case that another shown item, paragraph or block decides, and the RuleSpec gives another result for that case than that text. Read the name as a person who sees the name alone, without the formula, the summary or the citation. Build the case from the words of the other text and add no fact to it. When the name fits only after you add a fact, the point does not block. Your issue must give (1) the output's name; (2) a quote of the other text; (3) the case, the result by that text and the result by the RuleSpec; and (4) the words of the slice that the name lacks. Example: under "No deposit is due for:" the slice is "a hall that a school rents during term" and another item is "a hall that is rented for one hour". `hall_rental_deposit_waived` is false for the hall that is rented for one hour: blocking. `deposit_waived_for_school_rental` is not: nothing says that a school rents that hall.
+  NOT blocking under this point: the name leaves out a condition of the slice but does not fit the other text's case; no shown text decides the case; the slice states the whole definition of a term and the name is that term (one item of a definition is not the whole); the other text is a heading, a lead-in or a summary of the slice's own rule; the other text changes or limits the slice's result (the points above judge that); or another wording is only clearer. Do not ask for a paragraph number in the name."""
 
 
 def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:

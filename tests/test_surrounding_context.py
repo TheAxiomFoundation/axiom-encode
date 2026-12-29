@@ -945,20 +945,47 @@ def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
         )
     )
     for context in (items, block):
-        encoder = sc.encoder_guidance(context)
-        assert encoder.count("Name each output for what this unit alone decides") == 1
+        encoder = " ".join(sc.encoder_guidance(context).split())
+        for words in (
+            "Name each output for what this unit alone decides",
+            "in that item's own words, and add no fact to it",
+            "Do not list every condition in the name",
+            "One item of a definition does not",
+            "A name that another rule of this prompt tells you to keep",
+        ):
+            assert encoder.count(words) == 1, words
         reviewer = sc.reviewer_guidance(context)
-        [point] = [x for x in reviewer.splitlines() if x.startswith("- Name of one")]
+        point = reviewer[reviewer.index("- Name of one item.") :]
         # The shared template calls naming issues non-blocking; this point says
-        # that it decides, and asks for a quote of the other text and a case.
-        assert "ALSO BLOCKING, although naming issues are otherwise" in point
-        assert "a quote of the other text" in point
-        assert "one concrete case" in point
+        # that it decides, asks for a quote and a case, and names what passes.
+        for words in (
+            "ALSO BLOCKING, although naming issues and omitted siblings are",
+            "(2) a quote of the other text; (3) the case",
+            "When the name fits only after you add a fact, the point does not block",
+            "NOT blocking under this point: the name leaves out a condition",
+            "one item of a definition is not the whole",
+            "no shown text decides the case",
+        ):
+            assert point.count(words) == 1, words
     assert "naming issues" in GENERALIST_REVIEWER_PROMPT
-    # Nothing beside the unit is shown: no other item to compare the name with.
-    for context in (None, sc.SurroundingContext(unit_heading="Vehicles")):
-        assert "Name each output" not in sc.encoder_guidance(context)
-        assert "Name of one item" not in sc.reviewer_guidance(context)
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        None,
+        sc.SurroundingContext(unit_heading="Vehicles"),
+        sc.SurroundingContext(left_out=(sc.LeftOutText(sc.SUBJECT, (SECTION,)),)),
+        sc.SurroundingContext(
+            incomplete=sc.IncompleteContext("us-il/manual/x/1", 99_999)
+        ),
+    ],
+)
+def test_no_shown_text_gives_no_naming_rule(context):
+    """Without another item in view there is no case to test the name with."""
+
+    assert "Name each output" not in sc.encoder_guidance(context)
+    assert "Name of one item" not in sc.reviewer_guidance(context)
 
 
 def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch):
