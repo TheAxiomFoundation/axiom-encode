@@ -276,9 +276,15 @@ def test_only_a_text_that_no_page_holds_stays_named_as_not_shown(tmp_path, monke
     # The chapter still has a block that is not given.
     assert item.citation_paths == item.headings == (f"{PAGE}/b", other, chapter)
 
-    # A chapter whose only text is the page is given, and so is its name.
+    # A chapter whose only text is the page is given. A path without a row stays.
     rows = [row for row in _rows() if row["citation_path"] != other]
-    context = sc.surrounding_context(UNIT, _release(tmp_path / "b", rows))
+    release = _release(tmp_path / "b", rows)
+    [item] = sc.surrounding_context(UNIT, release).left_out
+    assert item.citation_paths == (f"{PAGE}/a", f"{PAGE}/b", other)
+    plain = sc.SurroundingContext(
+        left_out=(sc.LeftOutText("pages-on-the-subject", (chapter,)),)
+    )
+    context = sc.surrounding_context(UNIT, release)
     assert context.left_out == ()
     assert "NOT SHOWN" not in sc.encoder_guidance(context)
 
