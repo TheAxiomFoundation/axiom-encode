@@ -388,6 +388,18 @@ def test_a_list_that_begins_inside_a_line_can_hold_the_item(gap):
         assert left_out("(3) lent.", CITE + tail, text=text) is None
 
 
+def test_an_unseen_list_hides_all_that_comes_after_it():
+    # (3) to (5) can stand under (A), and then (i) and (ii) stand under (5).
+    lines = ["(c) Gains:", "(1) Pay.", "(2) Costs:", "(i) rent, for:", "(A) a house:"]
+    lines += ["(1) old, or (2) new;", "(3) lent;", "(4) kept;", "(5) sold:"]
+    text = printed(*lines, "(i) once;", "(ii) twice.")
+    for quote in ("(4) kept;", "(5) sold:", "(i) once;", "(ii) twice."):
+        assert left_out(quote, f"{CITE}(c)(2)(i)(A)", text=text) is None
+    text = text.replace("(2) new", "new")
+    for quote, item in (("(4) kept;", "4"), ("(ii) twice.", "ii")):
+        assert left_out(quote, f"{CITE}(c)(2)(i)(A)", text=text) == item
+
+
 def test_a_reference_to_the_label_before_hides_no_list():
     for words, item in [
         ("see paragraph (2).", "3"),
