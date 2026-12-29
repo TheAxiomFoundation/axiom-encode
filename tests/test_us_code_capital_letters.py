@@ -10,12 +10,12 @@ from axiom_encode.harness.us_code_item_scope import cites_the_capital_letter_tha
 
 UNIT = "us/statute/20/9999/o/3"
 TEXT = (
-    "Paragraph (2) shall not apply to an individual if the individual is—\n\n"
-    "(A) under 18 years of age;\n\n"
-    "(B) certified as unfit for work;\n\n"
-    "(C) a parent of a child under 14 years of age;\n\n"
-    "(D) otherwise exempt under subsection (d)(2); or\n\n"
-    "(E) a student."
+    "A visitor pays no entrance fee on a day when the visitor—\n\n"
+    "(A) arrives before 9 o'clock;\n\n"
+    "(B) holds a blue card;\n\n"
+    "(C) brings a guest who holds a green card;\n\n"
+    "(D) pays a fee under subsection (q)(8); or\n\n"
+    "(E) works at the museum."
 )
 ITEM = {line[1]: line.strip() for line in TEXT.split("\n\n") if line.startswith("(")}
 
@@ -78,9 +78,9 @@ def test_an_excerpt_that_runs_into_the_next_item_stays_refused():
     "text",
     [
         # A gap in the list, two lists, another indent, and a text that isn't there once.
-        TEXT.replace("(B) certified as unfit for work;\n\n", ""),
+        TEXT.replace("(B) holds a blue card;\n\n", ""),
         TEXT + "\n\n(A) a second list;\n\n(B) goes on.",
-        TEXT.replace("(D) otherwise", "  (D) otherwise"),
+        TEXT.replace("(D) pays", "  (D) pays"),
         TEXT + f"\n\nIt says: {ITEM['C']}",
     ],
 )
@@ -202,10 +202,10 @@ def test_two_subclauses_on_one_line_stay_refused(letter):
         assert len(refusals(letter, cited, text=text, excerpt=quote)) == 1
 
 
-@pytest.mark.parametrize("quote", ["(C) a parent; and (D) a student.", "(C) a parent;"])
+@pytest.mark.parametrize("quote", ["(C) a guest; and (D) a member.", "(C) a guest;"])
 def test_a_line_that_holds_the_next_item_too_stays_refused(quote):
     # Known bad: the last line of the list holds item (C) and item (D).
-    text = f"{lettered(2)}\n\n(C) a parent; and (D) a student."
+    text = f"{lettered(2)}\n\n(C) a guest; and (D) a member."
     assert len(refusals("C", CITED, text=text, excerpt=quote)) == 1
 
 
@@ -254,6 +254,16 @@ def test_a_list_of_another_provision_stays_refused(opening):
     assert len(refusals("C", CITED, text=text, excerpt=C_LINE)) == 1
     own = lettered(5).replace("It is one of these:", "(3) It is one of these:")
     assert refusals("C", CITED, text=own, excerpt=C_LINE) == []
+
+
+@pytest.mark.parametrize("mark", ["“", '"', "‘", "'"])
+def test_an_item_inside_quoted_law_stays_refused(mark):
+    # Known bad: item (B) ends with an open quotation, and "(C)" is quoted.
+    text = lettered(2).replace(
+        "item number 1 of the list;", f"as if it read: {mark}One is"
+    )
+    text = f"{text}\n\n{C_LINE}"
+    assert len(refusals("C", CITED, text=text, excerpt=C_LINE)) == 1
 
 
 def test_a_label_inside_a_line_is_no_item_of_the_list():
