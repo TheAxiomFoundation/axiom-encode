@@ -18779,8 +18779,9 @@ def _existing_target_compatibility_line(importer_interface_text: str | None) -> 
         _EXISTING_TARGET_COMPATIBILITY_LINE.removesuffix(".")
         + f" and the names listed in `{IMPORTER_INTERFACE_FILE_NAME}` under "
         "`Importer interface`. Keep each of those names with its listed "
-        "interface when the source text states it; when the source text does "
-        "not state one, leave it out and do not invent a rule for it."
+        "interface when the source text states it, except that its entity "
+        "follows the source text; when the source text does not state one, "
+        "leave it out and do not invent a rule for it."
     )
 
 
@@ -18836,9 +18837,14 @@ Importer interface (`./{IMPORTER_INTERFACE_FILE_NAME}`, computed from the base t
 Other modules and programs read the names below from this module. Each listed
 name is a compatibility contract; the note above that existing names are not
 compatibility contracts does not apply to it. Keep each listed name with its
-listed interface when the source text states it. Never write a rule that the
-source text does not state to keep a name: leave the name out, and the harness
-reports the readers to fix.
+listed interface when the source text states it. The entity is the exception: it
+follows the source text. When the source states the rule for a household or a unit
+and the list says `entity=Person`, or the other way round, keep the name and write
+the entity of the source. Keep the listed entity when the source only names the
+same group in other words, and for a name of the `Exact-oracle replacement
+contract`. Never write a rule that the source text does not state
+to keep a name: leave the name out. In both cases the harness reports the readers
+to fix.
 === BEGIN {IMPORTER_INTERFACE_FILE_NAME} ===
 {text.rstrip()}
 === END {IMPORTER_INTERFACE_FILE_NAME} ===

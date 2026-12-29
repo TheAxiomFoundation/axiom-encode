@@ -1055,9 +1055,13 @@ def render_importer_interface_text(interface: ImporterInterface) -> str:
         f"Importer interface of `{interface.target}` on the base tree "
         f"(schema {SCHEMA}, module sha256 {interface.sha256}).",
         "Other modules and programs read these names from this module. Keep each "
-        "name with the same interface. Do not invent a rule that the source text "
-        "does not state to keep a name; leave it out, and the harness lists the "
-        "readers to fix.",
+        "name with the same interface, but let its entity follow the source text: "
+        "when the source states the rule for a household or a unit and the list "
+        "says entity=Person, or the other way round, keep the name and use the "
+        "entity of the source. Keep the listed entity when the source only names "
+        "the same group in other words. Do not invent a rule that "
+        "the source text does not state to keep a name; leave it out. In both cases "
+        "the harness lists the readers to fix.",
         "",
         "Names read by other modules:",
     ]

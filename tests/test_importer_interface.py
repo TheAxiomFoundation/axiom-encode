@@ -1042,11 +1042,49 @@ def test_r1_prompt_with_readers_differs_from_off_only_by_the_interface(
         PLAIN_BULLET.removesuffix(".\n")
         + " and the names listed in `importer-interface.txt` under "
         "`Importer interface`. Keep each of those names with its listed interface "
-        "when the source text states it; when the source text does not state one, "
-        "leave it out and do not invent a rule for it.\n",
+        "when the source text states it, except that its entity follows the source "
+        "text; when the source text does not state one, leave it out and do not "
+        "invent a rule for it.\n",
         PLAIN_BULLET,
     )
     assert restored == off
+
+
+def test_the_listed_entity_does_not_bind_against_the_source(tmp_path, monkeypatch):
+    """The three places state one rule, word for word.
+
+    Known bad: a module on Person whose source states a household test. The
+    interface asked for Person, and the scope check refuses Person there.
+    """
+
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", "report")
+    workspace = _workspace(tmp_path, "us/guidance/agency/table")
+    prompt = " ".join(_prompt(workspace).split())
+    [listed] = [
+        line
+        for line in (workspace.root / "importer-interface.txt").read_text().splitlines()
+        if line.startswith("Other modules and programs read these names")
+    ]
+    assert listed == (
+        "Other modules and programs read these names from this module. Keep each "
+        "name with the same interface, but let its entity follow the source text: "
+        "when the source states the rule for a household or a unit and the list says "
+        "entity=Person, or the other way round, keep the name and use the entity of "
+        "the source. Keep the listed entity when the source only names the same group "
+        "in other words. Do not invent a rule that the source text does not state to "
+        "keep a name; leave it out. In both cases the harness lists the readers to fix."
+    )
+    assert (
+        "Keep each listed name with its listed interface when the source text states "
+        "it. The entity is the exception: it follows the source text. When the source "
+        "states the rule for a household or a unit and the list says `entity=Person`, "
+        "or the other way round, keep the name and write the entity of the source. "
+        "Keep the listed entity when the source only names the same group in other "
+        "words, and for a name of the `Exact-oracle replacement contract`. Never write "
+        "a rule that the source text does not state to keep a name: leave the name "
+        "out. In both cases the harness reports the readers to fix. "
+        "=== BEGIN importer-interface.txt ==="
+    ) in prompt
 
 
 def test_r1_interface_file_takes_its_share_of_the_context_budget(tmp_path, monkeypatch):
