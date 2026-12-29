@@ -243,6 +243,7 @@ def test_text_after_the_end_of_the_unit_is_not_in_the_unit(tail):
     where = {"text": text, "unit": f"{SECTION}/b"}
     assert not cites("(c) Costs:", CITE + tail, **where)
     assert not cites("(2) tips. (c) Costs:", CITE + tail, **where)
+    assert not cites("(1) rent.", CITE + tail, **where)
     assert cites("(2) tips.", f"{CITE}(b)", **where)
 
 
@@ -269,6 +270,7 @@ def test_a_part_of_the_unit_or_of_a_level_above_it_is_not_the_unit():
         # (A) has one level only, and under the lone (i) the letters are a list.
         (("(i) One:", "(A) old;", "(B) new."), "(i) One:", False),
         (("(i) One:", "(A) old;", "(B) new."), "(B) new.", True),
+        (("(i) One:", "(A) old;", "(B) new."), "(i) One: (A) old; (B) new.", False),
     ],
 )
 def test_a_lone_label_that_fits_two_levels_stays_refused(items, quote, accepted):
@@ -282,3 +284,118 @@ def test_a_lone_letter_that_is_no_numeral_has_one_level():
     assert cites("(A) old.", f"{CITE}(a)(3)(i)(A)", **where)
     where = {"text": printed("(a) Text:", "(1) old."), "unit": SECTION}
     assert cites("(a) Text:", f"{CITE}(a)", **where)
+
+
+@pytest.mark.parametrize(
+    "part",
+    [", introductory text", ", first sentence", ", including (B)", ", (c)(1)(ii)(B)"],
+)
+def test_an_item_on_the_opening_line_is_not_the_opening(part):
+    lines = ("(ii) Status. (A) The agency checks it.", "(B) It asks.", "(C) It waits.")
+    where = {"text": printed(*lines), "unit": f"{SECTION}/c/1/ii"}
+    source = f"{CITE}(c)(1)(ii)"
+    assert not cites(lines[0], source + part, **where)
+    assert cites("(ii) Status.", source + part, **where)
+    assert cites(lines[0], source, **where)
+
+
+def test_a_part_without_the_first_words_is_not_the_opening():
+    where = {"text": PARAGRAPH, "unit": f"{SECTION}/c"}
+    for item, quote in (("(c)(1)(i)", "(i) A house;"), ("(c)", "(c) Income")):
+        assert not cites(quote, f"{CITE}{item}, second sentence", **where)
+        assert not cites(quote, f"{CITE}{item}, last sentence", **where)
+        assert cites(quote, f"{CITE}{item}, first and last sentences", **where)
+        assert cites(quote, f"{CITE}{item}, chapeau", **where)
+
+
+@pytest.mark.parametrize(
+    ("lines", "quote"),
+    [
+        (("(ii)–(iv) [Reserved]", "(A) rent;", "(B) gas;", "(C) heat."), "(C) heat."),
+        (("(ii)Costs:", "(A) rent;", "(B) gas;", "(C) heat."), "(C) heat."),
+        (("(A) A house;", "Effective Date Note: It adds (C) A car."), "(C) A car."),
+        (("(A) A house;", "(B) A hut.", "Notes: (C) A car."), "(C) A car."),
+        (("[Reserved]",), "(i) Income counts. [Reserved]"),
+    ],
+)
+def test_text_that_may_follow_the_unit_is_not_in_the_unit(lines, quote):
+    where = {"text": printed("(i) Income counts.", *lines), "unit": f"{SECTION}/c/1/i"}
+    for tail in ("", "(c)", "(c)(1)(i)"):
+        assert not cites(quote, CITE + tail, **where)
+
+
+@pytest.mark.parametrize(
+    ("text", "quotes"),
+    [
+        (
+            "(1) Gains:\n\n(i) old;\n(ii) new;\n(iii) lent.",
+            ["(i) old; (ii) new;", "(ii) new;"],
+        ),
+        (
+            "(1) Gains:\n\n(i) A house, or (ii) a hut.",
+            ["(i) A house, or (ii) a hut.", "(ii) a hut."],
+        ),
+        (
+            "(1) Gains:\n\n(i) A house, (A) old, (B) new.\n\n(ii) A hut.",
+            ["(i) A house, (A) old, (B) new.", "(B) new."],
+        ),
+    ],
+)
+def test_a_label_that_the_outline_does_not_place_stays_refused(text, quotes):
+    where = {"text": text, "unit": f"{SECTION}/c/1"}
+    for quote in quotes:
+        assert not cites(quote, f"{CITE}(c)(1)(i)", **where)
+
+
+def test_a_reference_to_the_next_item_is_read_as_its_label():
+    # Strict: the excerpt could go on into (ii).
+    text = printed("(1) Gains:", "(i) Not under (ii) here.", "(ii) A hut.")
+    where = {"text": text, "unit": f"{SECTION}/c/1"}
+    assert not cites("(i) Not under (ii) here.", f"{CITE}(c)(1)(i)", **where)
+    assert cites("(i) Not under", f"{CITE}(c)(1)(i)", **where)
+    lines = ("(i) Not under (iii) or 9.9(ii).", "(ii) A hut.", "(iii) A car.")
+    where["text"] = printed("(1) Gains:", *lines)
+    assert cites(lines[0], f"{CITE}(c)(1)(i)", **where)
+
+
+def test_a_list_longer_than_the_known_labels_stays_refused():
+    lines = [f"({number}) Kind {number}." for number in range(1, 102)]
+    where = {"text": printed("(a) Kinds:", *lines), "unit": f"{SECTION}/a"}
+    assert cites(lines[96], f"{CITE}(a)", **where)
+    assert not cites(lines[98], f"{CITE}(a)", **where)
+    assert not cites(lines[99], f"{CITE}(a)", **where)
+
+
+def test_a_quote_must_begin_at_an_item_and_not_only_reach_one():
+    text = printed("(1) Gains:", "(i) A house or (C) hut.", "(ii) A car.")
+    where = {"text": text, "unit": f"{SECTION}/c/1"}
+    for item in ("(c)(1)", "(c)(1)(ii)"):
+        assert not cites("(C) hut. (ii) A car.", CITE + item, **where)
+
+
+def test_the_opening_line_ends_at_the_line_break():
+    text = "(1) Gains:\n\n(i) A house.\nThe agency asks.\n\n(ii) A car."
+    where = {"text": text, "unit": f"{SECTION}/c/1"}
+    source = f"{CITE}(c)(1)(i)"
+    assert cites("(i) A house.", f"{source}, first sentence", **where)
+    quote = "(i) A house. The agency asks."
+    assert not cites(quote, f"{source}, first sentence", **where)
+    assert cites(quote, source, **where)
+
+
+def test_a_note_after_the_last_item_is_not_in_the_item():
+    note = "Effective Date Note: At 80 FR 1, this paragraph was amended."
+    where = {"text": printed("(1) Gains:", "(i) Old.", "(ii) New.", note)}
+    where["unit"] = f"{SECTION}/c/1"
+    for item in ("(c)(1)", "(c)(1)(ii)"):
+        assert not cites(f"(ii) New. {note}", CITE + item, **where)
+
+
+def test_a_quote_may_go_over_items_of_one_cited_provision():
+    where = {"text": PARAGRAPH, "unit": f"{SECTION}/c"}
+    quote = "(ii) a fee."
+    over = "(B) a season; or (ii) a fee."
+    assert cites(over, f"{CITE}(c)(2)", **where)
+    assert not cites(over, f"{CITE}(c)(2)(i)", **where)
+    assert not cites(over, f"{CITE}(c)(2)(ii)", **where)
+    assert cites(quote, f"{CITE}(c)(2)(ii)", **where)
