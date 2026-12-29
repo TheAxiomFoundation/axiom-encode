@@ -14,10 +14,11 @@ list that says which file holds each part. The one for the files below
       - {row: b/1, file: b/1, old: true}
     closed: {report: a link to the reading of the whole section}
 
-A file is unfinished until the list has ``closed``, and also after that as long as it's
-marked ``old``: then its new text is still to come. ``program_assemble`` lets only a
-program for tests rest on an open section, and none on a file marked ``old``. ``replaces``
-has the older files. A program for tests has none of them beside a file of the list.
+A section is finished once its list has ``closed`` and marks no file ``old``. Such a file
+still waits for its new text. ``replaces`` has the older files. ``program_assemble`` lets
+only a program for tests rest on a section that isn't finished. No program rests on a file
+marked ``old``, or on one of the section that the list doesn't name. A program for tests
+has no older file beside a file of the list.
 
 The rules repository writes these lists and judges them itself. A list that this reader
 can't follow stops the command, whatever the program reads. Without the folder there are
@@ -61,6 +62,22 @@ class Section:
     files: Mapping[str, bool]
     closed: bool
     replaces: frozenset[str]
+
+    @property
+    def unfinished(self) -> str | None:
+        """Why the section isn't finished; ``None``: it is."""
+
+        if not self.closed:
+            return f"{self.path} isn't closed"
+        if any(self.files.values()):
+            return f"{self.path} still marks a file old"
+        return None
+
+    def is_home_of(self, target: str) -> bool:
+        """Whether a file stands in the section's folder, or is the section in one file."""
+
+        folder = self.path.removeprefix(f"{OPEN_SECTIONS}/").removesuffix(".yaml")
+        return f"{target}/".startswith(f"{folder.replace('/', ':', 1)}/")
 
 
 def load_sections(root: Path) -> list[Section]:

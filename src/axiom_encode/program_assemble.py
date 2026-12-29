@@ -73,7 +73,7 @@ people of somebody else than the answer is about.
 
 A long section of law may land one paragraph after the other, and a list says which of
 its files are finished (``program_open_sections``). A program that loads an unfinished one
-is refused. A request with ``tests_only: true`` may rest on finished paragraphs of an open
+is refused, or one of that section that the list doesn't name. A request with ``tests_only: true`` may rest on finished paragraphs of an open
 section. Its program says so at its top and in its head, and stands beside the request
 under ``.axiom/composer/tests-only/``, never under ``programs/``. All other rules are the
 same.
@@ -1523,32 +1523,45 @@ def _render(
 def _open_sections(
     files: Sequence[str],
     modules: Mapping[str, Module],
-    sections: Iterable[Section],
+    sections: Sequence[Section],
     tests_only: bool,
 ) -> tuple[list[Refusal], list[str]]:
-    """A refusal for each file that isn't finished. If only its section isn't, a program
-    for tests gets a note instead. No such program has a file and the older one too."""
+    """A refusal for each file of a section that isn't finished. If it's only the section
+    that isn't, a program for tests gets a note instead. No such program has a file and the
+    older one too."""
 
     refusals, notes = [], []
+    named = {target for one in sections for target in (*one.files, *one.replaces)}
     for one in sections:
         found = [target for target in files if target in one.files]
-        for target in found:
-            by = [file for file in files if target in _imports(file, modules)]
-            way = f" (imported by {' and '.join(by)})" if by else ""
-            if one.files[target]:
-                why = f"{one.path} marks it old: its new text is still to come{way}"
-                refusals.append(Refusal(target, UNFINISHED, why))
-            elif not one.closed and tests_only:
-                why = f"{one.path} isn't closed{way}"
-                notes.append(f"{target} is only for tests: {why}")
-            elif not one.closed:
-                why = f"{one.path} isn't closed, so only a program with {TESTS_ONLY}: "
-                why += f"true may rest on it{way}"
-                refusals.append(Refusal(target, UNFINISHED, why))
-        for target in files if tests_only and found else ():
-            if target in one.replaces:
-                why = f"{one.path} replaces it, and the program has {found[0]} too: "
-                why += "one amount could count twice"
+        for target in files:
+            if target not in one.files:
+                if one.is_home_of(target) and target not in named:
+                    why = f"{one.path} doesn't name it, so nobody says whether it's "
+                    why += "finished"
+                elif tests_only and found and target in one.replaces:
+                    why = (
+                        f"{one.path} replaces it, and the program has {found[0]} too: "
+                    )
+                    why += "one amount could count twice"
+                else:
+                    continue
+            elif one.files[target]:
+                why = f"{one.path} marks it old: its new text is still to come"
+            elif one.unfinished is None:
+                continue
+            elif tests_only:
+                why = f"{target} is only for tests: {one.unfinished}"
+            else:
+                why = (
+                    f"{one.unfinished}, so only a program with {TESTS_ONLY}: true may "
+                )
+                why += "rest on it"
+            if by := [file for file in files if target in _imports(file, modules)]:
+                why += f" (imported by {' and '.join(by)})"
+            if tests_only and one.files.get(target) is False:
+                notes.append(why)
+            else:
                 refusals.append(Refusal(target, UNFINISHED, why))
     return refusals, notes
 
@@ -2372,7 +2385,7 @@ def assemble(
     facts: Mapping[str, Fact] | None = None,
     lists: Mapping[str, StatedList] | None = None,
     elsewhere: Mapping[str, Sequence[str]] | None = None,
-    sections: Iterable[Section] = (),
+    sections: Sequence[Section] = (),
     years: Years | None = None,
 ) -> Assembly:
     for root in slot_map.roots:
