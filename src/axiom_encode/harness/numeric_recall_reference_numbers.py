@@ -51,9 +51,9 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     line names the page's section (``SNAP CERTIFICATION MANUAL – SECTION 9000``):
     that number and the ones of the headings behind it, the number of a heading
     that the manual closes with its date (``9441 Verification SNAP Manual
-    04/01/2022``), and a range of sections that counts up (``See SNAP
-    9440-9446.``); three digits also need ``See``, ``in``, ``of``, ``to`` or a
-    bracket before ``SNAP``. A number of the running line or of a heading must
+    04/01/2022``), and a range of sections that counts up, behind the
+    words that point to it (``See SNAP 9440-9446.``, ``explained in SNAP
+    7710-7740``). A number of the running line or of a heading must
     belong to the section that the line names, and no sentence may end between it
     and the next mark of its form.
 ``reference/chapter-number``
@@ -85,8 +85,8 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     ``State Form <4 or 5 digits>`` and ``Schedule <letter> of <return>`` for the
     federal income tax returns, in Illinois units ``IL444-2891``, and in Arkansas
     units ``DCO-254`` and ``SSA-2853``. With a space or a line break at the hyphen
-    (``DCO- 254``) the code stands behind a bracket, or the unit prints it whole
-    at another place.
+    (``DCO- 254``) a ``DCO`` code stands behind a bracket, or the unit prints the
+    code whole at another place.
 ``form-code/nonimmigrant-class``
     A class of 8 U.S.C. 1101(a)(15) (``K-3``, ``U-1``), when the unit names
     nonimmigrants, that section or a visa status.
@@ -242,10 +242,11 @@ _SECTION_SIGN_LIST = re.compile(
 )
 
 _FLORIDA_SECTION = r"[1-9][0-9]{1,3}\.[0-9]{2,4}(?:\([A-Za-z0-9]{1,3}\))*"
-_HAWAII_SECTION = r"[1-9][0-9]{1,2}[A-Z]?-[ \t]?[1-9][0-9]{0,2}(?:\.[0-9]{1,2})?"
+# A later section of a list repeats the chapter of the first, or leaves it out.
+_HAWAII_SECTION = r"-[ \t]?[1-9][0-9]{0,2}(?:\.[0-9]{1,2})?"
 _HAWAII_NEXT = (
     rf"(?:;|,(?:[ \t]*and)?|[ \t]+(?:and|to|through))[ \t]*"
-    rf"(?:{_HAWAII_SECTION}|-[1-9][0-9]{{0,2}})"
+    rf"(?:(?P=chapter){_HAWAII_SECTION}|-[1-9][0-9]{{0,2}})"
 )
 #: The rule-number shapes of a State's own code, by jurisdiction.
 _STATE_RULE_NUMBERS = {
@@ -265,7 +266,7 @@ _STATE_RULE_NUMBERS = {
         r"(?![\w%])"
     ),
     "us-hi": re.compile(
-        rf"(?<![A-Za-z])HRS[ \t]+§(?P<list>§)?[ \t]?(?P<number>{_HAWAII_SECTION}"
+        rf"(?<![A-Za-z])HRS[ \t]+§(?P<list>§)?[ \t]?(?P<number>(?P<chapter>[1-9][0-9]{{1,2}}[A-Z]?){_HAWAII_SECTION}"
         rf"(?(list)(?:{_HAWAII_NEXT})*)){_END}"
     ),
     "us-fl": re.compile(
@@ -307,14 +308,16 @@ _SNAP_TITLE = r"[ \t]+(?=[A-Z“\"(])"
 _SNAP_IN_TITLE = r"(?![.;!?][ \t])"
 _SNAP_HEADING_CLOSES = r"\??\s+SNAP[ \t]+(?:Manual|MANUAL)[ \t]+[01]?[0-9]/[0-3]?[0-9]/(?:[0-9]{4}|[0-9]{2})(?![\w/])"
 _SNAP_SECTION = r"[1-9][0-9]{2,4}(?:\.[0-9]{1,2}){0,3}(?![0-9])"
-# A range of sections; `SNAP 9441` alone is read in `source_completeness`. What
+# A range of sections; `SNAP 9441` alone is read in `source_completeness`. The
+# words that point to a section stand before it (`gets SNAP 1500-1600`). What
 # proves that the reference ends at its number: a closing mark, the end of
 # the line, or a word of a sentence that goes on about the section.
 _SNAP_REFERENCE = re.compile(
-    rf"(?<![\w-])SNAP[ \t]+(?P<number>(?P<low>{_SNAP_SECTION})[ \t]?[-–]\s?(?P<high>{_SNAP_SECTION}))"
+    r"\b(?:[Ss]ee|(?:appears?|below|contained|explained|found|instructed|provisions|specified)[ \t]+in"
+    r"|accordance[ \t]+with|policies[ \t]+at)[ \t]+"
+    rf"SNAP[ \t]+(?P<number>(?P<low>{_SNAP_SECTION})[ \t]?[-–]\s?(?P<high>{_SNAP_SECTION}))"
     rf"{_END}(?=[ \t]*(?:[.,;)]|\r?\n|\Z)|[ \t]+(?:for|and|or|when|if|will|may|must|are|is|below|above)\b)"
 )
-_SNAP_REFERENCE_CUE = re.compile(r"(?:\b(?:[Ss]ee|in|of|to)[ \t]+|\()\Z")
 _ARKANSAS_PAGE_SECTION = re.compile(
     r"(?i:Medical Services Policy Manual,[ \t]?Section)[ \t]+(?P<letter>[A-Z])\b"
 )
@@ -382,7 +385,10 @@ _ILLINOIS_FORM = re.compile(
     r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%]|[ \t]+FPL\b)"
 )
 _ARKANSAS_FORM = re.compile(
-    rf"(?<![\w-])(?P<agency>DCO|SSA)-(?P<space>\s)?(?P<number>[1-9][0-9]{{0,3}})(?:-[A-Z]{{1,3}}[0-9]?)?{_END}"
+    rf"(?<![\w-])(?P<agency>DCO|SSA)-\s?(?P<number>[1-9][0-9]{{0,3}})(?:-[A-Z]{{1,3}}[0-9]?)?{_END}"
+)
+_ARKANSAS_WHOLE_FORM = re.compile(
+    r"(?<![\w-])(DCO|SSA)-([1-9][0-9]{0,3})(?![\w%]|[.,][0-9])"
 )
 _STATE_FORMS = {"us-il": _ILLINOIS_FORM, "us-ar": _ARKANSAS_FORM}
 # 8 U.S.C. 1101(a)(15): the letter of the class and its highest printed number.
@@ -438,19 +444,6 @@ def _is_spaced_sentence(text: str, end: int) -> bool:
     letters = _SPACED_LETTERS.match(text, end)
     return (
         letters is not None and _SENTENCE_GOES_ON.match(text, letters.end()) is not None
-    )
-
-
-def _split_code_is_proven(text: str, match: re.Match[str]) -> bool:
-    """An Arkansas form code is whole, in a bracket, or whole at another place."""
-
-    code = re.compile(
-        rf"(?<![\w-]){match['agency']}-{match['number']}(?![\w%]|[.,][0-9])"
-    )
-    return (
-        not match["space"]
-        or text.endswith("(", 0, match.start())
-        or code.search(text) is not None
     )
 
 
@@ -518,12 +511,7 @@ def _arkansas_snap_sections(text: str) -> Iterator[tuple[_Span, _Span]]:
         low, high = (
             float(".".join(match[end].split(".")[:2])) for end in ("low", "high")
         )
-        cue = _SNAP_REFERENCE_CUE.search(text, max(0, match.start() - 8), match.start())
-        if (
-            low < high
-            and (low >= 1000 or cue)
-            and not _VALUE_AFTER.match(text, match.end())
-        ):
+        if low < high and not _VALUE_AFTER.match(text, match.end()):
             yield match.span("number"), match.span()
     lines = list(_SNAP_RUNNING_LINE.finditer(text))
     if len(lines) != 1:
@@ -533,7 +521,7 @@ def _arkansas_snap_sections(text: str) -> Iterator[tuple[_Span, _Span]]:
     number = rf"(?P<number>{line['lead']}[0-9]{{3}}(?:\.[0-9]{{1,2}}){{0,3}}){_END}"
     # Behind the section number: each heading from its number to the next one.
     label = re.compile(
-        rf"[ \t]+{number}{_SNAP_TITLE}(?:{_SNAP_IN_TITLE}[^\n])*?(?=[ \t]+{line['lead']}[0-9]{{3}}|[ \t]*(?:\r?\n|\Z))"
+        rf"[ \t]+{number}{_SNAP_TITLE}(?:{_SNAP_IN_TITLE}[^\n])*?(?=[ \t]{{1,9}}{line['lead']}[0-9]{{3}}|[ \t]{{0,9}}(?:\r?\n|\Z))"
     )
     position = line.end()
     while (heading := label.match(text, position)) is not None:
@@ -610,6 +598,7 @@ def reference_number_spans(
     for match in _EXAMPLE_LABEL.finditer(text):
         yield RULE_EXAMPLE_LABEL, match.span("number"), match.span()
     state = corpus_citation_path.split("/")[0]
+    whole_forms = set(_ARKANSAS_WHOLE_FORM.findall(text)) if state == "us-ar" else ()
     for rule, pattern in (
         (RULE_STATE_RULE_NUMBER, _STATE_RULE_NUMBERS.get(state)),
         (RULE_NAMED_FORM, _STATE_FORMS.get(state)),
@@ -646,7 +635,12 @@ def reference_number_spans(
                 continue
             if rule == RULE_SPACED_HEADING and _is_spaced_sentence(text, match.end()):
                 continue
-            if pattern is _ARKANSAS_FORM and not _split_code_is_proven(text, match):
+            # A split code: `(DCO- 254)`, or whole at another place of the unit.
+            if (
+                pattern is _ARKANSAS_FORM
+                and (match["agency"], match["number"]) not in whole_forms
+                and not text.endswith("(DCO", 0, match.start("number") - 2)
+            ):
                 continue
             # Codes of one system have one width: `052 and 1200` is no code list.
             if rule == RULE_REASON_CODE and not _one_width(match[match.lastgroup]):
