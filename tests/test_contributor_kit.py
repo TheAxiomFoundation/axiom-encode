@@ -23,6 +23,7 @@ from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
 from axiom_encode.repo_routing import canonical_rulespec_root_identity
+from axiom_encode.toolchain import load_rulespec_local_corpus_release
 from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
@@ -1776,6 +1777,34 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
         )
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "rulespec-contrib-octocat-us-ks-statute-79-32-296",
+        "rulespec-us-contrib-octocat-us-ks-statute-79-32-296",
+        "rulespec-us-record-us-ks-statute-79-32-296",
+        "rulespec-us-2",
+    ],
+)
+def test_the_reviewer_still_refuses_another_folder_name(
+    tmp_path: Path, name: str
+) -> None:
+    """The kit follows the folder rule; the rule itself stays as strict."""
+
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation, on_main=True)
+    refusal = "exact canonical rulespec-<country> checkout"
+    for folder, refused in ((name, True), (kit.RULESPEC_CHECKOUT_NAME, False)):
+        worktree = tmp_path / "w" / folder
+        git(checkout, "worktree", "add", "-q", "--detach", str(worktree), "origin/main")
+        root = canonical_rulespec_root_identity(worktree / "us-ks")
+        assert (root is None) is refused
+        # The first step of `review-record create` that reads the checkout.
+        with pytest.raises(Exception) as error:
+            load_rulespec_local_corpus_release(worktree, tmp_path / "no-corpus")
+        assert (refusal in str(error.value)) is refused
+
+
 def test_a_failed_publish_leaves_no_folder_and_no_branch(tmp_path: Path) -> None:
     citation = "us-ks/statute/79-32-296"
     checkout = _checkout_with_a_candidate_branch(tmp_path, citation, on_main=True)
@@ -2388,7 +2417,8 @@ def _checkout_with_a_candidate_branch(
     seed = tmp_path / "seed"
     seed.mkdir()
     git(seed, "init", "-q", "-b", "main")
-    (seed / "README.md").write_text("x\n")
+    (seed / ".axiom").mkdir()
+    (seed / ".axiom" / "toolchain.toml").write_text("[toolchain]\n")
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "base")
     target = seed / model.target_path(citation)
