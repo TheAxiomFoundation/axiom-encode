@@ -792,6 +792,31 @@ versions), in this order (`start_basis`):
   a carried start before it. An earlier or a
   yearly date above takes nothing away. A manual block has no stored row above
   it, so the opening text of its page is not seen (#3015).
+- `named_year`, read only when no basis above holds (outside `start_basis`, because it
+  needs the rule): it is the first day of a year that the unit text names in one of the
+  forms of [`harness/named_year_starts.py`](../src/axiom_encode/harness/named_year_starts.py).
+  The list is closed. In a codified title of the United States Code or in the CFR it is
+  October 1 before the fiscal year (31 U.S.C. 1102):
+  - an amount for a fiscal year ("$283,000,000 for fiscal year 2006");
+  - an amount for a period of fiscal years, only its first year;
+  - "Beginning with fiscal year 2021" at the start of a clause;
+  - "for fiscal year 2027 and each fiscal year thereafter" and "for fiscal year 1985 and
+    thereafter", at the start of a clause and not in a heading.
+
+  In a codified State title it is January 1 of the income tax year in "For the 2023
+  income tax year and each income tax year thereafter", with the same two limits. An
+  amount dates only a version whose formula is that amount, in a rule whose own proof
+  quotes the amount at that place (a quote of the bare amount holds for each place
+  where it stands). Every other form dates only a rule whose own proof
+  quotes the words. The proof must cite the requested unit; one that cites the stored
+  parent of a slice does not count. Not in the list: a rate for one fiscal year, an amount
+  behind the year ("for fiscal year 1994, $1.67"), a fiscal year before 1977 (it began on
+  July 1), a fiscal year of a State, a plain "tax year" or "taxable year", and a public
+  law, bill or session law, which also prints text that it strikes. Limits: the check
+  reads the start only, not that the version ends with its period; the words are tied to
+  the rule, not to one version of it; and a denial elsewhere in the sentence is not seen.
+  The first prompt does not offer this basis, so a draft can still stop without a start;
+  the finding of a refused draft does.
 
 A title can take a `metadata`, `revision`, `unchanged_since` or `snapshot` date
 away (`title_refusal`). It is the heading of the unit's own stored row, or of a
@@ -914,6 +939,7 @@ The basis says where the date stands. The `kind` says what the date is
   (also a current-through date), or the basis is `revision` or
   `unchanged_since`.
 - `snapshot`: the basis is `snapshot`.
+- `effective` is also the kind of every `named_year` start.
 - `unclear`: nothing above shows the kind. This is the kind of an
   `expression_date` alone, because the corpus writes printed effective dates,
   revision and publication dates and even file dates there. It is a basis only

@@ -3,10 +3,11 @@
 A reviewed-candidate promotion manifest (``applied-rulespec/v5``) can carry
 ``start_basis``: one entry per stated start of the promoted module, with the
 rule, the start field, the ``effective_from`` date and its basis
-(``printed``, ``heading``, ``metadata``, ``revision``, ``unchanged_since`` or
-``snapshot``; in the manifest of a reviewed replacement also ``carried``, the
-start of the replaced module), and the kind of that date (#2782: ``effective``,
-``version``, ``snapshot`` or ``unclear``). Code computes both from the unit's corpus evidence
+(``printed``, ``named_year``, ``heading``, ``metadata``, ``revision``,
+``unchanged_since`` or ``snapshot``; in the manifest of a reviewed replacement
+also ``carried``, the start of the replaced module), and the kind of that date
+(#2782: ``effective``, ``version``, ``snapshot`` or ``unclear``). Code computes
+both from the unit's corpus evidence
 (:func:`axiom_encode.harness.start_date_evidence.start_basis` and
 :func:`~axiom_encode.harness.start_date_evidence.start_kind`); the model
 never writes them, and the module bytes do not carry them. A reader of a landed
@@ -75,11 +76,11 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "with exactly `rule`, `field` (`versions[N].effective_from`, "
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
         "`effective_from` (a real `YYYY-MM-DD` calendar date), `basis` "
-        "(`printed`, `heading`, `metadata`, `revision`, `unchanged_since` or "
+        "(`printed`, `named_year`, `heading`, `metadata`, `revision`, `unchanged_since` or "
         "`snapshot`; `carried` "
         "only in the manifest of a reviewed replacement, and never for `0001-01-01`, "
         "`1974-01-01`, `1990-01-01` or `2024-01-01`) and, on "
-        "every entry or on none, `kind` (`effective` for `heading`, `version` "
+        "every entry or on none, `kind` (`effective` for `heading` and `named_year`, `version` "
         "for `revision` and `unchanged_since`, `snapshot` for `snapshot`, "
         "`unclear` for `carried`, "
         "else `effective`, `version` or `unclear`), one per stated "

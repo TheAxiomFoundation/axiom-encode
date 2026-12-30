@@ -137,6 +137,10 @@ from axiom_encode.harness.amendment_start_evidence import (
     AmendmentStarts,
     amendment_start_supported,
 )
+from axiom_encode.harness.named_year_starts import (
+    named_year_offers,
+    named_year_start,
+)
 from axiom_encode.harness.numeric_recall_structural_labels import (
     STATE_REGISTER_REPORTERS,
 )
@@ -182,8 +186,10 @@ START_BASIS_METADATA = "metadata"
 START_BASIS_REVISION = "revision"
 START_BASIS_UNCHANGED_SINCE = "unchanged_since"
 START_BASIS_SNAPSHOT = "snapshot"
+START_BASIS_NAMED_YEAR = "named_year"
 START_BASES = (
     START_BASIS_PRINTED,
+    START_BASIS_NAMED_YEAR,
     START_BASIS_HEADING,
     START_BASIS_METADATA,
     START_BASIS_REVISION,
@@ -214,6 +220,7 @@ _STATED_DATE_KINDS = (START_KIND_EFFECTIVE, START_KIND_VERSION, START_KIND_UNCLE
 #: The kinds that each basis can have.
 START_KINDS_OF_BASIS: Mapping[str, tuple[str, ...]] = {
     START_BASIS_PRINTED: _STATED_DATE_KINDS,
+    START_BASIS_NAMED_YEAR: (START_KIND_EFFECTIVE,),
     START_BASIS_HEADING: (START_KIND_EFFECTIVE,),
     START_BASIS_METADATA: _STATED_DATE_KINDS,
     START_BASIS_REVISION: (START_KIND_VERSION,),
@@ -3526,6 +3533,7 @@ class _StatedStart:
     field: str
     start: date | str
     end: date | str | None = None
+    formula: object = None
 
     @property
     def rule_name(self) -> str:
@@ -3578,7 +3586,12 @@ def _stated_starts(payload: Mapping[str, Any]) -> Iterator[_StatedStart]:
             start = _version_start(version)
             if start is not None:
                 yield _StatedStart(
-                    rule, rule_index, field, start, _version_end(version)
+                    rule,
+                    rule_index,
+                    field,
+                    start,
+                    _version_end(version),
+                    version.get("formula"),
                 )
 
 
@@ -5377,6 +5390,19 @@ def module_start_bases(
             )
             texts = {"source_text": source_text, "proof_texts": proof_texts}
             basis = start_basis(evidence, start, **texts)
+            if (
+                basis is None
+                and evidence.unit_citation_paths
+                and isinstance(proof_rule, Mapping)
+                and _names_the_year(
+                    start,
+                    stated.formula,
+                    proof_rule,
+                    source_text=source_text,
+                    citation_path=evidence.unit_citation_paths[0],
+                )
+            ):
+                basis = START_BASIS_NAMED_YEAR
             kind = start_kind(evidence, start, basis, **texts)
         if (
             basis is None
@@ -5405,6 +5431,34 @@ def module_start_bases(
             )
         )
     return tuple(records)
+
+
+def _names_the_year(
+    start: date,
+    formula: object,
+    rule: Mapping[str, Any],
+    *,
+    source_text: str,
+    citation_path: str,
+) -> bool:
+    """Whether the unit names the year of this start for this rule."""
+
+    quotes = [
+        text
+        for atom in rule_proof_atoms(rule)
+        if _atom_citation_path(atom) == citation_path
+        for _field, text in proof_source_evidence_texts(atom.get("source"))
+    ]
+    return (
+        named_year_start(
+            start,
+            citation_path=citation_path,
+            unit_text=source_text,
+            formula=formula,
+            quotes=quotes,
+        )
+        is not None
+    )
 
 
 def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
@@ -5512,6 +5566,18 @@ def available_start_bases_text(
         "ends something, such as `prior to` a date) or in the evidence text of "
         f"an `{START_DATE_PROOF_KIND}` proof atom of the same rule"
     ]
+    named = (
+        named_year_offers(evidence.unit_citation_paths[0], source_text)
+        if evidence.unit_citation_paths
+        else ()
+    )
+    if named:
+        parts.append(
+            f"`{START_BASIS_NAMED_YEAR}`: "
+            + ", ".join(f"`{day}` (`{words}`)" for day, words in named[:5])
+            + ", only for a version whose formula is that amount, or for a rule "
+            "whose own proof quotes these words"
+        )
     heading_start = heading_effective_date(evidence.publisher_heading)
     if heading_start is not None:
         parts.append(
