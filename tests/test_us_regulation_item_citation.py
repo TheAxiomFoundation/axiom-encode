@@ -369,11 +369,13 @@ def test_a_reference_to_the_next_item_is_read_as_its_label():
 
 def test_a_list_longer_than_the_known_labels_stays_refused():
     lines = [f"({number}) Kind {number}." for number in range(1, 102)]
-    where = {"text": printed("(a) Kinds:", *lines), "unit": f"{SECTION}/a"}
+    where = {"text": printed("(a) Kinds:", *lines[:99]), "unit": f"{SECTION}/a"}
     assert cites(lines[97], f"{CITE}(a)(98)", **where)
     # The label after (99) isn't known, so its end could stand unseen in the quote.
     assert not cites(lines[98], f"{CITE}(a)(99)", **where)
-    assert not cites(lines[99], f"{CITE}(a)(100)", **where)
+    where["text"] = printed("(a) Kinds:", *lines)
+    for number in (98, 99, 100):
+        assert not cites(lines[number - 1], f"{CITE}(a)({number})", **where)
 
 
 GAPS = [", or ", " or ", ", and ", ", ", "\n", ". ", "; ", ": ", "; or ", " ", "—"]
@@ -389,30 +391,29 @@ def test_the_next_item_of_a_list_above_is_not_under_the_item_before_it(gap):
         assert not cites(lines[5], CITE + item, **where)
         assert not cites("(ii) gas.", CITE + item, **where)
         assert not cites("(3) Tips.", CITE + item, **where)
-    # With a line break in it, the outline proves no end of (B).
-    accepted = gap != "\n"
-    assert cites("(B) new;", f"{CITE}(c)(1)(i)(B)", **where) == accepted
+    # A text with such a gap proves no place, also not before it.
+    assert not cites("(B) new;", f"{CITE}(c)(1)(i)(B)", **where)
+    where["text"] = printed(*lines[:5], "(C) lent.", "(ii) tips.", "(2) Costs.")
+    assert cites("(B) new;", f"{CITE}(c)(1)(i)(B)", **where)
 
 
 @pytest.mark.parametrize("gap", GAPS)
-@pytest.mark.parametrize("more", ["(B) It is new.", ""])
 @pytest.mark.parametrize(
     "part",
     [", introductory text", ", first sentence", ", including (B)", ", (c)(1)(ii)(C)"],
 )
-def test_an_unseen_item_on_the_opening_line_is_not_the_opening(gap, more, part):
+@pytest.mark.parametrize(
+    "rest", ["", "(B) New.\n\n", "(B) New.\n\n(C) It is lent.\n\n"]
+)
+def test_an_unseen_item_on_the_opening_line_is_not_the_opening(gap, part, rest):
     line = f"(ii) Status{gap}(A) It is old."
-    text = printed(
-        "(1) Gains:",
-        "(i) Rent.",
-        f"{line} {more}",
-        "(C) It is lent." if more else "(B) New.\n\n(C) It is lent.",
-        "(iii) A car.",
-    )
+    text = printed("(1) Gains:", "(i) Rent.", line, f"{rest}(iii) A car.")
     where = {"text": text, "unit": f"{SECTION}/c/1"}
     source = f"{CITE}(c)(1)(ii)"
     assert not cites(line, source + part, **where)
-    assert cites("(ii) Status", source + part, **where)
+    # A label after a single line break is no part of the line, so (B) has a gap.
+    accepted = gap != "\n" or not rest
+    assert cites("(ii) Status", source + part, **where) == accepted
 
 
 def test_a_reference_on_the_opening_line_is_part_of_the_opening():
@@ -512,6 +513,51 @@ def test_an_item_that_can_begin_elsewhere_in_its_list_stays_refused(gap, more):
     assert not cites("(ii) a boat;", f"{CITE}(c)(2)(ii){more}", **where)
 
 
+@pytest.mark.parametrize(
+    ("text", "quote", "tail"),
+    [
+        # The wage is under (1), and the text has no (c)(2)(iii).
+        (
+            "(2) Pay: / (i) rent: / (A) gas: / (1) cost: / (i) a hut, or (ii) a boat; / "
+            "(iii) wage; / (iv) fee. / (2) tips: / (i) old; / (ii) new.",
+            "(iii) wage;",
+            "(c)(2)(iii)",
+        ),
+        # The boat is under (1), and the text has no (c)(2)(ii).
+        (
+            "(2) Pay: / (i) rent: / (A) gas: / (1)(i) a hut; / "
+            "(ii) a boat, or (B) wage; / (C) tips.",
+            "(ii) a boat,",
+            "(c)(2)(ii), introductory text",
+        ),
+    ],
+)
+def test_a_provision_that_does_not_exist_holds_no_quote(text, quote, tail):
+    where = {"text": text.replace(" / ", "\n\n"), "unit": f"{SECTION}/c/2"}
+    assert not cites(quote, CITE + tail, **where)
+
+
+@pytest.mark.parametrize("gap", GAPS)
+def test_an_unseen_item_on_the_first_line_of_the_unit_is_not_the_opening(gap):
+    # The first line of the unit needs no proven place, also in a text with a gap. The
+    # outline reads (B) in this line and no (A).
+    line = f"(ii) Status{gap}(A) It is old"
+    text = printed(f"{line}, and (B) new.", "(C) It is lent.")
+    where = {"text": text, "unit": f"{SECTION}/c/1/ii"}
+    source = f"{CITE}(c)(1)(ii), introductory text"
+    assert not cites(line, source, **where)
+    assert cites("(ii) Status", source, **where)
+
+
+def test_an_item_that_can_begin_before_its_place_stays_refused():
+    # The boat is (c)(2)(i)(A)(1)(i), and (c)(2)(i) begins in the first line.
+    text = printed(
+        "(2) Rent.\n(i) A car. (A) A gain, or (1) a hut:", "(i) a boat;", "(ii) a tip."
+    )
+    where = {"text": text, "unit": f"{SECTION}/c/2"}
+    assert not cites("(i) a boat;", f"{CITE}(c)(2)(i), first sentence", **where)
+
+
 @pytest.mark.parametrize("gap", GAPS)
 def test_a_level_above_the_item_that_can_begin_elsewhere_stays_refused(gap):
     lines = ["(2) a tip:", "(i) wet;", "(ii) dry."]
@@ -530,6 +576,13 @@ def test_the_same_label_in_another_list_is_no_other_place():
     text = printed("(c) Gains:", *lines)
     where = {"text": text, "unit": f"{SECTION}/c"}
     assert cites("(ii) b.", f"{CITE}(c)(2)(ii), first sentence", **where)
+
+
+def test_only_the_list_of_the_item_itself_can_hold_another_place():
+    lines = ["(i) tax:", "(A) x;", "(B) y;", "(C) b;", "(D) q.", "(ii) hut or (C) red."]
+    where = {"text": printed("(c) X:", "(1) pay:", *lines, "(2) z.")}
+    where["unit"] = f"{SECTION}/c"
+    assert cites("(C) b;", f"{CITE}(c)(1)(i)(C)", **where)
 
 
 def test_a_quote_up_to_an_inline_item_does_not_hold_it():

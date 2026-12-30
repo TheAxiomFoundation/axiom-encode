@@ -226,7 +226,7 @@ class _Reading:
         return (
             not is_lone
             and bool(self.spans(item))
-            and self.begins[item] < self.sure_end
+            and self.sees_each_list
             and not self.can_begin_elsewhere(item)
         )
 
@@ -256,7 +256,8 @@ class _Reading:
             order, label = _LEVELS[depth - 1], chain[depth - 1]
             if label not in order[:-1]:
                 return True
-            start = self.begins.get(chain[:depth], 0)
+            above = chain[:depth]
+            start = next((at for at, path in self.outline.openings if path == above), 0)
             if self.prints_unread(order[order.index(label) + 1], start, end):
                 return True
         return False
@@ -311,7 +312,7 @@ class _Reading:
 
         begins: dict[Chain, int] = {}
         for start, path in self.outline.openings:
-            begins.setdefault(path, start)
+            begins[path] = start
             order, label = _LEVELS[len(path) - 1], path[-1]
             if _is_under(self.unit, path) or label == order[0]:
                 continue
