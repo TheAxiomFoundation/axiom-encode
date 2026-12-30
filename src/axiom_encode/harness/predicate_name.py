@@ -73,11 +73,11 @@ _A_TIME = re.compile(
     re.IGNORECASE,
 )
 # The sentence takes something away. The result must then name the same act. ``_DENIAL``
-# holds "excluded" and "rejected" and refuses the sentence.
+# holds "disqualified" and "rejected" and refuses the sentence.
 _TAKES_AWAY = re.compile(
     r"\b(?:(end)(?:s|ed|ing)?|(los)(?:es?|t|ing|s)|"
     r"(ceas|stop|terminat|clos|discontinu|suspen|reduc|limit|restrict|remov|withdr|"
-    r"revok|cancel|expir|exempt|waiv|disregard|omit|forfeit|withh|"
+    r"revok|cancel|expir|exclu|exempt|waiv|disregard|omit|forfeit|withh|"
     r"refus|return)\w*)\b",
     re.IGNORECASE,
 )

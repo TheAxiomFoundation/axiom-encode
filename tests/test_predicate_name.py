@@ -311,6 +311,7 @@ def test_the_pair_is_a_yes_or_no_in_the_direction_of_the_sentence():
     assert not _reads(law, name, numeric_transition=(0.0, 1.0))
     assert not _reads(law, name, result="attendance_denied")
     excluded = law.replace("allowed", "excluded")
+    assert not _reads(excluded, name)
     assert not _reads(excluded, name, result="attendance_excluded")
     assert not _reads(law, name, result="attendance_not_allowed")
     assert not _reads(law.replace(" is allowed", " is not allowed"), name)
