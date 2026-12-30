@@ -177,6 +177,7 @@ def _pair(root: Path, above: tuple[str, str], below: tuple[str, str]) -> int:
         # Relations that do not say their arity.
         (("data_relation", "null"), ("data_relation", "null")),
         (("data_relation", "{}"), ("data_relation", "{}")),
+        (("data_relation", "[2]"), ("data_relation", "two")),
         (('" Derived "', "null"), ("derived", "null")),
         (("null", "null"), ("null", "null")),
     ],
