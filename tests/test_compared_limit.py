@@ -143,6 +143,10 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "The words within 10 days of the notice are replaced by new words.",
         "The deadline that was within 10 days of the report is increased.",
         "The deadlines that were within 10 days of the report increased.",
+        "The deadline was within 10 days of the report. Increase it.",
+        "The amounts within 10 days of the report are increased.",
+        "The phrase “within 10 days of the report replaces the old one.",
+        "The phrase within 10 days of the report” replaces the old one.",
         "Formerly it was replaced if asked within 10 days of the report.",
         "Previously it was replaced if asked within 10 days of the report.",
         "They no longer replace it within 10 days of the report.",
@@ -176,6 +180,18 @@ def test_a_text_with_an_amount_stays_refused(amount):
     text = f"The increase in aid, {amount}, is paid within 10 days of the report."
     assert _is_found(text)
     assert not _is_found(text.replace(f", {amount},", ""))
+
+
+@pytest.mark.parametrize(
+    "verb",
+    ["increased", "decreased", "reduced", "replaced"]
+    + ["extended", "changed", "raised", "lowered"],
+)
+def test_a_number_that_measures_the_change_stays_refused(verb):
+    text = "Increase it. The aid is {} the bills paid within 10 days of the report."
+    assert _is_found(text.format(f"{verb} by"))
+    assert _is_found(text.format(f"{verb} each month by"))
+    assert not _is_found(text.format("above"))
 
 
 # Known-bad: another number.

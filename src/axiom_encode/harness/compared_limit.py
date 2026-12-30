@@ -15,10 +15,10 @@ deadline, and the rule that states it is a decision.
   that holds it has no arithmetic and no call.
 * **The text has the number of each version in one of two phrases** that say when
   something happens: "within 10 days of" (or "after", "from", "following", "before"),
-  not directly behind "by", "to", "of", "than" or "from", and "issued at least 10 days
+  not directly behind "to", "of", "than" or "from", and "issued at least 10 days
   before" (or "sent", "given", "mailed", "provided", "filed", "received", "submitted").
 * **The number has no other place** in the texts of the parameter, but for a bare
-  "within 10 days".
+  "within 10 days". It is read in digits and, up to ninety-nine, as a word.
 
 ``_ANOTHER_READING`` lists what a text must not hold: another amount, "increased by",
 an old or replaced wording, an example. Every other form stays with the check.
@@ -49,9 +49,7 @@ _UNITS = (
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 
 _TIME = r"(?:(?:calendar|working|business)[\s-]+)?(?:hour|day|week|month|year)s?"
-_BEFORE_WITHIN = (
-    r"(?<!\bby\s)(?<!\bto\s)(?<!\bof\s)(?<!\bthan\s)(?<!\bfrom\s)\bwithin\s+$"
-)
+_BEFORE_WITHIN = r"(?<!\bto\s)(?<!\bof\s)(?<!\bthan\s)(?<!\bfrom\s)\bwithin\s+$"
 _ISSUED = (
     r"\b(?:issued|sent|given|mailed|provided|filed|received|submitted)\s+"
     r"(?:at\s+least|(?:no|not)\s+(?:later|less|fewer)\s+than)\s+$"
