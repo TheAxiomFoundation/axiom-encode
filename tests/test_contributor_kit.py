@@ -22,7 +22,10 @@ from axiom_encode.encode_queue.cli import run_queue, seed_document
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
-from axiom_encode.repo_routing import canonical_rulespec_root_identity
+from axiom_encode.repo_routing import (
+    canonical_rulespec_root_identity,
+    inspect_canonical_rulespec_checkout,
+)
 from axiom_encode.toolchain import load_rulespec_local_corpus_release
 from tests.environment_assertions import hides_environment
 
@@ -1794,7 +1797,7 @@ def test_the_reviewer_still_refuses_another_folder_name(
     citation = "us-ks/statute/79-32-296"
     checkout = _checkout_with_a_candidate_branch(tmp_path, citation, on_main=True)
     refusal = "exact canonical rulespec-<country> checkout"
-    for folder, refused in ((name, True), (kit.RULESPEC_CHECKOUT_NAME, False)):
+    for folder, refused in ((name, True), ("rulespec-us", False)):
         worktree = tmp_path / "w" / folder
         git(checkout, "worktree", "add", "-q", "--detach", str(worktree), "origin/main")
         root = canonical_rulespec_root_identity(worktree / "us-ks")
@@ -1803,28 +1806,122 @@ def test_the_reviewer_still_refuses_another_folder_name(
         with pytest.raises(Exception) as error:
             load_rulespec_local_corpus_release(worktree, tmp_path / "no-corpus")
         assert (refusal in str(error.value)) is refused
+        # The name alone is enough to refuse it, whatever its origin is.
+        rejection = "checkout-country-name" if refused else None
+        assert inspect_canonical_rulespec_checkout(worktree).rejection == rejection
 
 
 def test_a_failed_publish_leaves_no_folder_and_no_branch(tmp_path: Path) -> None:
     citation = "us-ks/statute/79-32-296"
     checkout = _checkout_with_a_candidate_branch(tmp_path, citation, on_main=True)
-    module = tmp_path / "m.yaml"
-    module.write_text("format: rulespec/v1\n")
-    module.with_name("m.test.yaml").write_text("- name: t\n")
+    candidate = _candidate(tmp_path, citation)
     before = sorted(path.name for path in tmp_path.iterdir())
     with pytest.raises(kit.KitError, match="already on main"):
-        kit.prepare_candidate_branch(
-            checkout,
-            kit.Candidate(
-                citation,
-                module,
-                module.with_name("m.test.yaml"),
-                model.target_path(citation),
-            ),
-            "octocat",
-        )
+        kit.prepare_candidate_branch(checkout, candidate, "octocat")
     assert sorted(path.name for path in tmp_path.iterdir()) == before
     assert git(checkout, "branch", "--list", "contrib/*") == ""
+
+
+def _candidate(tmp_path: Path, citation: str) -> kit.Candidate:
+    module = tmp_path / "m.yaml"
+    module.write_text("format: rulespec/v1\n")
+    test = module.with_name("m.test.yaml")
+    test.write_text("- name: t\n")
+    return kit.Candidate(citation, module, test, model.target_path(citation))
+
+
+def test_a_failed_worktree_add_leaves_no_folder_and_no_branch(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    candidate = _candidate(tmp_path, citation)
+    # Git makes the worktree and the branch, and then reports a failure.
+    hook = checkout / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    before = sorted(path.name for path in tmp_path.iterdir())
+    with pytest.raises(kit.KitError, match="git worktree add"):
+        kit.prepare_candidate_branch(checkout, candidate, "octocat")
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
+    assert git(checkout, "branch", "--list", "contrib/*") == ""
+    hook.unlink()
+    assert kit.prepare_candidate_branch(checkout, candidate, "octocat")
+
+
+@pytest.mark.parametrize("left", ["all", "empty folder", "branch", "deleted folder"])
+def test_the_refusal_of_a_second_publish_says_how_to_clear_it(
+    tmp_path: Path, left: str
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    candidate = _candidate(tmp_path, citation)
+    first = kit.prepare_candidate_branch(checkout, candidate, "octocat")
+    worktree = Path(first["worktree"])
+    if left in ("empty folder", "branch"):
+        git(checkout, "worktree", "remove", "--force", str(worktree))
+    if left == "empty folder":
+        git(checkout, "branch", "-D", first["branch"])
+    if left == "branch":
+        worktree.parent.rmdir()
+    if left == "deleted folder":
+        shutil.rmtree(worktree.parent)
+    if left != "empty folder":
+        with pytest.raises(kit.KitError, match="exists from an earlier run") as error:
+            kit.prepare_candidate_branch(checkout, candidate, "octocat")
+        commands = [
+            line.strip()
+            for line in str(error.value).splitlines()
+            if line.startswith("  git ")
+        ]
+        assert len(commands) == 3
+        for command in commands:
+            subprocess.run(command, shell=True, capture_output=True)
+    again = kit.prepare_candidate_branch(checkout, candidate, "octocat")
+    assert again["files"] == first["files"]
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_a_failed_review_leaves_only_its_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    candidate = _candidate(tmp_path, citation)
+    calls: list[str | None] = []
+
+    def commands(cfg, prepared, record, run_id) -> list[list[str]]:
+        root = Path(prepared["worktree"]) / "us-ks"
+        calls.append(canonical_rulespec_root_identity(root))
+        code = (
+            "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('{}'); "
+            f"raise SystemExit({0 if passes else 1})"
+        )
+        create = [sys.executable, "-c", code, str(record)]
+        return [create, [sys.executable, "-c", "print('block')"]]
+
+    monkeypatch.setattr(kit, "review_record_commands", commands)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    records = tmp_path / "records"
+    records.mkdir()
+    args = argparse.Namespace(run=tmp_path, push=False)
+
+    def publish() -> None:
+        kit._publish_one(  # noqa: SLF001
+            cfg, args, candidate, records, kit.child_environment(os.environ), "s"
+        )
+
+    if passes:
+        publish()
+    else:
+        with pytest.raises(kit.KitError, match="did not pass"):
+            publish()
+    branches = git(checkout, "branch", "--list", "contrib/*")
+    folders = list(tmp_path.glob("rulespec-contrib-*"))
+    assert (bool(branches), len(folders)) == ((True, 1) if passes else (False, 0))
+    # A second publish starts no second review: a person decides on that.
+    with pytest.raises(kit.KitError, match="this unit had its review"):
+        publish()
+    assert calls == ["rulespec-us/us-ks"]
 
 
 def test_the_worklist_has_the_runner_columns(tmp_path: Path) -> None:
