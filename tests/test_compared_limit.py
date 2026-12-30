@@ -250,6 +250,26 @@ def test_a_use_in_a_second_rule_counts():
     assert _is_found(others=[parameter])
 
 
+def test_two_parameters_beside_each_other_decide_nothing():
+    parameter = {
+        "name": "days_to_issuance",
+        "kind": "parameter",
+        "dtype": "Count",
+        "versions": [{"effective_from": "2020-01-01", "formula": "5"}],
+    }
+    assert _is_found(others=[parameter])
+    assert _is_found(others=[parameter], formula="limit > days_to_issuance")
+
+
+def test_each_version_of_a_formula_counts():
+    rules = yaml.safe_load(_module())["rules"]
+    rules[1]["versions"].append(
+        {"effective_from": "2024-01-01", "formula": "days_to_issuance <= limit * 2"}
+    )
+    content = yaml.safe_dump({"format": "rulespec/v1", "rules": rules})
+    assert find_unused_modifier_parameter_issues(content)
+
+
 def test_a_rate_is_never_a_limit():
     text = "Benefits increase after more than 10 days."
     assert not _is_found(text)

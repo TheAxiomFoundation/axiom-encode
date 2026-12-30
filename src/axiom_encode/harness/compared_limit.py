@@ -7,7 +7,7 @@ parameters are no amount of change: in "issue the increased benefits within 10 d
 
 ``compared_limits`` names a parameter only when all of these hold:
 
-* **The formulas use it as a limit.** A yes/no rule compares it with one name (``<``,
+* **The formulas use it as a limit.** A yes/no rule compares it with one fact or result (``<``,
   ``<=``, ``>`` or ``>=``), and no formula of the module uses it in another way.
 * **The text states it as a limit.** The number of each version stands behind a word such
   as "within" or "at least", before "or more", or in "10-day period".
@@ -148,12 +148,21 @@ def _is_stated_as_a_limit(number: str, text: str) -> bool:
     return found
 
 
+def _is_a(rule: Mapping[str, Any], kind: str) -> bool:
+    return str(rule.get("kind") or "").strip().lower() == kind
+
+
 def _is_only_compared(name: str, rules: Sequence[Mapping[str, Any]]) -> bool:
     """Whether each use of ``name`` is one side of a comparison in a yes/no rule."""
 
+    # Two parameters beside each other decide nothing about a case.
+    fixed = [
+        re.escape(str(rule.get("name"))) for rule in rules if _is_a(rule, "parameter")
+    ]
+    fact = rf"(?!(?:{'|'.join(fixed)})\b){_NAME}"
     compared = re.compile(
-        rf"{_LEFT_END}{_NAME}\s*(?:<=|>=|<|>)\s*{name}\b{_RIGHT_END}"
-        rf"|{_LEFT_END}{name}\s*(?:<=|>=|<|>)\s*{_NAME}{_RIGHT_END}"
+        rf"{_LEFT_END}{fact}\s*(?:<=|>=|<|>)\s*{name}\b{_RIGHT_END}"
+        rf"|{_LEFT_END}{name}\s*(?:<=|>=|<|>)\s*{fact}{_RIGHT_END}"
     )
     uses = 0
     for rule in rules:
@@ -177,7 +186,7 @@ def compared_limits(
     """
 
     parameters = {str(rule.get("name") or "").strip(): rule for rule in rules}
-    results = {_kind(rule) for rule in rules if rule.get("kind") == "derived"}
+    results = {_kind(rule) for rule in rules if _is_a(rule, "derived")}
     limits = set()
     for name, parts in texts.items():
         # Two texts are never read as one clause.
