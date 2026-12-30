@@ -6,8 +6,8 @@
    "attempts": 0,
    "claimed_at": "2026-12-30T05:33:25Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T05:33:25Z",
-   "lease_expires_at": "2026-12-30T06:03:25Z",
+   "heartbeat_at": "2026-12-30T05:33:38Z",
+   "lease_expires_at": "2026-12-30T06:03:38Z",
    "lease_id": "snap-us-al:b94f3eaeca464a5b8414e53040715f38",
    "lease_seconds": 1800,
    "owner": {
@@ -25,15 +25,15 @@
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
     }
    ],
-   "state": "reserved",
-   "updated_at": "2026-12-30T05:33:25Z"
+   "state": "encoding",
+   "updated_at": "2026-12-30T05:33:38Z"
   },
   "us-al/manual/dhr/poe/chapter-01-household-concept/104": {
    "attempts": 0,
    "claimed_at": "2026-12-30T05:33:25Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T05:33:25Z",
-   "lease_expires_at": "2026-12-30T06:03:25Z",
+   "heartbeat_at": "2026-12-30T05:33:38Z",
+   "lease_expires_at": "2026-12-30T06:03:38Z",
    "lease_id": "snap-us-al:d2a950903e454ea591d9929399b0eef9",
    "lease_seconds": 1800,
    "owner": {
@@ -51,15 +51,15 @@
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
     }
    ],
-   "state": "reserved",
-   "updated_at": "2026-12-30T05:33:25Z"
+   "state": "encoding",
+   "updated_at": "2026-12-30T05:33:38Z"
   },
   "us-al/manual/dhr/poe/chapter-07-work-requirements/701": {
    "attempts": 0,
    "claimed_at": "2026-12-30T05:33:25Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T05:33:25Z",
-   "lease_expires_at": "2026-12-30T06:03:25Z",
+   "heartbeat_at": "2026-12-30T05:33:38Z",
+   "lease_expires_at": "2026-12-30T06:03:38Z",
    "lease_id": "snap-us-al:1a8324813c5b4341a2851e710642c64d",
    "lease_seconds": 1800,
    "owner": {
@@ -77,8 +77,8 @@
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
     }
    ],
-   "state": "reserved",
-   "updated_at": "2026-12-30T05:33:25Z"
+   "state": "encoding",
+   "updated_at": "2026-12-30T05:33:38Z"
   }
  }
 }
