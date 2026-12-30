@@ -225,6 +225,7 @@ from axiom_encode.statute import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .companion_period_start import period_before_start, starts_after
+from .declared_inputs import find_declared_input_issues
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -44237,6 +44238,26 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_synthetic_source_authorized_input_issues(content))
+        # Of a new module only: some landed modules that import others declare
+        # the inputs of the imported modules too.
+        input_prefix = _canonical_rulespec_file_target(
+            policy_repo_path=self.policy_repo_path,
+            rules_file=rules_file,
+            symbol="input.",
+        )
+        if (
+            self.require_complete_source_unit
+            and compiled_payload is not None
+            and input_prefix is not None
+        ):
+            issues.extend(
+                find_declared_input_issues(
+                    content,
+                    compiled_payload,
+                    input_prefix=input_prefix,
+                    module_path=self._compile_issue_module(rules_file),
+                )
+            )
         issues.extend(
             find_child_fragment_reencoding_issues(
                 content,
