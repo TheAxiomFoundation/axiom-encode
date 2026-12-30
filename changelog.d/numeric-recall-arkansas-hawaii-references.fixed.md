@@ -1,0 +1,1 @@
+Numeric recall no longer demands a named value for the section numbers that a page of the Arkansas SNAP manual prints in its running line and headings, for a range of its sections ("SNAP 4800-4870"), for the sections of a Hawaii Revised Statutes citation, and for Arkansas form numbers ("DCO-254").

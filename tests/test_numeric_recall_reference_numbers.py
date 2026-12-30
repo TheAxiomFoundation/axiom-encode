@@ -7,6 +7,7 @@ look-alike that states a value keeps its demand.
 from __future__ import annotations
 
 import functools
+import time
 
 import pytest
 
@@ -76,7 +77,12 @@ POINTS = [
     (forms.RULE_STATE_RULE_NUMBER, "(Auth: HRS §346-53) Ask first.", HAWAII),
     (forms.RULE_STATE_RULE_NUMBER, "(Imp: HRS §§231-51 to -59)", HAWAII),
     (forms.RULE_NAMED_FORM, "Send the notice (DCO- 263) to the client.", SNAP_PAGE),
-    (forms.RULE_NAMED_FORM, "Give the client the SSA-\n2853 and wait.", SNAP_PAGE),
+    (forms.RULE_NAMED_FORM, "Send the DCO-254. Keep the DCO- 254.", SNAP_PAGE),
+    (
+        forms.RULE_NAMED_FORM,
+        "Give the client Form SSA-2853. Sign the SSA-\n2853.",
+        SNAP_PAGE,
+    ),
     (forms.RULE_OWN_MANUAL_SECTION, "See SNAP 981.1-981.4 for the terms.", SNAP_PAGE),
     (forms.RULE_OWN_MANUAL_SECTION, "This is told in SNAP 4800-4870.", SNAP_PAGE),
     (forms.RULE_OWN_MANUAL_SECTION, "Ask first (SNAP 8200-\n8260).", SNAP_PAGE),
@@ -451,6 +457,10 @@ def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
     ("source", "kept"),
     [
         # A value behind the program's name.
+        ("The household gets SNAP 150-200 for the month.", 200.0),
+        ("See SNAP 9446-9440 for the terms.", 9440.0),
+        ("See SNAP 9440-9446% for the terms.", 94.46),
+        ("See SNAP 9440-9446/12 for the terms.", 9446.0),
         ("The household gets SNAP 1500-1600 per month.", 1600.0),
         ("The household gets SNAP 1500-1600 or more.", 1600.0),
         ("The household gets SNAP 1500-1600 dollars.", 1600.0),
@@ -467,6 +477,13 @@ def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
             9441.0,
         ),
         (f"{RUNNING}\n\nAsk first. 7441 Proof SNAP Manual 04/01/2022 Ask.", 7441.0),
+        (f"{RUNNING}\n\nAsk. $9441 Proof SNAP Manual 04/01/2022 Ask.", 9441.0),
+        (f"{RUNNING}\n\nAsk. 9441 People 9442 Proof SNAP Manual 04/01/2022", 9441.0),
+        # A form code with a space, no bracket, and not whole at another place.
+        ("The payment from SSA- 943 for the month is income.", 943.0),
+        ("The payment (from SSA-94) and SSA- 943 are income.", 943.0),
+        ("The DCO-2630 and the DCO- 263 are sent.", 263.0),
+        ("Send the notice (DCO- 263%) to the client.", 2.63),
         # A paragraph behind the running line that is a sentence.
         (f"{RUNNING}\n\n9441 People ask for proof.\n\nAsk.", 9441.0),
         (f"{RUNNING}\n\nAsk first.\n\n9441 Monthly Income\n\nAsk.", 9441.0),
@@ -481,6 +498,36 @@ def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
 )
 def test_a_number_of_a_snap_page_without_the_form_keeps_its_demand(source, kept):
     assert kept in _both_gates(source, SNAP_PAGE)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        ("Under HRS §346-29, 100-200 households a month ask.", 200.0),
+        ("Under HRS §§346-14, 346-29, 5 households ask.", 5.0),
+        ("Under HRS §§346-14, 346-1234 ask.", 1234.0),
+        ("Under HRS §§346-14 and -1234 ask.", -1234.0),
+        ("Under HRS §§346-14, 346-29 percent of it.", 0.29),
+    ],
+)
+def test_a_number_beside_a_hawaii_citation_keeps_its_demand(source, kept):
+    assert kept in _both_gates(source, HAWAII)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{RUNNING} " + "9400 Proof-of-need " * 3000,
+        f"{RUNNING}\n\n" + "9441 The non-citizen's self-employed member " * 3000,
+        f"{RUNNING}\n\n9441 " + "A " * 30000,
+        f"{RUNNING}" + "\n" * 20000 + "9441 A",
+        f"{RUNNING}\n\n" + "SNAP 9440-9446 " * 5000,
+    ],
+)
+def test_a_long_snap_page_is_read_in_a_short_time(text):
+    start = time.process_time()
+    list(forms.reference_number_spans(text, corpus_citation_path=SNAP_PAGE))
+    assert time.process_time() - start < 5
 
 
 def test_a_zip_after_a_state_name_needs_its_street_or_box():

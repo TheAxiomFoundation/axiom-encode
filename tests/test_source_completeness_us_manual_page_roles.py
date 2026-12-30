@@ -381,10 +381,10 @@ def test_accepted_residual_two_capital_words_at_a_line_end(profile):
     _assert_both_gates("Count it.\n315.50 TANF GRANT", PAGE, profile, [])
 
 
-# A unit that states no rule before its example keeps every number demanded. The
-# same examples behind a sentence of the rule are in
-# test_numeric_recall_worked_examples.py.
+# Worked examples are not a recognized shape: every number stays demanded.
+# These are the acceptance cases for a later, separate change.
 EXAMPLES = (
+    ("Count the payment in full. Example: The child receives $600.", [600.0]),
     (
         "Count it. Example: The child receives $600. The standard deduction "
         "is $300 for each unit.",

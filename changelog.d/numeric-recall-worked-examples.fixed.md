@@ -1,1 +1,0 @@
-Release three more printed number forms from numeric recall: the section numbers of the Arkansas SNAP manual's pages, Hawaii and Arkansas reference and form numbers, and the amounts and ages of the case in a labelled worked example.
