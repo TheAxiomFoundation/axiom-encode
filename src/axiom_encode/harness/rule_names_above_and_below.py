@@ -1,14 +1,15 @@
 """A rule name can stand in one module only along a path of provisions.
 
 ``273/2/j.yaml`` holds paragraph (j) and ``273/2/j/2/i.yaml`` a paragraph of
-it. A program that needs both loads both files, and the compiler refuses a
-second rule with the same name ("duplicate derived rule"). The sibling check
-compares the modules of one directory, so it does not see such a pair.
+it. A program that needs both loads both files. The compiler refuses a second
+derived rule with one name ("duplicate derived rule"), and newer compilers
+refuse a parameter or a relation with the name of a derived rule. The sibling
+check compares the modules of one directory, so it does not see such a pair.
 
-Relations are not refused. The compiler names a relation by its module and
-binds each formula to the relation of its own module, so each module that
-aggregates over a relation declares it under the same name. Only two relations
-of different arity are refused: the compiler can refuse a formula over them.
+Two relations of one arity are not refused. The compiler names a relation by
+its module and binds each formula to the relation of its own module, so each
+module that aggregates over a relation declares it under the same name. With
+different arity, the compiler refuses a formula over them.
 
 The modules above are read where the file is stored. ``encode --apply
 --apply-target-only`` takes them out of its overlay, except those that the
@@ -35,9 +36,8 @@ CHECK_NAME_ABOVE_OR_BELOW = declare_check(
         "relations of one arity and a `source_relation` can share a name."
     ),
     why=(
-        "A program that loads both modules does not compile: the compiler "
-        "refuses the second rule with the name. It still merges two parameters "
-        "that are equal in every field, with a warning."
+        "A program that loads both modules can fail to compile, or a formula "
+        "can read the wrong one of the two rules."
     ),
     fix=(
         "If the rule states the same result as the rule of the named module, "
@@ -111,7 +111,7 @@ def find_rule_names_taken_above_or_below(
             "Rule name taken above or below: "
             f"rule `{name}` is also a rule of "
             f"`{other.relative_to(jurisdiction).as_posix()}`. "
-            "A program that loads both modules does not compile. If the two "
+            "A program that loads both modules can fail to compile. If the two "
             "rules state the same result, import that rule; if not, give this "
             "rule a name that says what this provision states.",
             check=CHECK_NAME_ABOVE_OR_BELOW,

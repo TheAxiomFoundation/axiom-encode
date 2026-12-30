@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS
 from axiom_encode.harness import rule_names_above_and_below as names
 from axiom_encode.harness.rule_names_above_and_below import (
     find_rule_names_taken_above_or_below,
@@ -226,6 +227,13 @@ def test_a_path_that_is_not_ascii_is_read_like_any_other(tmp_path):
     assert "`statutes/42/1437c\u20131.yaml`" in issue
 
 
+@pytest.mark.parametrize("folder", sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
+def test_each_folder_of_modules_is_known(tmp_path, folder):
+    _store(tmp_path, f"us/{folder}/7.yaml", "shared")
+
+    assert len(_found(tmp_path, f"us/{folder}/7/a.yaml", "shared")) == 1
+
+
 def test_the_modules_below_come_in_the_order_of_their_paths(tmp_path):
     for name in "cab":
         _store(tmp_path, f"us/statutes/7/2015/e/{name}.yaml", "shared")
@@ -276,6 +284,7 @@ def test_the_findings_of_one_module_are_in_the_order_of_the_names(tmp_path):
 
 def test_a_file_outside_the_module_folders_is_not_compared(tmp_path):
     _store(tmp_path, "scratch/a.yaml", "shared")
+    _store(tmp_path, "scratch/a/b/c.yaml", "shared")
 
     assert modules_above(Path("scratch/a/b.yaml")) is None
     assert _found(tmp_path, "scratch/a/b.yaml", "shared") == []
