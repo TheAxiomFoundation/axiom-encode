@@ -61,6 +61,17 @@
    "status_at": "2026-12-30T19:55:57Z",
    "status_by": "PavelMakarchuk",
    "unblock": "opens on the coordinator's go for a third Alabama batch"
+  },
+  {
+   "added_at": "2026-12-30T20:09:05Z",
+   "added_by": "PavelMakarchuk",
+   "id": "snap-us-in",
+   "jurisdiction": "us-in",
+   "note": "",
+   "program": "snap",
+   "rank": 5,
+   "status": "active",
+   "unblock": ""
   }
  ],
  "schema": "axiom-encode/central-queue/packages/v1"
