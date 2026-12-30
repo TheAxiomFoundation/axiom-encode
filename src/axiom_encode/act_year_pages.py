@@ -88,7 +88,7 @@ _DATING_WORDS = re.compile(
     + "|".join(word for word in CAN_DATE_WORDS if word not in _NO_DATING_WORDS)
     + r"|(?<!\bas\s)amend\w*|amend\w*\s+(?:by|in|under|with)|(?<!\bthe\s)following|"
     r"formerly|old|eliminat\w*|remov\w*|"
-    r"reduc\w*|discontinu\w*|supersed\w*|lower\w*|modif\w*|abolish\w*|introduc\w*|result\s+of)\b",
+    r"reduc\w*|discontinu\w*|supersed\w*|lower(?:s|ed|ing)|modif\w*|abolish\w*|introduc\w*|result\s+of)\b",
     re.IGNORECASE,
 )
 
@@ -234,15 +234,15 @@ def year_problems(text: str, years: Iterable[ActYear]) -> list[str]:
         # The name may begin before the copied part, so the reach counts from there.
         lead = _NAME_GOES_BACK.search(text[max(0, begin - _LONGEST_NAME) : begin])
         first = begin - len(lead.group()) if lead else begin
+        name_words = begin + len(name["words"] if name else year.act)
         near = (
-            text[
-                max(0, first - DATING_WORD_REACH) : begin
-                + len(name["words"] if name else year.act)
-            ],
+            _WORDS_OF_NAMES.sub(
+                "#", text[max(0, first - DATING_WORD_REACH) : name_words]
+            ),
             text[year.end : year.end + DATING_WORD_REACH],
         )
         for part in near:
-            word = _DATING_WORDS.search(_WORDS_OF_NAMES.sub("#", part))
+            word = _DATING_WORDS.search(part)
             if word is not None:
                 problems.append(
                     f"`{' '.join(word.group().split())}` stands next to `{year.act}`"

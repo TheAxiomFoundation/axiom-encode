@@ -209,11 +209,19 @@ def test_a_common_name_is_accepted_and_still_guarded(act):
         "A person who has one of the conditions due to the Coal Mine Act of 1969.",
         "It is paid under the Food Stamp Act of 1977, as amended.",
         "It is paid through the Food Stamp Act of 1977.",
+        "Lower income families are paid under the Food Stamp Act of 1977.",
     ],
 )
 def test_a_phrase_that_dates_nothing_is_no_dating_word(text):
     act = "Coal Mine Act of 1969" if "Coal" in text else "Food Stamp Act of 1977"
     assert ayp.year_problems(text, years_of(text, act)) == []
+
+
+def test_a_dating_word_at_the_border_behind_the_name_is_seen():
+    act = "Food Stamp Act of 1977"
+    gap = ayp.DATING_WORD_REACH - len("Adoption ")
+    text = f"Under the {act}{'.' * (gap - 1)} Adoption of this rule is due."
+    assert ayp.year_problems(text, years_of(text, act))
 
 
 def test_one_of_the_following_is_no_dating_word():
