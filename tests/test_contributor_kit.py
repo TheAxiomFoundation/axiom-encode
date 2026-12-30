@@ -17,11 +17,16 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode import engine_binding
 from axiom_encode.encode_queue import kit, model
 from axiom_encode.encode_queue.cli import run_queue, seed_document
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
+from axiom_encode.engine_binding import (
+    ENGINE_BINARY_NAME,
+    write_engine_binding_receipt,
+)
 from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
@@ -543,6 +548,7 @@ def probe(**extra) -> kit.Probe:
             "signing_merge": "d" * 40,
             "contains": True,
         },
+        engine_error=lambda: None,
         open_corpus=lambda: {
             "release": "test-release",
             "error": None,
@@ -560,6 +566,63 @@ def probe(**extra) -> kit.Probe:
             )
         )
     return kit.Probe(**values)
+
+
+def engine_checkout(tmp_path: Path) -> tuple[Path, str, Path]:
+    """An engine checkout with a built binary that has no receipt."""
+
+    engine = tmp_path / "bound-engine"
+    engine.mkdir()
+    git(engine, "init", "-q")
+    (engine / ".gitignore").write_text("target/\n")
+    git(engine, "add", ".gitignore")
+    git(engine, "commit", "-q", "-m", "engine")
+    binary = engine / "target" / "release" / ENGINE_BINARY_NAME
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"engine")
+    return engine, git(engine, "rev-parse", "HEAD"), binary
+
+
+def test_the_engine_needs_a_receipt_for_its_ref(tmp_path: Path) -> None:
+    engine, ref, binary = engine_checkout(tmp_path)
+    assert "no receipt" in kit.engine_error(engine, ref)
+
+    write_engine_binding_receipt(binary, ref, "release")
+    assert kit.engine_error(engine, ref) is None
+
+    assert "not at engine_ref" in kit.engine_error(engine, "f" * 40)
+    assert "40-hex" in kit.engine_error(engine, "main")
+
+    binary.write_bytes(b"another build")
+    assert "do not match the receipt" in kit.engine_error(engine, ref)
+
+
+def test_the_engine_check_never_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @hides_environment
+    def never(*_args, **_keywords) -> None:
+        raise AssertionError("the engine was built")
+
+    monkeypatch.setattr(engine_binding, "_build_pinned_release_binary", never)
+    engine, ref, _ = engine_checkout(tmp_path)
+    assert "building is disabled" in kit.engine_error(engine, ref)
+
+
+def test_preflight_refuses_an_engine_that_an_encode_refuses(tmp_path: Path) -> None:
+    def never() -> dict:
+        raise AssertionError("the corpus release was opened")
+
+    cfg = make_cfg(tmp_path)
+    ready = probe(engine_error=lambda: "no receipt", open_corpus=never)
+    (problem,), report = kit.preflight(cfg, ready)
+    assert "engine-bind" in problem and problem.endswith("Reason: no receipt")
+    assert f"{cfg.engine_path} --pin {cfg.engine_ref}" in problem
+    assert report["engine_error"] == "no receipt"
+
+    ready.engine_error = kit.Probe.engine_error  # the field's default
+    (problem,), _ = kit.preflight(cfg, ready)
+    assert "it was not checked" in problem
 
 
 def test_preflight_refuses_a_corpus_release_that_an_encode_cannot_open(
@@ -614,6 +677,17 @@ def test_preflight_refuses_when_no_provisions_file_can_be_read(tmp_path: Path) -
 
     _, report = kit.preflight(cfg, probe())
     assert kit.corpus_release_warning(report) is None
+
+
+def test_the_live_probe_checks_the_configured_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kit, "engine_error", lambda *found: repr(found))
+    monkeypatch.setattr(kit, "_git_out", lambda *_args: None)  # no fetch
+    monkeypatch.setattr(kit, "_gh_login", lambda: None)
+    cfg = make_cfg(tmp_path)
+    found = kit.Probe.live(cfg).engine_error()
+    assert found == repr((cfg.engine_path, cfg.engine_ref))
 
 
 def test_the_live_probe_opens_the_configured_checkouts(

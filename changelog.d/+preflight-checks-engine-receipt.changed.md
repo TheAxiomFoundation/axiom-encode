@@ -1,0 +1,1 @@
+`contributor preflight` refuses a rules engine that an encode would refuse: a checkout that is not at `engine_ref`, or one whose binary has no receipt for that commit. Before, such a machine passed preflight, claimed units, and every encode stopped before the model call. The contributor setup now uses `engine-bind`, because `cargo build` alone writes no receipt.
