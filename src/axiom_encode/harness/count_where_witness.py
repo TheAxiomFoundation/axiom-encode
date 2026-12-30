@@ -28,8 +28,8 @@ must hold:
   equals the source number.
 * ``P`` is a local derived rule with ``entity: Person`` built only from
   comparisons, ``and``, ``or``,
-  ``not``, numeric or Boolean literals (``true`` and ``false``), member input names, resolved
-  parameters, and other local derived rules of the same form (no cycles). No
+  ``not``, numeric or Boolean literals (``true`` and ``false``), member input
+  names, resolved parameters, and other local derived rules of the same form (no cycles). No
   number that ``P`` compares with equals the source number.
 * Every case used is in a period whose first day is on or after the start,
   and not after the end, of every version of the covering rule,
@@ -684,14 +684,17 @@ def witnesses(
         for at_case, at_key, at_count, at_output in counted:
             if at_count != value:
                 continue
-            rest_at = {k: v for k, v in at_case["input"].items() if k != at_key}
+            # As text: in Python 1 equals True, but they are two inputs.
+            rest_at = {k: repr(v) for k, v in at_case["input"].items() if k != at_key}
             witnessed_sides: set[int] = set()
             for other, other_key, other_count, other_output in counted:
                 if other is at_case or other_key != at_key:
                     continue
                 if case_period(other) != case_period(at_case) or other_count == value:
                     continue
-                rest_other = {k: v for k, v in other["input"].items() if k != other_key}
+                rest_other = {
+                    k: repr(v) for k, v in other["input"].items() if k != other_key
+                }
                 if rest_other != rest_at:
                     continue
                 side = 1 if other_count > value else -1
