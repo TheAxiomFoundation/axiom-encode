@@ -1576,10 +1576,12 @@ _CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNOREC
 # program, payment or building is meant. Two readings must both hold.
 #
 # 1. The Act is the object of a listed thing: "<thing> under the ... Act",
-#    "<thing> ... built under", "wages mandated by". Between the thing and its
-#    participle stand up to ten plain words and no verb of a sentence, so "the
-#    program was created and funded under" is none. "Required by", "authorized by"
-#    and an Act without a thing give the ground of a rule and keep the year.
+#    "<thing> ... built under", "leave from ... pursuant to", "wages mandated by".
+#    Between the thing and its participle stand up to ten words, and none of them
+#    is an auxiliary verb ("the program was created and funded under") or a noun
+#    for a rule ("the benefit limit provided under"). "Required by", "authorized
+#    by", another "pursuant to" and an Act without a thing give the ground of a
+#    rule and keep the year.
 # 2. No word on the page can date something. The words of
 #    :data:`_CAN_DATE_WORDS` and :data:`_MAKES_OR_CHANGES_POLICY` count anywhere,
 #    in every sentence, and one keeps every Act year. Only the phrases of
@@ -1589,7 +1591,11 @@ _CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNOREC
 _GAP_WORD = (
     r"(?!(?:is|are|was|were|be|been|being|am|has|have|had|do|does|did|not|gets?|got"
     r"|will|shall|must|may|can|could|should|would|that|which|who|if|when|while"
-    r"|remains?|stays?|act|law)\b)[A-Za-z'\u2019-]+"
+    r"|remains?|stays?|act|law"
+    # The Act gives the ground of these: "the limit provided under the ... Act".
+    r"|limits?|limitations?|rules?|bars?|bans?|options?|standards?|requirements?"
+    r"|exclusions?|exemptions?|policy|policies|provisions?|restrictions?"
+    r"|disregards?|rates?|amounts?|tests?)\b)[A-Za-z'\u2019-]+"
 )
 _IDENTIFIED_THING = (
     r"(?:[Pp]rograms?|[Pp]ayments?|[Bb]enefits?|[Aa]llowances?|[Aa]ssistance"
@@ -1600,8 +1606,9 @@ _IDENTIFYING_ACT_YEAR = re.compile(
     rf"(?<![\w-])(?:{_IDENTIFIED_THING}"
     rf"(?:(?:,?{_SPACE}{_GAP_WORD}){{0,10}}?,?{_SPACE}"
     rf"(?:built|funded|made|provided|received)(?={_SPACE}))?"
-    rf"{_SPACE}(?:under|pursuant{_SPACE}to)"
-    rf"|[Ll]eave(?:{_SPACE}{_GAP_WORD}){{1,10}}?{_SPACE}pursuant{_SPACE}to"
+    rf"{_SPACE}under"
+    rf"|[Ll]eave(?={_SPACE}(?:from|of)\b)(?:{_SPACE}{_GAP_WORD}){{1,10}}?"
+    rf"{_SPACE}pursuant{_SPACE}to"
     rf"|[Ww]ages{_SPACE}mandated{_SPACE}by)"
     rf"{_SPACE}(?:either{_SPACE})?"
     rf"(?:the{_SPACE}provisions{_SPACE}of{_SPACE})?(?:the{_SPACE})?"
@@ -1621,13 +1628,24 @@ _MAKES_OR_CHANGES_POLICY = re.compile(
     r"|modif\w*|updat\w*|switch\w*|formerly|former|originally|historically|recent(?:ly)?"
     r"|currently|today|ever|initially"
     r"|(?:that|same|this|which|such)\s+(?:time|date|day|month|year)"
+    r"|restor\w*|lower(?:ed|s|ing)|discontinu\w*|revok\w*|delet\w*|lifted|rose"
+    r"|renam\w*|reauthoriz\w*|promulgat\w*|used\s+to\s+(?:be|count)"
+    r"|(?:following|next|past|last)\s+year|in\s+the\s+past|at\s+first"
+    r"|old\s+(?:policy|rule|limit)|(?:was|were)\s+authorized|made\s+permanent"
+    r"|went\s+(?:up|down)|took\s+(?:hold|over)|came\s+in(?:to)?|arose|dropped"
+    r"|stopp(?:ed|ing)|cut\s+to|converted|finaliz\w*|announc\w*"
+    r"|publish\w*|Federal\s+Register"
+    # An Act that does something, or that is the cause of it.
+    r"|(?:the|this|that)\s+(?:act|law|statute|bill)\s+(?!(?:of|is|are)\b)[a-z]\w*"
+    r"|(?:because\s+of|due\s+to|as\s+a\s+result\s+of)\s+(?:the|this|that)"
+    r"\s+(?:act|law|statute|bill)"
     r"|Congress|Congressional|legislation|legislature|policy\s+(?:is|was|has))\b",
     re.IGNORECASE,
 )
 _CASE_EVENT = (
     r"(?:(?:the\s+)?date\s+of\s+)?(?:the\s+|an?\s+|his\s+|her\s+|their\s+)?"
-    r"(?:re-?application|application|release|determination|quit|interview"
-    r"|certification|recertification)"
+    r"(?:re-?application|application|(?<=their\s)release"
+    r"|determination(?=\s+that\s+a\s+household)|quit)"
 )
 _EFFECTIVE_ACTION = (
     r"(?:(?:adverse|disqualification|case)\s+action|disqualification|sanction)"
@@ -1644,29 +1662,33 @@ _SPEAKS_OF_A_CASE = re.compile(
     rf"|{_EFFECTIVE_ACTION}\s+is\s+effective\s+the\s+month\s+following\s+the"
     r"\s+expiration\s+of\s+the\s+notice"
     r"|(?:from|or)\s+the\s+date\s+the\s+(?:form\s+was\s+handed"
-    r"|county\s+department\s+mailed)"
+    r"|county\s+department\s+mailed\s+the\s+form)"
     # A report of the household.
-    r"|changes?\s+(?:not\s+)?required\s+to\s+be\s+reported"
-    r"|change\s+in\s+circumstances|change\s+is\s+reported|reporting\s+the\s+change"
+    r"|changes?\s+(?:not\s+)?required\s+to\s+be\s+reported(?=\s+(?:For|Those)\b)"
+    r"|due\s+to\s+(?:any|a)\s+change\s+in\s+circumstances|change\s+is\s+reported"
+    r"|household\s+member\s+reporting\s+the\s+change"
     # A job, a school term, a leave, a penalty period.
-    r"|new\s+(?:employment|job)(?:\s+site)?(?=\s*[,.;)]|\s+(?:at|which|pay|has)\b)"
+    r"|new\s+(?:employment|job)(?:\s+site)?(?=\s*[.;)]|,\s+the\b"
+    r"|\s+(?:at|which|pay\s+equal|has)\b)"
     r"|new\s+site\s+has\s+not\s+actually\s+begun"
-    r"|previous\s+(?:or\s+current\s+)?(?:employment|employer)"
-    r"|earlier\s+quit|begin\s+employment"
+    r"|previous\s+(?:or\s+current\s+)?(?:employment|employer)(?=\s*[.;]|\s+shall\b)"
+    r"|earlier\s+quit(?=\s+will\b)|begin\s+employment(?=\s*[.;]|\s+within\b)"
     r"|(?:has|have)\s+not\s+yet\s+begun\s+to\s+receive"
     r"|termination\s+of\s+a\s+self-employment\s+enterprise"
     r"|participant\s+is\s+being\s+terminated|that\s+termination\s+can\s+be\s+avoided"
     r"|case\s+was\s+denied\s+or\s+terminated"
     r"|student\s+eligibility\s+shall\s+begin\s+with\s+the\s+month\s+in\s+which"
-    r"|student\s+eligibility\s+shall\s+continue\s+until\s+the\s+end\s+of\s+the"
-    r"\s+month\s+in\s+which"
-    r"|school\s+term\s+(?:begins|ends)(?:\s+or\s+the\s+month\s+work\s+study\s+is"
-    r"\s+approved,\s+whichever\s+is\s+later\.\s+Once\s+begun)?"
-    r"|work\s+study\s+must\s+be\s+approved|during\s+this\s+time"
+    r"\s+the\s+school\s+term\s+begins\s+or\s+the\s+month\s+work\s+study\s+is"
+    r"\s+approved,\s+whichever\s+is\s+later\.\s+Once\s+begun,\s+the\s+student"
+    r"\s+eligibility\s+shall\s+continue\s+until\s+the\s+end\s+of\s+the\s+month\s+in"
+    r"\s+which\s+the\s+school\s+term\s+ends"
+    r"|work\s+study\s+must\s+be\s+approved"
+    r"|anticipate\s+actually\s+working\s+during\s+this\s+time"
     r"|it\s+becomes\s+known\s+that\s+the\s+student"
     r"|end\s+of\s+the\s+(?:leave|stated\s+penalty)\s+period"
-    r"|individual\s+becomes\s+exempt|which\s+ends\s+the\s+disqualification"
-    r"|disqualification\s+is\s+no\s+longer\s+appropriate"
+    r"|individual\s+becomes\s+exempt\s+(?:from|for)\s+work\s+registration\s+which"
+    r"\s+ends\s+the\s+disqualification"
+    r"|determination\s+that\s+the\s+disqualification\s+is\s+no\s+longer\s+appropriate"
     r"|(?:he|she|he\s+or\s+she)\s+is\s+no\s+longer\s+residing"
     r"|another\s+exemption\s+at\s+that\s+time|same\s+time\s+they\s+apply"
     r"|care\s+is\s+available,\s+but\s+is\s+not\s+currently\s+being\s+provided"

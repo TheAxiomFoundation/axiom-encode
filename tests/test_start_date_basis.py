@@ -4120,16 +4120,21 @@ def test_an_act_that_identifies_a_thing_in_a_manual_dates_nothing(text):
     [
         # The event of a case beside the same words about the policy.
         ("He quit 30 days prior to the date of application.", "It paid prior to 2."),
-        ("Apply for SSI prior to their release from a home.", "Prior to that, no."),
         ("The case closes until reapplication.", "This holds until revoked."),
+        (
+            "Apply for SSI prior to their release from a home.",
+            "This applies upon release.",
+        ),
         (
             "He was served at the time of the quit or cut.",
             "It was set at the time of the Act.",
         ),
         (
-            "Upon determination that a member quit, act.",
-            "Upon determination by the Secretary, the limit applies.",
+            "Upon determination that a household quit, act.",
+            "It counted prior to the determination.",
         ),
+        ("Show proof before an exemption may be granted.", "Before 2 it was $20."),
+        ("Call them prior to adding the member back.", "Prior to it none counted."),
         (
             "Return it prior to the effective date of the adverse action.",
             "Return it prior to the effective date of the adverse action policy.",
@@ -4139,35 +4144,50 @@ def test_an_act_that_identifies_a_thing_in_a_manual_dates_nothing(text):
             "The effective date of the disqualification rule is the first.",
         ),
         (
-            "The disqualification action is effective the month following the "
-            "expiration of the notice.",
+            "The disqualification action is effective the month following the expiration of the notice.",
             "The disqualification action is effective now.",
         ),
         ("Count ten days from the date the form was handed over.", "From the date on."),
-        ("He reports a change in circumstances.", "This is a change in policy."),
-        ("Register when the change is reported.", "The change is in the limit."),
-        ("Changes Not Required To Be Reported", "Changes to the exclusion"),
-        ("He takes new employment at a like wage.", "This is a new exclusion."),
-        ("He loses the new job, and applies.", "The new job exclusion applies."),
-        ("Ask the previous or current employer.", "The previous policy counted them."),
-        ("The earlier quit does not count.", "The earlier limit was $20."),
-        ("He agrees to begin employment.", "The exclusion begins."),
-        ("He has not yet begun to receive it.", "The exclusion has begun."),
-        ("The school term begins in fall.", "The program begins in fall."),
-        ("It lasts to the end of the leave period.", "It is the end of the program."),
-        ("The individual becomes exempt.", "The payment becomes exempt."),
-        ("He is no longer residing there.", "It is no longer countable income."),
-        ("He lost it through no fault of his own.", "It is law through the Act."),
-        ("One natural, adoptive or stepparent lives there.", "The county adopted it."),
-        ("Care is available, but is not currently being provided.", "Currently $20."),
-        ("Show proof before an exemption may be granted.", "Before 2 it was $20."),
-        ("Call them prior to adding the member back.", "Prior to it none counted."),
         (
-            "Count from the date the county department mailed it.",
-            "Use the date of the Act.",
+            "Count from the date the county department mailed the form.",
+            "The limit holds from the date the county department mailed the policy.",
         ),
-        ("The member reporting the change acts.", "Change it."),
+        (
+            "Changes Not Required To Be Reported Those persons may wait.",
+            "Changes to the exclusion",
+        ),
+        (
+            "He lost it due to any change in circumstances.",
+            "This rule reflects a change in circumstances in the program.",
+        ),
+        ("Register when the change is reported.", "The change is in the limit."),
+        (
+            "The household member reporting the change acts.",
+            "The State is reporting the change.",
+        ),
+        (
+            "He takes new employment at a like wage.",
+            "The new employment, training and work rules apply to adults.",
+        ),
+        ("He loses the new job, the quit counts.", "The new job pay test applies."),
         ("Work at the new site has not actually begun.", "The new site rule holds."),
+        (
+            "Ask the previous or current employer.",
+            "The previous employer verification policy asked for two pay stubs.",
+        ),
+        (
+            "Leaving the previous employment shall not count.",
+            "The previous employment rule counted these wages.",
+        ),
+        (
+            "The earlier quit will not count.",
+            "The earlier quit penalty lasted six months.",
+        ),
+        (
+            "He agrees to begin employment within 30 days.",
+            "The State will begin employment tests.",
+        ),
+        ("He has not yet begun to receive it.", "The exclusion has begun."),
         ("Termination of a self-employment enterprise counts.", "It was terminated."),
         ("The participant is being terminated.", "The program is being terminated."),
         (
@@ -4176,28 +4196,37 @@ def test_an_act_that_identifies_a_thing_in_a_manual_dates_nothing(text):
         ),
         ("The case was denied or terminated.", "The limit was terminated."),
         (
-            "The student eligibility shall begin with the month in which he enrolls.",
-            "The exclusion shall begin with the month in which it is law.",
-        ),
-        (
-            "The student eligibility shall continue until the end of the month in "
-            "which he leaves.",
-            "The exclusion shall continue until the end of the month.",
+            "The student eligibility shall begin with the month in which the school term begins or the month work study is approved, whichever is later. Once begun, the student eligibility shall continue until the end of the month in which the school term ends.",
+            "The exclusion applies when the school term begins.",
         ),
         ("The work study must be approved for the term.", "It must be approved."),
-        ("The student must work during this time.", "It is law from this time."),
+        (
+            "He must anticipate actually working during this time.",
+            "It is law during this time.",
+        ),
         ("If it becomes known that the student left, act.", "It becomes law."),
-        ("He is exempt, which ends the disqualification.", "This ends the limit."),
-        ("The disqualification is no longer appropriate.", "It no longer counts."),
+        ("It lasts to the end of the leave period.", "It is the end of the program."),
+        (
+            "The individual becomes exempt from work registration which ends the disqualification.",
+            "The Act, which ends the disqualification for drug felons, applies here.",
+        ),
+        (
+            "Add him on a determination that the disqualification is no longer appropriate.",
+            "A lifetime disqualification is no longer appropriate.",
+        ),
+        ("He is no longer residing there.", "It is no longer countable income."),
+        (
+            "The child qualifies for another exemption at that time.",
+            "The exclusion counts at that time.",
+        ),
         ("They apply at the same time they apply for SSI.", "It is of the same time."),
+        ("Care is available, but is not currently being provided.", "Currently $20."),
+        ("He lost it through no fault of his own.", "It is law through the Act."),
+        ("One natural, adoptive or stepparent lives there.", "The county adopted it."),
         ("They get their meals through a meal plan.", "It is set through the Act."),
         (
             "He is in higher education through or in compliance with a plan.",
             "He is in higher education through 2.",
-        ),
-        (
-            "The child qualifies for another exemption at that time.",
-            "The exclusion took hold at that time.",
         ),
     ],
 )
@@ -4246,12 +4275,31 @@ def test_an_act_that_identifies_a_thing_counts_outside_a_manual(path):
         "The agency must verify citizenship as mandated by the Deficit Reduction Act "
         "of 2005.",
         "The limit, prescribed by the Balanced Budget Act of 1997, is $2,000.",
+        "The payments required by the Work Opportunity Act of 1996 count.",
+        "The benefit authorized under the Recovery Act of 2009 is exempt.",
+        "The benefit paid under the Recovery Act of 2009 is exempt.",
+        "The agency denies benefits pursuant to the Work Opportunity Act of 1996.",
+        "Members must leave the program pursuant to the Work Opportunity Act of 1996.",
+        "The limits provided under the Balanced Budget Act of 1997 apply.",
+        "The rules made under the Balanced Budget Act of 1997 apply.",
+        "The requirements funded under the Balanced Budget Act of 1997 apply.",
+        # A noun for a rule stands between the thing and its participle.
+        "The benefit limit provided under the Balanced Budget Act of 1997 is $50.",
+        "The payment standard provided under the Deficit Reduction Act of 2005 is $3.",
+        "Program rules made under the Work Opportunity Act of 1996 apply.",
+        "Deny assistance to a felon, a bar provided under the Work Opportunity Act of "
+        "1996.",
         "Pursuant to Title VI of the Civil Rights Act of 1964, the agency serves all.",
         # A verb stands between the thing and its participle.
         "The program was created and funded under the Recovery Act of 2009.",
         "The program was funded under the Recovery Act of 2009.",
         "The benefit is one that was made under the Recovery Act of 2009.",
-        "Payments start. Those made under the Recovery Act of 2009 count.",
+        "Payments count. Those made under the Recovery Act of 2009 are exempt.",
+        "The benefit remains funded under the Recovery Act of 2009.",
+        "Benefits will go to those that funds provided under the Recovery Act of 2009 "
+        "reach not, but payments that must be made under the Recovery Act of 2009 do.",
+        "Benefits go to a person who lives in a small home in a town by the river "
+        "funded under the Recovery Act of 2009.",
         # The lead-in of a list, a blank line and an abbreviation shield nothing.
         "The following are now excluded as income: 1. Payments received under the "
         "Maine Indian Settlement Act of 1980. 2. Loans.",
@@ -4262,6 +4310,9 @@ def test_an_act_that_identifies_a_thing_counts_outside_a_manual(path):
         # What another sentence says about the Act.
         _IDENTIFIES + " The Act created this exclusion.",
         _IDENTIFIES + " This exclusion was established by the Act.",
+        _IDENTIFIES + " The Act requires the State to exclude these payments.",
+        _IDENTIFIES + " The law allows States to exclude these payments.",
+        _IDENTIFIES + " Because of the Act, these payments do not count.",
         _IDENTIFIES + " ARRA increased the weekly benefit by $25.",
         _IDENTIFIES + " PRWORA replaced AFDC with TANF.",
         _IDENTIFIES + " The Farm Bill raised the limit to $175.",
@@ -4294,6 +4345,10 @@ def test_an_act_that_can_date_a_manual_page_still_bars(text):
     authorized by law|launched|expanded|extended|eliminated|abolished|rescinded
     superseded|modified|updated|switched|formerly|former|originally|historically
     recent|recently|currently|today|ever|initially|that time|that date|same year
+    restored|lowered|discontinued|revoked|deleted|lifted|rose|renamed|reauthorized
+    promulgated|used to be|used to count|following year|in the past|at first|old policy
+    was authorized to|made permanent|went up|took hold|came into|arose|dropped|stopped
+    cut to|converted|finalized|announced|published|Federal Register|policy was
     this month|which day|such date|Congress|legislation|legislature
     effective|enacted|passage|since|before|previously|until|begins|commenced|started
     ended|no longer|expired|in force|operative|retroactively|amended|repealed|revised

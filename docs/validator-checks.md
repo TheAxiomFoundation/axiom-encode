@@ -1158,7 +1158,9 @@ Known limits of the rule:
   that can date something (`effective`, `enacted`, `amended`, `after`, `now`; the
   list `_CAN_DATE_WORDS` holds stems and only narrows) keeps every Act year a
   stated year. A date-silent unit with another form of an Act year has no basis
-  from the snapshot, unless it is a manual page (next point).
+  from the snapshot, unless it is a manual page (next point); two stored pages are
+  such dead ends (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and
+  `page-271`), which other words on them keep closed.
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
 - In a unit whose cited pages are all of the class `manual`, the year of an Act is
@@ -1166,19 +1168,20 @@ Known limits of the rule:
   (`without_identifying_act_years`): "housing built under either Section 202 of the
   Housing Act of 1959", "wages mandated by the ... Act of 1989", "a program under the
   WIA of 1998". Two conditions hold together. The Act is the object of a listed
-  noun, directly (`under`, `pursuant to`) or through `built`, `funded`, `made`,
-  `provided` or `received`, with no verb of a sentence between them. And no word that
-  can date something stands anywhere on the page: neither a word of
-  `_CAN_DATE_WORDS` nor a word that says who made or changed the policy
-  (`_MAKES_OR_CHANGES_POLICY`: `created`, `established`, `formerly`, `at that time`).
+  noun, directly (`under`) or through `built`, `funded`, `made`, `provided` or
+  `received`; no auxiliary verb and no noun for a rule (`limit`, `standard`) stands
+  between them. And no word that can date something stands anywhere on the page:
+  neither a word of `_CAN_DATE_WORDS` nor a word that says who made or changed the
+  policy (`_MAKES_OR_CHANGES_POLICY`: `created`, `formerly`, `the Act requires`). A
+  range of years and an edition stamp such as `(10-98)` also keep the page closed.
   The code reads past such a word only in a phrase of `_SPEAKS_OF_A_CASE`, which
-  names an event of a household's case ("prior to the date of application", "a change
-  in circumstances"). That list is closed and taken from stored pages: another
-  wording keeps the page closed, and an entry must not fit a sentence about the
-  policy. The start is then the snapshot (the basis `unchanged_since` opens with it),
+  names an event of a household's case ("prior to the date of application") or only
+  looks like a date ("through no fault of his own"). That list is closed and taken
+  from the pages of one manual: another wording keeps the page closed, and an entry
+  must not fit a sentence about the policy. The start is then the snapshot (the basis `unchanged_since` opens with it),
   which says that the page was in force on that day, not that the policy began on
   it. Limit: a sentence about the policy that uses none of the listed words is not
-  seen ("The Act made these payments exempt").
+  seen ("The exclusion is the first of its kind").
 - In a manual, the words directly in front of a printed date can deny a start on it
   (`_words_deny_start`, #2941). Code has to read every place that prints the date.
   Either one of them is an end: "before", "prior to", "until", "through", "by", "no
