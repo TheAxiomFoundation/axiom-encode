@@ -448,6 +448,22 @@ def test_a_text_without_line_feeds_is_cut_only_beside_an_entry(monkeypatch, tmp_
     assert (result.passed, result.score, prompts) == (False, None, [])
 
 
+def test_smaller_companion_parts_keep_the_cuts_of_a_stored_text(monkeypatch, tmp_path):
+    """The new plan cuts the stored text at the line ends that the first one used."""
+
+    text = "line text.\r" * 2400 + "See section 9 or 9 weeks."
+    list_of(monkeypatch, entry(CHILD_PATH, text, "9", reading="no_amount"))
+    companion = _large_candidate()[1]
+    candidate = (SMALL[0], companion, text.replace("\r", "\n"))
+    result, before = _prompts(monkeypatch, tmp_path, candidate, text)
+    assert result.passed is True
+    most = max(len(prompt.encode("utf-8")) for prompt in before)
+    monkeypatch.setattr(validator_pipeline, "MAX_PROMPT_BYTES", most - 1)
+    result, after = _prompts(monkeypatch, tmp_path, candidate, text)
+    assert result.passed is True and len(after) > len(before)
+    assert _source_parts(after)[:2] == _source_parts(before)[:2]
+
+
 @pytest.mark.parametrize("ending", ["\r", "\r\n"])
 @pytest.mark.parametrize("line", ["ab", "a \n\n b", "", "a\n"])
 def test_a_stored_text_needs_no_more_chunks_than_its_plain_form(ending, line):

@@ -49,9 +49,9 @@ module is cut at a reading, each call is told which readings it shows.
 
 Every call repeats the text around the unit. When a call would be above
 :data:`MAX_PROMPT_BYTES`, the caller plans the calls again with smaller
-companion chunks (:data:`SMALLER_TEST_CHARS`): each call then shows less of
-the companion and as much as before of everything else, and the calls
-together still show every chunk. A candidate whose calls fit keeps its plan.
+companion chunks (:data:`SMALLER_TEST_CHARS`). The text around the unit stays
+the same in every call, and the calls together still show every chunk. A
+candidate whose calls fit keeps its plan.
 
 The cost is bounded: at most :data:`MAX_CHUNKS_PER_FILE` chunks for one text
 and at most :data:`MAX_REVIEW_CALLS` calls for one unit. A candidate that

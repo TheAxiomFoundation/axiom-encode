@@ -46900,7 +46900,9 @@ Output ONLY valid JSON:
                     *texts, any_line_end=any_line_end, test_chars=test_chars
                 )
                 if smaller is None:
-                    break
+                    # A smaller size can still have a plan: it may cut inside a
+                    # test case that this size keeps whole.
+                    continue
                 plan = smaller
                 prompts, largest = sized_prompts(plan)
                 needed = min(needed, largest)

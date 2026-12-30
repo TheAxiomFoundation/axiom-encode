@@ -19,6 +19,7 @@ from tests.test_generalist_review_chunks import (
     FAIL,
     PASS,
     _assert_incomplete,
+    _case,
     _companion,
     _module,
     _record,
@@ -212,6 +213,37 @@ def test_smaller_parts_keep_the_caps_of_parts_and_calls(tmp_path, monkeypatch):
     result, reviewer, rule = _review(tmp_path, monkeypatch, candidate, around=around)
     _assert_incomplete(result, reviewer, rule)
     assert f"({MAX_PROMPT_BYTES + 1} bytes in the best split)" in result.error
+
+
+def test_a_size_without_a_plan_does_not_stop_the_next_size(tmp_path, monkeypatch):
+    # Whole cases of about 12,300 and 4,100 characters: nine parts of at most
+    # 16,000, and seven of at most 12,000, which cut inside the large cases.
+    candidate = _candidate(case_lines=(660, 220) * 4 + (660,))
+    plans = [plan_chunked_review(*candidate, test_chars=n) for n in SMALLER_TEST_CHARS]
+    assert plans[0] is None and plans[1] is not None
+    around = _around_for(tmp_path, monkeypatch, candidate, MAX_PROMPT_BYTES + 1500)
+    result, reviewer, rule = _review(tmp_path, monkeypatch, candidate, around=around)
+    assert result.passed is True
+    assert len(reviewer.prompts) == len(plans[1].calls)
+    assert "".join(_parts(reviewer.prompts)) == candidate[1]
+    assert _record(result, rule)["status"] == "passed"
+
+
+def test_a_case_that_only_the_smaller_part_cuts_is_named_as_cut(tmp_path, monkeypatch):
+    candidate = _candidate(case_lines=(20, 1100, 20))
+    assert CHUNK_TEST_CHARS > len(_case(1, 1100)) > SMALLER_TEST_CHARS[0]
+    assert plan_chunked_review(*candidate).test_positions == ()
+    positions = plan_chunked_review(
+        *candidate, test_chars=SMALLER_TEST_CHARS[0]
+    ).test_positions
+    assert positions
+    around = _around_for(tmp_path, monkeypatch, candidate, MAX_PROMPT_BYTES + 1500)
+    result, reviewer, _rule = _review(tmp_path, monkeypatch, candidate, around=around)
+    assert result.passed is True
+    assert len(reviewer.prompts) == len(positions)
+    for prompt, position in zip(reviewer.prompts, positions, strict=True):
+        assert position in prompt
+    assert max(map(len, _parts(reviewer.prompts))) <= SMALLER_TEST_CHARS[0]
 
 
 def test_a_candidate_without_a_companion_gets_no_other_plan(tmp_path, monkeypatch):

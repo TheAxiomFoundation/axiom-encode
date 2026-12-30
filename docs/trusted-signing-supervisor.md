@@ -299,10 +299,11 @@ in ordered chunks, so the reviewer still sees the whole content:
   shown whole in every call, if each prompt stays within the byte limit below.
 - Any other chunk has at most 24,000 characters. When a call would be above the
   byte limit below, the calls are planned again with companion chunks of at most
-  16,000, then 12,000, then 8,000 characters, until every call fits. Each call
-  still shows the same text around the unit and all other parts as before, and
-  there are more calls. A review whose calls fit keeps its calls and prompts. A
-  test case that is larger than the smaller chunk is then cut inside.
+  16,000, then 12,000, then 8,000 characters, until every call fits. The text
+  around the unit stays the same in every call. There can be more calls, and a
+  companion chunk can then stand without a source chunk. A test case that is
+  larger than the smaller chunk is cut inside, as described above. A review whose
+  calls fit keeps its calls and prompts.
 - One call shows one module chunk, at most one source chunk and at most one
   companion chunk, each between two marker lines that carry the SHA-256 of that
   chunk. The calls together show every module chunk beside every source chunk,
