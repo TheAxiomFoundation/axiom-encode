@@ -1,7 +1,7 @@
 {
  "header": {
   "checked": {},
-  "published_at": "2026-12-28T20:52:06Z",
+  "published_at": "2026-12-30T20:18:35Z",
   "published_by": "PavelMakarchuk",
   "schema": "axiom-encode/central-queue/attempts/v1",
   "scope": "all",
@@ -53,6 +53,10 @@
    "bulk.incstd-b01-r2446": {
     "kind": "local-runner",
     "named": 2
+   },
+   "bulk.neighbour-4-r2584": {
+    "kind": "local-runner",
+    "named": 4
    },
    "bulk.q02-medicaid-us-fl-r2390": {
     "kind": "local-runner",
@@ -2502,49 +2506,369 @@
     "kind": "local-runner",
     "named": 3
    },
+   "bulk.q767-midmonth-snap-b01-r2579": {
+    "kind": "local-runner",
+    "named": 10
+   },
+   "bulk.q769-midmonth-snap-b01-r2579": {
+    "kind": "local-runner",
+    "named": 9
+   },
    "bulk.q77-medicare-fed-stat-r0-b01-r2416": {
     "kind": "local-runner",
     "named": 26
+   },
+   "bulk.q770-il-trial-snap-b01-r2579": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q772-il-trial-snap-b02-r2579": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q774-free-snap-1228-b01-r2583": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q776-abawd-snap-b01-r2583": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q777-abawd-snap-b01-r2583": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q778-nonmember-snap-incl-cited-b01-r2583": {
+    "kind": "local-runner",
+    "named": 1
    },
    "bulk.q78-ssi-fed-stat-r0-b01-r2416": {
     "kind": "local-runner",
     "named": 17
    },
+   "bulk.q780-free-fed-2583-b01-r2583": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q781-free-snap-2583-b01-r2583": {
+    "kind": "local-runner",
+    "named": 21
+   },
+   "bulk.q783-edition-az-snap-b01-r2583": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q785-w8-snap-b01-r2583": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q787-s7-snap-b01-r2583": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q789-il-pages-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 25
+   },
    "bulk.q79-snap-fed-reg-r0-b01-r2416": {
     "kind": "local-runner",
     "named": 6
+   },
+   "bulk.q791-az-limits-sbasis-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q793-il-pages-2584-b02-r2584": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q795-j2012-labels-b01-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q797-tie-snap-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q799-faa6-winnings-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
    },
    "bulk.q80-ssi-st-reg-r0-b01-r2416": {
     "kind": "local-runner",
     "named": 1
    },
+   "bulk.q801-free-snap-1228-b02-r2584": {
+    "kind": "local-runner",
+    "named": 12
+   },
+   "bulk.q803-free-snap-2583-b02-r2584": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q805-fed-house-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q806-fed-first-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q808-fed-rest-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q809-il-limits-sbasis-b01-r2584": {
+    "kind": "local-runner",
+    "named": 10
+   },
    "bulk.q81-medicaid-fed-man-r0-b01-r2416": {
     "kind": "local-runner",
     "named": 44
+   },
+   "bulk.q810-il-limits2-sbasis-b01-r2584": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q811-il-pages-2584-b03-r2584": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q813-il-pages-2584-b04-r2584": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q815-il-pages-2584-b05-r2584": {
+    "kind": "local-runner",
+    "named": 26
+   },
+   "bulk.q816-ia-snap-b02-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q817-w8b-snap-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q818-num-snap-r1227-b03-r2584": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q819-num-snap-r1227-b06-r2584": {
+    "kind": "local-runner",
+    "named": 3
    },
    "bulk.q82-medicaid-fed-man-r0-b02-r2416": {
     "kind": "local-runner",
     "named": 44
    },
+   "bulk.q820-num-snap-r1227-b07-r2584": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q821-num-snap-r1227-b08-r2584": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q822-w8-num-snap-b02-r2584": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q823-w8b-num-snap-b01-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q824-w8b-num-snap-b02-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q825-num-snap-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 15
+   },
+   "bulk.q826-t1-snap-az-r1215-outputs-man-nodate-incl-cited-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q827-sbasis-snap-b04-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q828-sbasis-snap-b05-r2584": {
+    "kind": "local-runner",
+    "named": 4
+   },
    "bulk.q83-medicaid-st-man-r0-b01-r2416": {
     "kind": "local-runner",
     "named": 19
+   },
+   "bulk.q830-sbasis-snap-b08-r2584": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q832-snap-back-n1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q833-snap-us-pa-n1224-b03-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q834-snap-us-pa-m1224-b02-r2584": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q835-snap-us-pa-m1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 7
+   },
+   "bulk.q836-snap-us-wa-m1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q837-snap-us-wa-m1224-b02-r2584": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q838-start-snap-r1227b-b01-r2584": {
+    "kind": "local-runner",
+    "named": 6
+   },
+   "bulk.q839-ri-snap-b02-r2584": {
+    "kind": "local-runner",
+    "named": 1
    },
    "bulk.q84-ssi-fed-man-r0-b01-r2416": {
     "kind": "local-runner",
     "named": 44
    },
+   "bulk.q840-mixed-start-n1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q841-snap-us-in-n1224-b02-r2584": {
+    "kind": "local-runner",
+    "named": 5
+   },
+   "bulk.q842-snap-us-in-m1224-b02-r2584": {
+    "kind": "local-runner",
+    "named": 14
+   },
+   "bulk.q843-snap-us-fl-m1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q844-snap-us-fl-m1224-b02-r2584": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q845-num-snap-2584x-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q846-t7-start-sbasis-b01-r2584": {
+    "kind": "local-runner",
+    "named": 2
+   },
+   "bulk.q847-start-mc-r1227b-b01-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q848-sbasis-mc-b01-r2584": {
+    "kind": "local-runner",
+    "named": 30
+   },
+   "bulk.q849-t1c-mc-fed-reg-435-b01-r2584": {
+    "kind": "local-runner",
+    "named": 8
+   },
    "bulk.q85-ssi-fed-man-r0-b02-r2416": {
     "kind": "local-runner",
     "named": 44
+   },
+   "bulk.q850-medicaid-us-mt-m1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 22
+   },
+   "bulk.q851-medicaid-us-il-m1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 13
+   },
+   "bulk.q852-medicaid-us-il-m1224-b02-r2584": {
+    "kind": "local-runner",
+    "named": 13
+   },
+   "bulk.q853-medicaid-us-il-m1224-b03-r2584": {
+    "kind": "local-runner",
+    "named": 4
+   },
+   "bulk.q855-fed-chip-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 40
+   },
+   "bulk.q856-fed-chip-2584-b02-r2584": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q857-medicaid-us-il-m1224-b04-r2584": {
+    "kind": "local-runner",
+    "named": 14
+   },
+   "bulk.q858-medicaid-us-il-m1224-b05-r2584": {
+    "kind": "local-runner",
+    "named": 11
+   },
+   "bulk.q859-num-mc-r1227-b02-r2584": {
+    "kind": "local-runner",
+    "named": 11
    },
    "bulk.q86-ssi-fed-man-r0-b03-r2416": {
     "kind": "local-runner",
     "named": 44
    },
+   "bulk.q860-num-mc-r1227-b03-r2584": {
+    "kind": "local-runner",
+    "named": 8
+   },
+   "bulk.q862-num-mc-r1227-b04-r2584": {
+    "kind": "local-runner",
+    "named": 29
+   },
+   "bulk.q864-medicaid-us-mixed-s1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
+   "bulk.q866-medicaid-us-ar-m1224-b02-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q868-medicaid-us-wa-m1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 1
+   },
    "bulk.q87-ssi-fed-man-r0-b04-r2416": {
     "kind": "local-runner",
     "named": 2
+   },
+   "bulk.q870-medicaid-us-va-m1224-b01-r2584": {
+    "kind": "local-runner",
+    "named": 9
+   },
+   "bulk.q872-fed-stat3-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 3
+   },
+   "bulk.q874-ne-snap-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 20
+   },
+   "bulk.q876-ne-text-sbasis-b01-r2584": {
+    "kind": "local-runner",
+    "named": 28
+   },
+   "bulk.q878-ne-snap2-2584-b01-r2584": {
+    "kind": "local-runner",
+    "named": 13
    },
    "bulk.q88-snap-st-man-r0-b01-r2416": {
     "kind": "local-runner",
@@ -2660,7 +2984,7 @@
    },
    "rulespec-main": {
     "kind": "local-runner",
-    "named": 18200
+    "named": 18213
    },
    "rulespec-main-empty": {
     "kind": "local-runner",
@@ -2669,7 +2993,7 @@
   }
  },
  "list": "attempts",
- "rows": 34427,
+ "rows": 35222,
  "schema": "axiom-encode/central-queue/list-index/v1",
  "shards": [
   {
@@ -2689,16 +3013,16 @@
   {
    "jurisdiction": "us-ar",
    "part": 0,
-   "path": "lists/attempts/us-ar.c28f80e1023f233f.json",
-   "rows": 973,
-   "sha256": "c28f80e1023f233f5781839b3c227b7379f20e7e4866b3ae156814bf31ecdc08"
+   "path": "lists/attempts/us-ar.2cc5121bab5b4c7b.json",
+   "rows": 976,
+   "sha256": "2cc5121bab5b4c7bc6fc3c8e1f6112cc2cbb6029757ad5c11028e3ffc4c585b5"
   },
   {
    "jurisdiction": "us-az",
    "part": 0,
-   "path": "lists/attempts/us-az.0d9b7f340ae07517.json",
-   "rows": 532,
-   "sha256": "0d9b7f340ae07517e4b393b9c7f1203558041a95915564d3a0ef1a438db5f493"
+   "path": "lists/attempts/us-az.650285a8bf28ca8b.json",
+   "rows": 538,
+   "sha256": "650285a8bf28ca8bac34b10a213797969de8ed36b763cf72ced091d39af18c2f"
   },
   {
    "jurisdiction": "us-ca",
@@ -2724,9 +3048,9 @@
   {
    "jurisdiction": "us-dc",
    "part": 0,
-   "path": "lists/attempts/us-dc.9eaf48a28ec83828.json",
-   "rows": 96,
-   "sha256": "9eaf48a28ec83828ce93ec0220b76bf0e0fb74ef2978fc7cefdcfb6ccf77f79c"
+   "path": "lists/attempts/us-dc.e0d2075d06f440ff.json",
+   "rows": 138,
+   "sha256": "e0d2075d06f440ff3e2a056cc9c4e5e2e72f607f45c52a966126ae2ab028322f"
   },
   {
    "jurisdiction": "us-de",
@@ -2738,9 +3062,9 @@
   {
    "jurisdiction": "us-fl",
    "part": 0,
-   "path": "lists/attempts/us-fl.884b76a3682a04c3.json",
-   "rows": 190,
-   "sha256": "884b76a3682a04c3aae2b9aa94fa8d5b9c7ba41616eedd2b332954f1e1bd8fd1"
+   "path": "lists/attempts/us-fl.9434eda092a5cc69.json",
+   "rows": 221,
+   "sha256": "9434eda092a5cc69b7469cd836d7a82f6ec53b534eaef80ab0859e87e76bbce2"
   },
   {
    "jurisdiction": "us-ga",
@@ -2752,16 +3076,16 @@
   {
    "jurisdiction": "us-hi",
    "part": 0,
-   "path": "lists/attempts/us-hi.c874695ce5aecd6a.json",
-   "rows": 79,
-   "sha256": "c874695ce5aecd6ab29fdb833c72b52ffaace8cd1b02d2c7db5c1b5a809b8f1d"
+   "path": "lists/attempts/us-hi.bfd4c01d139d011c.json",
+   "rows": 83,
+   "sha256": "bfd4c01d139d011c63c9fccecc67bd408e9ae16873fe25774ea5c14d9b97eaa9"
   },
   {
    "jurisdiction": "us-ia",
    "part": 0,
-   "path": "lists/attempts/us-ia.b4d7ebf1b42775e6.json",
-   "rows": 304,
-   "sha256": "b4d7ebf1b42775e6663ef29127f9c801c9067e751f4f622dbcd5c60cef8eb4ce"
+   "path": "lists/attempts/us-ia.73b8fe0ac51460cb.json",
+   "rows": 308,
+   "sha256": "73b8fe0ac51460cb6d1c34737b3411eb35099e6d709cfa51da8273cbf338b395"
   },
   {
    "jurisdiction": "us-id",
@@ -2773,16 +3097,16 @@
   {
    "jurisdiction": "us-il",
    "part": 0,
-   "path": "lists/attempts/us-il.6b95ef6a4f679ee8.json",
-   "rows": 1788,
-   "sha256": "6b95ef6a4f679ee85eeafe98caaed8b945494fe605d1147614b2240529a3a432"
+   "path": "lists/attempts/us-il.1675838d26aa45f8.json",
+   "rows": 2080,
+   "sha256": "1675838d26aa45f8bfd012c9610138f54d5d7c9aacaa1dea9ccbab2758e04995"
   },
   {
    "jurisdiction": "us-in",
    "part": 0,
-   "path": "lists/attempts/us-in.563e81efc84c8c76.json",
-   "rows": 285,
-   "sha256": "563e81efc84c8c76f43030f1ab93247960594ec8b13670dd59b07922353cb353"
+   "path": "lists/attempts/us-in.973971f9ba7afedb.json",
+   "rows": 329,
+   "sha256": "973971f9ba7afedbecd4b95fae229d40a03871ec22bd711164f6921996fcc61f"
   },
   {
    "jurisdiction": "us-ks",
@@ -2794,9 +3118,9 @@
   {
    "jurisdiction": "us-ky",
    "part": 0,
-   "path": "lists/attempts/us-ky.59b664fb4ff77e80.json",
-   "rows": 85,
-   "sha256": "59b664fb4ff77e8000052f1d91ac563a300b44163ba33d170f4cebf16c2543c7"
+   "path": "lists/attempts/us-ky.5553d589d641390f.json",
+   "rows": 91,
+   "sha256": "5553d589d641390f7fe2570d9aafa50cd1bb2c5958da7ce3903ca2aabca638f3"
   },
   {
    "jurisdiction": "us-la",
@@ -2857,9 +3181,9 @@
   {
    "jurisdiction": "us-mt",
    "part": 0,
-   "path": "lists/attempts/us-mt.fc72f61236d125de.json",
-   "rows": 72,
-   "sha256": "fc72f61236d125dec7eab7e7d893a709aa41c5e6809eb0fe8d2da1091f317130"
+   "path": "lists/attempts/us-mt.ebcb56be9c86403a.json",
+   "rows": 95,
+   "sha256": "ebcb56be9c86403ab4baa0bbc959a686ecfc7a41f53f789fff0a307a6e79426d"
   },
   {
    "jurisdiction": "us-nc",
@@ -2878,9 +3202,9 @@
   {
    "jurisdiction": "us-ne",
    "part": 0,
-   "path": "lists/attempts/us-ne.0700085c79f717bd.json",
-   "rows": 419,
-   "sha256": "0700085c79f717bd1400dd58e956db5fa1307c974cf609c1a7ab8949c791a443"
+   "path": "lists/attempts/us-ne.f04756c6f4930827.json",
+   "rows": 480,
+   "sha256": "f04756c6f4930827b38b2fb5b892577085e934a9813017a10bbf7c525f98aef5"
   },
   {
    "jurisdiction": "us-nh",
@@ -2913,9 +3237,9 @@
   {
    "jurisdiction": "us-ny",
    "part": 0,
-   "path": "lists/attempts/us-ny.8b18d2494d68fa97.json",
-   "rows": 132,
-   "sha256": "8b18d2494d68fa97156bb2f1563f6a2ae10f530aa87e2cc2efb473d3b67d4f7e"
+   "path": "lists/attempts/us-ny.ccb4aba1b252ef8c.json",
+   "rows": 142,
+   "sha256": "ccb4aba1b252ef8c29f364b5e165a3656887175dcb6791a266c1eec3da834828"
   },
   {
    "jurisdiction": "us-oh",
@@ -2941,16 +3265,16 @@
   {
    "jurisdiction": "us-pa",
    "part": 0,
-   "path": "lists/attempts/us-pa.e45819e959da8bc4.json",
-   "rows": 469,
-   "sha256": "e45819e959da8bc4d250cc05b3487accef7ef205a0d8cb6f9727fcb4ede41621"
+   "path": "lists/attempts/us-pa.17292fc080fef879.json",
+   "rows": 488,
+   "sha256": "17292fc080fef879ba1febbecccc171af668a6dde23484f7309b193545dbf872"
   },
   {
    "jurisdiction": "us-ri",
    "part": 0,
-   "path": "lists/attempts/us-ri.3be1c4c3620d5e2a.json",
-   "rows": 114,
-   "sha256": "3be1c4c3620d5e2a1bf70e0de05472e25ff893a0c18ff3584cae93ba788dcbc8"
+   "path": "lists/attempts/us-ri.7df16355953e360d.json",
+   "rows": 132,
+   "sha256": "7df16355953e360dd48c4de0be844d0c5dcdafa7abf06883731f8bdc4cf20d21"
   },
   {
    "jurisdiction": "us-sc",
@@ -2983,16 +3307,16 @@
   {
    "jurisdiction": "us-ut",
    "part": 0,
-   "path": "lists/attempts/us-ut.41a4a7f610f77a43.json",
-   "rows": 248,
-   "sha256": "41a4a7f610f77a43a5d3e9530c1490fcfbd772813eecf4cd0f47f108043b5904"
+   "path": "lists/attempts/us-ut.22c33cd4d21b6db3.json",
+   "rows": 249,
+   "sha256": "22c33cd4d21b6db31ab3aaecc28fb050c8aa5d9d18f61288ad7d7c4abd448ac5"
   },
   {
    "jurisdiction": "us-va",
    "part": 0,
-   "path": "lists/attempts/us-va.e337bf19d03ab6d2.json",
-   "rows": 461,
-   "sha256": "e337bf19d03ab6d258c54dac9a6c80f42b30524d2824cfa8eb595ed61a4ed824"
+   "path": "lists/attempts/us-va.56da541cc6a68fe8.json",
+   "rows": 503,
+   "sha256": "56da541cc6a68fe88cfcdff9338c08ae4db4647c08668ea465eb6ea19a6160c7"
   },
   {
    "jurisdiction": "us-vt",
@@ -3004,9 +3328,9 @@
   {
    "jurisdiction": "us-wa",
    "part": 0,
-   "path": "lists/attempts/us-wa.2fe1490d4e3bccd7.json",
-   "rows": 91,
-   "sha256": "2fe1490d4e3bccd776bc7a6599df5debcca316d1c2d4b781b54ab748807ad7ee"
+   "path": "lists/attempts/us-wa.0b97d72eae200010.json",
+   "rows": 112,
+   "sha256": "0b97d72eae200010511944d48fb56470ab72bc089b24a4a4041d53e95b59d9c6"
   },
   {
    "jurisdiction": "us-wi",
@@ -3032,16 +3356,16 @@
   {
    "jurisdiction": "us",
    "part": 0,
-   "path": "lists/attempts/us.6389006361dcaebb.json",
-   "rows": 15747,
-   "sha256": "6389006361dcaebb8c5d1dd2eafddfc81c26c569d13e40f06cb5b736ee23351a"
+   "path": "lists/attempts/us.8f8fa0584379beb6.json",
+   "rows": 15724,
+   "sha256": "8f8fa0584379beb61d324d9192a5cd874988f4e27df83c7166cf5c314362b920"
   },
   {
    "jurisdiction": "us",
    "part": 1,
-   "path": "lists/attempts/us.1.f637a51d4ce60d9c.json",
-   "rows": 3410,
-   "sha256": "f637a51d4ce60d9c45abd0784bbc2b11a11040b9d23b445a945b232e67e56f02"
+   "path": "lists/attempts/us.1.bf20bacff96aa4bb.json",
+   "rows": 3601,
+   "sha256": "bf20bacff96aa4bbe1152fe51a81f12877b3edcbc1363ca7f1cc23a73fb86a90"
   }
  ]
 }
