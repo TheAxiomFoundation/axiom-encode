@@ -765,3 +765,70 @@ OTHER = "us-az:policies/des/faa5/synthetic-other/block-1"
 def test_count_where_round_three_repros_stay_refused(label, content, cases):
     checks = _checks(content, cases)
     assert checks & {BOUNDARY, PAIR}, label
+
+
+FLAG = "household_flag"
+
+
+def _flagged(age, flag):
+    return _member(age, household_flag=flag)
+
+
+def _flag_person(name, age, flag, holds):
+    case = _person(name, age, holds)
+    case["input"][f"{PREFIX}#input.{FLAG}"] = flag
+    return case
+
+
+@pytest.mark.parametrize(
+    ("person_formula", "flag"),
+    [
+        (f"{PERSON_FORMULA} and {FLAG} == true", True),
+        (f"{PERSON_FORMULA} and true == {FLAG}", True),
+        (f"{PERSON_FORMULA} and {FLAG} == false", False),
+        (f"{PERSON_FORMULA} and {FLAG} != false", True),
+        (f"({PERSON_FORMULA} or {FLAG} == true) and {FLAG} == true", True),
+    ],
+)
+def test_a_fact_compared_with_true_or_false_is_read(person_formula, flag):
+    content = _module(person_formula=person_formula)
+    people = [
+        _flag_person("older", 60, flag, True),
+        _flag_person("older_other_flag", 60, not flag, False),
+    ]
+    households = [
+        _household("none", [_flagged(60, not flag)], False),
+        _household("one", [_flagged(60, flag)], True),
+    ]
+    assert BOUNDARY not in _checks(content, people + households)
+    # The cases must still agree with the formula, and stand at the count.
+    wrong = [
+        _flag_person("older", 60, flag, False),
+        _flag_person("older_other_flag", 60, not flag, True),
+    ]
+    assert BOUNDARY in _checks(content, wrong + households)
+    two = _household("two", [_flagged(60, flag), _flagged(61, flag)], True)
+    assert BOUNDARY in _checks(content, people + [households[0], two])
+    assert BOUNDARY in _checks(content, people + [households[1], two])
+
+
+def test_a_flag_beside_the_count_compared_with_true_is_read():
+    content = _module(f"{COUNT_FORMULA} and {FLAG} == true")
+    cases = [
+        _household("none", [_member(59)], False, household_flag=True),
+        _household("one", [_member(60)], True, household_flag=True),
+    ]
+    assert BOUNDARY not in _checks(content, PERSON_CASES + cases)
+    # The other fact also changes between the two cases, or it isn't given.
+    cases[0] = _household("none", [_member(59)], False, household_flag=False)
+    assert BOUNDARY in _checks(content, PERSON_CASES + cases)
+    cases = [
+        _household("none", [_member(59)], False),
+        _household("one", [_member(60)], True),
+    ]
+    assert BOUNDARY in _checks(content, PERSON_CASES + cases)
+
+
+def test_the_count_itself_is_not_compared_with_true():
+    content = _module(f"count_where(member_of_household, {PERSON_RULE}) >= true")
+    assert BOUNDARY in _checks(content, PERSON_CASES + HOUSEHOLD_CASES)

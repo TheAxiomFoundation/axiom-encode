@@ -28,7 +28,7 @@ must hold:
   equals the source number.
 * ``P`` is a local derived rule with ``entity: Person`` built only from
   comparisons, ``and``, ``or``,
-  ``not``, numeric or Boolean literals, member input names, resolved
+  ``not``, numeric or Boolean literals (``true`` and ``false``), member input names, resolved
   parameters, and other local derived rules of the same form (no cycles). No
   number that ``P`` compares with equals the source number.
 * Every case used is in a period whose first day is on or after the start,
@@ -111,13 +111,23 @@ def _parameter_value(
     return values[0]
 
 
+class _TruthWords(ast.NodeTransformer):
+    """Read ``true`` and ``false`` as RuleSpec does, not as names of inputs."""
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        if node.id not in ("true", "false"):
+            return node
+        return ast.copy_location(ast.Constant(node.id == "true"), node)
+
+
 def _single_expression(
     rule: Mapping[str, Any], parse: Callable[[str], ast.expr | None]
 ) -> ast.expr | None:
     texts = _version_texts(rule)
     if texts is None or len(set(texts)) != 1:
         return None
-    return parse(texts[0])
+    expression = parse(texts[0])
+    return None if expression is None else _TruthWords().visit(expression)
 
 
 _FLIP = {
