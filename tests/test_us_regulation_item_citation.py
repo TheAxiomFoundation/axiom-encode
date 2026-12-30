@@ -682,21 +682,28 @@ def test_a_reference_to_a_paragraph_begins_no_item(words, is_reference):
         "that paragraph (i) names",
         "under paragraph (i)",
         "under (i) of this section",
+        "Paragraph (i) names",
+        "paragraphs (i) and (iv) name",
+        "that clause (i) names",
+        "under subparagraph (i)",
+        "under paragraph (b)(1) or (i)",
+        "of (i) kinds",
     ],
 )
-def test_a_reference_is_not_the_label_before_an_item_inside_a_line(reference):
+@pytest.mark.parametrize("gap", [", or ", "\n  "])
+def test_a_reference_is_not_the_label_before_an_item_inside_a_line(reference, gap):
     # One reading takes (i) and (ii) for items under (1), but (ii) can follow (i) Rent.
     lines = [
         "(2) Pay:",
         "(i) Rent:",
         "(A) old:",
-        f"(1) a car {reference}, or (ii)(A) x;",
+        f"(1) a car {reference}{gap}(ii)(A) x;",
     ]
     lines += ["(B) a fee;", "(C) a tip."]
     where = {"text": printed(*lines), "unit": f"{SECTION}/c/2"}
     for item in ("(c)(2)(i)(C)", "(c)(2)(i)"):
         assert not cites("(C) a tip.", CITE + item, **where)
-    where["text"] = where["text"].replace(", or (ii)(A) x", "")
+    where["text"] = where["text"].replace(f" {reference}{gap}(ii)(A) x", "")
     assert cites("(C) a tip.", f"{CITE}(c)(2)(i)(C)", **where)
 
 

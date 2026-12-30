@@ -50,7 +50,6 @@ _ITEM = re.compile(
 _ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|last|final)"
 # "in paragraph (ii)" and "(ii) of this section" name an item and don't begin one. In
 # "under this paragraph (ii)" the label can do both.
-_AFTER_PARAGRAPH = re.compile(r"\bparagraphs?\s\Z", re.IGNORECASE)
 _IN_PARAGRAPH = re.compile(
     r"\b(?:at|by|in|of|see|to|under|with|and|or)\s+paragraphs?\s\Z", re.IGNORECASE
 )
@@ -268,17 +267,24 @@ class _Reading:
 
     @cached_property
     def read(self) -> frozenset[int]:
-        """Return the places of the labels that the outline reads as items."""
+        """Return the places of the labels that the outline surely reads as items.
 
-        return frozenset(start for start, _ in self.outline.openings)
+        Inside a line only the first label of a list is sure: in "a car that clause (i)
+        names, or (ii)" one reading takes both labels for items.
+        """
 
-    def stands_in_a_reference(
-        self, start: int, before: re.Pattern[str] = _IN_PARAGRAPH
-    ) -> bool:
+        return frozenset(
+            start
+            for start, path in self.outline.openings
+            if path[-1] == _LEVELS[len(path) - 1][0]
+            or not self.text[self.text.rfind("\n\n", 0, start) + 1 : start].strip()
+        )
+
+    def stands_in_a_reference(self, start: int) -> bool:
         """Tell whether the label at this place only names an item."""
 
         return bool(
-            before.search(self.text, max(0, start - 40), start)
+            _IN_PARAGRAPH.search(self.text, max(0, start - 40), start)
             or _OF_THIS_SECTION.match(self.text, start)
         )
 
@@ -320,9 +326,7 @@ class _Reading:
 
         begins: dict[Chain, int] = {}
         for start, path in self.outline.openings:
-            # In "that paragraph (i) names, or (ii)" a reading can take both for items.
-            if not self.stands_in_a_reference(start, _AFTER_PARAGRAPH):
-                begins[path] = start
+            begins[path] = start
             order, label = _LEVELS[len(path) - 1], path[-1]
             if _is_under(self.unit, path) or label == order[0]:
                 continue
