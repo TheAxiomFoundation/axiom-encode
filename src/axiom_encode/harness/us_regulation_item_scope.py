@@ -50,6 +50,7 @@ _ITEM = re.compile(
 _ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|last|final)"
 # "in paragraph (ii)" and "(ii) of this section" name an item and don't begin one. In
 # "under this paragraph (ii)" the label can do both.
+_AFTER_PARAGRAPH = re.compile(r"\bparagraphs?\s\Z", re.IGNORECASE)
 _IN_PARAGRAPH = re.compile(
     r"\b(?:at|by|in|of|see|to|under|with|and|or)\s+paragraphs?\s\Z", re.IGNORECASE
 )
@@ -231,19 +232,6 @@ class _Reading:
             and not self.can_begin_elsewhere(item)
         )
 
-    def can_begin_elsewhere(self, item: Chain) -> bool:
-        """Tell whether the item, or a level above it, can begin unseen elsewhere.
-
-        In "(1)(i) a car; / (ii) a boat; / (B) a hut, or (ii) a tip" the outline can
-        take the boat for the clause that begins in the last line.
-        """
-
-        for depth in range(len(self.unit), len(item)):
-            above = self.spans(item[:depth]) or [(0, len(self.text))]
-            if self.prints_unread(item[depth], *above[-1]):
-                return True
-        return False
-
     def hides_the_next_item(self, chain: Chain, end: int) -> bool:
         """Tell whether ``chain`` or a level above it can end unseen before ``end``.
 
@@ -284,11 +272,13 @@ class _Reading:
 
         return frozenset(start for start, _ in self.outline.openings)
 
-    def stands_in_a_reference(self, start: int) -> bool:
+    def stands_in_a_reference(
+        self, start: int, before: re.Pattern[str] = _IN_PARAGRAPH
+    ) -> bool:
         """Tell whether the label at this place only names an item."""
 
         return bool(
-            _IN_PARAGRAPH.search(self.text, max(0, start - 40), start)
+            before.search(self.text, max(0, start - 40), start)
             or _OF_THIS_SECTION.match(self.text, start)
         )
 
@@ -330,7 +320,9 @@ class _Reading:
 
         begins: dict[Chain, int] = {}
         for start, path in self.outline.openings:
-            begins[path] = start
+            # In "that paragraph (i) names, or (ii)" a reading can take both for items.
+            if not self.stands_in_a_reference(start, _AFTER_PARAGRAPH):
+                begins[path] = start
             order, label = _LEVELS[len(path) - 1], path[-1]
             if _is_under(self.unit, path) or label == order[0]:
                 continue

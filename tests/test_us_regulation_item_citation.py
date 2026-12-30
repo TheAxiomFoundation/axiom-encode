@@ -610,6 +610,14 @@ def test_the_same_label_at_a_deeper_level_is_not_the_next_item():
             "(c)(1)(i)",
             True,
         ),
+        # One reading takes "(i) red" for (i) again. The unit still begins above.
+        (
+            "/c/2/i",
+            ("(i) Pay, or (ii) cost:", "(A) hut:", "(1) old:", "(i) red.", "(B) new."),
+            "(i) Pay, or (ii) cost:",
+            "(c)(2)(i)",
+            False,
+        ),
         # The unit ends before the paragraph after it, so "(2)" is a reference.
         (
             "/c/1/i",
@@ -650,6 +658,7 @@ def test_where_the_next_label_counts(unit, lines, quote, tail, accepted):
         ("paragraph (iv), or (ii)", False),
         ("(iv) of this section, or (ii)", False),
         ("this paragraph (ii)", False),
+        ("the next paragraph (ii)", False),
         ("a part (ii)", False),
         # "(i)" is the item's own label here, and "of this section" stands later.
         ("(i) and (ii) of this section", False),
@@ -665,6 +674,30 @@ def test_a_reference_to_a_paragraph_begins_no_item(words, is_reference):
     where["unit"] = f"{SECTION}/c/1"
     for quote, item in ((lines[0], "(c)(1)(i)"), ("(B) new.", "(c)(1)(i)(B)")):
         assert cites(quote, CITE + item, **where) == is_reference
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "that paragraph (i) names",
+        "under paragraph (i)",
+        "under (i) of this section",
+    ],
+)
+def test_a_reference_is_not_the_label_before_an_item_inside_a_line(reference):
+    # One reading takes (i) and (ii) for items under (1), but (ii) can follow (i) Rent.
+    lines = [
+        "(2) Pay:",
+        "(i) Rent:",
+        "(A) old:",
+        f"(1) a car {reference}, or (ii)(A) x;",
+    ]
+    lines += ["(B) a fee;", "(C) a tip."]
+    where = {"text": printed(*lines), "unit": f"{SECTION}/c/2"}
+    for item in ("(c)(2)(i)(C)", "(c)(2)(i)"):
+        assert not cites("(C) a tip.", CITE + item, **where)
+    where["text"] = where["text"].replace(", or (ii)(A) x", "")
+    assert cites("(C) a tip.", f"{CITE}(c)(2)(i)(C)", **where)
 
 
 def test_a_reference_with_its_levels_is_no_label():
