@@ -731,7 +731,10 @@ def engine_error(engine_path: Path, engine_ref: str, rulespec_path: Path) -> str
         )
         pinned = load_workflow_engine_pin(rulespec_path)
         if pinned is not None and pinned.sha != ref:
-            return f"rulespec-us pins the engine {pinned.sha}, engine_ref is {ref}"
+            return (
+                f"rulespec-us pins the engine {pinned.sha}, engine_ref in the kit "
+                f"config is {ref} (update it, check that commit out, bind it again)"
+            )
         head = _git_out(engine, "rev-parse", "HEAD")
         if head is None:
             return "git cannot read a commit there"
@@ -741,7 +744,10 @@ def engine_error(engine_path: Path, engine_ref: str, rulespec_path: Path) -> str
         resolve_pinned_engine_binary(engine, pin, allow_build=False)
         release = engine / "target" / "release" / ENGINE_BINARY_NAME
         if not release.is_file():
-            return f"the runner needs the release binary {release}"
+            return (
+                f"the runner needs the release binary {release} (engine-bind "
+                "keeps a bound debug binary: remove target/debug first)"
+            )
     except (ValueError, OSError) as exc:
         return str(exc)
     return None
