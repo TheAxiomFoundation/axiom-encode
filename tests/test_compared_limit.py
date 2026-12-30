@@ -134,6 +134,30 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "At least 10 days are added within 10 days of the report to replace it.",
         "Replace the allotment of not more than 10 months.",
         "Reduce it by the sum that can be repaid within 10 years; increase it.",
+        "Reduce it by the sum that can be repaid within 10 years of it; increase it.",
+        "The sum is reduced by the bills that are paid within 10 years after it.",
+        "The allotment is increased by the aid lost within 10 months before it.",
+        "The phrase “within 10 days of the report” replaces the old one.",
+        "The phrase ‘within 10 days of the report’ replaces the old one.",
+        "The phrase 'within 10 days of the report' replaces the old one.",
+        "The words within 10 days of the notice are replaced by new words.",
+        "The deadline that was within 10 days of the report is increased.",
+        "The deadlines that were within 10 days of the report increased.",
+        "Formerly it was replaced if asked within 10 days of the report.",
+        "Previously it was replaced if asked within 10 days of the report.",
+        "They no longer replace it within 10 days of the report.",
+        "They used to replace it within 10 days of the report.",
+        "They had to replace it within 10 days of the report.",
+        "This replaces the requirement to report within 10 days of the change.",
+        "This replaces a rule to report within 10 days of the change.",
+        "The limit within 10 days of the report has been increased.",
+        "The limit within 10 days of the report is raised; increase it.",
+        "Example: the rent increased, and it is reported within 10 days of it.",
+        "Ms. A reports within 10 days of the increase in the rent.",
+        "Mr. A reports within 10 days of the increase in the rent.",
+        "Increase it by the 10th day, within 10 days of the report.",
+        "Increase it within 10 days of the report. The fee is 10.00 then.",
+        "Increase it within 10 days of the report and within 10 miles of it.",
         "Increase the period. The notice lasts at least 10 days.",
     ],
 )
@@ -145,10 +169,13 @@ def test_every_other_form_stays_refused(text):
     "amount",
     ["$50", "£50", "€50", "50 ¢", "fifty dollars", "5 cents", "50 USD", "5%"]
     + ["5 percent", "5 per cent", "5 per centum", "a percentage", "one-half"]
-    + ["a third", "a quarter", "twice the sum", "double the sum", "1.5 times it"],
+    + ["a third", "a quarter", "twice the sum", "double the sum", "1.5 times it"]
+    + ["multiplying it"],
 )
 def test_a_text_with_an_amount_stays_refused(amount):
-    assert _is_found(f"Aid is increased by {amount} within 10 days of the report.")
+    text = f"The increase in aid, {amount}, is paid within 10 days of the report."
+    assert _is_found(text)
+    assert not _is_found(text.replace(f", {amount},", ""))
 
 
 # Known-bad: another number.
@@ -170,7 +197,7 @@ def test_a_text_with_an_amount_stays_refused(amount):
     ],
 )
 def test_the_number_is_taken_whole(written, value):
-    assert _is_found(f"Aid is increased within {written} days of the report.", value)
+    assert _is_found(f"Increase the aid within {written} days of the report.", value)
 
 
 def test_the_number_has_a_unit_of_time():
@@ -210,6 +237,8 @@ def test_two_texts_are_not_one_phrase():
         (_derived("untyped_amount", "base", ""), True),
         (_derived("other_decision", "base", "Judgment"), False),
         (_derived("label", "base", "String"), False),
+        (_derived("label", "base", "Text"), False),
+        (_derived("label", "base", "Enum"), False),
     ],
 )
 def test_a_numeric_result_keeps_the_check(result, found):
@@ -241,6 +270,12 @@ def test_a_numeric_result_keeps_the_check(result, found):
         "(days_to_issuance <= limit) * 50 > base",
         "days_to_issuance <= limit and 2 * base > total",
         "days_to_issuance <= limit and us:rules/x#limit > base",
+        "days_to_issuance <= limit and base == limit",
+        "days_to_issuance <= limit and limit",
+        "days_to_issuance <= limit == raised",
+        "0 <= days_to_issuance <= limit",
+        "base <= limit <= days_to_issuance",
+        "limit >= days_to_issuance == raised",
         "match days_to_issuance <= limit",
     ],
 )
@@ -313,6 +348,12 @@ def test_each_version_of_a_formula_counts():
     assert find_unused_modifier_parameter_issues(content)
 
 
+@pytest.mark.parametrize("dtype", ["Count", "Integer", "Decimal", "Number"])
+@pytest.mark.parametrize("rule_dtype", ["Judgment", "Bool", "Boolean"])
+def test_each_spelling_of_a_count_and_a_decision(dtype, rule_dtype):
+    assert not _is_found(dtype=dtype, rule_dtype=rule_dtype)
+
+
 def test_only_a_plain_count_is_a_limit():
     text = "Benefits increase within 10 days of the report."
     assert not _is_found(text)
@@ -327,6 +368,7 @@ def test_each_version_is_stated():
     assert not _is_found(text, ["10", "20"])
     assert _is_found(text, ["10", "30"])
     assert _is_found(text, ["10", "base"])
+    assert _is_found(text, [])
 
 
 def test_only_the_limit_is_released():

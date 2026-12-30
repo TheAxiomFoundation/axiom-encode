@@ -1,4 +1,4 @@
-"""Tell a deadline of a decision from an amount that changes a result.
+"""Tell a time limit of a decision from an amount that changes a result.
 
 The modifier check looks for a parameter whose source speaks of an increase, a
 decrease or a replacement, and asks for a numeric result that applies it. In "issue the
@@ -7,20 +7,21 @@ deadline, and the rule that states it is a decision.
 
 ``deadlines`` names a parameter only when all of these hold:
 
-* **The module has only decisions and texts.** Each derived rule is a yes/no rule, or a
-  text without a unit.
+* **The parameter is a plain count.** It has no unit, and each version is one number.
+* **The module has only decisions and texts.** Each derived rule is a yes/no rule or a
+  text.
 * **The formulas use it as a limit.** Derived yes/no rules compare it with one fact or
   result (``<``, ``<=``, ``>`` or ``>=``). No rule uses it in another way, and a rule
   that holds it has no arithmetic and no call.
-* **The text has the number of each version in one of two phrases**, which say when
-  something happens and not by how much something changes: "within 10 days of" (or
-  "after", "from", "following", "before"), and "issued at least 10 days before" (for a
-  paper that is issued, sent, given, mailed, provided, filed, received or submitted).
-* **The number stands nowhere else in the texts of the parameter**, but for a bare
+* **The text has the number of each version in one of two phrases** that say when
+  something happens: "within 10 days of" (or "after", "from", "following", "before"),
+  not directly behind "by", "to", "of", "than" or "from", and "issued at least 10 days
+  before" (or "sent", "given", "mailed", "provided", "filed", "received", "submitted").
+* **The number has no other place** in the texts of the parameter, but for a bare
   "within 10 days".
 
-A text with a sum of money, a percentage, "substitute", "rather than" and the like is
-not read. Every other form stays with the check.
+``_ANOTHER_READING`` lists what a text must not hold: another amount, "increased by",
+an old or replaced wording, an example. Every other form stays with the check.
 """
 
 from __future__ import annotations
@@ -61,10 +62,20 @@ _PHRASES = (
     (_ISSUED, rf"[\s-]+{_TIME}\s+(?:before|after|prior\s+to|from)\s"),
 )
 _BARE = (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\b")
+_CHANGED = r"(?:increas|decreas|reduc|replac|extend|chang|rais|lower)"
 _ANOTHER_READING = re.compile(
-    r"[$£€¢%\"“”]|\b(?:dollars?|cents?|usd|percent|per\s+cent(?:um)?|percentage|"
-    r"half|third|quarter|twice|double|times|multipl[a-z]*|substitut[a-z]*|"
-    r"rather\s+than|instead\s+of|in\s+(?:lieu|place)\s+of)\b",
+    # Another amount, or a sum that the number helps to measure.
+    r"[$£€¢%]|\b(?:dollars?|cents?|usd|percent|per\s+cent(?:um)?|percentage|half|"
+    r"third|quarter|twice|double|times|multipl[a-z]*)\b"
+    rf"|\b{_CHANGED}[a-z]*\s+(?:\w+\s+){{0,6}}by\b"
+    # A quotation, or a wording that is replaced or no longer in force.
+    r"|[\"“”‘]|(?:^|\s)'(?=\w)|\bsubstitut[a-z]*\b"
+    r"|\b(?:rather\s+than|instead\s+of|in\s+(?:lieu|place)\s+of)\b"
+    r"|\b(?:formerly|previously|no\s+longer|used\s+to|had\s+to|(?:was|were)\s+within)\b"
+    r"|\breplac[a-z]*\s+(?:the|a|any)\s+(?:requirement|rule|deadline|period|limit|time)\b"
+    rf"|\bwithin\b[^.;]{{0,120}}\b(?:is|are|was|were|been|be)\s+{_CHANGED}[a-z]*\b"
+    # An example.
+    r"|\bexamples?\b|\b(?:mr|mrs|ms)\b",
     re.IGNORECASE,
 )
 
@@ -105,12 +116,13 @@ def _numbers(rule: Mapping[str, Any]) -> list[str] | None:
 
 
 def _written(number: str) -> str:
-    """A pattern for ``number`` as a text writes it, with a repeat in parentheses."""
+    """A pattern for ``number`` as a text writes it, also as an ordinal in digits."""
 
     whole, _, part = number.partition(".")
     part = part.rstrip("0")
     value = int(whole)
-    forms = [rf"(?:{value:,}|{value})" + (rf"\.{part}0*" if part else "")]
+    digits = rf"(?:{value:,}|{value})"
+    forms = [digits + (rf"\.{part}0*" if part else r"(?:\.0+|st|nd|rd|th)?")]
     if not part and value < 20:
         forms.append(_UNITS[value])
     elif not part and value < 100:
@@ -173,18 +185,14 @@ def _is_only_compared(name: str, rules: Sequence[Mapping[str, Any]]) -> bool:
 def deadlines(
     texts: Mapping[str, Sequence[str]], rules: Sequence[Mapping[str, Any]]
 ) -> frozenset[str]:
-    """The parameters of ``texts`` that the text and the formulas use as a deadline.
+    """The parameters of ``texts`` that the text and the formulas use as a time limit.
 
     ``texts`` holds the source texts of each parameter in question by its name, and
     ``rules`` are all rules of the module.
     """
 
     for rule in rules:
-        if _is_a(rule, "derived") and not (
-            _dtype(rule) in _YES_NO
-            or _dtype(rule) in _TEXT
-            and not str(rule.get("unit") or "").strip()
-        ):
+        if _is_a(rule, "derived") and _dtype(rule) not in _YES_NO | _TEXT:
             return frozenset()
     parameters = {
         str(rule.get("name") or "").strip(): rule

@@ -29298,7 +29298,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
 
     issues: list[str] = []
     if not numeric_derived_formulas:
-        # A deadline that a yes/no rule compares changes no amount.
+        # A time limit that a yes/no rule compares needs no numeric result.
         deadline_names = deadlines(
             modifier_texts, [rule for rule in rules if isinstance(rule, dict)]
         )
