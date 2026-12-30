@@ -510,6 +510,20 @@ def test_a_gap_makes_each_place_in_the_text_unsure(unit, text, quote, tails):
         assert left_out(quote, CITE + tail, **where) is None
 
 
+def test_a_quote_that_also_opens_the_unit_is_not_left_out():
+    lines = [
+        "(i) Rent.",
+        "(A) a hut;",
+        "(B) a car.",
+        "(ii) Tips:",
+        "(A) old.",
+        "(iii) x.",
+    ]
+    where = {"text": printed(*lines), "unit": f"{SECTION}/c/1/i"}
+    where["text"] += printed("", "(2) Costs:", "(i) Rent.")
+    assert left_out("(i) Rent.", f"{CITE}(c)(1)(i)(A)", **where) is None
+
+
 def test_the_first_words_of_the_unit_can_name_the_levels_above_it():
     text = printed("(c)(1) Income:", "(i) pay;", "(ii) tips.")
     where = {"text": text, "unit": f"{SECTION}/c/1"}
@@ -529,6 +543,10 @@ def test_a_reference_to_the_label_before_hides_no_list():
         ("as in that paragraph (2).", None),
         ("as in each paragraph (2).", None),
         ("as in the paragraph (2).", None),
+        ("as in such paragraph (2).", None),
+        ("as in any paragraph (2).", None),
+        ("as in a paragraph (2).", None),
+        ("as in subparagraph (2).", None),
         ("as in these paragraphs, (2).", None),
         ("see (2).", None),
         ("see (2)(i).", None),
