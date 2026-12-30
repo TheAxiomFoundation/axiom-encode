@@ -483,6 +483,9 @@ def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
         ("The payment from SSA- 943 for the month is income.", 943.0),
         ("The payment (from SSA-94) and SSA- 943 are income.", 943.0),
         ("The DCO-2630 and the DCO- 263 are sent.", 263.0),
+        ("See SNAP 9440-9446.500 for the terms.", 9446.5),
+        ("The DCO-263/12 is sent.", 263.0),
+        ("The form (DCO- 263–500) is sent.", 263.0),
         ("Send the notice (DCO- 263%) to the client.", 2.63),
         # A paragraph behind the running line that is a sentence.
         (f"{RUNNING}\n\n9441 People ask for proof.\n\nAsk.", 9441.0),
