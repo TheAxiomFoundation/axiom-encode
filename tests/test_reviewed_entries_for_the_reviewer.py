@@ -481,6 +481,7 @@ def test_entries_that_do_not_fit_leave_no_review(monkeypatch, tmp_path, large):
     assert sent == []
     assert (result.passed, result.score) == (False, None)
     assert result.error.startswith(f"{REVIEW_INCOMPLETE}: ")
+    assert f"({most} bytes" in result.error
 
 
 def test_a_single_call_without_entries_has_no_new_limit(monkeypatch, tmp_path):
