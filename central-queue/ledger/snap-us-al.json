@@ -6,8 +6,8 @@
    "attempts": 0,
    "claimed_at": "2026-12-30T04:34:19Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T04:34:19Z",
-   "lease_expires_at": "2026-12-30T05:04:19Z",
+   "heartbeat_at": "2026-12-30T04:34:40Z",
+   "lease_expires_at": "2026-12-30T05:04:40Z",
    "lease_id": "snap-us-al:6067b2f5e0f0490b8bede6feddc8d67c",
    "lease_seconds": 1800,
    "owner": {
@@ -15,15 +15,15 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261230T043417Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-30T04:34:19Z"
+   "state": "encoding",
+   "updated_at": "2026-12-30T04:34:40Z"
   },
   "us-al/manual/dhr/poe/chapter-01-household-concept/104": {
    "attempts": 0,
    "claimed_at": "2026-12-30T04:34:19Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T04:34:19Z",
-   "lease_expires_at": "2026-12-30T05:04:19Z",
+   "heartbeat_at": "2026-12-30T04:34:40Z",
+   "lease_expires_at": "2026-12-30T05:04:40Z",
    "lease_id": "snap-us-al:fc1b1ab0b14044beb699b396c1cb8361",
    "lease_seconds": 1800,
    "owner": {
@@ -31,15 +31,15 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261230T043417Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-30T04:34:19Z"
+   "state": "encoding",
+   "updated_at": "2026-12-30T04:34:40Z"
   },
   "us-al/manual/dhr/poe/chapter-07-work-requirements/701": {
    "attempts": 0,
    "claimed_at": "2026-12-30T04:34:19Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T04:34:19Z",
-   "lease_expires_at": "2026-12-30T05:04:19Z",
+   "heartbeat_at": "2026-12-30T04:34:40Z",
+   "lease_expires_at": "2026-12-30T05:04:40Z",
    "lease_id": "snap-us-al:55e23bd32c10450c99602d9a00573b5d",
    "lease_seconds": 1800,
    "owner": {
@@ -47,8 +47,8 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261230T043417Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-30T04:34:19Z"
+   "state": "encoding",
+   "updated_at": "2026-12-30T04:34:40Z"
   }
  }
 }
