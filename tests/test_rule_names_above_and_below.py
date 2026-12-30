@@ -135,8 +135,12 @@ def test_a_module_that_is_not_on_the_path_is_not_read(tmp_path, other):
     assert _found(tmp_path, "us/statutes/7/2015/e/8.yaml", "shared") == []
 
 
-HOUSEHOLD = "{predicate: member_of_household, arity: 2, arguments: [Household, Person]}"
-TAX_UNIT = HOUSEHOLD.replace("[Household", "[TaxUnit")
+# The two forms that landed modules and the prompt use for one relation.
+LANDED = "{predicate: member_of_household, arity: 2, arguments: [Household, Person]}"
+PROMPT = "{arity: 2, arguments: [Household, Person]}"
+TAX_UNIT = "{arity: 2, arguments: [TaxUnit, Person]}"
+THREE = "{arity: 3, arguments: [Household, Person, Person]}"
+DERIVED = "{arity: 2, source_relation: base}"
 
 
 def _pair(root: Path, above: tuple[str, str], below: tuple[str, str]) -> int:
@@ -144,7 +148,7 @@ def _pair(root: Path, above: tuple[str, str], below: tuple[str, str]) -> int:
 
     texts = [
         "format: rulespec/v1\nrules:\n"
-        f"  - name: shared\n    kind: {kind}\n    data_relation: {relation}\n"
+        f"  - name: shared\n    kind: {kind}\n    {kind.strip(' "').lower()}: {relation}\n"
         for kind, relation in (above, below)
     ]
     paths = [root / "us/statutes/7/2015/e.yaml", root / "us/statutes/7/2015/e/8.yaml"]
@@ -164,35 +168,69 @@ def _pair(root: Path, above: tuple[str, str], below: tuple[str, str]) -> int:
     [
         (("parameter", "null"), ("derived", "null")),
         (("parameter", "null"), ("parameter", "null")),
-        (("derived_relation", "null"), ("derived_relation", "null")),
-        (("data_relation", HOUSEHOLD), ("derived", "null")),
-        (("data_relation", HOUSEHOLD), ("parameter", HOUSEHOLD)),
-        (("data_relation", HOUSEHOLD), ("derived_relation", "null")),
-        # One name for two relations: the compiler refuses the program.
-        (("data_relation", HOUSEHOLD), ("data_relation", TAX_UNIT)),
-        (("data_relation", HOUSEHOLD), ("data_relation", "null")),
-        ((" Derived ", "null"), ("derived", "null")),
+        (("data_relation", LANDED), ("derived", "null")),
+        (("data_relation", LANDED), ("parameter", "{arity: 2}")),
+        (("derived_relation", DERIVED), ("derived", "{arity: 2}")),
+        # Two relations, but the compiler can refuse a formula over them.
+        (("data_relation", LANDED), ("data_relation", THREE)),
+        (("data_relation", LANDED), ("derived_relation", "{source_relation: base}")),
+        # Relations that do not say their arity.
+        (("data_relation", "null"), ("data_relation", "null")),
+        (("data_relation", "{}"), ("data_relation", "{}")),
+        (('" Derived "', "null"), ("derived", "null")),
         (("null", "null"), ("null", "null")),
     ],
 )
-def test_every_kind_of_rule_that_the_compiler_refuses_counts(tmp_path, above, below):
+def test_every_other_pair_of_rules_counts(tmp_path, above, below):
     assert _pair(tmp_path, above, below) == 1
 
 
 @pytest.mark.parametrize(
     ("above", "below"),
     [
-        # Each module that aggregates over a data relation must declare it.
-        (("data_relation", HOUSEHOLD), ("data_relation", HOUSEHOLD)),
-        ((" Data_Relation ", HOUSEHOLD), ("data_relation", HOUSEHOLD)),
+        # Each module that aggregates over a relation declares it.
+        (("data_relation", LANDED), ("data_relation", LANDED)),
+        (("data_relation", LANDED), ("data_relation", PROMPT)),
+        (("data_relation", LANDED), ("data_relation", TAX_UNIT)),
+        (("data_relation", LANDED), ("derived_relation", DERIVED)),
+        (("derived_relation", DERIVED), ("derived_relation", DERIVED)),
+        (('" Data_Relation "', LANDED), ("data_relation", LANDED)),
         # The compiler does not take a source relation for a rule.
         (("source_relation", "null"), ("source_relation", "null")),
         (("source_relation", "null"), ("derived", "null")),
-        (("source_relation", "null"), ("data_relation", HOUSEHOLD)),
+        (("source_relation", "null"), ("data_relation", LANDED)),
     ],
 )
 def test_relations_that_the_compiler_takes_together_pass(tmp_path, above, below):
     assert _pair(tmp_path, above, below) == 0
+
+
+def test_a_folder_name_with_a_dot_is_read_whole(tmp_path):
+    # On main: us-mi/statutes/206.30.yaml.
+    _store(tmp_path, "us-mi/statutes/206.30.yaml", "shared")
+    _store(tmp_path, "us-mi/statutes/206.yaml", "shared")
+
+    (issue,) = _found(tmp_path, "us-mi/statutes/206.30/7.yaml", "shared")
+
+    assert "`statutes/206.30.yaml`" in issue
+
+
+def test_a_path_that_is_not_ascii_is_read_like_any_other(tmp_path):
+    # On main: us/statutes/42/1437c\u20131.yaml. Git prints this path in quotes.
+    _store(tmp_path, "us/statutes/42/1437c\u20131.yaml", "shared")
+
+    (issue,) = _found(tmp_path, "us/statutes/42/1437c\u20131/a.yaml", "shared")
+
+    assert "`statutes/42/1437c\u20131.yaml`" in issue
+
+
+def test_the_modules_below_come_in_the_order_of_their_paths(tmp_path):
+    for name in "cab":
+        _store(tmp_path, f"us/statutes/7/2015/e/{name}.yaml", "shared")
+
+    found = _found(tmp_path, "us/statutes/7/2015/e.yaml", "shared")
+
+    assert [issue.split("`")[3][-6] for issue in found] == ["a", "b", "c"]
 
 
 def test_blanks_around_a_name_do_not_hide_it(tmp_path):
@@ -204,7 +242,7 @@ def test_blanks_around_a_name_do_not_hide_it(tmp_path):
 
 def test_a_second_rule_with_the_name_counts(tmp_path):
     relation = (
-        f"  - name: shared\n    kind: data_relation\n    data_relation: {HOUSEHOLD}\n"
+        f"  - name: shared\n    kind: data_relation\n    data_relation: {LANDED}\n"
     )
     parent = _store(tmp_path, "us/statutes/7/2015/e.yaml")
     parent.write_text(_module("shared") + relation)

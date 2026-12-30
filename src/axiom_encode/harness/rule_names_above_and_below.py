@@ -5,13 +5,15 @@ it. A program that needs both loads both files, and the compiler refuses a
 second rule with the same name ("duplicate derived rule"). The sibling check
 compares the modules of one directory, so it does not see such a pair.
 
-Relations are other than rules that compute. Two modules that aggregate over
-one data relation must both declare it, and the compiler reads two equal
-declarations as one. A source relation has a name of its own for the compiler.
+Relations are not refused. The compiler names a relation by its module and
+binds each formula to the relation of its own module, so each module that
+aggregates over a relation declares it under the same name. Only two relations
+of different arity are refused: the compiler can refuse a formula over them.
 
 The modules above are read where the file is stored. ``encode --apply
---apply-target-only`` takes them out of its overlay, so there only the
-validation of the whole repository sees such a pair.
+--apply-target-only`` takes them out of its overlay, except those that the
+candidate imports, so there only the validation of the whole repository sees
+such a pair. The path ends at the nearest folder of modules (``statutes``).
 """
 
 from __future__ import annotations
@@ -29,19 +31,18 @@ CHECK_NAME_ABOVE_OR_BELOW = declare_check(
     title="A rule has the name of a rule of a module above or below it",
     requires=(
         "No rule has the name of a rule in a module of a provision that "
-        "contains this one, or of a provision that this one contains. Two equal "
-        "`data_relation` declarations and a `source_relation` can share a name."
+        "contains this one, or of a provision that this one contains. Two "
+        "relations of one arity and a `source_relation` can share a name."
     ),
     why=(
         "A program that loads both modules does not compile: the compiler "
-        "refuses the second rule with the name. It still merges two equal "
-        "parameters, with a warning."
+        "refuses the second rule with the name. It still merges two parameters "
+        "that are equal in every field, with a warning."
     ),
     fix=(
         "If the rule states the same result as the rule of the named module, "
         "import that rule. If it states another result, give it a name that "
-        "says what this provision states. A data relation that both modules use "
-        "needs the same declaration in both."
+        "says what this provision states."
     ),
     cause="encoder_output",
     gate="ci",
@@ -66,13 +67,16 @@ def modules_above(rules_file: Path) -> list[Path] | None:
 
 
 def _declarations(content: str, name: str) -> list[tuple[str, Any]]:
-    """Return the kind and the relation of each rule of the module with the name."""
+    """Return the kind and the arity of each rule of the module with the name."""
 
-    return [
-        (str(rule.get("kind") or "").strip().lower(), rule.get("data_relation"))
-        for rule in yaml.safe_load(content)["rules"]
-        if isinstance(rule, dict) and str(rule.get("name") or "").strip() == name
-    ]
+    found = []
+    for rule in yaml.safe_load(content)["rules"]:
+        if isinstance(rule, dict) and str(rule.get("name") or "").strip() == name:
+            kind = str(rule.get("kind") or "").strip().lower()
+            relation = rule.get(kind)
+            arity = relation.get("arity") if isinstance(relation, dict) else None
+            found.append((kind, arity))
+    return found
 
 
 def _can_share_a_name(first: tuple[str, Any], second: tuple[str, Any]) -> bool:
@@ -80,7 +84,9 @@ def _can_share_a_name(first: tuple[str, Any], second: tuple[str, Any]) -> bool:
 
     kinds = {first[0], second[0]}
     return "source_relation" in kinds or (
-        kinds == {"data_relation"} and first[1] == second[1]
+        kinds <= {"data_relation", "derived_relation"}
+        and first[1] is not None
+        and first[1] == second[1]
     )
 
 
@@ -110,8 +116,7 @@ def find_rule_names_taken_above_or_below(
             f"`{other.relative_to(jurisdiction).as_posix()}`. "
             "A program that loads both modules does not compile. If the two "
             "rules state the same result, import that rule; if not, give this "
-            "rule a name that says what this provision states. A data relation "
-            "that both modules use needs the same declaration in both.",
+            "rule a name that says what this provision states.",
             check=CHECK_NAME_ABOVE_OR_BELOW,
         )
         for other in others

@@ -120,6 +120,7 @@
     "manifest:start-basis/shape": "out_of_encoder",
     "migrate:waiver-transition/importer-outcome": "out_of_encoder",
     "migrate:waiver-transition/measurement": "out_of_encoder",
+    "module:rule-name/taken-above-or-below": "structure",
     "producer-guidance:manifest-binding": "out_of_encoder",
     "producer-guidance:primary-manifest": "out_of_encoder",
     "program:entity/cross-entity-read": "importer_interface",
