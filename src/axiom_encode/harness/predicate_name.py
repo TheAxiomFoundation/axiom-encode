@@ -62,7 +62,7 @@ _SHIFTS = re.compile(
 )
 # Before the cue: it states no condition of its own.
 _NO_CONDITION = re.compile(
-    r"\b(?:even|as|not|regardless|irrespective|whether|except|than|until|till|to|of|"
+    r"\b(?:even|as|regardless|irrespective|whether|except|than|until|till|to|of|"
     r"on|by|from|before|after|since|about|for)\s*$",
     re.IGNORECASE,
 )
@@ -72,12 +72,13 @@ _A_TIME = re.compile(
     r"circumstance|event)s?\s*$",
     re.IGNORECASE,
 )
-# The sentence takes something away. The result must then name the same act.
+# The sentence takes something away. The result must then name the same act. ``_DENIAL``
+# holds "excluded" and "rejected" and refuses the sentence.
 _TAKES_AWAY = re.compile(
     r"\b(?:(end)(?:s|ed|ing)?|(los)(?:es?|t|ing|s)|"
     r"(ceas|stop|terminat|clos|discontinu|suspen|reduc|limit|restrict|remov|withdr|"
-    r"revok|cancel|expir|exclu|exempt|waiv|disregard|omit|disqualif|forfeit|withh|"
-    r"reject|refus|return)\w*)\b",
+    r"revok|cancel|expir|exempt|waiv|disregard|omit|forfeit|withh|"
+    r"refus|return)\w*)\b",
     re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"[.?!](?:\s|$)")
