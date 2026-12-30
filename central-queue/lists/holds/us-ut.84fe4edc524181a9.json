@@ -1,0 +1,2654 @@
+{
+ "jurisdiction": "us-ut",
+ "list": "holds",
+ "part": 0,
+ "rows": [
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/guidance/dws/ui/benefit-calculation/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/300-medicaid-programs-348-3-2-health-insurance-coverage",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-401-1-the-magi-household",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-401-2-tax-filer-s-magi-household",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-401-3-non-tax-filer-s-household",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-401-4-magi-programs-joint-custody-and-temporary-absence",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-408-6-abd-joint-custody-and-temporary-absence",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-417-18-employment-and-volunteer-program-payments",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-431-1-3-long-term-care-and-health-insurance-premiums",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-460-payments-to-receive-medicaid",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-461-5-spenddown-with-medical-bills",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-461-7-tpl-and-medical-bills",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dhhs/medicaid/400-income-and-household-requirments-461-spenddown-medicaid",
+   "class": "corpus-text-loss:text-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual",
+   "class": "source-proof-wait:page-closed-for-scripted-reads",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual",
+   "class": "source-proof-wait",
+   "source": "signing-source-proof-wait"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-100-general-information-and-provisions-htm/block-2",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-100-general-information-and-provisions-htm/block-3",
+   "class": "excluded:reporting_or_administration",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-100-general-information-and-provisions-htm/block-4",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-100-general-information-and-provisions-htm/block-5",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-105-customer-rights-htm/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-4-releasing-information-to-sources-other-than-the-custome/block-3",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-5-safeguarding-and-accessing-income-match-data-htm/block-1",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-5-safeguarding-and-accessing-income-match-data-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-5a-special-safeguards-for-irs-federal-tax-info-htm/block-2",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-5b-who-has-access-to-income-match-data-htm/block-1",
+   "class": "excluded:reporting_or_administration",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-110-safeguarding-and-release-of-information-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-115-complaints-htm/block-3",
+   "class": "excluded:procedure",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-115-complaints-htm/block-4",
+   "class": "excluded:procedure",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-1-requesting-the-fair-hearing-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-2-requesting-fair-hearings-concerning-non-cooperation-wit/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-3-postponing-a-fair-hearing-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-4-canceling-a-fair-hearing-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-5-failure-to-appear-for-or-participate-in-a-fair-hearing-/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-6-reopening-the-fair-hearing-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-7-grounds-to-reopen-the-fair-hearing-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-125-fair-hearings-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-200-general-program-requirements-htm/block-1",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-200-general-program-requirements-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-1-family-employment-program-fep-general-information-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-1-family-employment-program-fep-general-information-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-2-family-employment-program-two-parent-fep-tp-general-infor/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-3-specified-relative-general-information-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-5-refugee-cash-assistance-rca-general-information-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-5-refugee-cash-assistance-rca-general-information-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-6-general-assistance-ga-general-information-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-financial-assistance-general-information-htm/block-3",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-financial-assistance-general-information-htm/block-4",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-financial-assistance-general-information-htm/block-5",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-205-financial-assistance-general-information-htm/block-9",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-1-child-care-for-fep-customers-general-information-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-10-changes-during-365-day-certification-period-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-2-child-care-for-fep-diversion-customers-general-informatio/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-3-employment-support-child-care-escc-general-information-ht/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-4-fep-cases-closed-for-increased-income-transitional-child-/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-7-child-care-in-unusual-situations-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-7a-child-care-for-children-with-special-needs-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-7b-child-care-during-study-time-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-7d-child-care-for-evening-shift-or-sleep-time-htm/block-5",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-7e-child-care-for-employment-at-home-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-7g-child-care-and-head-start-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-7h-employer-as-a-designated-child-care-provider-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-8-child-care-for-rca-customers-general-information-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-210-child-care-general-information-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-1-us-citizenship-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2-eligible-non-citizen-status-htm/block-7",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2-eligible-non-citizen-status-htm/block-8",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2a-eligible-non-citizen-status-fep-fep-tp-aa-ea-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2b-eligible-non-citizen-status-snap-tanf-non-fep-and-tanf-n/block-6",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2c-eligible-non-citizen-status-rca-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-2d-eligible-non-citizens-status-snap-htm/block-6",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-3-ineligible-non-citizen-status-htm/block-5",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-215-us-citizenship-and-non-citizen-status-requirements-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-216-utah-residency-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-217-1-social-security-number-requirements-for-all-financial-pro/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-217-social-security-number-ssn-requirements-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-220-household-composition-for-financial-programs-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-221-11-parents-under-age-18-fep-fep-tp-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-221-household-composition-fep-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-230-household-composition-snap-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-240-1-family-structure-escc-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-240-2-establishing-parental-relationship-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-240-household-composition-employment-support-child-care-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-250-269-additional-household-situations-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-251-ineligible-household-members-htm/block-4",
+   "class": "declared input that no rule reads",
+   "source": "signing-name-mismatch-1230"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-252-disqualified-household-members-htm/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-255-3-residents-of-institutions-snap-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-255-3a-institutions-snap-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-255-3c-approved-arcs-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-255-3d-approved-glas-htm",
+   "class": "source-stale",
+   "source": "signing-source-stale"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-255-residents-of-institutions-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-256-communal-dining-facilities-and-meal-delivery-service-snap-h/block-4",
+   "class": "excluded:procedure",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-258-strikers-htm/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-261-categorically-eligible-snap-households-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-280-program-time-limits-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-281-time-limits-fep-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/200-program-eligibility-requirements-285-time-limits-ea-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-300-participation-requirements-htm/block-1",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-300-participation-requirements-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-305-1-duty-of-support-requirements-htm/block-6",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-305-5-duty-of-support-good-cause-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-305-duty-of-support-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-320-financial-assistance-participation-requirements-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-321-1-who-must-participate-fep-fep-tp-aa-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-321-participation-requirements-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-322-4-rca-refusal-of-employment-prior-to-application-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-322-5-rca-refusal-of-employment-while-receiving-rca-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-322-rca-participation-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-323-ga-participation-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-330-3-determining-need-for-child-care-htm/block-10",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-330-3a-provider-selection-and-charge-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-330-child-care-participation-requirements-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-340-snap-participation-requirements-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-341-abawd-time-limits-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-1-snap-work-requirements-exemptions-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-1b-snap-eandt-state-exemptions-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-2-snap-employment-and-training-participation-requirements-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-3-voluntary-reduction-of-work-hours-snap-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-3-voluntary-reduction-of-work-hours-snap-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-4-voluntary-quit-snap-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-4-voluntary-quit-snap-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-5-snap-work-requirements-sanctions-for-non-compliance-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-5e-snap-work-requirements-releasing-the-sanction-after-the-minimu/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-5e-snap-work-requirements-releasing-the-sanction-after-the-minimu/block-4",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-snap-work-requirements-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-400-income-standards-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-401-whose-income-to-count-financial-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-402-whose-income-to-count-snap-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-403-whose-income-to-count-escc-htm/block-6",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-410-income-limits-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-20-child-support-and-alimony-payments-htm/block-3",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-22-cash-contributions-htm/block-4",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-40-educational-income-htm/block-3",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-42-disability-workers-compensation-htm/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-44-strike-union-payments-htm/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-425-45-income-received-by-a-payee-htm/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-1-wages-and-salaries-htm/block-4",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-4-severance-termination-pay-htm/block-3",
+   "class": "open-interpretation",
+   "source": "signing-open-interpretation"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-8d-determining-allowable-self-employment-business-expenses-htm/block-6",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-earned-income-htm/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-426-earned-income-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-exempt-income-htm/block-1",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-427-exempt-income-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-other-income-types-htm/block-1",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-428-other-income-types-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-440-income-disregards-htm/block-6",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-441-income-disregards-financial-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-441-income-disregards-financial-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-4-excess-medical-deduction-for-the-elderly-and-disabled-snap-htm/block-7",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-income-disregards-snap-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-442-income-disregards-snap-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-443-income-disregards-for-employment-support-child-care-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-443-income-disregards-for-employment-support-child-care-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-450-determination-of-a-best-estimate-of-income-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-452-best-estimating-certain-types-of-income-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-454-narration-of-the-best-estimate-htm/block-1",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/400-income-standards-460-quarterly-wage-data-qwd-htm/block-6",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-500-asset-standards-htm/block-5",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-520-availability-of-assets-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-1-home-and-surrounding-property-htm/block-3",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-11-assets-for-burial-arrangements-htm/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-assets-exempt-in-most-cases-htm/block-1",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-530-assets-exempt-in-most-cases-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-540-conversion-of-assets-htm/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-545-1-ineligible-household-members-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-545-assets-of-ineligible-disqualified-and-non-household-members-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-3",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-5",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-8",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-600-eligibility-issuance-amount-and-payment-determination-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-610-eligibility-tests-and-issuance-determination-financial-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-615-2-income-tests-snap-htm/block-4",
+   "class": "source-stale",
+   "source": "signing-page-conflicts-1228"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-615-eligibility-tests-and-issuance-determination-snap-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-620-eligibility-tests-and-issuance-determination-escc-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-625-10-provider-credit-balances-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-625-6-child-endangerment-situations-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-625-child-care-provider-requirements-htm/block-5",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-630-1-z-funds-htm/block-7",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-630-supportive-services-issuance-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-640-forms-of-payment-htm/block-5",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-3-utah-ebt-account-set-up-and-maintenance-htm/block-5",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-3d-reissuing-a-utah-horizon-card-and-over-the-counter-issuance-otc-ht/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-5-cancelling-or-withdrawing-an-ebt-payment-htm/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-utah-horizon-electronic-benefit-transfer-ebt-system-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-642-child-care-payment-to-provider-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-643-checks-and-warrants-child-care-checks-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-660-federal-reduction-suspension-or-cancellation-of-snap-benefits-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-700-eligibility-processes-and-case-maintenance-htm/block-1",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-700-eligibility-processes-and-case-maintenance-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-705-3-customer-information-htm/block-2",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-705-application-htm/block-5",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-705-application-htm/block-6",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-710-interviews-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-715-8-delays-in-processing-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-715-processing-the-application-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-720-verification-requirements-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-725-case-record-htm/block-2",
+   "class": "excluded:staff_duty",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-735-2-review-due-dates-and-time-frames-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-735-eligibility-reviews-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-1-customer-responsibility-to-report-changes-htm/block-5",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-2-changes-that-must-be-reported-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-3-date-of-report-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-4-change-processing-standards-10-10-10-and-10-10-1-/block-6",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-5-effective-date-of-change-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-5-effective-date-of-change-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6-agency-action-on-reported-changes-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6-agency-action-on-reported-changes-htm/block-5",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6e-change-of-address-htm/block-2",
+   "class": "excluded:procedure",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6e-change-of-address-htm/block-3",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-6k-changing-child-care-providers-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-7-failure-to-report-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-750-changes-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-770-notification-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-775-expedited-snap-requirements-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-800-overpayments-and-underpayments-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-805-3-overpayments-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-805-4-causes-of-overpayments-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-805-types-and-causes-of-overpayments-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-1-calculating-overpayments-htm/block-6",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-2-determining-the-first-month-of-an-overpayment-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-3-calculating-overpayments-with-wage-match-data-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-4-incomplete-claims-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-5-snap-trafficking-overpayment-calculation-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-6-overpayment-thresholds-htm/block-5",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-7-waiving-adjudication-of-small-overpayments-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-815-overpayment-calculation-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-1-determining-responsible-parties-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-10-compromising-overpayments-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-11-post-order-appeals-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-11-post-order-appeals-htm/block-4",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-12-amending-an-order-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-2-overpayment-establishment-time-frames-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-3-statute-of-limitations-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-4-notice-of-overpayment-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-4-notice-of-overpayment-htm/block-5",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-5-persons-rights-and-responsibility-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-6-overpayment-hearings-with-division-of-adjudication-appeals-/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-7-issuing-an-order-htm/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-8-docketing-orders-and-or-abstracts-htm/block-2",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-9-judgment-and-real-property-liens-enforcement-esd-collection/block-3",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-820-overpayment-adjudication-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-1-intentional-program-violation-htm/block-6",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-7-determining-disqualification-offense-number-and-time-period/block-3",
+   "class": "content-fault",
+   "source": "signing-overapplied-reads-1228"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-825-intentional-program-violation-fraud-fault-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1-methods-of-collection-htm/block-1",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1a-benefit-reduction-recoupment-htm/block-10",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1b-ebt-withdrawal-htm/block-3",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1b-ebt-withdrawal-htm/block-7",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1c-offsetting-an-overpayment-with-restored-benefits-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1d-repayment-agreements-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1e-wage-assignments-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1g-direct-billing-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1h-garnishment-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1i-state-tax-refund-offsets-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1j-vehicle-execution-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1k-real-property-liens-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1l-treasury-offset-program-referral-snap-only-htm/block-4",
+   "class": "excluded:reporting_or_administration",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-1m-unemployment-compensation-offset-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-830-overpayment-collection-htm/block-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/800-overpayments-and-underpayments-845-bankruptcy-htm/block-3",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-900-disaster-snap-htm/block-2",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-902-household-eligibility-requirements-htm/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/900-disaster-snap-907-eligibility-and-participation-in-other-snap-htm/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/welcome-welcome-htm/block-1",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/welcome-welcome-htm/block-2",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/welcome-welcome-htm/block-3",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/welcome-welcome-htm/block-4",
+   "class": "excluded:other",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/welcome-welcome-htm/block-5",
+   "class": "excluded:purpose_or_scope",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/manual/dws/eligibility-manual/welcome-welcome-htm/block-6",
+   "class": "excluded:other",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-14-0001-mc1/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-14-0002-mc3/approval-package/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-20-0023/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-23-0029/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-24-0014-and-ut-25-0033/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-24-0014-and-ut-25-0033/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-24-0014-and-ut-25-0033/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-24-0014-and-ut-25-0033/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-24-0014-and-ut-25-0033/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-25-0018-and-ut-25-0034-chip/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-25-0018-and-ut-25-0034-chip/approval-package/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-25-0018-and-ut-25-0034-chip/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-25-0018-and-ut-25-0034-chip/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/chip-state-plan/spa/ut-25-0035-chip/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-14-0005-mm/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-20-0006/approval-document/page-10",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-20-0006/approval-document/page-11",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-20-0006/approval-document/page-12",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-20-0006/approval-document/page-6",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-20-0006/approval-document/page-9",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0007/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-11",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-12",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-13",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-4",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-6",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-7",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0012/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0017/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0017/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0017/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-23-0017/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-25-0004/approval-document/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-25-0004/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-25-0004/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-25-0004/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-25-0004/approval-document/page-5",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-25-0004/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/medicaid-state-plan/spa/ut-25-0004/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-202",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-205",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-207",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-221",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-237",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-242",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-245",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-268",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-269",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/cms/section-1115/medicaid-reform-appvl-11132025/page-270",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/policy/snap-et-state-plan/ffy2026/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-13-402",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-2-301.9",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-2-405.1",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-2-405.2",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-2-405.3",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-2a-205",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-34-102",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-7-504",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ut/statute/59-8-104",
+   "class": "corpus-text-loss:table-lost",
+   "source": "corpus-holds"
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
