@@ -70,6 +70,10 @@ MODELED_LISTINGS = {
     (_VALIDATOR, "find_sibling_rule_name_collision_issues"): "sibling",
     (_VALIDATOR, "find_child_fragment_reencoding_issues"): "child",
     (_VALIDATOR, "find_missing_child_exception_import_issues"): "child",
+    (
+        "axiom_encode/harness/rule_names_above_and_below.py",
+        "find_rule_names_taken_above_or_below",
+    ): "child",
     (_VALIDATOR, "_same_section_output_terms"): "section",
     (_VALIDATOR, "_reject_rulespec_checkout_symlinks"): "admission",
     (_VALIDATOR, "_reject_rulespec_checkout_symlinks_memoized"): "admission",

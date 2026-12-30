@@ -268,6 +268,7 @@ from .proof_validator import (
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
 from .requirement_marks import find_requirement_mark_issues
+from .rule_names_above_and_below import find_rule_names_taken_above_or_below
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -44231,6 +44232,7 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_sibling_rule_name_collision_issues(content, rules_file))
+        issues.extend(find_rule_names_taken_above_or_below(content, rules_file))
         issues.extend(
             find_program_slot_fill_issues(
                 content, rules_file, policy_repo_path=self.policy_repo_path

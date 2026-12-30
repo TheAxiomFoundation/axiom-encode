@@ -38,6 +38,9 @@ import pytest
 from axiom_encode import cli
 from axiom_encode import validation_waiver_read_trace as read_trace
 from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness.rule_names_above_and_below import (
+    find_rule_names_taken_above_or_below,
+)
 from axiom_encode.validation_waiver_existence_trace import (
     EXISTENCE_TRACE_SCHEMA,
     build_existence_trace,
@@ -254,6 +257,28 @@ def test_a_listing_inside_a_modeled_scan_is_kept_apart(root: Path, monkeypatch):
     # modeled; its helper's listing is not.
     assert segments[PROBING]["listed"] == ["us/statutes", "us/statutes/26"]
     assert segments[PROBING]["listed_modeled"] == {"sibling": ["us/statutes/7"]}
+
+
+def test_the_rule_name_check_makes_no_read_the_trace_cannot_place(root: Path):
+    # QUIET has no folder of its own; an absent folder must not be listed.
+    _write(root, "us/statutes/7/2015/a/1.yaml", _rules(("below", "1")))
+
+    def names(path: str):
+        return lambda: find_rule_names_taken_above_or_below(
+            (root / path).read_text(), root / path
+        )
+
+    segments = _traced(root, {PROBING: names(PROBING), QUIET: names(QUIET)})
+
+    for segment in segments.values():
+        assert (segment["listed"], segment["unhooked"]) == ([], {})
+    assert segments[PROBING]["listed_modeled"] == {"child": ["us/statutes/7/2015/a"]}
+    assert segments[QUIET]["listed_modeled"] == {}
+    assert {
+        "us/statutes/26.yaml",
+        "us/statutes/26/32.yaml",
+        "us/statutes/26/32/a",
+    } <= set(segments[QUIET]["probed"])
 
 
 # Known-bad: a function of the same name in another file is not the scan.

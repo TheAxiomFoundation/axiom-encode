@@ -40,7 +40,10 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from axiom_encode import cli
-from axiom_encode.harness.validator_pipeline import _rulespec_resolution_cache_scope
+from axiom_encode.harness.validator_pipeline import (
+    _rulespec_resolution_cache_scope,
+    _rulespec_rule_names_from_file_cached,
+)
 from axiom_encode.repo_routing import _rulespec_routing_cache_scope
 from axiom_encode.validation_waiver_scope import _ReadSets
 from tests import test_validation_waiver_incremental_invariant as invariant
@@ -55,9 +58,10 @@ _CHILD = frozenset(
     }
 )
 _SECTION = "_same_section_output_terms"
+_NAMES = "find_rule_names_taken_above_or_below"
 # The federal slot check's derivation, and its cache's digests of the files.
 _SLOT = frozenset({"program_slots", "load_closure", "_formula_texts"})
-_SCANS = frozenset({_INDEX, _SIBLING, _SECTION}) | _CHILD | _SLOT
+_SCANS = frozenset({_INDEX, _SIBLING, _SECTION, _NAMES}) | _CHILD | _SLOT
 
 _CASE = live._CASE
 # Modules that are no sibling of a fixture module, are not below one and are
@@ -65,6 +69,8 @@ _CASE = live._CASE
 _FAR = ("us/regulations/9/far.yaml", "us-ca/policies/9/far.yaml")
 # A child fragment of module 2 and a module of a deep statute section.
 _CHILD_FRAGMENT = f"{_CASE.module_path(2).removesuffix('.yaml')}/a.yaml"
+# The module of the provision that contains module 2.
+_ABOVE = f"{PurePosixPath(_CASE.module_path(2)).parent}.yaml"
 # A module that only the child fragment imports, outside every place of the
 # location rule: the child-fragment check reads the exported rule names of a
 # child's imports. (The check drops the import's jurisdiction prefix and
@@ -120,7 +126,7 @@ def repository(real_engine, tmp_path_factory):
             root / _CASE.companion_path(index),
             invariant._companion_payload(_CASE, index),
         )
-    for extra in (*_FAR, _CHILD_FRAGMENT, _CHILD_IMPORT):
+    for extra in (*_FAR, _ABOVE, _CHILD_FRAGMENT, _CHILD_IMPORT):
         payload = invariant._far_payload(_CASE, "unrelated")
         if extra == _CHILD_FRAGMENT:
             payload["imports"] = ["us-ca:statutes/9/child-import#total_far"]
@@ -136,6 +142,7 @@ def repository(real_engine, tmp_path_factory):
 def _fingerprint(repository, module: str) -> list[tuple[str, frozenset[str]]]:
     root, corpus, release, engine = repository
     invariant._rulespec_executable_index_for_roots.cache_clear()
+    _rulespec_rule_names_from_file_cached.cache_clear()
     _TRACE.opens.clear()
     _TRACE.root = os.path.realpath(root)
     try:
@@ -187,6 +194,7 @@ def _unexplained(root: Path, module: str, opens) -> list[tuple[str, list[str]]]:
             (_INDEX in scans and path.parts[0] in search_names)
             or (_SIBLING in scans and sibling)
             or (scans & _CHILD and below)
+            or (_NAMES in scans and (below or path.with_suffix("") in waived.parents))
             or (_SECTION in scans and section)
             or (
                 scans & _SLOT
@@ -239,6 +247,17 @@ def test_child_fragment_scan_reads_below_the_waived_module(repository):
         *(stack & _SCANS for opened, stack in opens if opened == _CHILD_IMPORT)
     )
     assert import_scans & _CHILD, import_scans
+    assert _unexplained(repository[0], module, opens) == []
+
+
+def test_the_rule_name_check_reads_above_and_below_the_waived_module(repository):
+    module = _CASE.module_path(2)
+
+    opens = _fingerprint(repository, module)
+
+    read = {opened for opened, stack in opens if _NAMES in stack}
+    assert {_ABOVE, _CHILD_FRAGMENT} <= read
+    assert not read & set(_FAR)
     assert _unexplained(repository[0], module, opens) == []
 
 

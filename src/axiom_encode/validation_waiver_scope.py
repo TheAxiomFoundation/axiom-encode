@@ -26,6 +26,7 @@ from axiom_encode.constants import (
     RULESPEC_COMPOSITION_SPEC_ROOT,
 )
 from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
+from axiom_encode.harness.rule_names_above_and_below import modules_above
 from axiom_encode.harness.validator_pipeline import (
     _candidate_rulespec_repo_roots,
     _candidate_upstream_rulespec_roots,
@@ -1497,6 +1498,8 @@ def _waiver_selection_reasons(
     # (the directory itself, not below), its child fragments, and every
     # module of a statute section that holds it.
     sibling_key = aliases.key(module.parent)
+    # The rule-name check reads each module of a containing provision.
+    above_keys = {aliases.key(above) for above in modules_above(module) or ()}
     below_keys = {aliases.key(module.with_suffix(""))}
     relative_parts = PurePosixPath(path).parts
     for index, part in enumerate(relative_parts):
@@ -1533,6 +1536,7 @@ def _waiver_selection_reasons(
                 reason := _search_reason(
                     reader,
                     module,
+                    above=bool(keys & above_keys),
                     sibling=sibling_key in parent_keys[matched],
                     below=bool(below_keys & ancestor_keys[matched]),
                     changed=changed_facts[matched],
@@ -1627,6 +1631,7 @@ def _search_reason(
     reader: _ReadSets,
     module: Path,
     *,
+    above: bool,
     sibling: bool,
     below: bool,
     changed: frozenset[tuple[str, str]] | str,
@@ -1634,15 +1639,17 @@ def _search_reason(
     """Return why a changed module of a search root affects one waiver.
 
     The changed module is in the waiver's own jurisdiction or in an ancestor
-    jurisdiction. The validator reads it for the waived module in four ways
-    here: the sibling scan, the two child fragment scans, the same-section
-    scan, and the upstream placement index. The first three are decided by
+    jurisdiction. The validator reads it for the waived module in five ways
+    here: the rule-name check of the modules above and below, the sibling
+    scan, the two child fragment scans, the same-section scan, and the
+    upstream placement index. All but the last are decided by
     where the changed module is. The index compares only (name, signature)
-    pairs. The fifth read, the federal slot check, is ``_slot_reason``.
+    pairs. The sixth read, the federal slot check, is ``_slot_reason``.
     """
 
-    if sibling or below:
-        # A sibling, a child fragment, or a module of the same section.
+    if above or sibling or below:
+        # A module above, a sibling, a child fragment, or a module of the
+        # same section.
         return "validation searches changed module"
     if isinstance(changed, str):
         return changed
