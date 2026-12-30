@@ -1914,9 +1914,8 @@ def test_a_failed_review_leaves_only_its_record(
     args = argparse.Namespace(run=tmp_path, push=False)
 
     def publish() -> None:
-        kit._publish_one(  # noqa: SLF001
-            cfg, args, candidate, records, kit.child_environment(os.environ), "s"
-        )
+        # The stand-in reviewer needs nothing from the environment.
+        kit._publish_one(cfg, args, candidate, records, {}, "s")  # noqa: SLF001
 
     if passes:
         publish()
