@@ -7,6 +7,7 @@ import csv
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1882,9 +1883,15 @@ def test_the_refusal_of_a_second_publish_says_how_to_clear_it(
 
 @pytest.mark.parametrize("passes", [True, False])
 def test_a_failed_review_leaves_only_its_record(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passes: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    passes: bool,
 ) -> None:
     citation = "us-ks/statute/79-32-296"
+    # A path with a space: the printed commands must still be right.
+    tmp_path = tmp_path / "my kit"
+    tmp_path.mkdir()
     checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
     candidate = _candidate(tmp_path, citation)
     calls: list[str | None] = []
@@ -1892,11 +1899,12 @@ def test_a_failed_review_leaves_only_its_record(
     def commands(cfg, prepared, record, run_id) -> list[list[str]]:
         root = Path(prepared["worktree"]) / "us-ks"
         calls.append(canonical_rulespec_root_identity(root))
+        body = json.dumps({"status": "passed" if passes else "failed"})
         code = (
-            "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('{}'); "
+            "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2]); "
             f"raise SystemExit({0 if passes else 1})"
         )
-        create = [sys.executable, "-c", code, str(record)]
+        create = [sys.executable, "-c", code, str(record), body]
         return [create, [sys.executable, "-c", "print('block')"]]
 
     monkeypatch.setattr(kit, "review_record_commands", commands)
@@ -1919,9 +1927,76 @@ def test_a_failed_review_leaves_only_its_record(
     folders = list(tmp_path.glob("rulespec-contrib-*"))
     assert (bool(branches), len(folders)) == ((True, 1) if passes else (False, 0))
     # A second publish starts no second review: a person decides on that.
-    with pytest.raises(kit.KitError, match="this unit had its review"):
+    printed = capsys.readouterr().out
+    if passes:
+        # A person copies these two lines into a shell.
+        lines = [li for li in printed.splitlines() if li.startswith(("  git", "  gh"))]
+        push, create = (shlex.split(line) for line in lines)
+        assert push[2] == str(folders[0] / "rulespec-us")
+        assert create[create.index("--title") + 1] == f"Encode {citation}"
+    with pytest.raises(kit.KitError, match="this unit had a review call") as error:
         publish()
+    [record] = records.glob("*.json")
+    assert str(record) in str(error.value)
     assert calls == ["rulespec-us/us-ks"]
+
+
+@pytest.mark.parametrize(
+    ("record", "raw", "says"),
+    [
+        ('{"status": "failed"}', True, "did not pass"),
+        ('{"status": "unavailable"}', False, r"no verdict \(status unavailable\)"),
+        ('{"status": "error"}', False, r"no verdict \(status error\)"),
+        ('{"status": "passed"}', True, "the review passed"),
+        ("not json", False, r"no verdict \(status unreadable\)"),
+        (None, True, "no record is there"),
+    ],
+)
+def test_the_refusal_names_the_result_and_every_file_of_an_earlier_review(
+    tmp_path: Path, record: str | None, raw: bool, says: str
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    path = kit._record_path(tmp_path, citation)  # noqa: SLF001
+    raw_path = path.with_name(path.name + ".raw.txt")
+    if record is not None:
+        path.write_text(record)
+    if raw:
+        raw_path.write_text("answer")
+    with pytest.raises(kit.KitError, match=says) as error:
+        kit._record_path(tmp_path, citation)  # noqa: SLF001
+    left = list(tmp_path.iterdir())
+    assert left and all(str(item) in str(error.value) for item in left)
+    moved = tmp_path / "earlier"
+    moved.mkdir()
+    for item in left:
+        item.rename(moved / item.name)
+    assert kit._record_path(tmp_path, citation) == path  # noqa: SLF001
+
+
+def test_a_review_that_wrote_no_record_is_not_called_a_failed_review(
+    tmp_path: Path,
+) -> None:
+    says = kit._review_result(tmp_path / "none.json")  # noqa: SLF001
+    assert "wrote no record" in says and "none.json" not in says
+
+
+def test_two_publishes_of_one_checkout_do_not_run_at_once(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    args = _record_args(citation, tmp_path / "r.md")
+    lock = kit._publish_lock(checkout)  # noqa: SLF001
+    try:
+        with pytest.raises(kit.KitError, match="another kit run holds"):
+            kit._record(cfg, args)  # noqa: SLF001
+    finally:
+        lock.close()
+    assert not list(tmp_path.glob("rulespec-record-*"))
+    # A refused record releases the lock.
+    (tmp_path / "rulespec-record-us-ks-statute-79-32-296").write_text("x")
+    with pytest.raises(kit.KitError, match="exists from an earlier run"):
+        kit._record(cfg, args)  # noqa: SLF001
+    kit._publish_lock(checkout).close()  # noqa: SLF001
 
 
 def test_the_worklist_has_the_runner_columns(tmp_path: Path) -> None:
@@ -2573,7 +2648,7 @@ def test_record_reviews_in_a_checkout_that_the_reviewer_accepts(
         assert kit._record(cfg, _record_args(citation, out)) == 0  # noqa: SLF001
         assert out.read_text() == "block\n"
     else:
-        with pytest.raises(kit.KitError, match="did not pass"):
+        with pytest.raises(kit.KitError, match="wrote no record"):
             kit._record(cfg, _record_args(citation, out))  # noqa: SLF001
     assert seen == ["rulespec-us/us-ks"]
     assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()

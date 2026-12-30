@@ -2289,6 +2289,8 @@ def _new_worktree_path(rulespec: Path, label: str, branch: str | None = None) ->
             "passed, push that branch. Otherwise remove it (a command for a part "
             "that is already gone fails; go on with the next one):\n  "
             + "\n  ".join(shlex.join(command) for command in remove)
+            + f"\nIf {folder} is still there after that, look at what it holds and "
+            "remove it yourself."
         )
     return worktree
 
@@ -2314,15 +2316,42 @@ def _remove_branch(
     subprocess.run([git, "branch", "-D", branch], cwd=rulespec, capture_output=True)
 
 
+def _publish_lock(rulespec: Path) -> RunLock:
+    """One publish or record per checkout: they make worktrees and branches."""
+
+    return RunLock(rulespec.parent / f".{rulespec.name}-publish.lock")
+
+
+def _review_result(record: Path) -> str:
+    """What a review record file says, for a message to a person."""
+
+    if not record.is_file():
+        return "the review wrote no record; see its message above"
+    try:
+        status = json.loads(record.read_text())["status"]
+    except (OSError, ValueError, KeyError, TypeError):
+        status = "unreadable"
+    if status == "passed":
+        return f"the review passed; see {record}"
+    if status == "failed":
+        return f"the review did not pass; see {record}"
+    return f"the review gave no verdict (status {status}); see {record}"
+
+
 def _record_path(records: Path, citation: str) -> Path:
     """The record file of one unit; refused when a review already wrote it."""
 
     record = records / f"{slugify(citation)}.json"
-    if record.exists() or record.is_symlink():
+    # The reviewer also refuses a raw answer that an earlier review left.
+    raw = record.with_name(record.name + ".raw.txt")
+    left = [str(p) for p in (record, raw) if p.exists() or p.is_symlink()]
+    if left:
+        result = _review_result(record) if record.is_file() else "no record is there"
         raise KitError(
-            f"{record} exists: this unit had its review. If it passed, push its "
-            "branch. Otherwise send the file to the queue owner, who decides on "
-            "another review; do not delete it"
+            f"this unit had a review call: {result}. If it passed, push its "
+            f"branch. Otherwise send {' and '.join(left)} to the queue owner, who "
+            "decides on another review. Delete nothing: after the owner's yes, "
+            "move what is named here to another folder and run this again"
         )
     return record
 
@@ -2351,8 +2380,8 @@ def prepare_candidate_branch(
     run("fetch", "--quiet", "origin", "main")
     base = run("rev-parse", "origin/main")
     branch = branch_name(person, candidate.citation)
-    # Neither the folder nor the branch exists: what the cleanup below removes
-    # is the kit's own.
+    # Neither the folder nor the branch exists, and the caller holds the
+    # publish lock: what the cleanup below removes is this call's own.
     worktree = _new_worktree_path(rulespec, branch.replace("/", "-"), branch)
     try:
         run("worktree", "add", "--quiet", "-b", branch, str(worktree), base)
@@ -2620,12 +2649,19 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
     env = child_environment(os.environ)
     stamp = args.run.name.removeprefix("run-")
     failed = 0
-    for candidate in candidates:
-        try:
-            _publish_one(cfg, args, candidate, records, env, stamp)
-        except (KitError, subprocess.CalledProcessError, OSError) as error:
-            failed += 1
-            print(f"kit: {candidate.citation}: not published: {error}", file=sys.stderr)
+    lock = _publish_lock(cfg.rulespec_path)
+    try:
+        for candidate in candidates:
+            try:
+                _publish_one(cfg, args, candidate, records, env, stamp)
+            except (KitError, subprocess.CalledProcessError, OSError) as error:
+                failed += 1
+                print(
+                    f"kit: {candidate.citation}: not published: {error}",
+                    file=sys.stderr,
+                )
+    finally:
+        lock.close()
     return 1 if failed else 0
 
 
@@ -2653,8 +2689,8 @@ def _publish_one(
             )
     if not passed:
         raise KitError(
-            f"the review record did not pass; see {record}. Nothing was pushed, "
-            "and the local branch is removed"
+            f"{_review_result(record)}. Nothing was pushed, and the local branch "
+            "is removed"
         )
     rendered = subprocess.run(
         render, env=env, capture_output=True, text=True, check=True
@@ -2691,8 +2727,8 @@ def _publish_one(
         subprocess.run(create_pr, check=True)
     else:
         print(f"kit: {candidate.citation}: branch {prepared['branch']} is ready")
-        print("  " + " ".join(push))
-        print("  " + " ".join(create_pr))
+        print("  " + shlex.join(push))
+        print("  " + shlex.join(create_pr))
 
 
 # -------------------------------------------------------------- recover
@@ -2776,8 +2812,13 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
             f"branch {args.branch} changes {changed}, not {target} and its test"
         )
     record = _record_path(args.out.parent, args.citation)
-    worktree = _new_worktree_path(rulespec, f"record-{slugify(args.citation)}")
     head = f"origin/{args.branch}"
+    lock = _publish_lock(rulespec)
+    try:
+        worktree = _new_worktree_path(rulespec, f"record-{slugify(args.citation)}")
+    except BaseException:
+        lock.close()
+        raise
     try:
         git("worktree", "add", "--quiet", "--detach", str(worktree), head)
         prepared = {"citation": args.citation, "worktree": str(worktree)}
@@ -2786,7 +2827,7 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         )
         env = child_environment(os.environ)
         if subprocess.run(create, env=env).returncode != 0:
-            raise KitError(f"the review record did not pass; see {record}")
+            raise KitError(_review_result(record))
         rendered = subprocess.run(
             render, env=env, capture_output=True, text=True, check=True
         ).stdout
@@ -2795,3 +2836,4 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         return 0
     finally:
         _remove_worktree(rulespec, worktree)
+        lock.close()

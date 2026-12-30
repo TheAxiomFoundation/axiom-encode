@@ -253,10 +253,12 @@ reviewer call), and the push and draft-PR commands (`--push` runs them). For
 an existing candidate branch: `contributor record --branch B --citation C --out F`.
 The branch's worktree is `<rulespec-us checkout>-contrib-<login>-<unit>/rulespec-us`:
 the reviewer reads only a checkout folder with that last name.
-When the review does not pass, the kit removes that worktree and its local
-branch and keeps the review record in the run folder. A second publish of the
-unit then stops: send the record to the queue owner, who decides on another
-review.
+When the review does not pass or gives no verdict (for example because the
+Claude login is missing), the kit removes that worktree and its local branch
+and keeps the record files in `<run>/review-records/`. A second publish of the
+unit from that run then stops: send the files that the message names to the
+queue owner, who decides on another review. After the owner's yes, move those
+files to another folder (delete nothing) and publish again.
 
 ## What happens after publish
 
