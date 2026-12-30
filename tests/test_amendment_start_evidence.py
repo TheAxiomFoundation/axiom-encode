@@ -962,6 +962,40 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Effective on and after March 1, 2026", False),
         ("If this section is effective on and after March 1, 2026, act.", False),
         ("For benefit month 03/2026 and ongoing", True),
+        ("Effective for the budget month of 03/2026 and ongoing", True),
+        ("Effective for the budget month of 3/2026 and ongoing, use $195.", True),
+        ("Effective for the budget month of March 2026 and ongoing", True),
+        ("Effective for the benefit month of 03/2026 and ongoing", True),
+        ("The limit is effective for the budget month of 03/2026 and ongoing.", True),
+        ("Old text. Effective for the budget month of 03/2026 and ongoing", True),
+        # The budget month alone can be the month whose income counts.
+        ("For the budget month of 03/2026 and ongoing", False),
+        ("Budget month of 03/2026 and ongoing", False),
+        ("Count income of the budget month of 03/2026 and ongoing income", False),
+        # Without its end the sentence can state one month only.
+        ("Effective for the budget month of 03/2026", False),
+        ("Effective for the budget month of 03/2026 only", False),
+        ("Effective for the budget month of 03/2026 through 09/2026", False),
+        ("Effective for the budget month of 03/2026 and prior months", False),
+        ("Effective for the budget month of 03/2026 and ongoingly", False),
+        ("Effective for the budget month before 03/2026 and ongoing", False),
+        ("Effective for the budget month of 04/2026 and ongoing", False),
+        ("Effective for the budget month of 03/2025 and ongoing", False),
+        ("Effective for the budget month of 03/01/2026 and ongoing", False),
+        ("Effective for the application month of 03/2026 and ongoing", False),
+        ("Not effective for the budget month of 03/2026 and ongoing", False),
+        ("Repealed, effective for the budget month of 03/2026 and ongoing", False),
+        ("The rule ends effective for the budget month of 03/2026 and ongoing", False),
+        (
+            "Was in use until effective for the budget month of 03/2026 and ongoing",
+            False,
+        ),
+        ("Discontinued (Effective for the budget month of 03/2026 and ongoing)", False),
+        (
+            "History: 03/2026 Effective for the budget month of 09/2025 and ongoing",
+            False,
+        ),
+        ("Revised 03/2026 and ongoing", False),
         ("until benefit month 03/2026 and ongoing", False),
         ("last revised 02/17/2026; effective 03/01/2026", True),
         ("last revised 02/17/2026 effective 03/01/2026", True),
@@ -1062,3 +1096,25 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
     pipeline.amendment_source_texts = {}
     evidence = pipeline._complete_source_start_date_evidence(UNIT)
     assert evidence.amendment_starts is None
+
+
+def test_a_notice_for_a_budget_month_dates_a_rule():
+    body = "Allotments change. Effective for the budget month of 10/2026 and ongoing, use the new amounts."
+    notice = [
+        SimpleNamespace(
+            citation_path=NOTICE,
+            body=body,
+            metadata={},
+            required_for_target=True,
+            match_tier="structured",
+        )
+    ]
+    quote = "Effective for the budget month of 10/2026 and ongoing"
+    assert refused(("2026-10-01", NOTICE, quote), documents=notice) == []
+    # Another day, and a quote or a page that leaves "Effective" out.
+    for start in ("2026-10-02", "2026-11-01", "2025-10-01"):
+        assert refused((start, NOTICE, quote), documents=notice) == [start]
+    cut = quote.removeprefix("Effective ")
+    assert refused(("2026-10-01", NOTICE, cut), documents=notice) == ["2026-10-01"]
+    notice[0].body = body.replace("Effective for", "Income counts in")
+    assert refused(("2026-10-01", NOTICE, quote), documents=notice) == ["2026-10-01"]
