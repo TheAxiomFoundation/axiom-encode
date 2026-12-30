@@ -1042,6 +1042,7 @@ def test_writer_off_leaves_the_promotion_payload_unchanged():
         normalized_source=SILENT,
         source_attestation={},
         local_corpus_release=None,
+        rulespec_checkout=Path("."),
     )
     assert payload == before
 
@@ -2501,6 +2502,7 @@ def _write(
     payload_module,
     source,
     replaced_module=None,
+    checkout=Path("."),
 ):
     from axiom_encode import cli
 
@@ -2513,6 +2515,7 @@ def _write(
         normalized_source=source,
         source_attestation=attestation,
         local_corpus_release=release,
+        rulespec_checkout=checkout,
         replaced_module=replaced_module,
     )
     return payload

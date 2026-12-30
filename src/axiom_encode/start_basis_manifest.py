@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import date
+from pathlib import Path
 from typing import Any, Final
 
 import yaml
@@ -210,6 +211,7 @@ def promotion_start_basis(
     local_corpus_release: object,
     amendment_context: bool = False,
     replaced_module: ReplacedModule | None = None,
+    rulespec_checkout: Path | None = None,
 ) -> list[dict[str, str]] | None:
     """The ``start_basis`` entries of a promoted module, or ``None``.
 
@@ -238,6 +240,7 @@ def promotion_start_basis(
         local_corpus_release,
         amendment_context=amendment_context,
         replaced_module=replaced_module,
+        rulespec_checkout=rulespec_checkout,
     )
     payload = yaml.safe_load(rulespec_content)
     if not isinstance(payload, Mapping):

@@ -1,6 +1,30 @@
 {
   "checks": [
     {
+      "category": "act-year-pages:change",
+      "cause": "infra",
+      "fix": "Restore the record. To correct a wrong reading set `withdrawn` to the reason; for a new text of the page add a new record.",
+      "gate": "guard-generated",
+      "id": "act-year-pages:change",
+      "requires": "A change to `unit-classification/act-years/` keeps every record of the base: it adds records, or it withdraws one. Each file can be read, and a page has its records in one file.",
+      "severity": "important",
+      "site": "axiom_encode/act_year_pages.py:change_issues",
+      "title": "Reviewed Act-year record deleted, edited or malformed",
+      "why": "A signed module does not name the record that opened its start date. A deleted or edited record would hide that the start lost its proof."
+    },
+    {
+      "category": "act-year-pages:module",
+      "cause": "encoder_output",
+      "fix": "Land the change of the records first, then the module. For a withdrawn record encode the page again with a start that the page states.",
+      "gate": "guard-generated",
+      "id": "act-year-pages:module",
+      "requires": "A changed module comes after the Act-year record of its page. After a withdrawal each of its starts has a basis without that record.",
+      "severity": "important",
+      "site": "axiom_encode/act_year_pages.py:module_issues",
+      "title": "Changed module relies on an unlanded or withdrawn Act-year record",
+      "why": "The record is the only proof that a printed year starts no rule. A change that brings the module and its proof together has no reviewed proof."
+    },
+    {
       "category": "admission:non-computational-module",
       "cause": "encoder_output",
       "fix": "Do not apply or promote the module. Record the unit as `non_computational` in the run summary and the queue ledger; encode it only if a later source states a rule.",

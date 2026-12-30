@@ -126,11 +126,13 @@ from dataclasses import field as dataclass_field
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from importlib import resources
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
 
+from axiom_encode import act_year_pages
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.harness import reviewed_date_readings
 from axiom_encode.harness.amendment_start_evidence import (
@@ -793,6 +795,8 @@ class StartDateEvidence:
     # The text above the unit (:func:`_texts_above`), read for a replacement
     # only; ``None`` when it was not read, and then no start is carried.
     texts_above: tuple[str, ...] | None = None
+    # The reviewed record of the years that only belong to an Act's name.
+    act_year_page: act_year_pages.ActYearPage | None = None
     # Not compared: it holds the reader of the bound release.
     amendment_starts: AmendmentStarts | None = dataclass_field(
         default=None, compare=False
@@ -1062,8 +1066,15 @@ class StartDateEvidence:
                 + "; ".join(self.problems or ("source_as_of is missing",))
                 + ")"
             )
+        # A reviewed record names years that only belong to the name of an Act.
+        read_text = (
+            source_text
+            if self.act_year_page is None
+            or self.act_year_page.citation_path not in self.unit_citation_paths
+            else self.act_year_page.without_years(source_text)
+        )
         if text_prints_any_date(
-            without_manual_numbers(source_text, self.manual_prefixes)
+            without_manual_numbers(read_text, self.manual_prefixes)
         ):
             barriers.append(TEXT_PRINTS_A_DATE)
         if any(
@@ -5075,6 +5086,7 @@ def candidate_start_date_evidence(
     *,
     amendment_context: bool = False,
     replaced_module: ReplacedModule | None = None,
+    rulespec_checkout: Path | None = None,
 ) -> StartDateEvidence:
     """The start-date evidence of a new candidate (:attr:`StartDateEvidence.basis_rule`).
 
@@ -5086,7 +5098,9 @@ def candidate_start_date_evidence(
     validator, the encoder prompt and the promotion manifest writer all build
     the evidence here. A replacement gives its ``replaced_module``: the text
     above the unit is then read for the carried start, also when a date in the
-    unit already bars the snapshot.
+    unit already bars the snapshot. ``rulespec_checkout`` is the checkout whose
+    Act-year records count (:func:`axiom_encode.act_year_pages.load_page`);
+    without one every printed year stays a date.
     """
 
     evidence = start_date_evidence_from_metadata(
@@ -5191,6 +5205,13 @@ def candidate_start_date_evidence(
             )
         ),
         replaced_module=replaced_module,
+        act_year_page=(
+            None
+            if resolved is None
+            else act_year_pages.load_page(
+                rulespec_checkout, corpus_citation_path, resolved.body
+            )
+        ),
         texts_above=(
             None
             if replaced_module is None or resolved is None
