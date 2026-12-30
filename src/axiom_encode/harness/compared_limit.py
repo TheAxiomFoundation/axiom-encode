@@ -1,25 +1,26 @@
-"""Tell a deadline or a time limit of a decision from an amount that changes a result.
+"""Tell a deadline of a decision from an amount that changes a result.
 
 The modifier check looks for a parameter whose source speaks of an increase, a
 decrease or a replacement, and asks for a numeric result that applies it. In "issue the
-increased benefits within 10 days" the 10 changes nothing: it is a deadline, and the
-rule that states it is a decision.
+increased benefits within 10 days of the report" the 10 changes nothing: it is a
+deadline, and the rule that states it is a decision.
 
-``time_limits`` names a parameter only when all of these hold:
+``deadlines`` names a parameter only when all of these hold:
 
-* **The module has no numeric result.** Each derived rule is a yes/no rule or a text.
+* **The module has only decisions and texts.** Each derived rule is a yes/no rule, or a
+  text without a unit.
 * **The formulas use it as a limit.** Derived yes/no rules compare it with one fact or
   result (``<``, ``<=``, ``>`` or ``>=``). No rule uses it in another way, and a rule
   that holds it has no arithmetic and no call.
-* **The text states it as a limit of time.** The number of each version stands with its
-  unit behind "within", "at least", "more than" and the like, or in a form such as
-  "10-day notice period". The number has no other use with a unit of time.
-* **The text does not apply it.** The number is not what something is increased,
-  reduced or extended by or to, also not behind "at least", and is not itself replaced.
-  The text of the parameter states no sum of money and no percentage, and has no
-  "substitute", "in lieu of" or "instead of".
+* **The text has the number of each version in one of two phrases**, which say when
+  something happens and not by how much something changes: "within 10 days of" (or
+  "after", "from", "following", "before"), and "issued at least 10 days before" (for a
+  paper that is issued, sent, given, mailed, provided, filed, received or submitted).
+* **The number stands nowhere else in the texts of the parameter**, but for a bare
+  "within 10 days".
 
-Money, sizes, ages, rates and every other form stay with the check.
+A text with a sum of money, a percentage, "substitute", "rather than" and the like is
+not read. Every other form stays with the check.
 """
 
 from __future__ import annotations
@@ -29,14 +30,14 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 _YES_NO = frozenset({"bool", "boolean", "judgment"})
-_TEXT = frozenset({"string", "text", "enum", "date"})
+_TEXT = frozenset({"string", "text", "enum"})
 _COUNTS = frozenset({"count", "integer", "decimal", "number"})
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 _STRING = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"")
 _COMMENT = re.compile(r"(?:^|(?<=\s))#[^\n]*", re.MULTILINE)
 _ARITHMETIC_OR_CALL = re.compile(rf"[-+*/%]|(?!(?:and|or|not|if|else)\b)\b{_NAME}\s*\(")
-# A comparison ends at a parenthesis, at "and", "or", "not" and ":", or at the end.
+# A comparison ends at a parenthesis, at "and", "or", "else" and ":", or at the end.
 _LEFT_END = r"(?:^|\(|\b(?:and|or|not|if|else)\b|:)\s*"
 _RIGHT_END = r"(?=\s*(?:$|\)|:|\b(?:and|or|else)\b))"
 
@@ -46,41 +47,24 @@ _UNITS = (
 ).split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 
-_TIME = r"(?:(?:calendar|working|business)[\s-]+)?(?:hour|day|week|month|year)s?\b"
-_THAN = r"(?:(?:no|not)\s+)?(?:more|less|fewer|later|longer)\s+than"
-_WITHIN = r"\bwithin\s+(?:the\s+|a\s+)?"
-_LIMIT = rf"(?:at\s+least|at\s+most|{_THAN})\s+(?:once\s+every\s+)?"
-_PERIOD = r"[\s-]+(?:[a-z]+\s+){0,2}(?:period|notice|deadline)\b"
-
-_CHANGE = (
-    r"\b(?:increas|decreas|replac|reduc|reduct|rais|lower|capp|cut|adjust|multipl|"
-    r"chang|add|subtract|deduct|exten|short|higher)[a-z]*\b"
+_TIME = r"(?:(?:calendar|working|business)[\s-]+)?(?:hour|day|week|month|year)s?"
+_BEFORE_WITHIN = (
+    r"(?<!\bby\s)(?<!\bto\s)(?<!\bof\s)(?<!\bthan\s)(?<!\bfrom\s)\bwithin\s+$"
 )
-_SENTENCE = r"[^.;:]"
-# Words that start a new phrase: behind them the number is no amount of the change.
-_NEW_PHRASE = r"(?:within|during|before|after|if|when|that|who|be|been)\b"
-_BY_OR_TO = (
-    r"(?:by|(?<!due\s)to|at(?!\s+(?:least|most))|with|from|for|plus|minus|times)"
+_ISSUED = (
+    r"\b(?:issued|sent|given|mailed|provided|filed|received|submitted)\s+"
+    r"(?:at\s+least|(?:no|not)\s+(?:later|less|fewer)\s+than)\s+$"
 )
-_APPLIED_BEFORE = re.compile(
-    rf"{_CHANGE}{_SENTENCE}*?\b{_BY_OR_TO}\s+(?:(?!{_NEW_PHRASE})[\w$,'’()-]+\s+){{0,8}}$"
-    rf"|{_CHANGE}(?:\s+in(?:\s+\w+){{1,5}}?)?\s+(?:of|is|are|(?:must|shall|may|will|can)\s+"
-    rf"(?:not\s+)?be)\s+(?:(?!{_NEW_PHRASE})\w+\s+){{0,6}}$"
-    rf"|{_CHANGE}\s+$"
-    rf"|\b(?:by|to|of)\s+within\s+(?:\w+\s+)?$",
-    re.IGNORECASE,
+# What stands before the number and what stands behind it.
+_PHRASES = (
+    (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\s+(?:of|after|from|following|before)\s"),
+    (_ISSUED, rf"[\s-]+{_TIME}\s+(?:before|after|prior\s+to|from)\s"),
 )
-_APPLIED_BEHIND = re.compile(
-    r"(?:(?!\b(?:if|when|but|who|that|because)\b)[^.;:]){0,80}?\b(?:"
-    r"(?:is|are|was|were|be|been|being)\s+(?:[a-z]+\s+){0,2}(?:increased|decreased|"
-    r"replaced|reduced|raised|lowered|added|subtracted|deducted|extended|shortened|"
-    r"changed|adjusted|cut)|(?:increases?|decreases?|rises?|changes?|extends?|falls?)\s+"
-    r"(?:to|by|from))\b",
-    re.IGNORECASE,
-)
-_OTHER_AMOUNT = re.compile(
-    r"[$£€%]|\b(?:dollars?|cents?|percent|per\s+cent|percentage|substitut[a-z]*|"
-    r"in\s+lieu\s+of|instead\s+of)\b",
+_BARE = (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\b")
+_ANOTHER_READING = re.compile(
+    r"[$£€¢%\"“”]|\b(?:dollars?|cents?|usd|percent|per\s+cent(?:um)?|percentage|"
+    r"half|third|quarter|twice|double|times|multipl[a-z]*|substitut[a-z]*|"
+    r"rather\s+than|instead\s+of|in\s+(?:lieu|place)\s+of)\b",
     re.IGNORECASE,
 )
 
@@ -136,35 +120,24 @@ def _written(number: str) -> str:
     return rf"(?<![\w.,/$-]){either}(?!\w|[.,/]\d)(?:\s*\({either}\))?"
 
 
-def _is_stated_as_a_limit(number: str, text: str) -> bool:
-    """Whether the text states ``number`` as a limit of time, and in no other way."""
+def _is_a_deadline(number: str, text: str) -> bool:
+    """Whether ``number`` stands in one of the phrases, and nowhere outside them."""
 
     found = False
     for match in re.finditer(_written(number), text, re.IGNORECASE):
-        # Only the sentence counts; a sentence longer than this is not read.
-        before = re.split(
-            r"[.;:]\s", text[max(0, match.start() - 600) : match.start()]
-        )[-1]
-        behind = text[match.end() : match.end() + 200]
-        if len(before) == 600 or _APPLIED_BEFORE.search(before):
-            return False
-        with_unit = re.match(rf"[\s-]+{_TIME}", behind, re.IGNORECASE)
-        if with_unit is None:
-            # "before month 2"
-            found = found or bool(
-                re.search(r"\bbefore\s+month\s+$", before, re.IGNORECASE)
-            )
-            continue
-        rest = behind[with_unit.end() :]
-        if _APPLIED_BEHIND.match(rest) or not (
-            re.search(rf"{_WITHIN}$|\b{_LIMIT}$", before, re.IGNORECASE)
-            or re.match(_PERIOD, rest, re.IGNORECASE)
-            and re.search(
-                r"(?:^|,\s+|\b(?:a|an|the|this|that|any)\s+)$", before, re.IGNORECASE
-            )
+        before = text[max(0, match.start() - 60) : match.start()]
+        behind = text[match.end() : match.end() + 80]
+        if any(
+            re.search(start, before, re.IGNORECASE)
+            and re.match(end, behind, re.IGNORECASE)
+            for start, end in _PHRASES
+        ):
+            found = True
+        elif not (
+            re.search(_BARE[0], before, re.IGNORECASE)
+            and re.match(_BARE[1], behind, re.IGNORECASE)
         ):
             return False
-        found = True
     return found
 
 
@@ -197,19 +170,22 @@ def _is_only_compared(name: str, rules: Sequence[Mapping[str, Any]]) -> bool:
     return uses > 0
 
 
-def time_limits(
+def deadlines(
     texts: Mapping[str, Sequence[str]], rules: Sequence[Mapping[str, Any]]
 ) -> frozenset[str]:
-    """The parameters of ``texts`` that the text and the formulas use as a time limit.
+    """The parameters of ``texts`` that the text and the formulas use as a deadline.
 
     ``texts`` holds the source texts of each parameter in question by its name, and
     ``rules`` are all rules of the module.
     """
 
-    if any(
-        _is_a(rule, "derived") and _dtype(rule) not in _YES_NO | _TEXT for rule in rules
-    ):
-        return frozenset()
+    for rule in rules:
+        if _is_a(rule, "derived") and not (
+            _dtype(rule) in _YES_NO
+            or _dtype(rule) in _TEXT
+            and not str(rule.get("unit") or "").strip()
+        ):
+            return frozenset()
     parameters = {
         str(rule.get("name") or "").strip(): rule
         for rule in rules
@@ -217,7 +193,7 @@ def time_limits(
     }
     limits = set()
     for name, parts in texts.items():
-        # Two texts are never read as one sentence.
+        # Two texts are never read as one phrase.
         joined = " ; ".join(" ".join(part.split()) for part in parts)
         rule = parameters.get(name, {})
         numbers = _numbers(rule)
@@ -226,8 +202,8 @@ def time_limits(
             and not str(rule.get("unit") or "").strip()
             and numbers
             and re.fullmatch(_NAME, name)
-            and not _OTHER_AMOUNT.search(joined)
-            and all(_is_stated_as_a_limit(number, joined) for number in numbers)
+            and not _ANOTHER_READING.search(joined)
+            and all(_is_a_deadline(number, joined) for number in numbers)
             and _is_only_compared(name, rules)
         ):
             limits.add(name)

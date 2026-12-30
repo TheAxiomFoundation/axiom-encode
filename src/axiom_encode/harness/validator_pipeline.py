@@ -225,7 +225,7 @@ from axiom_encode.statute import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .companion_period_start import period_before_start, starts_after
-from .compared_limit import time_limits
+from .compared_limit import deadlines
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -29275,11 +29275,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(source_texts)):
             modifier_texts[name] = source_texts
 
-    # A time limit that a yes/no rule compares changes no amount.
-    modifier_parameters = set(modifier_texts) - time_limits(
-        modifier_texts, [rule for rule in rules if isinstance(rule, dict)]
-    )
-    if not modifier_parameters:
+    if not modifier_texts:
         return []
 
     deferred_source_value_symbols = _deferred_output_source_value_symbols(payload)
@@ -29302,7 +29298,11 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
 
     issues: list[str] = []
     if not numeric_derived_formulas:
-        for parameter_name in sorted(modifier_parameters):
+        # A deadline that a yes/no rule compares changes no amount.
+        deadline_names = deadlines(
+            modifier_texts, [rule for rule in rules if isinstance(rule, dict)]
+        )
+        for parameter_name in sorted(set(modifier_texts) - deadline_names):
             if parameter_name in deferred_source_value_symbols:
                 continue
             issues.append(
@@ -29317,7 +29317,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
             )
         return issues
 
-    for parameter_name in sorted(modifier_parameters):
+    for parameter_name in sorted(modifier_texts):
         if any(
             parameter_name in _formula_local_identifiers(formula)
             for formula in numeric_derived_formulas.values()
