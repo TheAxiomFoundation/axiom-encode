@@ -1,4 +1,4 @@
-"""A limit that a yes/no rule compares is no amount of change."""
+"""A time limit that a yes/no rule compares is no amount of change."""
 
 from __future__ import annotations
 
@@ -7,13 +7,12 @@ import time
 import pytest
 import yaml
 
-from axiom_encode.harness.compared_limit import compared_limits
+from axiom_encode.harness.compared_limit import time_limits
 from axiom_encode.harness.validator_pipeline import (
     find_unused_modifier_parameter_issues,
 )
 
 DAYS = "Issue the increased benefits within 10 days of the decision."
-MONEY = "A decrease in income of $50 or more is reported at once."
 
 
 def _module(
@@ -76,70 +75,89 @@ def _is_found(*args, **kwargs):
     return any("`limit`" in issue for issue in issues)
 
 
-@pytest.mark.parametrize(
-    ("text", "value"),
-    [
-        (DAYS, "10"),
-        ("Replace the benefits within ten (10) days of the report.", "10"),
-        ("Replace the food after an outage of at least 4 hours.", "4"),
-        ("Replace the payee, who must be at least age 18.", "18"),
-        ("A payee is replaced after a review at least once every 12 months.", "12"),
-        ("The notice of a decrease has a 10-day timely notice period.", "10"),
-        ("Benefits are increased; the household has a ten day notice period.", "10"),
-        ("Payments in lieu of contributions more than two years late.", "2"),
-        ("A penalty in lieu of a bar of more than 180 days is due.", "180"),
-        ("Verify before month 2 if the allotment increases.", "2"),
-        ("Raise and increase the hours to at least 30 hours a week.", "30"),
-        ("Households with three or more members get increased benefits.", "3"),
-        ("Benefits increase after more than twenty-one days.", "21"),
-        ("Benefits increase after more than 1,000 days.", "1000"),
-        ("Benefits increase after more than 7.5 hours.", "7.50"),
-    ],
-)
-def test_a_limit_of_a_decision_changes_no_amount(text, value):
+TIME_LIMITS = [
+    (DAYS, "10"),
+    ("Replace the benefits within ten (10) days of the report.", "10"),
+    ("Replace the benefits within 10 (ten) calendar days of the report.", "10"),
+    ("Replace the food after an outage of at least 4 hours.", "4"),
+    ("Food may be replaced due to an outage of at most 4 hours.", "4"),
+    ("A payee is replaced after a review at least once every 12 months.", "12"),
+    ("The notice of a decrease has a 10-day timely notice period.", "10"),
+    ("A decrease follows; the household has a ten day notice.", "10"),
+    ("When benefits decrease, notice is given no later than 21 days before.", "21"),
+    ("Benefits increase if verified in not more than twenty-one days.", "21"),
+    ("Benefits increase if verified in less than 1,000 days.", "1000"),
+    ("Benefits increase if verified in fewer than 7.5 hours.", "7.50"),
+    ("Benefits increase if work lasts longer than 3 weeks.", "3"),
+    ("Verify before month 2 if the allotment increases.", "2"),
+    ("Replace the card within two business days.", "2"),
+]
+
+
+@pytest.mark.parametrize(("text", "value"), TIME_LIMITS)
+def test_a_time_limit_of_a_decision_changes_no_amount(text, value):
     assert not _is_found(text, value)
 
 
+# Known-bad: the text applies the value, also behind words of a limit.
+APPLIED = [
+    "increased by 10 days",
+    "increased to 10 days",
+    "increased by at least 10 days",
+    "increased to at least 10 days",
+    "increased to no more than 10 days",
+    "decreased by up to and no more than 10 days",
+    "reduced by at least 10 days",
+    "raised to a total of at least 10 days",
+    "lowered to less than 10 days",
+    "replaced with at least 10 days",
+    "replaced by a 10-day period",
+    "extended by a 10-day period",
+    "extended for at least 10 days",
+    "extended, for each household of that size in the forty-eight contiguous States "
+    "and the District of Columbia, by at least 10 days",
+    "extended (see section 5) by at least 10 days",
+    "extended to within 10 days",
+    "adjusted from a 10-day period",
+    "shortened by more than 10 days",
+    "changed at no less than 10 days",
+]
+
+
+@pytest.mark.parametrize("applied", APPLIED)
+def test_a_value_that_the_text_applies_stays_refused(applied):
+    assert _is_found(f"If benefits increase, the time is {applied}.")
+    # One such use is enough beside a deadline.
+    assert _is_found(f"The time is {applied}. Replace the card within 10 days.")
+
+
 @pytest.mark.parametrize(
     "text",
     [
-        MONEY,
-        "A decrease of fifty dollars ($50.00) or more is reported at once.",
-        "A claim of less than $50 can replace the review.",
+        "The household gets an increase of at least 10 days.",
+        "The household gets a decrease in the period of at least 10 days.",
+        "The increase is at least 10 days.",
+        "The increase must be at least 10 days.",
+        "The increase shall not be more than 10 days.",
+        "The 10-day period is replaced; increase the time.",
+        "The 10-day period is later replaced by the new one.",
+        "A 10-day notice period increases to one month.",
+        "The period of no more than 10 days increases to one month.",
+        "The period is applied by substituting at least 10 days for one week.",
+        "In lieu of at least 10 days, the household gets an increase.",
+        "Instead of at least 10 days, the household gets an increase.",
+        "Benefits are increased by $50 if reported within 10 days.",
+        "Benefits are increased by fifty dollars if reported within 10 days.",
+        "Benefits are increased by 5% if reported within 10 days.",
+        "Benefits are increased by 5 percent if reported within 10 days.",
+        "The increase starts within 10 days and lasts 10 days.",
     ],
 )
-def test_a_money_limit_of_a_decision(text):
-    assert not _is_found(
-        text, "50", dtype="Money", unit="USD", formula="decrease >= limit"
-    )
+def test_a_value_that_may_be_a_change_stays_refused(text):
+    assert _is_found(text)
 
 
-# Known-bad: the text applies the value.
-@pytest.mark.parametrize(
-    "text",
-    [
-        "The amount is increased by $50. Report a change of $50 or more.",
-        "The amount is increased to $50. Report a change of $50 or more.",
-        "Applied by substituting $50 for $40. Report a change of $50 or more.",
-        "Applied by substituting “$50” for “$40”. Report a change of $50 or more.",
-        "Applied by substituting $60 for $50. Report a change of $50 or more.",
-        "The amount is replaced with $50. Report a change of $50 or more.",
-        "The amount is reduced by an additional $50. Report $50 or more.",
-        "The amount is capped at $50. Report a change of $50 or more.",
-        "In lieu of $50, the member pays a fee. Report a change of $50 or more.",
-        "The higher amount of $50 replaces it. Report a change of $50 or more.",
-        "The limit of $50 is increased each year. Report a change of $50 or more.",
-        "The $50 was replaced. Report a change of $50 or more.",
-        "The amount, increased by the greater of $40 and by $50 or more.",
-        "Benefits are increased by $50 or more.",
-        "Benefits are increased plus $50 or more.",
-    ],
-)
-def test_a_value_that_the_text_applies_stays_refused(text):
-    assert _is_found(text, "50", dtype="Money", unit="USD", formula="decrease >= limit")
-
-
-# Known-bad: the text states no limit with this number.
+# Known-bad: the text states no limit of time with this number.
 @pytest.mark.parametrize(
     ("text", "value"),
     [
@@ -147,15 +165,36 @@ def test_a_value_that_the_text_applies_stays_refused(text):
         ("Benefits are increased within the days stated.", "10"),
         ("Benefits are increased within 110 days.", "10"),
         ("Benefits are increased within 10.5 days.", "10"),
+        ("Benefits are increased within 10 1/2 days.", "10"),
         ("Benefits are increased within 10,000 days.", "10"),
         ("Benefits are increased within 10 days.", "10.5"),
-        ("Benefits are increased; at least 10 percent of the days count.", "10"),
-        ("Benefits are increased; at least 10% of the days count.", "10"),
-        ("The 10-day period is replaced by a longer one.", "10"),
+        ("Benefits are increased within twenty-one days.", "20"),
+        ("Benefits are increased within twenty-one days.", "1"),
+        ("Benefits are increased within one hundred days.", "1"),
+        ("Benefits are increased within one hundred ten days.", "10"),
+        ("Benefits are increased under 10 CFR 273.", "10"),
+        ("Benefits decrease over 10 months.", "10"),
+        ("Benefits increase for households of at least 10 members.", "10"),
+        ("Benefits increase for a person of more than 10.", "10"),
+        ("Benefits increase before month 12.", "2"),
     ],
 )
-def test_a_number_that_is_no_stated_limit_stays_refused(text, value):
+def test_a_number_that_is_no_stated_time_limit_stays_refused(text, value):
     assert _is_found(text, value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A decrease of $50 or more is reported at once.",
+        "The allotment is increased to at least $50 a month.",
+        "The increase shall not exceed $50.",
+        "A claim of less than $50 can replace the review.",
+        "Increase it within 50 days.",
+    ],
+)
+def test_money_is_never_a_time_limit(text):
+    assert _is_found(text, "50", dtype="Money", unit="USD")
 
 
 def test_two_texts_are_not_one_clause():
@@ -164,38 +203,20 @@ def test_two_texts_are_not_one_clause():
     assert _is_found("10 days", source="Increases are made within")
 
 
-# Known-bad: a numeric result of the same kind ignores the value.
+# Known-bad: a numeric result of the module ignores the value.
 @pytest.mark.parametrize(
     ("result", "found"),
     [
         (_derived("benefit", "base", "Money", "USD"), True),
         (_derived("rate_paid", "base", "Rate"), True),
-        (_derived("share", "base", "Decimal", "percent"), True),
+        (_derived("days_added", "base", "Count"), True),
         (_derived("untyped_amount", "base", ""), True),
-        (_derived("members", "base", "Count"), False),
-        (_derived("members", "base", "Integer"), False),
         (_derived("other_decision", "base", "Judgment"), False),
         (_derived("label", "base", "String"), False),
     ],
 )
-def test_a_numeric_result_of_the_same_kind_keeps_the_check(result, found):
-    assert (
-        _is_found(
-            MONEY,
-            "50",
-            dtype="Money",
-            unit="USD",
-            formula="decrease >= limit",
-            others=[result],
-        )
-        is found
-    )
-
-
-def test_a_count_next_to_a_count_or_a_money_result():
-    assert _is_found(others=[_derived("days_added", "base", "Count")])
-    assert _is_found(others=[_derived("days_added", "base", "Decimal")])
-    assert not _is_found(others=[_derived("benefit", "base", "Money", "USD")])
+def test_a_numeric_result_keeps_the_check(result, found):
+    assert _is_found(others=[result]) is found
 
 
 # Known-bad: the formulas do not use the value as a limit only.
@@ -216,6 +237,13 @@ def test_a_count_next_to_a_count_or_a_money_result():
         "kind == 'days <= limit'",
         "decided  # days_to_issuance <= limit",
         "10 <= limit",
+        "true <= limit",
+        "limit > false",
+        "sum(days_to_issuance <= limit) > base",
+        "(days_to_issuance <= limit) * 50 > base",
+        "days_to_issuance <= limit and 2 * base > total",
+        "days_to_issuance <= limit and us:rules/x#limit > base",
+        "match days_to_issuance <= limit",
     ],
 )
 def test_a_value_that_is_not_only_compared_stays_refused(formula):
@@ -250,6 +278,23 @@ def test_a_use_in_a_second_rule_counts():
     assert _is_found(others=[parameter])
 
 
+def test_only_a_derived_yes_no_rule_decides():
+    label = "if days_to_issuance <= limit: 'on time' else: 'late'"
+    assert _is_found(formula=label, rule_dtype="String")
+    assert _is_found(others=[_derived("label", label, "String")])
+    rules = yaml.safe_load(_module())["rules"]
+    rules[1].pop("kind")
+    content = yaml.safe_dump({"format": "rulespec/v1", "rules": rules})
+    assert find_unused_modifier_parameter_issues(content)
+
+
+def test_strings_and_comments_are_no_formula():
+    formula = "kind == 'limit - base' and days_to_issuance <= limit"
+    assert not _is_found(formula=formula)
+    formula = "days_to_issuance <= limit  # limit * 2\n and late"
+    assert not _is_found(formula=formula)
+
+
 def test_two_parameters_beside_each_other_decide_nothing():
     parameter = {
         "name": "days_to_issuance",
@@ -270,12 +315,13 @@ def test_each_version_of_a_formula_counts():
     assert find_unused_modifier_parameter_issues(content)
 
 
-def test_a_rate_is_never_a_limit():
-    text = "Benefits increase after more than 10 days."
+def test_only_a_plain_count_is_a_limit():
+    text = "Benefits increase if verified in more than 10 days."
     assert not _is_found(text)
     assert _is_found(text, dtype="Rate")
     assert _is_found(text, dtype="Decimal", unit="percent")
     assert _is_found(text, dtype="")
+    assert _is_found("Benefits increase within 100 days.", "1" * 5_000)
 
 
 def test_each_version_is_stated():
@@ -302,9 +348,11 @@ def test_only_the_limit_is_released():
         "within " * 20_000 + "10",
         "increased by " + "an additional " * 20_000 + "10",
         " " * 50_000 + "10",
+        "increase of the " * 20_000 + "10 days",
+        "within 10 days it " * 10_000 + "is increased",
     ],
 )
 def test_long_texts_end(text):
     start = time.monotonic()
-    compared_limits({"limit": [text]}, yaml.safe_load(_module())["rules"])
+    time_limits({"limit": [text]}, yaml.safe_load(_module())["rules"])
     assert time.monotonic() - start < 10

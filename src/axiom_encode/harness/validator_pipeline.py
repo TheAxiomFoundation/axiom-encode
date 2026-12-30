@@ -225,7 +225,7 @@ from axiom_encode.statute import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .companion_period_start import period_before_start, starts_after
-from .compared_limit import compared_limits
+from .compared_limit import time_limits
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -29275,8 +29275,8 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(source_texts)):
             modifier_texts[name] = source_texts
 
-    # A limit that a yes/no rule compares changes no amount.
-    modifier_parameters = set(modifier_texts) - compared_limits(
+    # A time limit that a yes/no rule compares changes no amount.
+    modifier_parameters = set(modifier_texts) - time_limits(
         modifier_texts, [rule for rule in rules if isinstance(rule, dict)]
     )
     if not modifier_parameters:
