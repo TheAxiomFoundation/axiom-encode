@@ -261,7 +261,7 @@ class _Reading:
 
         begins: dict[Chain, int] = {}
         for start, path in self.outline.openings:
-            begins.setdefault(path, start)
+            begins[path] = start
             order, label = _LEVELS[len(path) - 1], path[-1]
             if _is_under(self.unit, path) or label == order[0]:
                 continue
