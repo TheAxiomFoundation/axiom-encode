@@ -421,6 +421,7 @@ def test_the_units_that_the_module_names_come_before_its_neighbours(tmp_path, re
 BLOCKS = "--- THE OTHER BLOCKS OF ITS PAGE"
 BESIDE = "--- THE UNITS BEFORE AND AFTER IT"
 SECTION = "--- THE SECTION IT STANDS IN"
+PARTS = "--- THE OTHER PARTS OF ITS SECTION"
 DAY = {"source_as_of": "2026-07-17", "expression_date": "2026-07-17"}
 
 
@@ -442,7 +443,7 @@ def _long(citations, size=3_000):
 def _shown(tmp_path, view, citation, title):
     text, why = packets.render_case(_case(tmp_path, citation), view)
     assert why is None
-    assert sum(t in text for t in (BLOCKS, BESIDE, SECTION)) == 1
+    assert sum(t in text for t in (BLOCKS, BESIDE, SECTION, PARTS)) == 1
     own, rest = text.split(title)
     return own, *rest.split("--- UNITS NEAR IT")
 
@@ -601,6 +602,164 @@ def test_a_long_section_is_cut_from_its_nearest_text(tmp_path, monkeypatch):
     _, page, _ = _shown(tmp_path, view, unit, SECTION)
     size = len(f"{near} {PART}")
     assert f"[not shown, too long: {unit[:-2]} ({size} characters)]" in page
+
+
+def test_the_packet_shows_the_day_since_which_a_text_is_unchanged():
+    proof = {"date": "2019-02-01", "through": "2026-07-17", "method": "ecfr"}
+    shown = list(packets._date_fields({"text_unchanged_since": proof}))
+    field = "text_unchanged_since.date"
+    assert f"{field}=2019-02-01" in shown and f"`{field}`" in packets.brief()
+
+
+def _dotted(place="us-ne/regulation", section=True):
+    names = ["001", "001.01", "004", "004.01", "004.01.a", "004.02", "0041", "005"]
+    return _long(
+        f"{place}/t/c-1/{n}" for n in names if section or n not in ("004", "005")
+    )
+
+
+def _parts(page):
+    return re.findall(r"^\[us-\w+/regulation/t/c-1/([\w.]+)\]", page, re.MULTILINE)
+
+
+def test_a_part_that_is_numbered_by_dots_is_read_with_the_other_parts(
+    tmp_path, monkeypatch
+):
+    unit = "us-ne/regulation/t/c-1/004.01"
+    view = _view(tmp_path, _dotted())
+    _, page, near = _shown(tmp_path, view, unit, PARTS)
+    assert _parts(page) == ["004", "004.01.a", "004.02"]
+    assert "[us-ne/regulation/t/c-1/0041]" in near and "004.02]" not in near
+    # The section itself is read with its parts.
+    _, page, _ = _shown(tmp_path, view, unit[:-3], PARTS)
+    assert _parts(page) == ["004.01", "004.01.a", "004.02"]
+    # Over the limit the nearest parts stand whole, and the others are named.
+    _room(monkeypatch, 7_000)
+    _, page, _ = _shown(tmp_path, view, unit, PARTS)
+    assert _parts(page) == ["004", "004.01.a"] and "cut here" not in page
+    assert "[not shown, too long: us-ne/regulation/t/c-1/004.02 (" in page
+
+
+@pytest.mark.parametrize(
+    "state, names, shown",
+    [
+        (
+            "us-ne",
+            ["002", "002.01", "002.09", "002.09.a", "002.09.b", "002.09.c"],
+            ["002", "002.09", "002.09.b"],
+        ),
+        # The digits go down a level too.
+        *(
+            (
+                state,
+                ["3.5", "3.5.7", "3.5.71", "3.5.72", "3.5.73"],
+                ["3.5", "3.5.7", "3.5.72"],
+            )
+            for state in ("us-co", "us-ca")
+        ),
+        # They do not: 9.10 comes after 9.9.
+        ("us-de", ["9", "9.1", "9.7", "9.8", "9.9", "9.10"], ["9", "9.8", "9.9"]),
+    ],
+)
+def test_the_texts_that_a_dotted_part_stands_under_come_first(
+    tmp_path, monkeypatch, state, names, shown
+):
+    place = f"{state}/regulation/t/c-1"
+    view = _view(tmp_path, _long(f"{place}/{n}" for n in names))
+    _room(monkeypatch, 10_000)
+    _, page, _ = _shown(tmp_path, view, f"{place}/{names[-1]}", PARTS)
+    assert _parts(page) == shown
+
+
+def test_a_block_does_not_stand_under_a_block_with_a_shorter_number(
+    tmp_path, monkeypatch
+):
+    page = "us-ca/regulation/m/page-1"
+    view = _view(tmp_path, _long(f"{page}/block-{n}" for n in range(1, 13)))
+    _room(monkeypatch, 7_000)
+    _, shown, _ = _shown(tmp_path, view, f"{page}/block-12", BLOCKS)
+    assert re.findall(r"^\[us-ca/\S+/block-(\d+)\]", shown, re.MULTILINE) == [
+        "10",
+        "11",
+    ]
+
+
+def test_a_long_text_above_a_dotted_part_hides_no_near_part(tmp_path, monkeypatch):
+    place = "us-ne/regulation/t/c-1"
+    rows = _long([f"{place}/002"], 9_000) + _long(
+        [f"{place}/002.01", f"{place}/002.02"]
+    )
+    _room(monkeypatch, 5_000)
+    _, page, _ = _shown(tmp_path, _view(tmp_path, rows), f"{place}/002.02", PARTS)
+    assert _parts(page) == ["002.01"]
+    assert f"[not shown, too long: {place}/002 (" in page
+
+
+@pytest.mark.parametrize(
+    "place, section",
+    [
+        # Section 65.12 without a unit 65.
+        ("us-ne/regulation", False),
+        # Section 1.1 that was put in after section 1.
+        ("us-ne/statute", True),
+        ("us-ok/regulation", True),
+    ],
+)
+def test_dots_prove_a_part_in_the_known_regulations_only(tmp_path, place, section):
+    view = _view(tmp_path, _dotted(place, section))
+    text, _ = packets.render_case(_case(tmp_path, f"{place}/t/c-1/004.02"), view)
+    assert not any(title in text for title in (BLOCKS, BESIDE, SECTION, PARTS))
+
+
+def test_the_text_of_a_section_goes_before_its_dotted_parts(tmp_path):
+    names = ["9", "9/1", "9/1.1"]
+    view = _view(tmp_path, _long(f"us-ne/regulation/7/273/{n}" for n in names))
+    _shown(tmp_path, view, "us-ne/regulation/7/273/9/1.1", SECTION)
+
+
+def test_a_reader_can_name_each_start_basis_of_the_brief():
+    named = re.findall(r"^- `([a-z-]+)`: ", packets.brief(), re.MULTILINE)
+    assert set(reads.START_BASES) <= set(named)
+    lines = [_verdict(n, start_basis=b) for n, b in enumerate(reads.START_BASES, 1)]
+    answer = "\n".join(map(json.dumps, lines))
+    parsed = parse_verdicts(answer, len(lines))
+    assert [v["start_basis"] for v in parsed] == list(reads.START_BASES)
+    assert "unchanged-since" in reads.START_BASES
+    assert "revision-date" in reads.START_BASES
+    assert reads._SHOWS_NO_START == (
+        "edition-line",
+        "unknown-date",
+        "person-or-deadline-date",
+        "none",
+    )
+
+
+def test_the_brief_names_each_start_answer():
+    text = packets.brief().split("Then answer in `start`.", 1)[1]
+    text = text.split("`0001-01-01` is a placeholder", 1)[0]
+    named = re.findall(r"^- `([a-z_]+)`: ", text, re.MULTILINE)
+    assert tuple(named) == reads.START_ANSWERS
+
+
+def test_a_change_of_the_brief_needs_a_new_version():
+    """Update the number in the brief and the digest here together."""
+    assert packets.brief().split("\n")[2] == "Brief version 5."
+    assert packets.sha256(packets.brief()) == (
+        "a884f5940e414c76ac252328c4d2111eb844ed93d2f480a196652d95d0b90790"
+    )
+
+
+def test_the_brief_names_each_fault_class():
+    text = packets.brief().split("`fault_class`:", 1)[1].split("Set `close`", 1)[0]
+    assert set(reads.FAULT_CLASSES) == set(re.findall(r"`([a-z_]+)`", text))
+
+
+def test_the_brief_asks_for_two_items_and_a_reader_can_answer():
+    question = next(p for p in packets.brief().split("\n\n") if "`per_item`" in p)
+    assert "for each input" in question and "two items in one month" in question
+    assert "It is no fault when the text asks only if any item meets" in question
+    line = _verdict(1, "FAULT", fault_class="per_item")
+    assert parse_verdicts(json.dumps(line), 1)[0]["fault_class"] == "per_item"
 
 
 def test_a_section_of_a_statute_has_nothing_beside_it(tmp_path, release):
@@ -1006,6 +1165,17 @@ def test_a_step_that_was_stopped_can_run_again(build):
     assert next_packets(folder) == ["q01-C"]
 
 
+def test_two_equal_votes_settle_a_start_and_mixed_ones_do_not():
+    def shown(*starts):
+        case = reads.CaseState("c", {}, {r: {"start": s} for r, s in zip("AB", starts)})
+        return case.start_no_basis, case.start_basis_not_known, case.start_not_shown
+
+    assert shown("basis_not_known", "basis_not_known") == (False, True, True)
+    assert shown("no_basis", "no_basis") == (True, False, True)
+    assert shown("basis_not_known", "no_basis") == (False, False, True)
+    assert shown("basis_not_known", "right") == (False, False, False)
+
+
 def test_a_whole_read(build, tmp_path):
     folder, key = build(5, controls=2)
     ids = {c["citation"]: i for i, c in key["cases"].items()}
@@ -1014,15 +1184,15 @@ def test_a_whole_read(build, tmp_path):
     votes = {
         (one, "B"): F,
         (two, "A"): F,
-        (two, "B"): {"close": True},
+        (two, "B"): {"close": True, "start_basis": "unchanged-since"},
         (two, "C"): {"verdict": F, "fault_class": "outside_rule"},
         (three, "A"): F,
-        (three, "B"): F,
+        (three, "B"): {"verdict": F, "start": "unsure"},
         (three, "D"): R,
         (four, "A"): {"start": "wrong", "close": True},
         (four, "B"): {"start": "wrong", "program": "ssi"},
-        (five, "A"): {"start": "wrong"},
-        (five, "B"): {"start": "unsure", "start_basis": "edition-line"},
+        (five, "A"): {"start": "no_basis", "start_basis": "snapshot"},
+        (five, "B"): {"start": "no_basis", "start_basis": "edition-line"},
         (one, "A"): {"verdict": F, "start_basis": "none"},
         (controls[0], "A"): F,
         (controls[0], "B"): F,
@@ -1062,6 +1232,8 @@ def test_a_whole_read(build, tmp_path):
         # Case 2 is a fault; the close vote stood on the losing side.
         "close": 1,
         "start_wrong": 1,
+        "start_no_basis": 1,
+        "start_basis_not_known": 0,
         "start_not_shown": 2,
         "start_contradicts": 1,
     }
@@ -1072,11 +1244,12 @@ def test_a_whole_read(build, tmp_path):
         "missing_condition/outside_rule": 1,
     }
     # Verdicts: 4 of 5 the same; A has 3 faults, B has 2: chance 12 of 25.
-    # Starts: 4 of 5 the same; A has 2 wrong, B 1 wrong and 1 unsure: 11 of 25.
+    # Starts: 4 of 5 the same; each has 1 wrong and 1 without a basis, B also
+    # has 1 unsure: chance 8 of 25.
     assert block["agreement"] == {
         "cases": 5,
         "verdict": {"same": 0.8, "kappa": 0.6154},
-        "start": {"same": 0.8, "kappa": 0.6429},
+        "start": {"same": 0.8, "kappa": 0.7059},
     }
     assert row["controls"] == {
         "attention": {"shown": 2, "found": 1},
@@ -1199,6 +1372,27 @@ def _grouped(row, *groups):
     return row
 
 
+def test_the_report_shows_each_start_answer_in_its_own_column(build):
+    starts = ("start_wrong", "start_no_basis", "start_basis_not_known")
+    starts += ("start_not_shown",)
+    row = _finished(build, "w1", (10, 17), 4)
+    for cell in row["streams"]["production"]["cells"].values():
+        cell.update(dict.fromkeys(starts, 0))
+    cell.update({name: n for n, name in enumerate(starts, 1)})
+    lines = report([row]).splitlines()
+    at = next(n for n, line in enumerate(lines) if line.startswith("| Program"))
+    head, rule, first = lines[at : at + 3]
+    assert head.count("|") == rule.count("|") == first.count("|")
+    assert head.endswith(
+        "| Start wrong | Start without basis | Start basis not known | Start not shown |"
+    )
+    assert next(line for line in lines if "**All" in line).endswith("| 1 | 2 | 3 | 4 |")
+    # A read that asked for one of the two new answers only.
+    del cell["start_basis_not_known"]
+    lines = report([row]).splitlines()
+    assert next(line for line in lines if "**All" in line).endswith("| 1 | 2 | - | 4 |")
+
+
 def test_the_report_keeps_the_groups_apart(build):
     old = _finished(build, "w1", (10, 17), 4)
     new = _finished(build, "w2", (17, 24), 2)
@@ -1217,6 +1411,8 @@ def test_the_report_keeps_the_groups_apart(build):
         "| Demanded numbers: read without groups",
     ]
     assert "of 40 | 5% (1% to 24%) | 1 of 20 |" in lines[2]
+    # The groups of `_grouped` stand for an older brief: it did not ask.
+    assert lines[2].endswith("| 0 | - | - | 0 |")
     assert "of 4 | fewer than 20 cases | 1 of 2 |" in lines[3]
     assert "| 4 of 22 |" in lines[4]
     assert "only inside one of the three counted groups" in text

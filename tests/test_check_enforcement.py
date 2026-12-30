@@ -40,6 +40,7 @@ from axiom_encode.harness.source_completeness import (
     CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED,
     analyze_complete_source_unit,
 )
+from axiom_encode.harness.surrounding_context import SurroundingContext
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
 from axiom_encode.run_log import Severity, StageStatus
 from scripts import replay_us_failure_bundles as replay
@@ -999,6 +1000,11 @@ def _evaluate(tmp_path, monkeypatch, ci_result, *, prompts=None, **kwargs):
         validator_pipeline, "_fetch_corpus_source_text", lambda _citation: SOURCE
     )
     monkeypatch.setattr(evals, "ValidatorPipeline", lambda **_kwargs: pipeline)
+    monkeypatch.setattr(evals, "encoder_shown_heading", lambda *_args: None)
+    # No release here, so no text around the unit.
+    monkeypatch.setattr(
+        evals, "review_surrounding_context", lambda *_args: SurroundingContext()
+    )
     monkeypatch.setattr(
         evals,
         "_rulespec_validation_target",

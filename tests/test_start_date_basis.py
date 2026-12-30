@@ -1,8 +1,8 @@
 """The start basis of a new candidate (#2212, strict option A).
 
-A start is supported only when code computes one of five bases for it from
+A start is supported only when code computes one of six bases for it from
 the unit's own evidence: ``printed``, ``heading``, ``metadata``, ``revision``
-or ``snapshot``. Every citation, text and date here is synthetic.
+or ``snapshot`` (``unchanged_since``: ``test_text_unchanged_since.py``). Every citation, text and date here is synthetic.
 """
 
 from __future__ import annotations
@@ -54,6 +54,8 @@ def evidence(**kwargs) -> StartDateEvidence:
         "basis_rule": True,
         "stated_metadata": MetadataStartDates(),
         "unit_citation_paths": (MANUAL,),
+        # Read and empty. Not read is the default, and it carries no start.
+        "texts_above": (),
     }
     values.update(kwargs)
     return StartDateEvidence(**values)
@@ -188,7 +190,7 @@ def test_floor_is_refused_while_metadata_states_a_date():
 def test_floor_is_refused_while_the_expression_date_differs():
     apart = evidence(expression_date=date(2026, 4, 2))
     assert found(module("2026-08-01"), apart) == [(SNAPSHOT_CHECK, "2026-08-01")]
-    assert found(module("2026-04-02"), apart) == []
+    assert found(module("2026-04-02"), apart) == [(WITHOUT, "2026-04-02")]
 
 
 def test_floor_is_refused_while_the_body_prints_a_date():
@@ -270,13 +272,97 @@ def test_printed_basis_in_the_body_and_in_a_proof_atom():
     assert found(other, evidence()) == [(WITHOUT, "2025-10-01")]
 
 
+_ISSUED = "The agency pays the allowance. "
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        ("13 DE Reg. 1335 (04/01/10)", "2010-04-01"),
+        ("13 DE Reg. 1335 (4/1/2010)", "2010-04-01"),
+        ("9 DE Reg. 1076 (Final) (01/01/06)", "2006-01-01"),
+        ("14 DE Reg. 304 (10/01/10) 15 DE Reg. 1498 (04/01/12)", "2010-10-01"),
+        ("14 DE Reg. 304 (10/01/10) 15 DE Reg. 1498 (04/01/12)", "2012-04-01"),
+        ("13 DE Reg.\n1335 (04/01/10)", "2010-04-01"),
+        ("62 Fed. Reg. 61344 (Nov. 17, 1997)", "1997-11-17"),
+        ("76 Fed. Reg. 9,976-77 (February 23, 2011)", "2011-02-23"),
+        ("51 Federal Register 98 (May 21, 1986)", "1986-05-21"),
+        ("67 Fed. Reg. 61956\u201361974 ( October 2, 2002 )", "2002-10-02"),
+        ("84 FR 48820 (September 17, 2019)", "2019-09-17"),
+        ("62 FR 61344, November 17, 1997", "1997-11-17"),
+        ("[Amdt. 132, 43 FR 47889 , Oct. 17, 1978]", "1978-10-17"),
+        ("41 Pa.B. 6999 (January 1, 2012)", "2012-01-01"),
+        ("13 DE Reg. 1335, 1340 (04/01/10)", "2010-04-01"),
+        ("90 FR 15041 (Apr. 7, \n2025)", "2025-04-07"),
+        # A quote that lost the volume.
+        ("DE Reg. 1335 (04/01/10)", "2010-04-01"),
+        # The rule has its own date beside the issue.
+        (
+            "Repealed, effective October 11, 2019 23 DE Reg. 308 (10/01/19)",
+            "2019-10-01",
+        ),
+    ],
+)
+def test_the_date_of_a_cited_register_issue_is_no_printed_start(text, start):
+    text = _ISSUED + text
+    day = date.fromisoformat(start)
+    assert sde.text_prints_date(text, day)
+    assert _basis(day, evidence(), text) is None
+    assert _basis(day, evidence(), proofs=(text,)) is None
+    (issue,) = sde.start_basis_issues(
+        module(start), text, corpus_citation_path=REGULATION, evidence=evidence()
+    )
+    assert "the date of the register issue, not a start of the rule" in str(issue)
+    # The date in the row metadata is a basis as before.
+    stated = evidence(stated_metadata=metadata_start_dates({"effective_date": start}))
+    assert _basis(day, stated, text) == "metadata"
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        (
+            "Repealed, effective October 11, 2019 23 DE Reg. 308 (10/01/19)",
+            "2019-10-11",
+        ),
+        ("Effective 10/01/19. 23 DE Reg. 308 (10/01/19)", "2019-10-01"),
+        ("23 DE Reg. 308 (10/01/19) (effective October 1, 2019)", "2019-10-01"),
+        # Words in the brackets say what the date is.
+        ("23 DE Reg. 308 (effective 10/01/19)", "2019-10-01"),
+        ("23 DE Reg. 308 (10/01/19, effective 10/11/19)", "2019-10-11"),
+        ("23 DE Reg. 308, effective 10/11/19", "2019-10-11"),
+        # No citation of a register that the list names.
+        ("Form 23 Rev. 308 (10/01/19)", "2019-10-01"),
+        ("The rate of DE Reg. (10/01/19)", "2019-10-01"),
+        ("Section 308 (10/01/19)", "2019-10-01"),
+        ("The FR 308 form, October 1, 2019", "2019-10-01"),
+        ("Use form FR 308, October 1, 2019, for claims", "2019-10-01"),
+        ("23 DE Reg. 308, October 1, 2019", "2019-10-01"),
+        ("62 FR 61344, effective October 1, 2019", "2019-10-01"),
+    ],
+)
+def test_another_print_of_the_date_is_still_a_start(text, start):
+    assert _basis(date.fromisoformat(start), evidence(), _ISSUED + text) == "printed"
+
+
+def test_the_issue_names_the_citation_only_when_nothing_else_prints_the_date():
+    text = "Prior to 10/01/19, count the income. 23 DE Reg. 308 (10/01/19)"
+    (issue,) = sde.start_basis_issues(
+        module("2019-10-01"),
+        text,
+        corpus_citation_path=MANUAL,
+        evidence=evidence(unit_citation_paths=(MANUAL,)),
+    )
+    assert "register issue" not in str(issue)
+
+
 def test_heading_basis():
     headed = evidence(publisher_heading="Effective: October 1, 2024")
     assert _basis(date(2024, 10, 1), headed) == "heading"
     assert found(module("2024-10-01"), headed) == []
 
 
-def test_metadata_basis_for_a_stated_field_and_an_expression_date():
+def test_metadata_basis_for_a_stated_field():
     stated = evidence(
         stated_metadata=metadata_start_dates(
             {"regulation_effective_date": "2026-04-05"}
@@ -284,8 +370,176 @@ def test_metadata_basis_for_a_stated_field_and_an_expression_date():
     )
     assert _basis(date(2026, 4, 5), stated) == "metadata"
     assert found(module("2026-04-05"), stated, citation=REGULATION) == []
-    apart = evidence(expression_date=date(2023, 7, 1))
-    assert _basis(date(2023, 7, 1), apart) == "metadata"
+
+
+# What an `expression_date` was in the corpus rows that carried one alone.
+UNNAMED = date(2023, 7, 1)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {},
+        {"expression_date_basis": "HTTP Last-Modified"},
+        {"expression_date_note": "publisher Last-Modified of the file (2023-07-01)"},
+        {"approval_date": "2023-07-01"},
+        {"memo_date": "2023-07-01"},
+        {"expression_date": "2023-07-01"},
+        # A named field with another date does not name this one.
+        {"effective_date": "2024-10-01"},
+        # A named field without a full date names none.
+        {"effective_date": "07/2023"},
+    ],
+)
+def test_an_expression_date_that_no_field_names_supports_nothing(metadata):
+    ev = evidence(
+        expression_date=UNNAMED,
+        stated_metadata=metadata_start_dates(metadata, source_as_of=SNAPSHOT),
+    )
+    assert _basis(UNNAMED, ev) is None
+    assert found(module("2023-07-01"), ev) == [(WITHOUT, "2023-07-01")]
+    assert ev.preferred_metadata_start != UNNAMED
+    offered, _, refused = sde.available_start_bases_text(ev, SILENT).partition(
+        "no basis by its corpus field"
+    )
+    assert "2023-07-01` (corpus" not in offered
+    assert "2023-07-01` (corpus `expression_date`)" in refused
+    # It still bars the snapshot.
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize("name", sde.STATED_DATE_FIELDS)
+def test_a_named_field_says_what_the_expression_date_is(name):
+    ev = evidence(
+        expression_date=UNNAMED,
+        stated_metadata=metadata_start_dates(
+            {name: "2023-07-01"}, source_as_of=SNAPSHOT
+        ),
+    )
+    assert found(module("2023-07-01"), ev) == []
+    assert ev.preferred_metadata_start == UNNAMED
+
+
+@pytest.mark.parametrize("name", sde.STATED_DATE_FIELDS)
+@pytest.mark.parametrize(
+    ("printed", "stated"),
+    [("2026-04", "2026-05-01"), ("2016-12", "2017-01-01"), ("2024-02", "2024-03-01")],
+)
+def test_a_printed_month_starts_on_the_first_day_of_the_next(name, printed, stated):
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {name: stated, f"{name}_month_only": printed}, source_as_of=SNAPSHOT
+        )
+    )
+    assert ev.stated_metadata == MetadataStartDates(
+        ((name, date.fromisoformat(stated)),)
+    )
+    assert found(module(stated), ev) == []
+
+
+@pytest.mark.parametrize("name", sde.STATED_DATE_FIELDS)
+@pytest.mark.parametrize(
+    ("printed", "stated"),
+    [
+        ("2026-04", "2026-04-01"),
+        ("2026-04", "2026-05-02"),
+        ("2026-04", "2026-06-01"),
+        ("2025-04", "2026-05-01"),
+        ("2026-4", "2026-05-01"),
+        ("2026-13", "2026-05-01"),
+        ("2026-04-01", "2026-05-01"),
+        ("9999-12", "2026-05-01"),
+        (True, "2026-05-01"),
+        (None, "2026-05-01"),
+        ("", "2026-05-01"),
+    ],
+)
+def test_a_month_marker_that_does_not_fit_its_field_supports_nothing(
+    name, printed, stated
+):
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {name: stated, f"{name}_month_only": printed}, source_as_of=SNAPSHOT
+        )
+    )
+    assert (ev.stated_metadata.dates, ev.stated_metadata.unreadable_fields) == (
+        (),
+        (name,),
+    )
+    assert found(module(stated), ev) == [(WITHOUT, stated)]
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize("component", [False, True])
+def test_a_revision_date_with_a_wrong_month_marker_stays_a_revision_date(
+    tmp_path, component
+):
+    # The page prints it as the revision date beside its effective date.
+    text = "R. 10/1/2024 Effective October 1, 2025, " + SILENT
+    metadata = {
+        "manual_revision_date": "2024-10-01",
+        "manual_revision_date_month_only": "2024-10",
+    }
+    path = PARENT + "/1" if component else PARENT
+    rows = [_row(path, body=text, metadata=metadata)]
+    if component:
+        rows.append({**_row(PARENT, body=None), "body": None})
+    body, ev = _candidate(tmp_path, rows, PARENT)[2:]
+    assert ev.refused_revision_dates == (date(2024, 10, 1),)
+    assert _basis(date(2024, 10, 1), ev, body) is None
+    assert _basis(date(2025, 10, 1), ev, body) == "printed"
+
+
+def test_a_month_marker_of_an_effective_date_alone_overrides_a_revision_date():
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {
+                "manual_revision_date": "2026-07-01",
+                "effective_date_month_only": "2026-04",
+            },
+            source_as_of=SNAPSHOT,
+        )
+    )
+    assert _basis(date(2026, 7, 1), ev) is None
+
+
+def test_a_month_marker_without_its_field_bars_the_snapshot():
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {"manual_effective_date_month_only": "2026-04"}, source_as_of=SNAPSHOT
+        )
+    )
+    assert ev.stated_metadata.unreadable_fields == ("manual_effective_date_month_only",)
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+def test_an_effective_date_in_the_text_overrides_a_revision_month():
+    text = "Effective October 1, 2026, " + SILENT
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {
+                "manual_revision_date": "2026-05-01",
+                "manual_revision_date_month_only": "2026-04",
+            },
+            source_as_of=SNAPSHOT,
+        ),
+        effective_phrases=sde.effective_date_phrases(text),
+    )
+    assert found(module("2026-05-01"), ev, text=text) == [(WITHOUT, "2026-05-01")]
+
+
+def test_the_issue_says_that_an_unnamed_expression_date_is_no_start():
+    ev = evidence(expression_date=UNNAMED)
+    assert "the row does not state it as a start" in str(ev.snapshot_barriers(SILENT))
+    named = dataclasses.replace(
+        ev, stated_metadata=metadata_start_dates({"effective_date": "2023-07-01"})
+    )
+    assert "does not state it" not in str(named.snapshot_barriers(SILENT))
+
+
+def test_an_unnamed_expression_date_that_the_text_prints_is_printed():
+    text = "Beginning July 1, 2023, " + SILENT
+    assert _basis(UNNAMED, evidence(expression_date=UNNAMED), text) == "printed"
 
 
 def test_snapshot_basis_when_nothing_states_a_date():
@@ -399,10 +653,8 @@ def test_the_preferred_metadata_start_is_a_stated_date_never_the_floor():
     )
     # An effective date comes before a revision or current-through date.
     assert two.preferred_metadata_start == date(2020, 7, 4)
-    # An expression date apart from the snapshot (AR, MD, OR, VT pages).
-    assert evidence(expression_date=date(2023, 7, 1)).preferred_metadata_start == date(
-        2023, 7, 1
-    )
+    # An expression date alone does not say what it is.
+    assert evidence(expression_date=UNNAMED).preferred_metadata_start is None
 
 
 # --------------------------------------------------------------------------
@@ -574,8 +826,10 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
     ):
         ev = evidence(unit_citation_paths=paths)
         basis = start_basis(ev, date(2024, 10, 1), source_text=text)
-        # The words of three lines deny a start, which counts in a manual (#2941).
-        assert basis == (None if MANUAL in paths and text in _DENIED else "printed")
+        # The words of three lines deny a start, which counts in a manual (#2941). The
+        # last day of something is no start in any class.
+        denied = text in _DENIED and (MANUAL in paths or " through " in text)
+        assert basis == (None if denied else "printed")
         kind = sde.start_kind(ev, date(2024, 10, 1), "printed", source_text=text)
         assert kind == expected
 
@@ -629,16 +883,13 @@ def test_a_joined_word_or_a_long_gap_gives_no_kind():
         ("manual_effective_date", "unclear"),
         ("compiled_through_date", "version"),
         ("nmac_current_through", "version"),
-        # A "last revised" date, a printed effective date or a file date.
-        ("expression_date", "unclear"),
     ],
 )
 def test_the_metadata_field_gives_the_kind(field, kind):
-    stated = {} if field == "expression_date" else {field: "2024-10-01"}
     guidance = POLICY.replace("/policy/", "/guidance/")
     for path in (POLICY, guidance, MANUAL, REGULATION, STATUTE, None):
         ev = evidence(
-            stated_metadata=metadata_start_dates(stated),
+            stated_metadata=metadata_start_dates({field: "2024-10-01"}),
             expression_date=date(2024, 10, 1),
             unit_citation_paths=(path,) if path else (),
         )
@@ -771,6 +1022,7 @@ def test_the_reader_ties_the_kind_to_the_basis():
         assert sbm.shape_problems(entry)
     # The date of a version is never read as a stated effective date.
     assert "effective" not in sde.START_KINDS_OF_BASIS["revision"]
+    assert sde.START_KINDS_OF_BASIS["unchanged_since"] == ("version",)
 
 
 def test_writer_is_off_by_default():
@@ -1128,34 +1380,32 @@ def test_a_composed_unit_takes_the_date_its_child_row_states(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("child_dates", "dates", "unreadable", "start_accepted"),
+    ("child_dates", "dates", "unreadable"),
     [
-        # The child's text is dated apart from the snapshot: a stated date.
+        # The child's text is dated apart from the snapshot, by a date that does
+        # not say what it is.
         (
             {"expression_date": "2024-10-01"},
             ((sde.COMPONENT_EXPRESSION_DATE_FIELD, date(2024, 10, 1)),),
             (),
-            "2024-10-01",
         ),
         # The child is from another snapshot than the unit.
         (
             {"source_as_of": "2026-06-01", "expression_date": "2026-06-01"},
             (),
             (sde.COMPONENT_SOURCE_AS_OF_FIELD,),
-            None,
         ),
         # Both.
         (
             {"source_as_of": "2026-06-01", "expression_date": "2024-10-01"},
             ((sde.COMPONENT_EXPRESSION_DATE_FIELD, date(2024, 10, 1)),),
             (sde.COMPONENT_SOURCE_AS_OF_FIELD,),
-            "2024-10-01",
         ),
     ],
     ids=["expression-date", "source-as-of", "both"],
 )
 def test_the_dates_of_a_component_row_bar_the_snapshot(
-    tmp_path, child_dates, dates, unreadable, start_accepted
+    tmp_path, child_dates, dates, unreadable
 ):
     rows = [
         {**_row(PARENT, body=None), "body": None},
@@ -1165,17 +1415,14 @@ def test_the_dates_of_a_component_row_bar_the_snapshot(
     assert attestation["source_as_of"] == "2026-07-17"
     assert ev.expression_date == ev.source_as_of == SNAPSHOT
     assert ev.stated_metadata == MetadataStartDates(dates, unreadable)
-    # One child's expression date is a basis, not the start the prompt names.
     assert ev.preferred_metadata_start is None
     assert "the unit's corpus row metadata states a date" in ev.snapshot_barriers(body)
     assert found(module("2026-08-01", cite=PARENT), ev, citation=PARENT, text=body) == [
         (SNAPSHOT_CHECK, "2026-08-01")
     ]
-    if start_accepted is not None:
-        assert (
-            found(module(start_accepted, cite=PARENT), ev, citation=PARENT, text=body)
-            == []
-        )
+    assert found(module("2024-10-01", cite=PARENT), ev, citation=PARENT, text=body) == [
+        (WITHOUT, "2024-10-01")
+    ]
 
 
 def test_component_rows_of_the_unit_snapshot_state_nothing():
@@ -1692,11 +1939,11 @@ def test_several_effective_dates_leave_no_start_for_the_whole_page():
 def test_an_expression_date_that_repeats_the_revision_date_is_no_way_around():
     text = "Effective October 1, 2025, " + SILENT
     ev = revision_evidence(text, expression_date=REVISED)
-    assert ev.dated_expression is None
     assert _basis(REVISED, ev, text) is None
     other = revision_evidence(text, expression_date=date(2026, 5, 1))
-    assert other.dated_expression == date(2026, 5, 1)
-    assert _basis(date(2026, 5, 1), other, text) == "metadata"
+    assert _basis(date(2026, 5, 1), other, text) is None
+    stated = dataclasses.replace(other, expression_states_a_start=True)
+    assert _basis(date(2026, 5, 1), stated, text) == "metadata"
 
 
 def test_a_composed_unit_does_not_get_a_component_revision_date_back(tmp_path):
@@ -3217,7 +3464,7 @@ def test_a_day_first_date_with_of_needs_a_four_digit_year(text, value):
         ("Paid on the 15th day of April, 1957.", date(1957, 4, 15)),
         ("Paid on the 1st day of Aug. 1952.", date(1952, 8, 1)),
         # The month-first date in the same text is still read.
-        ("Presidential Policy Directive 21 of February 12, 2013", date(2013, 2, 12)),
+        ("under Policy Directive 21 of February 12, 2013", date(2013, 2, 12)),
         # Without "of" the two-digit year is read, as before.
         ("Rev. 18 Nov 25 MTL 22/25", date(2025, 11, 18)),
     ],

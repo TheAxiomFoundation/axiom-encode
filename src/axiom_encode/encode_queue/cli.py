@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Set as AbstractSet
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -182,14 +183,31 @@ def _parser() -> argparse.ArgumentParser:
     claim.add_argument("--package")
     claim.add_argument("--lease-seconds", type=int, default=model.DEFAULT_LEASE_SECONDS)
     claim.add_argument("--encoder-version")
+    claim.add_argument(
+        "--citation",
+        help="A direct claim: reserve this one citation for an encode outside "
+        "the packages (for example a direct signed run). Refused unless the "
+        "citation, the units above it and the units below it are free.",
+    )
+    claim.add_argument(
+        "--hold-hours",
+        type=int,
+        help=f"How long a direct claim lasts: {model.MIN_HOLD_HOURS} to "
+        f"{model.MAX_HOLD_HOURS} hours (default {model.DEFAULT_HOLD_HOURS}).",
+    )
 
     heartbeat = commands.add_parser("heartbeat", help="Extend leases.")
     heartbeat.add_argument(
         "--lease",
         action="append",
-        required=True,
         metavar="CITATION=LEASE_ID",
     )
+    heartbeat.add_argument(
+        "--claim",
+        metavar="CITATION=CLAIM_ID",
+        help="Extend a direct claim instead (with --hold-hours, or its own).",
+    )
+    heartbeat.add_argument("--hold-hours", type=int)
     heartbeat.add_argument(
         "--encoding", action="store_true", help="Mark the units as encoding."
     )
@@ -197,8 +215,33 @@ def _parser() -> argparse.ArgumentParser:
 
     release = commands.add_parser("release", help="Give a unit back.")
     release.add_argument("citation")
-    release.add_argument("--lease-id", required=True)
+    release.add_argument("--lease-id")
+    release.add_argument(
+        "--claim-id", help="Release a direct claim (its encode never ran)."
+    )
+    release.add_argument("--category", choices=model.RELEASE_CATEGORIES)
+    release.add_argument(
+        "--sweep",
+        action="store_true",
+        help="Free another person's expired direct claim after checking that "
+        "no signing run exists for it. The queue owner runs this by "
+        "convention; the command binds it to the gh login, and the branch "
+        "history records who ran it.",
+    )
+    release.add_argument("--note", default="")
     owner(release)
+
+    claims = commands.add_parser("direct-claims", help="Open direct claims (owner).")
+    claim_commands = claims.add_subparsers(dest="claims_command", required=True)
+    init = claim_commands.add_parser(
+        "init",
+        help="Write the empty list of direct claims and direct_claims: required, the "
+        "last rollout step: code older than direct claims refuses the whole "
+        "queue from then on. The queue owner runs this by convention; the "
+        "command binds it to the gh login (with --repo, --person must be the "
+        "login), and the branch history records who ran it.",
+    )
+    person(init)
 
     batch = commands.add_parser(
         "apply",
@@ -211,9 +254,12 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("citation")
     report.add_argument(
         "--state",
-        required=True,
         choices=[s for s in model.STATES if s not in (model.RESERVED, model.ENCODING)],
     )
+    report.add_argument(
+        "--claim-id", help="Report the outcome of a direct claim (with --outcome)."
+    )
+    report.add_argument("--outcome", choices=model.ATTEMPT_OUTCOMES)
     report.add_argument("--lease-id")
     owner(report, required=False)
     report.add_argument("--category")
@@ -274,7 +320,8 @@ def _parser() -> argparse.ArgumentParser:
         "--repair",
         action="store_true",
         help="Publish over a stored list that fails its check, or is missing "
-        "although packages.json says the queue has one. Every such publish "
+        "although packages.json says the queue has one, or whose guard file "
+        "(lists/holds-guard.json) is damaged. Every such publish "
         "needs it, --clear too. The answer lists the blocked units it freed "
         "(repair_freed). With --clear it also removes the packages.json marker.",
     )
@@ -282,6 +329,14 @@ def _parser() -> argparse.ArgumentParser:
         "--allow-shrink",
         action="store_true",
         help="Publish even when the holds of a source shrink by more than 20 percent.",
+    )
+    publish.add_argument(
+        "--scope",
+        choices=list(model.LIST_SCOPES),
+        help="all: keep every row of the files, also the rows outside the "
+        "queue, so any party can check any citation (queue check). Such a "
+        "list is never stale after a seed or build. Default: only the rows "
+        "that apply to units of the queue.",
     )
     person(publish)
     show = hold_commands.add_parser("show", help="Show the published hold list.")
@@ -338,6 +393,12 @@ def _parser() -> argparse.ArgumentParser:
         help="Publish even when the list loses a published attempt of a unit "
         "that is still in the queue, or a source shrinks by more than 20 percent.",
     )
+    publish.add_argument(
+        "--scope",
+        choices=list(model.LIST_SCOPES),
+        help="all: keep every attempt of the files, also those outside the "
+        "queue (see holds publish --scope).",
+    )
     person(publish)
     show = attempt_commands.add_parser("show", help="Show the published attempt list.")
     show.add_argument("--json", action="store_true")
@@ -361,6 +422,44 @@ def _parser() -> argparse.ArgumentParser:
         "command made. Default: a temporary folder, removed at the end.",
     )
     export.add_argument("--output", type=Path, help="Write the TSV here, not stdout.")
+    export.add_argument(
+        "--person",
+        help="Who reads the export: a member of a package assigned to this "
+        "person is not a row for its assignment, as queue check --person "
+        "judges it (default: every member of an assigned package is a row).",
+    )
+    check = commands.add_parser(
+        "check",
+        help="Print what keeps one citation from an encode: the holds, the "
+        "attempts and the units of the queue on it, above it and below it. "
+        "Read only: with --git-remote it reads the state branch with git fetch. "
+        "It is a point-in-time read, not a reservation: a party that will "
+        "encode makes a direct claim, and exit 0 alone never reserves the unit. "
+        f"Exit 0 only when free and complete are both true; exit {CHECK_NOT_FREE} "
+        "when either is false (the JSON is printed in both cases); exit 1 when "
+        "the check cannot run; exit 2 on a usage error.",
+    )
+    check.add_argument("--citation", required=True)
+    check.add_argument(
+        "--person",
+        help="Who would encode: a member of a package assigned to another "
+        "person is not free (default: every assigned package blocks).",
+    )
+    check.add_argument(
+        "--encoder-version",
+        help="Count only the attempts that block this version (default: every "
+        "attempt blocks).",
+    )
+    check.add_argument(
+        "--git-remote",
+        help="The git remote of the queue repository (a URL); no GitHub API call.",
+    )
+    check.add_argument(
+        "--git-cache",
+        type=Path,
+        help="A folder for the bare repository that the fetch updates (see "
+        "attempts export). Default: a temporary folder, removed at the end.",
+    )
     return parser
 
 
@@ -488,6 +587,7 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
         clear=args.clear,
         allow_shrink=args.allow_shrink,
         repair=args.repair,
+        scope=args.scope,
     )
     read = {label: 0 for label in sources}
     for row in rows:
@@ -495,7 +595,19 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
     for label, count in result["per_source"].items():
         print(
             f"queue: holds of {label}: {count['before']} before, "
-            f"{count['after']} after",
+            f"{count['after']} after (named by the files"
+            + (
+                ""
+                if count.get("guard", "stored") != "refused"
+                else "; the guard could not compare, repair"
+            )
+            + ")"
+            + (
+                f" ({result['covered'][label]} left out below a held row of "
+                "the same source)"
+                if result.get("covered", {}).get(label)
+                else ""
+            ),
             file=sys.stderr,
         )
     return {**result, "rows_read": read}
@@ -506,8 +618,13 @@ def _holds_text(document: dict[str, Any] | None) -> str:
         return "No hold list is published."
     lines = [
         f"Hold list published at {document['published_at']} by "
-        f"{document['published_by']}: {len(document['holds'])} holds on units "
-        "of the queue"
+        f"{document['published_by']}: {len(document['holds'])} holds "
+        + (
+            "for every citation (scope all; a row below a held row of its "
+            "own source is left out)"
+            if document.get("scope") == model.LIST_SCOPE_ALL
+            else "on units of the queue"
+        )
     ]
     for label, source in sorted(document["sources"].items()):
         count = sum(1 for h in document["holds"] if h["source"] == label)
@@ -588,6 +705,11 @@ RUNNER_OUTCOMES = {
 }
 # Records of results.jsonl that are not attempts: not published.
 RUNNER_NOTES = ("review_retry_not_run",)
+# The fields of a line of the landed import (landed_attempts.py), and fields
+# that only a runner writes: a file under a unit-only label needs the first
+# and refuses the second.
+LANDED_LINE_FIELDS = ("rulespec_commit", "modules")
+RUNNER_LINE_FIELDS = ("runner_version", "citing_modules")
 
 
 def _runner_time(row: dict[str, Any]) -> str | None:
@@ -643,6 +765,21 @@ def read_results_file(path: Path, label: str) -> tuple[list[dict[str, str]], dic
             counts["notes"] += 1
             continue
         version = record.get("encoder_version") or ""
+        if label in model.ATTEMPT_UNIT_ONLY_SOURCES and (
+            outcome != "already_cited_on_main"
+            or version
+            or not all(key in record for key in LANDED_LINE_FIELDS)
+            or any(key in record for key in RUNNER_LINE_FIELDS)
+        ):
+            # Its attempts block their own unit only: only the landed import
+            # of zero-rule modules writes this label (landed_attempts.py
+            # --empty-output), never a runner (a runner's skip line also says
+            # already_cited_on_main, with its own fields).
+            raise QueueError(
+                f"results file {label}: line {number} is not a landed citation "
+                f"with no version; the label {label} is only for the zero-rule "
+                "file of landed_attempts.py (--empty-output)"
+            )
         at = _runner_time(record)
         try:
             model.check_citation(citation)
@@ -726,6 +863,7 @@ def _publish_attempts(queue: EncodeQueue, args: argparse.Namespace) -> dict[str,
         clear=args.clear,
         allow_shrink=args.allow_shrink,
         repair=args.repair,
+        scope=args.scope,
     )
     changed = {
         label: count
@@ -738,9 +876,9 @@ def _publish_attempts(queue: EncodeQueue, args: argparse.Namespace) -> dict[str,
             f"{count['after']} after",
             file=sys.stderr,
         )
+    where = "in all (scope all)" if args.scope else "on units of the queue"
     print(
-        f"queue: {result['attempts']} attempts on units of the queue from "
-        f"{len(sources)} sources",
+        f"queue: {result['attempts']} attempts {where} from {len(sources)} sources",
         file=sys.stderr,
     )
     return {**result, "read": read}
@@ -751,8 +889,13 @@ def _attempts_text(document: dict[str, Any] | None) -> str:
         return "No attempt list of machine 1 is published."
     lines = [
         f"Attempt list of machine 1 published at {document['published_at']} by "
-        f"{document['published_by']}: {len(document['attempts'])} attempts on "
-        f"units of the queue, {len(document['sources'])} sources"
+        f"{document['published_by']}: {len(document['attempts'])} attempts "
+        + (
+            "of every row (scope all)"
+            if document.get("scope") == model.LIST_SCOPE_ALL
+            else "on units of the queue"
+        )
+        + f", {len(document['sources'])} sources"
     ]
     for entry in document["attempts"]:
         lines.append(
@@ -768,8 +911,12 @@ EXPORT_SCHEMA = "axiom-encode/central-queue/attempts-export/v1"
 # column, `#` comment lines first. Machine 1's filter reads it by column name,
 # one unit per row, like its other hold files. `read_hold_file` checks
 # `# rows: N` only for the corpus format, not for this one, so machine 1's
-# filter must check `# rows: N` itself to refuse a cut file.
-EXPORT_HEADER = ("unit", "class", "reason", "date")
+# filter must check `# rows: N` itself to refuse a cut file. The `match`
+# column says how far a row reaches: `tree` (every row today) blocks the
+# unit, every unit above it and every unit below it, as the queue's own tree
+# rule does. A filter that matches the `unit` column exactly misses the
+# units above and below.
+EXPORT_HEADER = ("unit", "class", "reason", "date", "match")
 
 
 def _tsv_field(value: str) -> str:
@@ -781,11 +928,13 @@ def export_tsv(export: dict[str, Any]) -> str:
 
     lines = [
         "# The units of the central encode queue that machine 1 must not encode:",
-        "# claimed, encoding, candidate, refused, blocked or attempted there.",
+        "# claimed, encoding, candidate, refused, blocked, attempted or assigned there.",
         f"# schema: {EXPORT_SCHEMA}",
         f"# revision: {export['revision']}",
         f"# at: {export['at']}",
         f"# rows: {len(export['units'])}",
+        "# match: tree rows block the unit, every unit above it and every "
+        "unit below it",
         "\t".join(EXPORT_HEADER),
     ]
     for row in export["units"]:
@@ -798,6 +947,8 @@ def export_tsv(export: dict[str, Any]) -> str:
             reason += f"; category {row['category']}"
         if row["candidate_pr"]:
             reason += f"; candidate pull request {row['candidate_pr']}"
+        if row.get("assigned_to"):
+            reason += f"; assigned to {row['assigned_to']}"
         lines.append(
             "\t".join(
                 _tsv_field(x)
@@ -806,13 +957,16 @@ def export_tsv(export: dict[str, Any]) -> str:
                     f"central-{state}",
                     reason,
                     row["updated_at"],
+                    row.get("match", model.EXPORT_MATCH_TREE),
                 )
             )
         )
     return "\n".join(lines) + "\n"
 
 
-def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStore:
+def _export_store(
+    args: argparse.Namespace, temporary: Path | None, command: str = "attempts export"
+) -> QueueStore:
     """The read-only store of the export: only what its command line names.
 
     ``$AXIOM_ENCODE_QUEUE_DIR`` and ``$AXIOM_ENCODE_QUEUE_REPO`` are never
@@ -821,7 +975,7 @@ def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStor
 
     if args.repo:
         raise QueueError(
-            "attempts export reads with git fetch, never the GitHub API: give "
+            f"{command} reads with git fetch, never the GitHub API: give "
             "--git-remote (or --store-dir), not --repo"
         )
     if args.git_remote:
@@ -837,7 +991,7 @@ def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStor
         )
     if not args.store_dir:
         raise QueueError(
-            "attempts export reads only the backend on its command line: give "
+            f"{command} reads only the backend on its command line: give "
             f"--git-remote or --store-dir (${ENV_DIR} and ${ENV_REPO} are not read)"
         )
     if args.git_cache is not None:
@@ -858,7 +1012,7 @@ def _export(args: argparse.Namespace) -> str | dict[str, Any]:
         temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-export-"))
     try:
         queue = EncodeQueue(_export_store(args, temporary))
-        export = queue.central_attempts()
+        export = queue.central_attempts(person=args.person)
     finally:
         if temporary is not None:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -872,6 +1026,20 @@ def _export(args: argparse.Namespace) -> str | dict[str, Any]:
         "rows": len(export["units"]),
         "revision": export["revision"],
     }
+
+
+def _check(args: argparse.Namespace) -> dict[str, Any]:
+    temporary = None
+    if args.git_remote and args.git_cache is None:
+        temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-check-"))
+    try:
+        queue = EncodeQueue(_export_store(args, temporary, "queue check"))
+        return queue.check(
+            args.citation, encoder_version=args.encoder_version, person=args.person
+        )
+    finally:
+        if temporary is not None:
+            shutil.rmtree(temporary, ignore_errors=True)
 
 
 def _gh_login() -> str | None:
@@ -1052,7 +1220,7 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
             if root:
                 jurisdictions.add(root.split("/")[0])
     index = queue_build.index_corpus(args.corpus, jurisdictions)
-    modules, cited = queue_build.scan_rulespec(args.rulespec)
+    modules, cited, empty = queue_build.scan_rulespec_landed(args.rulespec)
     inputs = {
         "corpus_ref": args.corpus_ref or _git_head(args.corpus),
         "rulespec_ref": rulespec_commit,
@@ -1067,6 +1235,7 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
             corpus_index=index,
             main_modules=modules,
             main_cited=cited,
+            main_empty=empty,
             open_prs=open_prs,
             now=now,
             inputs={
@@ -1112,13 +1281,16 @@ def seed_document(
     open_prs: dict[str, int],
     now: datetime,
     inputs: dict[str, Any],
+    main_empty: AbstractSet[str] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     """The units document of a seeded package, and what the seed left out.
 
     The worklist order is the claim order. A row is left out when its
     citation is not a valid unit citation, repeats, or is on RuleSpec main
-    (the target file exists, or a module cites it, a parent or a part). A
-    row with an open pull request for its target stays, as a candidate.
+    (the target file exists, or a module cites it, or a module with rules
+    cites a parent or a part; ``main_empty`` names the cited paths that only
+    modules with zero rules name). A row with an open pull request for its
+    target stays, as a candidate.
     """
 
     sorted_cited = sorted(main_cited)
@@ -1138,7 +1310,7 @@ def seed_document(
             continue
         seen.add(citation)
         if target in main_modules or queue_build._on_main(
-            citation, main_cited, sorted_cited
+            citation, main_cited, sorted_cited, main_empty
         ):
             left_out["on_main"].append(citation)
             continue
@@ -1181,7 +1353,7 @@ def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         raise QueueError(f"package {args.package} is not in the queue; add it first")
     rulespec_commit = _rulespec_commit(args.rulespec, args.rulespec_ref)
     open_prs, warnings = _open_prs(args.open_prs)
-    modules, cited = queue_build.scan_rulespec(args.rulespec)
+    modules, cited, empty = queue_build.scan_rulespec_landed(args.rulespec)
     now = datetime.fromisoformat(status["at"].replace("Z", "+00:00"))
     document, left_out = seed_document(
         args.package,
@@ -1189,6 +1361,7 @@ def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         worklist_sha256=hashlib.sha256(raw).hexdigest(),
         main_modules=modules,
         main_cited=cited,
+        main_empty=empty,
         open_prs=open_prs,
         now=now,
         inputs={
@@ -1230,6 +1403,21 @@ def _status_text(status: dict[str, Any]) -> str:
             f"{attempts['published_at']} by {attempts['published_by']} "
             "(queue attempts show)"
         )
+    claims = status.get("direct_claims")
+    if claims and claims.get("damaged"):
+        lines.append(
+            f"Direct claims: DAMAGED, no unit is claimed ({claims['damaged']})"
+        )
+    elif claims:
+        lines.append(
+            f"Direct claims: {claims['count']} in all, {len(claims['open'])} open"
+        )
+        for claim in claims["open"]:
+            lines.append(
+                f"  {claim['effective']:<9} {claim['owner']['machine']}/"
+                f"{claim['owner']['person']}  {claim['citation']}  "
+                f"(until {claim['expires_at']}, {claim['claim_id']})"
+            )
     lines.append("")
     lines.append("Encoding now:")
     if not status["active"]:
@@ -1287,6 +1475,8 @@ def _parse_leases(values: list[str]) -> dict[str, str]:
 def _run(args: argparse.Namespace) -> Any:
     if args.queue_command == "attempts" and args.attempts_command == "export":
         return _export(args)
+    if args.queue_command == "check":
+        return _check(args)
     queue = EncodeQueue(_store(args))
     command = args.queue_command
     if command == "add":
@@ -1347,7 +1537,11 @@ def _run(args: argparse.Namespace) -> Any:
     if command == "status":
         status = queue.status(encoder_version=args.encoder_version)
         return status if args.json else _status_text(status)
+    if command == "claim" and args.citation:
+        return _direct_claim(queue, args)
     if command == "claim":
+        if args.hold_hours is not None:
+            raise QueueError("--hold-hours goes with --citation (a direct claim)")
         # One id for this claim, made before the first attempt and printed,
         # so the caller can send the same claim again after no answer.
         request_id = args.request_id or uuid.uuid4().hex
@@ -1370,7 +1564,20 @@ def _run(args: argparse.Namespace) -> Any:
                 f"--request-id {request_id}"
             ) from None
         return {"claimed": claimed, "request_id": request_id}
+    if command == "heartbeat" and args.claim:
+        if args.lease:
+            raise QueueError("give --lease or --claim, not both")
+        citation, claim_id = _parse_leases([args.claim]).popitem()
+        return queue.heartbeat_citation(
+            citation,
+            claim_id,
+            machine=args.machine,
+            person=args.person,
+            hold_hours=args.hold_hours,
+        )
     if command == "heartbeat":
+        if not args.lease or args.hold_hours is not None:
+            raise QueueError("heartbeat needs --lease, or --claim with --hold-hours")
         return {
             "leases": queue.heartbeat(
                 _parse_leases(args.lease),
@@ -1379,13 +1586,57 @@ def _run(args: argparse.Namespace) -> Any:
                 encoding=args.encoding,
             )
         }
+    if command == "direct-claims":
+        _require_login(args, "direct-claims init")
+        return queue.init_claims(person=args.person)
+    if command == "release" and args.claim_id:
+        if args.sweep:
+            _require_login(args, "a sweep")
+        if args.lease_id:
+            raise QueueError("give --lease-id or --claim-id, not both")
+        if not args.category:
+            raise QueueError(
+                "a direct release needs --category "
+                + "|".join(model.RELEASE_CATEGORIES)
+            )
+        return queue.release_citation(
+            args.citation,
+            args.claim_id,
+            machine=args.machine,
+            person=args.person,
+            category=args.category,
+            sweep=args.sweep,
+            note=args.note,
+        )
     if command == "release":
+        if not args.lease_id or args.category or args.sweep:
+            raise QueueError("release needs --lease-id, or --claim-id with --category")
         return queue.release(
             args.citation, args.lease_id, machine=args.machine, person=args.person
         )
     if command == "apply":
         return {"results": queue.apply(_read_json(args.ops))}
+    if command == "report" and args.claim_id:
+        if args.state or args.lease_id or not args.outcome:
+            raise QueueError(
+                "a direct report needs --claim-id and --outcome, not --state "
+                "or --lease-id"
+            )
+        if not args.machine:
+            raise QueueError("a direct report needs --machine")
+        return queue.report_citation(
+            args.citation,
+            args.claim_id,
+            machine=args.machine,
+            person=args.person,
+            outcome=args.outcome,
+            signing_run=args.signing_run,
+            candidate_pr=args.candidate_pr,
+            note=args.note,
+        )
     if command == "report":
+        if not args.state or args.outcome:
+            raise QueueError("report needs --state, or --claim-id with --outcome")
         if args.state == model.READY and not args.lease_id and args.repo:
             # A requeue acts as the gh login, not as a typed label.
             login = _gh_login()
@@ -1412,8 +1663,50 @@ def _run(args: argparse.Namespace) -> Any:
     raise QueueError(f"unknown queue command {command!r}")
 
 
+def _require_login(args: argparse.Namespace, what: str) -> None:
+    """With the GitHub backend, ``--person`` must be the gh login: an owner
+    step acts as the login, not as a typed label (as a requeue does)."""
+
+    if not args.repo:
+        return
+    login = _gh_login()
+    if login != args.person:
+        raise QueueError(
+            f"--person {args.person} is not the gh login {login!r}; {what} acts "
+            "as the gh login"
+        )
+
+
+def _direct_claim(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
+    if args.package or args.count != 1:
+        raise QueueError("a direct claim (--citation) takes no --package or --count")
+    if args.lease_seconds != model.DEFAULT_LEASE_SECONDS:
+        raise QueueError("a direct claim lasts --hold-hours, not --lease-seconds")
+    request_id = args.request_id or uuid.uuid4().hex
+    try:
+        return queue.claim_citation(
+            args.citation,
+            machine=args.machine,
+            person=args.person,
+            encoder_version=_encoder_version(args.encoder_version),
+            hold_hours=(
+                model.DEFAULT_HOLD_HOURS if args.hold_hours is None else args.hold_hours
+            ),
+            request_id=request_id,
+        )
+    except GitHubUnknownResult as error:
+        if args.request_id:
+            raise
+        raise QueueError(
+            f"{error}. The claim may be applied: send it again with "
+            f"--request-id {request_id}"
+        ) from None
+
+
 def _is_export(args: argparse.Namespace) -> bool:
-    return (
+    """The read-only commands that read only the backend on their command line."""
+
+    return args.queue_command == "check" or (
         args.queue_command == "attempts"
         and getattr(args, "attempts_command", None) == "export"
     )
@@ -1435,6 +1728,11 @@ def _backend_defaults(args: argparse.Namespace) -> None:
         args.repo = os.environ.get(ENV_REPO) or None
 
 
+# ``queue check`` printed its answer, and the citation is not free or the
+# lists do not cover it (``complete`` false). Not 1: the check did run.
+CHECK_NOT_FREE = 3
+
+
 def run_queue(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     _backend_defaults(args)
@@ -1453,4 +1751,6 @@ def run_queue(argv: list[str]) -> int:
         print(result)
     else:
         print(json.dumps(result, indent=1, sort_keys=True))
+    if args.queue_command == "check" and not (result["free"] and result["complete"]):
+        return CHECK_NOT_FREE
     return 0

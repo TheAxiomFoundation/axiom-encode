@@ -1,3 +1,113 @@
+## 0.2.2586
+
+- Read (C) and (D) under a U.S. Code paragraph as letters in the excerpt scope check (#3477)
+
+## 0.2.2585
+
+- Require that a proof excerpt of a U.S. Code unit opens at an item that the rule cites (#3478)
+
+## 0.2.2584
+
+- Refer to a limit of another paragraph, do not restate it; more Illinois pages (#3455)
+
+## 0.2.2583
+
+- Release five forms of printed labels that the module does not use (#3450)
+- Read a source label by the levels of the U.S. Code [waits for the owner's decision] (#3435)
+- Accept a counted judgment about one member in the source scope check (#3433)
+
+## 0.2.2582
+
+- Release page headers and proven section references from numeric recall (#3089)
+
+## 0.2.2581
+
+- Release numbers that only point to a section, form or code (#3069)
+- Block only its own unit for a landed module with zero rules (#3446)
+- Read two exact New Zealand sentences without their label numbers (#2933)
+- Cost summary: count cached Claude input, leave long calls unpriced (#3456)
+- Parse only the modules that can matter in two repository scans (#3459)
+- Read four printed references as references, and allow one more word and one phrase in joined-words entries (#3458)
+- Compare each rule of a program with the engine's reading (#3440)
+- Read "greater than zero" in a condition as a comparison, not as a zero (#3417)
+- Add reviewed entries for four arithmetic steps of 26 U.S.C. 32 (#3431)
+
+## 0.2.2580
+
+- Let encode write a new module for a register page (#3414)
+- Run CI on 16 ordinary and three real-engine groups (#3400)
+- Leave out hold rows below a held row of the same source in a scope-all hold list (#3441)
+
+## 0.2.2579
+
+- Export the ready members of a package assigned to another person (#3442)
+- Name the first test month of a start inside a month in the first prompt (#3427)
+
+## 0.2.2578
+
+- Offer the landed names to an encode of one paragraph of a split (#3401)
+
+## 0.2.2577
+
+- Refuse a start on a date behind a bare title or a notice number (#3432)
+- Check that the contributor checkout contains the merge of main's version bump (#3434)
+- Offer a replacement encode the starts it may carry (#3000)
+
+## 0.2.2576
+
+- A printed last day is no start (#3425)
+- Test the floor commit against main's line also on a dispatched branch (#3420)
+
+## 0.2.2575
+
+- An expression date is a start only when the corpus says that it is one (#3006)
+- Programs: refuse one in which a tool changed the assembler's own rules (#3369)
+- Programs: a first and a last day for each program and each of its rules (#3368)
+- Store central queue lists as an index and content-named shards (#3409)
+- Programs: refuse a program about anything but people and their units (#3364)
+
+## 0.2.2574
+
+- Let an entry settle words that only describe an arithmetic step (#3348)
+- Test assembled programs with the composer pinned for them (#3366)
+
+## 0.2.2573
+
+- Give the content read one standard for start dates (#3410)
+- Count every try and every drafting call in the run cost summary (#3125)
+- Settle small review points in tests, docs and one message (#3374)
+
+## 0.2.2572
+
+- End a CFR paragraph at the next one, or refuse the cut (#3402)
+- Refuse a start that rests only on a server date or an unprinted revision date (#3407)
+- Ask the content reader if the text decides once or for each item (#3388)
+- Publish the modules on RuleSpec main as attempts of the central queue (#3380)
+- Let other encoders claim a citation in the central queue (#3384)
+- End a US Code paragraph at the next one, or refuse the cut (#3399)
+- Refuse the page date as the start of amounts whose title names a past month (#3393)
+- Do not read the date of a cited register issue as a printed start (#3397)
+- Let the central queue's hold and attempt lists cover every citation (#3379)
+
+## 0.2.2571
+
+- Offer the proved date of unchanged text in the encoder prompt (#3016)
+- Read the text above a replacement for its carried start (#3386)
+- Content read: the section of a dotted paragraph, and the unchanged-since start (#3385)
+
+## 0.2.2570
+
+- Read the corpus proof that an eCFR text stood unchanged as a start basis (#2966)
+- Add 17 reviewer cases from the queue's content read (#3383)
+- Give the reviewer the unit's own heading as the encoder reads it (#3052)
+- Test the growth of the outline's work, not its seconds (#3376)
+- Resolve each input name once per companion case (#3195)
+- Leave imports from policies out of the check for same-named terms (#3370)
+
+## 0.2.2569
+
+- Read twelve texts of 26 U.S.C. 24 and 32 with the Code's own levels (#3359)
+
 ## 0.2.2568
 
 - Refuse the capture day under a text that starts the unit later (#3092)

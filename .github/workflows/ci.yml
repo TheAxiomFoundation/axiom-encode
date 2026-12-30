@@ -69,10 +69,9 @@ jobs:
           python3 -I "$checker" bump-pull-request --repo . --ref HEAD \
             --github-output "$GITHUB_OUTPUT"
 
-  # The suite, split across parallel shards. tests/ci_shards.py assigns every
-  # test function to exactly one shard; the test-gate job below checks it.
+  # Each shard gets its own checkout and pytest process.
   test:
-    name: test shard ${{ matrix.shard }} of 8 (${{ matrix.python-version }})
+    name: test shard ${{ matrix.shard }} of ${{ strategy.job-total }} (${{ matrix.python-version }})
     # Not on a draft pull request. The skipped shards fail test-gate below, so
     # a draft's test (3.13) check fails; real-engine skips on the same condition.
     # Not on a pull request that bump-proof proved to be exactly a version bump:
@@ -95,7 +94,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.13"]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     outputs:
       shard_1: ${{ steps.tests.outputs.shard_1 }}
       shard_2: ${{ steps.tests.outputs.shard_2 }}
@@ -105,9 +104,24 @@ jobs:
       shard_6: ${{ steps.tests.outputs.shard_6 }}
       shard_7: ${{ steps.tests.outputs.shard_7 }}
       shard_8: ${{ steps.tests.outputs.shard_8 }}
+      shard_9: ${{ steps.tests.outputs.shard_9 }}
+      shard_10: ${{ steps.tests.outputs.shard_10 }}
+      shard_11: ${{ steps.tests.outputs.shard_11 }}
+      shard_12: ${{ steps.tests.outputs.shard_12 }}
+      shard_13: ${{ steps.tests.outputs.shard_13 }}
+      shard_14: ${{ steps.tests.outputs.shard_14 }}
+      shard_15: ${{ steps.tests.outputs.shard_15 }}
+      shard_16: ${{ steps.tests.outputs.shard_16 }}
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          # A fetch that stalls waits about 13 minutes (runs 52157919397 and
+          # 52169855444). Give up after two minutes without data; checkout then
+          # fetches again, up to three times in all. A normal checkout took at
+          # most 47 seconds in 166 jobs, the server's quiet start included.
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 120
         with:
           fetch-depth: 0
 
@@ -160,7 +174,7 @@ jobs:
       - name: Run tests
         id: tests
         env:
-          AXIOM_ENCODE_TEST_SHARD: ${{ matrix.shard }}/8
+          AXIOM_ENCODE_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # A bump pull request must leave no encoder change unversioned
           # (axiom-encode#2048); other heads may be unversioned until their bump.
           AXIOM_ENCODE_REQUIRE_VERSION_BUMP: ${{ startsWith(github.head_ref, 'automation/encoder-version-') && '1' || '' }}
@@ -172,87 +186,97 @@ jobs:
           # including after the report was written, publishes nothing.
           cat "$RUNNER_TEMP/shard-report" >> "$GITHUB_OUTPUT"
 
-  # Branch protection requires the check named "test (3.13)". It passes only
-  # when every shard published a report and the reports show that together they
-  # ran every test the shards select (all but the real_engine tests, which the
-  # real-engine job runs): all shards collected the same tests and split them the
-  # same way, and the tests they kept add up to the tests collected. A shard
-  # publishes its report only when its pytest run exits 0 having run every
-  # test it kept, so a failed, cancelled or never-started shard leaves its
-  # report empty. `always()` keeps such a shard from turning this job into a
-  # skipped (and so passing) check. It also needs real-engine and both
-  # locked-builds legs to have passed in the same run, so a lock whose `build`
-  # group misses a backend cannot merge. On a draft pull request the shards,
-  # real-engine and locked-builds are skipped, so this check fails; the full run
-  # that marking the pull request ready starts reports this check again for the
-  # same commit. On a pull request that bump-proof proved to be exactly a
-  # version bump, the check instead requires that proof and that the shards,
-  # real-engine and both locked-builds legs all skipped; the merge queue runs
-  # them on the tree that lands, so nothing merges untested.
+  # A skipped required check would pass. Run even if a shard failed or never
+  # started, and check both sets of reports against the unfiltered collection.
   test-gate:
     name: test (3.13)
     if: always()
-    needs: [bump-proof, test, real-engine, locked-builds]
+    needs: [bump-proof, test, real-engine, real-engine-gate, locked-builds]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Check every shard, real-engine and the locked builds passed and the shards ran every selected test
+      - name: Check the suite passed and every test ran once
         env:
           SHARDS_RESULT: ${{ needs.test.result }}
           REAL_ENGINE_RESULT: ${{ needs.real-engine.result }}
+          ENGINE_GATE_RESULT: ${{ needs.real-engine-gate.result }}
           LOCKED_BUILDS_RESULT: ${{ needs.locked-builds.result }}
           BUMP_PROOF_RESULT: ${{ needs.bump-proof.result }}
           BUMP_PROOF_SHORT: ${{ needs.bump-proof.outputs.short }}
           DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
-          SHARD_1: ${{ needs.test.outputs.shard_1 }}
-          SHARD_2: ${{ needs.test.outputs.shard_2 }}
-          SHARD_3: ${{ needs.test.outputs.shard_3 }}
-          SHARD_4: ${{ needs.test.outputs.shard_4 }}
-          SHARD_5: ${{ needs.test.outputs.shard_5 }}
-          SHARD_6: ${{ needs.test.outputs.shard_6 }}
-          SHARD_7: ${{ needs.test.outputs.shard_7 }}
-          SHARD_8: ${{ needs.test.outputs.shard_8 }}
+          PLAN: ${{ needs.locked-builds.outputs.plan }}
+          REPORTS: ${{ toJSON(needs.test.outputs) }}
+          ENGINE_REPORTS: ${{ toJSON(needs.real-engine.outputs) }}
         run: |
           # A proven version bump pull request: the suite jobs must all have
           # skipped, and the merge queue runs them on the tree that lands.
           if [ "$BUMP_PROOF_RESULT" = "success" ] && [ "$BUMP_PROOF_SHORT" = "true" ]; then
             if [ "$SHARDS_RESULT" = "skipped" ] && [ "$REAL_ENGINE_RESULT" = "skipped" ] \
-              && [ "$LOCKED_BUILDS_RESULT" = "skipped" ]; then
+              && [ "$ENGINE_GATE_RESULT" = "skipped" ] && [ "$LOCKED_BUILDS_RESULT" = "skipped" ]; then
               echo "::notice::version bump pull request proven; the merge queue runs the full suite"
               exit 0
             fi
-            echo "error: a proven bump pull request ran suite jobs ('$SHARDS_RESULT', '$REAL_ENGINE_RESULT', '$LOCKED_BUILDS_RESULT')" >&2
+            echo "error: a proven bump pull request ran suite jobs ('$SHARDS_RESULT', '$REAL_ENGINE_RESULT', '$ENGINE_GATE_RESULT', '$LOCKED_BUILDS_RESULT')" >&2
             exit 1
           fi
+          failed=0
           if [ "$SHARDS_RESULT" != "success" ] || [ "$REAL_ENGINE_RESULT" != "success" ] \
-            || [ "$LOCKED_BUILDS_RESULT" != "success" ]; then
+            || [ "$ENGINE_GATE_RESULT" != "success" ] || [ "$LOCKED_BUILDS_RESULT" != "success" ]; then
             if [ "$DRAFT_PULL_REQUEST" = "true" ]; then
               echo "::error::draft PR: the full suite runs when the PR is marked ready (or dispatch CI on the branch: gh workflow run CI --ref <branch>)"
             fi
-            echo "error: the test shards finished as '$SHARDS_RESULT', real-engine as '$REAL_ENGINE_RESULT' and the locked builds as '$LOCKED_BUILDS_RESULT'" >&2
-            exit 1
+            echo "error: the test shards finished as '$SHARDS_RESULT', real-engine as '$REAL_ENGINE_RESULT', its gate as '$ENGINE_GATE_RESULT' and the locked builds as '$LOCKED_BUILDS_RESULT'" >&2
+            failed=1
           fi
-          python3 -I tests/ci_shards.py check \
-            "$SHARD_1" "$SHARD_2" "$SHARD_3" "$SHARD_4" \
-            "$SHARD_5" "$SHARD_6" "$SHARD_7" "$SHARD_8"
+          # Compare even after a failed job, so that one failure can't hide
+          # another. locked-builds can publish its plan and then fail.
+          python3 -I tests/ci_shards.py gate ordinary "$PLAN" "$REPORTS" || failed=1
+          python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$ENGINE_REPORTS" || failed=1
+          exit "$failed"
+
+  # Keep the required check separate so a cancelled group fails it. Drafts
+  # and proven version bumps still skip the check.
+  real-engine-gate:
+    name: real-engine
+    needs: [bump-proof, real-engine, locked-builds]
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Check every engine group passed and every marked test ran once
+        env:
+          REAL_ENGINE_RESULT: ${{ needs.real-engine.result }}
+          PLAN: ${{ needs.locked-builds.outputs.plan }}
+          REPORTS: ${{ toJSON(needs.real-engine.outputs) }}
+        run: |
+          failed=0
+          if [ "$REAL_ENGINE_RESULT" != "success" ]; then
+            echo "error: the real-engine groups finished as '$REAL_ENGINE_RESULT'" >&2
+            failed=1
+          fi
+          python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$REPORTS" || failed=1
+          exit "$failed"
 
   real-engine:
-    # Tests that execute the real axiom-rules-engine (tests/real_engine.py),
-    # against an engine built from the pinned commit. The test job has no
-    # engine and deselects them; with AXIOM_REQUIRE_REAL_ENGINE=1 a missing,
-    # unusable or unpinned engine fails them here instead of skipping them.
-    # Skipped exactly when the test shards are. test (3.13) needs this job to
-    # have passed, so a skipped real-engine check comes with a failed one, except
-    # on a proven version bump pull request, where the gate requires the skip.
+    name: real-engine group ${{ matrix.shard }} of ${{ strategy.job-total }}
+    # Each group binds its own engines so tests never share receipts across runners.
     needs: [bump-proof]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true') }}
     runs-on: ubuntu-latest
-    # 25 to 45 minutes on different runners in December 2026.
     timeout-minutes: 75
     concurrency:
-      group: ${{ github.workflow }}-real-engine-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+      group: ${{ github.workflow }}-real-engine-${{ matrix.shard }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    outputs:
+      shard_1: ${{ steps.tests.outputs.shard_1 }}
+      shard_2: ${{ steps.tests.outputs.shard_2 }}
+      shard_3: ${{ steps.tests.outputs.shard_3 }}
     env:
       # Reviewed merged engine with required unique Boolean relation projection.
       # The tests require a clean checkout at this commit and a binding receipt
@@ -264,9 +288,19 @@ jobs:
       # composer (its pin axiom_compose_ref). Move them with rulespec-us.
       AXIOM_PROGRAM_RULES_ENGINE_REF: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
       AXIOM_COMPOSE_REF: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
+      # The composer of the programs that `axiom-encode programs assemble` writes
+      # (rulespec-us's pin axiom_assembled_compose_ref). It keeps a rule's last day.
+      AXIOM_ASSEMBLED_COMPOSE_REF: 7700375eeddcc90797f5863686657cebc2372a50
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          # A fetch that stalls waits about 13 minutes (runs 52157919397 and
+          # 52169855444). Give up after two minutes without data; checkout then
+          # fetches again, up to three times in all. A normal checkout took at
+          # most 47 seconds in 166 jobs, the server's quiet start included.
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 120
         with:
           fetch-depth: 0
 
@@ -322,7 +356,7 @@ jobs:
           git -C "$engine" checkout -q --detach FETCH_HEAD
           test "$(git -C "$engine" rev-parse HEAD)" = "$AXIOM_RULES_ENGINE_REF"
 
-      - name: Check out the pinned program engine and composer
+      - name: Check out the pinned program engine and both composers
         run: |
           set -euo pipefail
           checkout() {
@@ -336,6 +370,8 @@ jobs:
           checkout axiom-rules-engine "$AXIOM_PROGRAM_RULES_ENGINE_REF" \
             "$RUNNER_TEMP/axiom-program-rules-engine"
           checkout axiom-compose "$AXIOM_COMPOSE_REF" "$RUNNER_TEMP/axiom-compose"
+          checkout axiom-compose "$AXIOM_ASSEMBLED_COMPOSE_REF" \
+            "$RUNNER_TEMP/axiom-assembled-compose"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
@@ -366,32 +402,42 @@ jobs:
           --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
 
       # No install: this job's Python environment is exactly the locked dev
-      # set. The pinned composer's only dependency is PyYAML, which that set
-      # holds at the composer lock's version (6.0.3); the launcher imports the
-      # package from the pinned checkout. The signing runtime provisions the
-      # composer separately, on its own locked runtime.
-      - name: Create the pinned composer launcher
+      # set. A composer's only dependency is PyYAML, which that set holds at the
+      # composer lock's version (6.0.3); each launcher imports the package from
+      # its pinned checkout. The signing runtime provisions the composer
+      # separately, on its own locked runtime.
+      - name: Create the launchers of both pinned composers
         run: |
           set -euo pipefail
-          launcher="$RUNNER_TEMP/axiom-compose-launcher"
-          {
-            echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
-            echo "import sys"
-            echo "sys.path.insert(0, '$RUNNER_TEMP/axiom-compose/src')"
-            echo "from axiom_compose.cli import main"
-            echo "raise SystemExit(main())"
-          } > "$launcher"
-          chmod 0755 "$launcher"
-          "$launcher" --help > /dev/null
+          for composer in axiom-compose axiom-assembled-compose; do
+            launcher="$RUNNER_TEMP/$composer-launcher"
+            {
+              echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
+              echo "import sys"
+              echo "sys.path.insert(0, '$RUNNER_TEMP/$composer/src')"
+              echo "from axiom_compose.cli import main"
+              echo "raise SystemExit(main())"
+            } > "$launcher"
+            chmod 0755 "$launcher"
+            "$launcher" --help > /dev/null
+          done
 
       - name: Run real-engine tests
+        id: tests
         env:
+          AXIOM_ENCODE_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           AXIOM_REQUIRE_REAL_ENGINE: "1"
           AXIOM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-rules-engine
           AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-program-rules-engine
           AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
           AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
-        run: .venv/bin/pytest tests/ -m real_engine
+          AXIOM_ASSEMBLED_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-assembled-compose-launcher
+          AXIOM_ASSEMBLED_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-assembled-compose
+        run: |
+          set -e
+          export AXIOM_ENCODE_TEST_SHARD_REPORT="$RUNNER_TEMP/shard-report"
+          .venv/bin/pytest --durations=200 --durations-min=5 -m real_engine tests/
+          cat "$RUNNER_TEMP/shard-report" >> "$GITHUB_OUTPUT"
 
   # The verification staging steps build the locked sdists that have no wheel
   # for the interpreter, the axiom-oracles git dependency and the project with
@@ -416,6 +462,8 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.13", "3.14"]
+    outputs:
+      plan: ${{ steps.collect.outputs.plan }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
@@ -458,6 +506,17 @@ jobs:
         run: >-
           .venv/bin/pytest -q -o addopts=''
           tests/test_workflow_toolchain_pins.py::test_the_test_environment_is_exactly_the_locked_set
+
+      # A separate collection catches a file missed by every shard.
+      - name: Collect the full suite before marker selection
+        id: collect
+        if: matrix.python-version == '3.13'
+        run: |
+          export AXIOM_ENCODE_TEST_PLAN="$GITHUB_OUTPUT"
+          if ! .venv/bin/pytest --collect-only -q -o addopts='' tests/ > "$RUNNER_TEMP/collection.txt"; then
+            tail -100 "$RUNNER_TEMP/collection.txt"
+            exit 1
+          fi
 
       - name: Build every locked source against the locked build backends
         run: .venv/bin/python scripts/check_locked_builds.py

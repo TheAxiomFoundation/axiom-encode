@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from axiom_encode.encode_queue import build as queue_build
-from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue import model, shards
 from axiom_encode.encode_queue.cli import _holds_warning, run_queue
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
@@ -135,6 +135,24 @@ class FakeGitHub:
         tree = self.trees[self.commits[self.refs[branch]]["tree"]]
         return json.loads(self.blobs[tree[f"central-queue/{path}"]])
 
+    def text(self, path: str, branch: str = BRANCH) -> str | None:
+        tree = self.trees[self.commits[self.refs[branch]]["tree"]]
+        sha = tree.get(f"central-queue/{path}")
+        return None if sha is None else self.blobs[sha].decode()
+
+    def list_document(self, name: str) -> dict:
+        """A published list as a reader sees it (its shards joined)."""
+
+        return shards.join(name, self.document(f"lists/{name}.json"), name, self.text)
+
+    def put_list(self, name: str, document: dict) -> None:
+        """Edit a published list by hand: new shards, then the index."""
+
+        index, files = shards.split(name, document, name)
+        for path, shard in files.items():
+            self.put(path, model.document_text(shard))
+        self.put(f"lists/{name}.json", model.document_text(index))
+
     def put(self, path: str, text: str, branch: str = BRANCH) -> None:
         """Edit the branch by hand, as anyone with write access can."""
 
@@ -220,6 +238,26 @@ def states(queue: EncodeQueue, **kwargs) -> dict[str, str]:
         for package in queue.status(**kwargs)["packages"]
         for unit in package["units"]
     }
+
+
+def read_list(store, name: str) -> dict | None:
+    """A published list as a reader sees it (its shards joined)."""
+
+    snapshot = store.snapshot()
+    index = snapshot.read(model.list_doc(name))
+    if index is None:
+        return None
+    return shards.join(
+        name, index, name, lambda p: model.document_text(snapshot.read(p))
+    )
+
+
+def write_list(store, name: str, document: dict, message: str = "hand") -> None:
+    """Edit a published list by hand: its shards and its index, one commit."""
+
+    index, files = shards.split(name, document, name)
+    snapshot = store.snapshot()
+    store.commit(snapshot.revision, {**files, model.list_doc(name): index}, message)
 
 
 def ledger(queue: EncodeQueue, package: str = "snap-us-az") -> dict:
@@ -2022,7 +2060,7 @@ def test_a_tree_hold_holds_the_row_and_the_units_below_and_above(store):
         match=model.HOLD_MATCH_TREE,
     )
     assert (result["holds"], result["outside_queue"]) == (2, {"corpus-holds": 1})
-    # A unit hold names one unit only.
+    # A unit hold holds its unit and the units below it, never a unit above.
     index = model.HoldIndex(
         model.validate_holds(
             {
@@ -2040,7 +2078,7 @@ def test_a_tree_hold_holds_the_row_and_the_units_below_and_above(store):
             }
         )
     )
-    assert [bool(index.holds_for(c)) for c in units] == [False, False, False, True]
+    assert [bool(index.holds_for(c)) for c in units] == [False, True, False, True]
 
 
 def test_a_hold_after_the_claim_blocks_the_unit_and_frees_the_lease(store):
@@ -2220,9 +2258,9 @@ def test_an_edited_hold_list_is_refused(github, mutate, message):
     queue = make_queue(github_store(github))
     seed(queue, {"snap-us-az": [A]})
     publish(queue, [A], source="s")
-    document = github.document("lists/holds.json")
+    document = github.list_document("holds")
     mutate(document)
-    github.put("lists/holds.json", json.dumps(document))
+    github.put_list("holds", document)
     with pytest.raises(QueueError, match=message):
         claim(queue)
 
@@ -2386,8 +2424,8 @@ def test_a_publish_that_leaves_out_a_source_is_refused(store):
     assert queue.hold_list()["sources"].keys() == {"one"}
     result = publish(queue, [B], source="two", drop_sources=["one"])
     assert result["per_source"] == {
-        "one": {"before": 1, "after": 0},
-        "two": {"before": 0, "after": 1},
+        "one": {"before": 1, "after": 0, "guard": "exact"},
+        "two": {"before": 0, "after": 1, "guard": "stored"},
     }
     assert result["freed"] == [] and queue.hold_list()["sources"].keys() == {"two"}
     # Only clear empties the list.
@@ -2395,7 +2433,7 @@ def test_a_publish_that_leaves_out_a_source_is_refused(store):
         queue.publish_holds({}, [], person="alice", drop_sources=["two"])
     cleared = queue.publish_holds({}, [], person="alice", clear=True)
     assert cleared["holds"] == 0
-    assert cleared["per_source"] == {"two": {"before": 1, "after": 0}}
+    assert cleared["per_source"] == {"two": {"before": 1, "after": 0, "guard": "exact"}}
 
 
 def test_a_shrink_of_a_source_by_more_than_a_fifth_is_refused(store):
@@ -2405,7 +2443,7 @@ def test_a_shrink_of_a_source_by_more_than_a_fifth_is_refused(store):
     publish(queue, units)
     # 10 -> 8 is a 20 percent shrink: accepted.
     assert publish(queue, units[:8])["per_source"] == {
-        "corpus-holds": {"before": 10, "after": 8}
+        "corpus-holds": {"before": 10, "after": 8, "guard": "exact"}
     }
     # 8 -> 6 is 25 percent: refused, the list is unchanged.
     with pytest.raises(QueueError, match=r"corpus-holds 8 -> 6 shrink by more"):
@@ -2429,7 +2467,9 @@ def test_the_cli_publish_guards_and_prints_holds_before_and_after(tmp_path, caps
         capsys, store_dir, "holds", "publish", "--signing-file", str(one),
         "--person", "alice",
     )  # fmt: skip
-    assert code == 0 and result["per_source"] == {"one": {"before": 0, "after": 2}}
+    assert code == 0 and result["per_source"] == {
+        "one": {"before": 0, "after": 2, "guard": "stored"}
+    }
     argv = ("holds", "publish", "--signing-file", str(two), "--person", "alice")
     assert run_queue(["--store-dir", str(store_dir), *argv]) == 1
     assert "leaves out" in capsys.readouterr().err

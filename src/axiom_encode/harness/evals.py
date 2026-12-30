@@ -7,6 +7,7 @@ import bisect
 import contextlib
 import copy
 import ctypes
+import fcntl
 import functools
 import hashlib
 import io
@@ -296,8 +297,16 @@ from .source_completeness import (
     mask_example_cross_references,
     recognize_source_structure,
 )
+from .split_offer import (
+    CONTEXT_FILE_NAME as SPLIT_SECTION_FILE_NAME,
+)
+from .split_offer import (
+    SplitSection,
+    render_split_offer,
+)
 from .start_date_evidence import (
     MetadataStartDates,
+    ReplacedModule,
     StartDateEvidence,
     candidate_start_date_evidence,
     citation_document_class,
@@ -305,6 +314,7 @@ from .start_date_evidence import (
     is_manual_citation,
     metadata_date_fields,
     metadata_start_dates,
+    offered_carried_starts,
     publisher_heading_in_records,
     refused_revision_dates_text,
     start_date_evidence_from_metadata,
@@ -694,6 +704,15 @@ _EVAL_CASE_TIMEOUT_SECONDS: ContextVar[int | None] = ContextVar(
 _RULESPEC_VALIDATION_STAGING_ROOT: ContextVar[Path | None] = ContextVar(
     "_RULESPEC_VALIDATION_STAGING_ROOT",
     default=None,
+)
+# The module that this encode replaces (:func:`_replaced_module_scope`).
+_REPLACED_MODULE: ContextVar[ReplacedModule | None] = ContextVar(
+    "_REPLACED_MODULE", default=None
+)
+# The landed section that this encode is one paragraph of
+# (:func:`_split_section_scope`).
+_SPLIT_SECTION: ContextVar[SplitSection | None] = ContextVar(
+    "_SPLIT_SECTION", default=None
 )
 # While a Claude prompt is built: the bytes of every prepared context copy, by
 # the path of the copy and of the file it was copied from. None otherwise.
@@ -1441,6 +1460,9 @@ class EvalWorkspace:
     # from the existing target (`importer_interface.py`); None when the unit
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
+    # `split-section.txt`: the rule names of the landed section that this
+    # paragraph can take over (`split_offer.py`); None outside a split.
+    split_section_text: str | None = None
     # `excluded-import-modules.txt`: context modules left out as import
     # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
@@ -2139,8 +2161,14 @@ def run_model_eval(
     bind_source_verification: bool = False,
     required_import_paths: Sequence[Path] = (),
     generate_from_candidate: ValidationRetryCandidate | None = None,
+    replaced_module: ReplacedModule | None = None,
+    split_section: SplitSection | None = None,
 ) -> list[EvalResult]:
     """Run a deterministic comparison over one or more citations.
+
+    ``split_section`` is the landed section that a split replaces by one module
+    per paragraph (``split_offer.load_split_section``). The one citation is
+    then a paragraph of it, and the section stands for ``replaced_module``.
 
     ``generate_from_candidate`` is the original pair of
     ``--generate-from-repair-candidate``: an answer that leaves it as it was is
@@ -2201,6 +2229,16 @@ def run_model_eval(
                 "review findings, and excludes tests-only repair and the "
                 "retained-candidate preflight"
             )
+    if split_section is not None and (
+        replaced_module is not None
+        or target_relative_output is not None
+        or len(citations) != 1
+        or mode != "repo-augmented"
+    ):
+        raise ValueError(
+            "A split section requires one repo-augmented citation at its own "
+            "path and excludes a replaced module"
+        )
     include_tests = (
         include_tests or require_complete_source_unit or repair_candidate_tests_only
     )
@@ -2222,6 +2260,10 @@ def run_model_eval(
     with (
         _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
         document_pages_scope(corpus_document_pages(corpus_release)),
+        _split_section_scope(split_section),
+        _replaced_module_scope(
+            replaced_module if split_section is None else split_section.module
+        ),
     ):
         for runner in runners:
             for citation, source_unit in resolved_sources:
@@ -2490,6 +2532,20 @@ def _with_recorded_heading(
     if "heading" in provision_metadata:
         return provision_metadata, None
     return {**provision_metadata, "heading": publisher_heading}, publisher_heading
+
+
+def _heading_in_rendered_metadata(
+    publisher_heading: str | None, provision_metadata_text: str | None
+) -> str | None:
+    """The heading when ``provision-metadata.txt`` shows it, or ``None``.
+
+    The metadata render is bounded and can be truncated.
+    """
+
+    if publisher_heading is None:
+        return None
+    shown = json.dumps(publisher_heading, ensure_ascii=False)
+    return publisher_heading if shown in (provision_metadata_text or "") else None
 
 
 def _drop_mechanical_metadata(value: object) -> object:
@@ -5792,7 +5848,13 @@ def _validate_eval_suite_result_generation_artifact_ownership(
         if not raw_path:
             continue
         artifact_path = Path(os.path.abspath(raw_path))
-        if field_name in routed_paths and artifact_path != routed_paths[field_name]:
+        principal_path = artifact_path
+        if field_name == "trace_file" and result.amendment_request:
+            # Only strip a retry suffix from the filename, never the directory.
+            principal_path = artifact_path.with_name(
+                re.sub(r"~(?:[2-9]|[1-9][0-9]+)\.json\Z", ".json", artifact_path.name)
+            )
+        if field_name in routed_paths and principal_path != routed_paths[field_name]:
             raise ValueError(
                 f"Eval suite result for case '{case.name}' uses {field_name} "
                 "outside its routed principal artifact path"
@@ -7889,6 +7951,14 @@ def prepare_eval_workspace(
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
+        limiting_only = _select_limiting_context_files(
+            citation,
+            surrounding_context,
+            context_corpus_root,
+            base_selected=[*selected, *cited_cfr_modules, *own_section_modules],
+            target_rel=target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
         selected.extend(cited_cfr_modules)
         selected.extend(own_section_modules)
         cited_paths.extend(cited_cfr_modules)
@@ -7911,6 +7981,10 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
+        expanded_context.extend(limiting_only)
+        selector_priorities |= {
+            path.resolve(): ContextPriority.LIMITING for path, _kind in limiting_only
+        }
         # The ancestor exclusion always runs: it is decided by corpus
         # containment alone, and the compile gate refuses every import of an
         # ancestor module. The load probe runs only while its arm is on.
@@ -7973,6 +8047,12 @@ def prepare_eval_workspace(
     if excluded_import_text is not None:
         (workspace_root / EXCLUDED_IMPORT_FILE_NAME).write_text(excluded_import_text)
         workspace_inputs.append((EXCLUDED_IMPORT_FILE_NAME, "required"))
+    split_section_text = render_split_offer(_SPLIT_SECTION.get()) or None
+    if split_section_text is not None:
+        (workspace_root / SPLIT_SECTION_FILE_NAME).write_text(
+            split_section_text, encoding="utf-8"
+        )
+        workspace_inputs.append((SPLIT_SECTION_FILE_NAME, "required"))
     importer_interface_text: str | None = None
     if target_rel is not None and any(
         item.kind == "existing_target" for item in context_files
@@ -8050,6 +8130,8 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if split_section_text is not None:
+            manifest_payload["split_section_file"] = SPLIT_SECTION_FILE_NAME
         if surrounding_context:
             manifest_payload["surrounding_context"] = (
                 surrounding_context.manifest_payload()
@@ -8079,12 +8161,17 @@ def prepare_eval_workspace(
         if role == "required"
     ]
     withheld_context_root = workspace_root.parent / "withheld-context"
-    context_files, withheld_context_files, context_budget_record = (
-        _enforce_eval_context_budget(
+
+    def enforce_budget(
+        files: list[EvalContextFile],
+        priorities: list[tuple[ContextPriority, int | None]],
+        plan_only: bool = False,
+    ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
+        return _enforce_eval_context_budget(
             workspace_root=workspace_root,
             withheld_root=withheld_context_root,
-            context_files=context_files,
-            context_priorities=context_priorities,
+            context_files=files,
+            context_priorities=priorities,
             citation=citation,
             source_text=source_text,
             # Review findings and producer guidance are required inputs: the
@@ -8093,7 +8180,36 @@ def prepare_eval_workspace(
             required_input_files=len(required_inputs),
             required_inputs=required_inputs,
             manifest_size=lambda visible, record: len(manifest_text(visible, record)),
+            plan_only=plan_only,
         )
+
+    # The modules of the shown text also make the manifest longer. When any other
+    # file would change for them, they all stay out. They stand last in the list,
+    # so the indexes in the priorities of the other files stay right.
+    others = [
+        index
+        for index, (priority, _module) in enumerate(context_priorities)
+        if priority != ContextPriority.LIMITING
+    ]
+    if len(others) < len(context_files):
+        other_files = [context_files[index] for index in others]
+        other_priorities = [context_priorities[index] for index in others]
+        added = {item.source_path for item in context_files} - {
+            item.source_path for item in other_files
+        }
+        with_added, _withheld, _record = enforce_budget(
+            context_files, context_priorities, plan_only=True
+        )
+        without, _withheld, _record = enforce_budget(
+            other_files, other_priorities, plan_only=True
+        )
+        if [item for item in with_added if item.source_path not in added] != without:
+            for item in context_files:
+                if item.source_path in added:
+                    (workspace_root / item.workspace_path).unlink()
+            context_files, context_priorities = other_files, other_priorities
+    context_files, withheld_context_files, context_budget_record = enforce_budget(
+        context_files, context_priorities
     )
 
     if required_paths:
@@ -8127,14 +8243,9 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
-        # Named by the start-date rule only when the written file shows it
-        # (the metadata render is bounded and can be truncated).
-        publisher_heading=(
-            publisher_heading
-            if publisher_heading is not None
-            and json.dumps(publisher_heading, ensure_ascii=False)
-            in (provision_metadata_text or "")
-            else None
+        # Named by the start-date rule only when the written file shows it.
+        publisher_heading=_heading_in_rendered_metadata(
+            publisher_heading, provision_metadata_text
         ),
         witnessed_heading=(
             witnessed_heading if witnessed_heading is not None else publisher_heading
@@ -8151,6 +8262,7 @@ def prepare_eval_workspace(
         ),
         publisher_history_notes_text=publisher_history_notes_text,
         importer_interface_text=importer_interface_text,
+        split_section_text=split_section_text,
         excluded_import_text=excluded_import_text,
         surrounding_context=surrounding_context,
         amendment_documents=rendered_context.amendment_documents,
@@ -9123,8 +9235,11 @@ def _enforce_eval_context_budget(
     manifest_size: (
         Callable[[list[EvalContextFile], dict[str, object] | None], int] | None
     ) = None,
+    plan_only: bool = False,
 ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
     """Own the final context set: enforce the total context budget.
+
+    With ``plan_only`` it returns the same three values and moves no file.
 
     ``manifest_size(visible_context, budget_record)`` returns the size of the
     `context-manifest.json` a plan would write; when given, the manifest's
@@ -9471,6 +9586,8 @@ def _enforce_eval_context_budget(
                 decisions, visible, withheld, record_payload = outcome(manifest_chars)
     if record_payload is None:
         return context_files, [], None
+    if plan_only:
+        return visible, withheld, record_payload
 
     # Only the final plan accounts for the manifest and any interface records.
     consumers = list(required_inputs)
@@ -10380,6 +10497,114 @@ def _select_own_cfr_section_context_files(
     )
 
 
+# Modules of the text that is shown beside a unit (`surrounding_context`), so that
+# the encoder can import the outcome of a limit. At most 5 of them, and with all
+# files that only they bring in at most 30,000 characters.
+_MAX_LIMITING_CONTEXT_MODULES = 5
+_MAX_LIMITING_CONTEXT_ADDED_CHARS = 30_000
+
+
+def _limiting_modules(
+    path: str, unit_path: str, policy_root: Path, target: Path | None
+) -> list[Path]:
+    """The live modules of one shown part, else of the nearest unit that contains it.
+
+    Modules below the shown part encode a piece of it. Modules below a unit that
+    contains it can encode other text, so of that unit only its own module counts.
+    A unit that also contains the unit to encode is not looked at: its module
+    already encodes this unit.
+    """
+
+    shown = path
+    while path and not f"{unit_path}/".startswith(f"{path}/"):
+        try:
+            relative = _source_identifier_to_relative_rulespec_path(path)
+        except ValueError:
+            return []
+        live, _provision = _cfr_provision_context_modules(policy_root, relative)
+        live = [
+            module
+            for module in live
+            if module.resolve() != target
+            and (path == shown or module == policy_root / relative)
+        ]
+        if live:
+            return live
+        path = path.rpartition("/")[0]
+    return []
+
+
+def _select_limiting_context_files(
+    citation: str,
+    surrounding_context: _surrounding_context.SurroundingContext | None,
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None = None,
+) -> list[tuple[Path, str]]:
+    """The context files that only the text shown beside the unit brings in.
+
+    The shown parts are taken in their order: the other blocks of the page, then
+    the limiting text. A module whose imports reach the unit's own module, or a
+    module that contains it, is left out: an import of it would close a circle.
+    Companion tests are not given.
+    """
+
+    if not surrounding_context or not _looks_like_corpus_citation_path(citation):
+        return []
+    target = (policy_root / target_rel).resolve() if target_rel is not None else None
+
+    def expanded(paths: list[Path]) -> list[tuple[Path, str]]:
+        return _expand_context_files(
+            paths,
+            policy_root,
+            target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
+
+    def reaches_target(module: Path) -> bool:
+        pending, seen = [module], set()
+        while pending:
+            path = pending.pop().resolve()
+            if target is not None and target.with_suffix("").is_relative_to(
+                path.with_suffix("")
+            ):
+                return True
+            if path not in seen:
+                seen.add(path)
+                pending += _resolve_context_imports(path, policy_root)
+        return False
+
+    base = {path.resolve() for path, _kind in expanded(base_selected)}
+    accepted: list[Path] = []
+    given: list[tuple[Path, str]] = []
+    shown = [item.citation_path for item in surrounding_context.page_blocks]
+    shown += [item.citation_path for item in surrounding_context.limiting]
+    candidates = dict.fromkeys(
+        module
+        for path in shown
+        for module in _limiting_modules(path, citation, policy_root, target)
+        if module.resolve() not in base
+    )
+    for module in candidates:
+        if len(accepted) == _MAX_LIMITING_CONTEXT_MODULES:
+            break
+        if reaches_target(module):
+            continue
+        added = [
+            (file, kind)
+            for file, kind in expanded([*base_selected, *accepted, module])
+            if file.resolve() not in base
+            and not file.name.endswith(RULESPEC_TEST_FILE_SUFFIX)
+        ]
+        size = sum(len(file.read_text()) for file, _kind in added)
+        if size <= _MAX_LIMITING_CONTEXT_ADDED_CHARS:
+            accepted.append(module)
+            given = added
+    return given
+
+
 def _cited_cfr_context_added_tests(
     policy_root: Path,
     *,
@@ -11260,6 +11485,7 @@ def _eval_validator_pipeline(
             document.citation_path: document.body for document in amendment_documents
         },
         existing_target_oracle_contract=existing_target_oracle_contract,
+        replaced_module=_REPLACED_MODULE.get(),
         **(
             {"importer_interface": importer_interface}
             if importer_interface is not None
@@ -11634,9 +11860,7 @@ def _evaluate_artifact_in_scope(
             source_text,
             advisory_context=advisory_context,
             surrounding_context=(
-                _surrounding_context.surrounding_context(
-                    source_citation_path, local_corpus_release
-                )
+                review_surrounding_context(source_citation_path, local_corpus_release)
                 if reviewer_runs
                 else None
             ),
@@ -12033,6 +12257,38 @@ GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
 GENERALIST_REVIEW_RESULT_ATTR = "_axiom_generalist_review_result"
 GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
 GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
+
+
+def encoder_shown_heading(
+    citation_path: str, release: _corpus_resolver.LocalCorpusRelease
+) -> str | None:
+    """The unit's witnessed heading, when the encoder input shows it.
+
+    It comes from the resolver and the bounded render of the encoder input
+    itself, so a reviewer never judges a heading that the input does not show.
+    """
+
+    unit = resolve_corpus_source_unit(citation_path, release)
+    if unit.publisher_heading is None:
+        return None
+    rendered = _render_injected_context(
+        unit.provision_metadata, unit.amendment_documents
+    )
+    return _heading_in_rendered_metadata(
+        unit.publisher_heading, rendered.provision_text
+    )
+
+
+def review_surrounding_context(
+    citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
+) -> _surrounding_context.SurroundingContext:
+    """The text around a unit, for the reviewer, and its heading beside its page."""
+
+    context = _surrounding_context.surrounding_context(citation_path, release)
+    if citation_path is None or not context.shows_whole_page:
+        return context
+    heading = encoder_shown_heading(citation_path, release)
+    return replace(context, unit_heading=heading) if heading else context
 
 
 def generalist_review_source(
@@ -13969,13 +14225,7 @@ def _run_single_eval_once(
             protected_paths.append(_rulespec_test_path(relative_output))
         _hydrate_eval_root(eval_root, workspace, protected_paths=protected_paths)
 
-    trace_relative = Path("traces") / runner.name / f"{_slugify(citation)}.json"
-    trace_file = Path(output_root).resolve() / trace_relative
-    _secure_atomic_eval_write(
-        Path(output_root).resolve(),
-        trace_relative,
-        json.dumps(response.trace or {}, indent=2, sort_keys=True).encode("utf-8"),
-    )
+    trace_file = _write_eval_trace(output_root, runner.name, citation, response.trace)
 
     metrics = retained_candidate_metrics if retained_candidate_accepted else None
     eval_repairs: list[str] = []
@@ -14350,14 +14600,8 @@ def _run_single_source_eval(
             protected_paths.append(_rulespec_test_path(relative_output))
         _hydrate_eval_root(eval_root, workspace, protected_paths=protected_paths)
 
-    trace_relative = (
-        Path("traces") / runner.name / f"{_slugify(source_identifier)}.json"
-    )
-    trace_file = Path(output_root).resolve() / trace_relative
-    _secure_atomic_eval_write(
-        Path(output_root).resolve(),
-        trace_relative,
-        json.dumps(response.trace or {}, indent=2, sort_keys=True).encode("utf-8"),
+    trace_file = _write_eval_trace(
+        output_root, runner.name, source_identifier, response.trace
     )
 
     metrics = None
@@ -14530,6 +14774,29 @@ def _open_secure_eval_parent(
             os.close(descriptor)
 
 
+def _write_eval_trace(
+    output_root: Path, runner: str, citation: str, trace: dict | None
+) -> Path:
+    """Keep the legacy first filename and a distinct trace for each later try."""
+    root = Path(output_root).resolve()
+    slug = _slugify(citation)
+    relative = Path("traces") / runner / f"{slug}.json"
+    raw = json.dumps(trace or {}, indent=2, sort_keys=True).encode("utf-8")
+    _ensure_secure_eval_root(root)
+    with _open_secure_eval_parent(root, relative, create=True) as (parent_fd, _):
+        # Serialize name selection and publication. Closing the fd releases the lock.
+        # A file system without locks must not cost the run its trace.
+        with contextlib.suppress(OSError):
+            fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        attempt = 1
+        while os.path.lexists(root / relative):
+            # A slug cannot contain "~", so retries cannot shadow another citation.
+            attempt += 1
+            relative = relative.with_name(f"{slug}~{attempt}.json")
+        _secure_atomic_eval_write(root, relative, raw)
+        return root / relative
+
+
 def _secure_atomic_eval_write(root: Path, relative_path: Path, raw: bytes) -> None:
     """Atomically write bytes beneath an eval root without following symlinks."""
 
@@ -14545,7 +14812,9 @@ def _secure_atomic_eval_write(root: Path, relative_path: Path, raw: bytes) -> No
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW
         try:
             for _attempt in range(100):
-                candidate = f".{target_name}.{os.urandom(16).hex()}.tmp"
+                # Reserve 38 bytes for the random suffix and punctuation on
+                # filesystems with a 255-byte limit, even for numbered traces.
+                candidate = f".{target_name[:217]}.{os.urandom(16).hex()}.tmp"
                 try:
                     temporary_fd = os.open(candidate, flags, 0o600, dir_fd=parent_fd)
                 except FileExistsError:
@@ -16277,7 +16546,23 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
+        # The validation of this encode reads the whole evidence, so an offer that
+        # leaves a part out would offer a start that the validation refuses.
+        carried_starts = offered_carried_starts(start_date_evidence, source_text)
+        # The title-month, server-date, printed-revision and expression-kind checks
+        # are not in the rest of this text, in the first prompt and in a retry: a
+        # change needs a measurement. The finding of a refused start in the retry
+        # feedback names them.
+        start_date_evidence = replace(
+            start_date_evidence,
+            title_months=(),
+            server_dates=frozenset(),
+            unprinted_revision_dates=frozenset(),
+            expression_states_a_start=True,
+            unexplained_component_dates=frozenset(),
+        )
         snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
+        unchanged_since = start_date_evidence.unchanged_since_start(source_text)
         guidance_parts.append(
             render_start_basis_guidance(
                 source_as_of=start_date_evidence.source_as_of,
@@ -16294,6 +16579,7 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
+                unchanged_since=unchanged_since,
                 refused_dates_note=(
                     refused_revision_dates_text(
                         start_date_evidence.refused_revision_dates
@@ -16303,12 +16589,14 @@ Preferred principal output:
                 ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
+                    or unchanged_since
                     or (
                         start_date_evidence.evidence_floor
                         if not snapshot_barriers
                         else None
                     )
                 ),
+                carried_starts=carried_starts,
             )
         )
     elif (
@@ -16578,7 +16866,7 @@ Primary legal authority:
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
 {inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
-{source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
+{source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{_format_split_section_guidance(workspace.split_section_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
 {INTERPRETATIONS_PROTOCOL}
@@ -17493,6 +17781,33 @@ Do not respond with summaries, markdown prose, or file-write confirmations.
     )
 
 
+@contextlib.contextmanager
+def _replaced_module_scope(module: ReplacedModule | None) -> Iterator[None]:
+    """Encode and validate as the replacement of ``module``.
+
+    The prompt then offers the starts that a replacement may carry
+    (``start_date_evidence.offered_carried_starts``), and the validation of
+    the same encode admits them. ``None`` (every other encode) changes nothing.
+    """
+
+    token = _REPLACED_MODULE.set(module)
+    try:
+        yield
+    finally:
+        _REPLACED_MODULE.reset(token)
+
+
+@contextlib.contextmanager
+def _split_section_scope(section: SplitSection | None) -> Iterator[None]:
+    """Encode one paragraph of ``section``; ``None`` changes nothing."""
+
+    token = _SPLIT_SECTION.set(section)
+    try:
+        yield
+    finally:
+        _SPLIT_SECTION.reset(token)
+
+
 def _workspace_start_date_evidence(
     source_metadata: Mapping[str, object] | None,
     local_corpus_release: object | None,
@@ -17516,6 +17831,7 @@ def _workspace_start_date_evidence(
         source_metadata,
         local_corpus_release,
         amendment_context=amendment_context,
+        replaced_module=_REPLACED_MODULE.get(),
     )
 
 
@@ -18479,6 +18795,35 @@ Modules that are not import targets (`./{EXCLUDED_IMPORT_FILE_NAME}`):
 === BEGIN {EXCLUDED_IMPORT_FILE_NAME} ===
 {text.rstrip()}
 === END {EXCLUDED_IMPORT_FILE_NAME} ===
+"""
+
+
+def _format_split_section_guidance(text: str | None) -> str:
+    """The names of the landed section; empty outside a split."""
+
+    if not text:
+        return ""
+    return f"""
+Names of the landed section (`./{SPLIT_SECTION_FILE_NAME}`):
+One module of the whole section is on the base branch today. One module for each
+paragraph replaces it, and this encode writes the module of this unit. Other
+modules and programs read the names below.
+- When the text of this unit states the rule that a listed name describes, use
+  that exact name once, with the listed kind, entity, dtype, period and unit.
+- Use the listed names after `reads` for the same facts.
+- A listed rule of another paragraph is not encoded here. When this unit needs
+  its outcome and a copied context file defines a rule of that exact name, import
+  that rule. When no copied file defines it, read that exact name as an input.
+- When the text of this unit does not state a listed rule, leave the name out.
+- The source text decides. Never add, widen or join a rule to keep a name, and
+  where the text gives the rule to another entity or reads another fact, follow
+  the text.
+- A rule of this unit that no listed name describes gets its own name.
+- A name that another instruction of this prompt forbids (for example a name
+  that a module of this directory already defines) stays forbidden.
+=== BEGIN {SPLIT_SECTION_FILE_NAME} ===
+{text.rstrip()}
+=== END {SPLIT_SECTION_FILE_NAME} ===
 """
 
 

@@ -52,6 +52,10 @@ from .leaf_paragraph_roman import (
     us_code_unit_chain,
 )
 from .unique_key_yaml import safe_load_unique_keys_with_position
+from .us_code_item_scope import (
+    cites_the_capital_letter_that_opens,
+    item_that_the_source_leaves_out,
+)
 
 
 @dataclass(frozen=True)
@@ -2941,9 +2945,26 @@ def _proof_excerpt_subsection_scope_issues(
         for in_scope in (
             _leaf_paragraph_roman_excerpt_is_in_scope,
             _us_code_unit_excerpt_is_in_scope,
+            cites_the_capital_letter_that_opens,
         )
     ):
         return []
+    left_out = item_that_the_source_leaves_out(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        rule_source=rule_source,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if left_out is not None:
+        return [
+            _out_of_scope_issue(
+                label=label,
+                field=field,
+                rule_source=rule_source,
+                marker=left_out,
+                evidence_text=evidence_text,
+            )
+        ]
     scope = _rule_source_subsection_scope(rule_source)
     numeric_parent_alpha_scope = _rule_source_numeric_parent_alpha_scope(rule_source)
     declared = {

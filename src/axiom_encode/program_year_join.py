@@ -26,7 +26,7 @@ import hashlib
 import os
 import re
 import shutil
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -73,7 +73,7 @@ def stage_joined_checkout(
     Raises ``DatedRuleJoinError`` when the program reaches two years and the
     rule does not allow the join. ``work`` holds at most one staged checkout;
     one of an earlier program is removed first. A ``spec`` outside the checkout
-    stays where it is.
+    stays where it is, and then no program file of the checkout is read.
     """
     checkout, spec = Path(checkout).resolve(), Path(spec).resolve()
     # The engine refuses a root that is an alias of its own path.
@@ -105,7 +105,7 @@ def stage_joined_checkout(
 
     # The engine resolves a checkout by its name, so the copy keeps it.
     root = stage_parent / checkout.name
-    _copy_yaml_tree(checkout, root)
+    _copy_yaml_tree(checkout, root, programs=checkout in spec.parents)
     for target in scope:
         source, destination = modules.files[target], _module_file(root, target)
         if source == _module_file(checkout, target) and not destination.exists():
@@ -189,6 +189,17 @@ def check_composed_program(joined: JoinedCheckout, composed: Path) -> None:
         )
 
 
+def imported_files(imports: Iterable[object], root: Path) -> dict[str, Any]:
+    """Each file that ``imports`` load, also through another one, with what it says.
+
+    One that isn't there or can't be read is refused.
+    """
+    modules = _Modules((root,))
+    scope = dated_rule_join.import_closure(map(str, imports), _Imports(modules))
+    _require_every_module_is_read(scope, modules)
+    return {name: modules[name] for name in scope}
+
+
 def require_each_name_once(composed: Path, root: Path) -> None:
     """Refuse a program with a parameter or a derived rule whose name is there twice.
 
@@ -199,10 +210,8 @@ def require_each_name_once(composed: Path, root: Path) -> None:
     program = yaml.safe_load(composed.read_text())
     if not isinstance(program, Mapping):
         raise DatedRuleJoinError("the composed program is not a mapping")
-    modules, imports = _Modules((root,)), program.get("imports") or ()
-    scope = dated_rule_join.import_closure(map(str, imports), _Imports(modules))
-    _require_every_module_is_read(scope, modules)
-    for target in scope:
+    imported = imported_files(program.get("imports") or (), root)
+    for target in imported:
         # The engine looks here before it looks in the folder of the jurisdiction.
         prefix, _, path = target.partition(":")
         own, whole = f"rulespec-{prefix}", f"rulespec-{prefix.partition('-')[0]}"
@@ -215,7 +224,7 @@ def require_each_name_once(composed: Path, root: Path) -> None:
                     f"{first.relative_to(root)} stands before the file of {target}"
                 )
     stated: dict[str, tuple[str, bool]] = {}
-    files = {"the program file": program, **{name: modules[name] for name in scope}}
+    files = {"the program file": program, **imported}
     for file, payload in files.items():
         for rule in payload.get("rules") or ():
             relation = str(rule.get("kind")).endswith("_relation")
@@ -282,11 +291,12 @@ def _module_file(root: Path, target: str) -> Path:
 def _load_mapping(source: Path) -> Mapping[str, Any] | None:
     """The parsed file, or None when it holds no readable mapping.
 
-    PyYAML raises a plain ValueError for a date such as 2026-13-45.
+    PyYAML raises a plain ValueError for a date such as 2026-13-45, and other
+    plain errors for a value whose tag does not fit it.
     """
     try:
         payload = yaml.safe_load(source.read_text())
-    except (OSError, ValueError, yaml.YAMLError):
+    except (AttributeError, LookupError, OSError, ValueError, yaml.YAMLError):
         return None
     return payload if isinstance(payload, Mapping) else None
 
@@ -423,7 +433,7 @@ def _is_copied_name(name: str) -> bool:
     )
 
 
-def _copy_yaml_tree(checkout: Path, root: Path) -> None:
+def _copy_yaml_tree(checkout: Path, root: Path, *, programs: bool) -> None:
     """Copy the program specs and the modules of each jurisdiction, byte for byte.
 
     Nothing else at the top of the checkout is copied: the engine also looks for
@@ -438,6 +448,7 @@ def _copy_yaml_tree(checkout: Path, root: Path) -> None:
         names[:] = sorted(name for name in names if not name.startswith((".", "_")))
         if source == checkout:
             names[:] = [name for name in names if _is_top_directory(name)]
+            names[:] = [name for name in names if programs or name != "programs"]
             file_names = []
         for name in (*names, *file_names):
             if name.endswith((".yaml", ".yml")) or name in names:

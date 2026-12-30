@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from axiom_encode.program_build import assemble_and_build
 from axiom_encode.program_facts import (
     FACTS_FILE,
     FACTS_SCHEMA,
@@ -22,7 +23,11 @@ from axiom_encode.program_facts import (
     load_facts,
 )
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
-from tests.test_program_assemble import STATE, _assemble, _module, _rule, write_facts
+from tests.program_stand_in import (
+    MEANS,
+    without_the_tools,  # noqa: F401
+)
+from tests.test_program_assemble import STATE, _module, _rule, write_facts
 from tests.test_program_assemble_check import COMMIT, _pin, _sign
 
 PROGRAM_FILE = "programs/us-xx/relief/fy-2026.yaml"
@@ -137,6 +142,7 @@ class Program:
                     "schema": pa.SLOT_MAP_SCHEMA,
                     "program": "us-xx/relief",
                     "period": "2026-01",
+                    "until": "2026-12-31",
                     "program_file": PROGRAM_FILE,
                     "outputs": list(outputs),
                     "roots": [f"{MANUAL}/{root}" for root in roots],
@@ -148,10 +154,17 @@ class Program:
         )
 
     def assemble(self) -> pa.Assembly:
-        return _assemble(self.root, self.slots)
+        slot_map = pa.load_slot_map(self.slots)
+        inputs = pa._load_inputs(self.root, slot_map)
+        return assemble_and_build(self.root, slot_map, inputs, MEANS)
 
     def reasons(self) -> list[str]:
-        return [f"{r.op} {r.slot}: {r.reason}" for r in self.assemble().refusals]
+        """Each refusal. That it can't be built counts only if nothing else is refused:
+        what is refused may be the reason."""
+
+        refused = self.assemble().refusals
+        refused = [one for one in refused if one.op != pa.NOT_BUILT] or refused
+        return [f"{one.op} {one.slot}: {one.reason}" for one in refused]
 
     def slot(self, name: str) -> dict:
         [entry] = [
@@ -172,7 +185,7 @@ class Program:
 
     def checked(self) -> list[str]:
         verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-        return pa.check_one(self.root, self.slots, verifier)[0]
+        return pa.check_one(self.root, self.slots, verifier, MEANS)[0]
 
 
 @pytest.fixture
@@ -323,6 +336,48 @@ def test_a_name_that_the_engine_would_bind_by_itself_is_refused(
 
     program.file("root", _reader(), imports=("part",))
     assert program.check() == []
+
+
+def test_net_gains_dont_get_the_gross_gains_by_the_name_alone(program: Program) -> None:
+    # The first page means gains less losses, and the other one gains alone. They use
+    # one name, as 26 USC 1(h) and 1222 do.
+    program.file("net", _usd("out", "asked + long_term_gains"))
+    gross = _usd("long_term_gains", "asked")
+    program.file("gross", gross, _usd("other", "asked"))
+    program.map(roots=("net",))
+    # Without the other page, it's a question to the household.
+    assert [r.slot for r in program.assemble().refusals] == ["long_term_gains"]
+    assert program.slot("long_term_gains")["read_by"] == ["out"]
+    program.map(roots=("net", "gross"), outputs=("out", "other"))
+    [reason] = program.reasons()
+    assert reason.startswith(
+        f"name long_term_gains: {MANUAL}/net#out would get {MANUAL}/gross"
+    )
+
+
+def test_a_person_never_gets_the_status_of_the_return(program: Program) -> None:
+    def reasons(own: str) -> list[str]:
+        child = _yes("child_files_alone", f"{own} != 1", entity="Person")
+        program.file("child", child)
+        program.file("rate", _yes("joint", "filing_status == 1", entity="TaxUnit"))
+        program.map(roots=("child", "rate"), outputs=("child_files_alone", "joint"))
+        whose = {"filing_status": "TaxUnit", "individual_filing_status": "Person"}
+        facts = [
+            {"name": name, "about": about, "kind": "number"}
+            for name, about in whose.items()
+        ]
+        facts[0]["fills"] = [
+            f"{MANUAL}/{file}#input.filing_status" for file in ("child", "rate")
+        ]
+        path = program.root.joinpath(*FACTS_FILE)
+        path.write_text(json.dumps({"schema": FACTS_SCHEMA, "facts": facts}))
+        return program.reasons()
+
+    [reason] = reasons("filing_status")
+    assert reason.startswith("open filing_status: ")
+    assert "Person" in reason and "TaxUnit" in reason
+    facts = reasons("individual_filing_status")
+    assert [why for why in facts if "individual" in why] == []
 
 
 def test_names_are_checked_in_rules_that_no_output_reads_too(
@@ -561,7 +616,10 @@ def test_an_open_name_is_a_listed_fact(program: Program) -> None:
         "not on the list of facts"
     ]
     write_facts(program.root, {**FACTS, "away": ("Household", "yes or no")})
-    assert program.checked() == []
+    # The preview of the refused program isn't the program.
+    [why] = program.checked()
+    assert "committed bytes differ" in why and "-# REFUSED" in why
+    assert program.check() == []
 
 
 @pytest.mark.parametrize(
@@ -591,14 +649,14 @@ def _of(relation: str, *pair: str, **more) -> dict:
 
 
 def test_the_relation_of_the_readers_own_file_counts(program: Program) -> None:
-    # Another file has a relation of that name, about cars. Its name sorts first.
+    # Another file has a relation of that name, about tax units. Its name sorts first.
     page = "us-xx/manual/one-page"
     counted = _usd("out", "count_where(member_of_home, passes) * 10")
     program.file(
-        "cars", _of("member_of_home", "Asset", "Household"), _usd("cars", "asked")
+        "units", _of("member_of_home", "TaxUnit", "Household"), _usd("units", "asked")
     )
     program.file("passes", _yes("passes", "adult", entity="Person"), page=page)
-    program.map(roots=("root", "cars"), outputs=("out", "cars"))
+    program.map(roots=("root", "units"), outputs=("out", "units"))
 
     program.file("root", RELATION, counted, page=page)
     result = program.assemble()
@@ -606,9 +664,9 @@ def test_the_relation_of_the_readers_own_file_counts(program: Program) -> None:
     assert result.report["fills"]["by_name"] == {"passes": f"{MANUAL}/passes"}
 
     program.file(
-        "root", _of("member_of_home", "Asset", "Household"), counted, page=page
+        "root", _of("member_of_home", "TaxUnit", "Household"), counted, page=page
     )
-    program.file("cars", RELATION, _usd("cars", "asked"))
+    program.file("units", RELATION, _usd("units", "asked"))
     result = program.assemble()
     assert result.report["fills"]["by_name"] == {}
     assert "(Person)" in program.slot("passes")["same_name_other_entity"][0]
@@ -632,7 +690,7 @@ def test_a_relation_of_another_file_is_nobodys(
         f"nobody then: declare it in {MANUAL}/root, or count there and import the "
         "result"
     )
-    assert program.reasons() == [reason]
+    assert reason in program.reasons()
 
     # Both ways out.
     program.file(
@@ -648,10 +706,8 @@ def test_a_relation_that_no_file_has_is_no_fact(program: Program) -> None:
     program.file("root", _usd("out", "len(member_of_home) * 10"))
     program.map()
     write_facts(program.root, {"member_of_home": ("Household", "amount")})
-    [reason] = program.reasons()
-    assert reason.endswith(
-        "root#out counts its members, and no loaded file says who they are"
-    )
+    why = "root#out counts its members, and no loaded file says who they are"
+    assert [one for one in program.reasons() if one.endswith(why)]
 
 
 # --- what a listed fact is ----------------------------------------------------------
@@ -742,12 +798,15 @@ def test_what_a_parameter_reads_is_read_too(program: Program) -> None:
     assert reason.endswith("is a parameter, which belongs to nobody, and reads base")
 
 
+PEOPLE = "len(counted_people) * 10"
+
+
 def test_what_the_readers_own_derived_relation_reads_is_read_too(
     program: Program,
 ) -> None:
-    def filtered(test: str) -> dict:
+    def filtered(name: str, test: str) -> dict:
         return {
-            "name": "counted_people",
+            "name": name,
             "kind": "derived_relation",
             "derived_relation": {
                 "arity": 2,
@@ -758,17 +817,110 @@ def test_what_the_readers_own_derived_relation_reads_is_read_too(
         }
 
     program.file("home", RELATION)
-    program.file("aside", filtered("adult"), _usd("aside", "asked"), imports=("home",))
+    adults = filtered("adults", "adult")
+    program.file("aside", adults, _usd("aside", "asked"), imports=("home",))
     program.file(
         "root",
-        filtered("hidden"),
-        _usd("out", "len(counted_people) * 10"),
+        filtered("counted_people", "hidden"),
+        _usd("out", PEOPLE),
         imports=("home",),
     )
     program.map(roots=("root", "aside"), outputs=("out", "aside"))
     [reason] = program.reasons()
     assert reason.startswith(f"open hidden: read by {MANUAL}/root#counted_people")
     write_facts(program.root, {**FACTS, "hidden": ("Person", "yes or no")})
+    # The engine for published programs takes no answer that only a filter reads.
+    [reason] = program.reasons()
+    assert f"only the filter {MANUAL}/root#counted_people reads it" in reason
+    seen = _yes("seen", "hidden", entity="Person")
+    counted, out = filtered("counted_people", "seen"), _usd("out", PEOPLE)
+    program.file("root", counted, seen, out, imports=("home",))
+    write_facts(program.root, {**FACTS, "hidden": ("Person", "yes or no")})
+    assert program.reasons() == []
+    # It may be a rule of another loaded file that reads the fact.
+    program.file("home", RELATION, seen)
+    program.file("root", filtered("counted_people", "hidden"), out, imports=("home",))
+    write_facts(program.root, {**FACTS, "hidden": ("Person", "yes or no")})
+    assert program.reasons() == []
+
+
+@pytest.mark.parametrize("index", ["age", "size"])
+def test_what_a_table_is_indexed_by_can_be_answered(
+    program: Program, index: str
+) -> None:
+    """The engine takes an answer for it, also if only a filter reads the fact."""
+
+    grown = {"arity": 2, "slot_entities": ["Person", "Household"]}
+    grown["source_relation"] = f"{MANUAL}/root#relation.member_of_home"
+    over = {"effective_from": "2026-01-01", "formula": "age >= 18"}
+    filters = {"name": "grown", "kind": "derived_relation", "derived_relation": grown}
+    limits = {"name": "limits", "kind": "parameter", "indexed_by": index}
+    limits["versions"] = [{"effective_from": "2026-01-01", "values": {1: 5, 2: 7}}]
+    lists = RELATION, filters | {"versions": [over]}
+    program.file("root", *lists, limits, _usd("out", "len(grown) * 10"))
+    program.map()
+    write_facts(program.root, {**FACTS, "age": ("Person", "number")})
+    why = f"only the filter {MANUAL}/root#grown reads it"
+    assert [why in one for one in program.reasons()] == [True] * (index != "age")
+
+
+def test_a_filter_asks_about_the_members(program: Program) -> None:
+    """The engine would ask the home for its own rule. No file does that, and the
+    assembler refuses it."""
+
+    here = {
+        "name": "people_here",
+        "kind": "derived_relation",
+        "derived_relation": {
+            "arity": 2,
+            "source_relation": f"{MANUAL}/root#relation.member_of_home",
+            "slot_entities": ["Person", "Household"],
+        },
+        "versions": [{"effective_from": "2026-01-01", "formula": "ok"}],
+    }
+    out = _usd("out", "len(people_here) * 10")
+    adult, lives_here = _yes("ok", "adult", entity="Person"), _yes("ok", "lives_here")
+    program.file("root", RELATION, here, adult, out)
+    program.map()
+    assert program.reasons() == []
+    program.file("root", RELATION, here, lives_here, out)
+    assert (
+        f"name ok: {MANUAL}/root#people_here reads {MANUAL}/root#ok on Person, and it's "
+        "about Household: a read across entities needs an encoded aggregation"
+    ) in program.reasons()
+
+
+@pytest.mark.parametrize("entity", [None, "Scalar", "Household", "Person"])
+@pytest.mark.parametrize("home", ["root", "part"])
+def test_a_parameter_that_names_an_entity_is_about_it(
+    program: Program, entity: str | None, home: str
+) -> None:
+    """The engine takes it for a rule about a person, and reads it on the household."""
+
+    pay = _rule("pay", None, "Money", "5", kind="parameter", unit="USD")
+    pay |= {} if entity is None else {"entity": entity}
+    out = _usd("out", "pay")
+    if home == "root":
+        program.file("root", out, pay)
+    else:
+        program.file("part", pay)
+        program.file("root", out, imports=("part",))
+    program.map()
+    names = [one for one in program.reasons() if one.startswith("name")]
+    assert ["a read across entities" in one for one in names] == [True] * (
+        entity == "Person"
+    )
+
+
+def test_a_rule_of_the_same_file_is_about_its_readers_entity(program: Program) -> None:
+    pay = _usd("pay", "counted_pay", entity="Person")
+    program.file("root", _usd("out", "pay"), pay)
+    program.map()
+    assert (
+        f"name pay: {MANUAL}/root#out reads {MANUAL}/root#pay on Household, and it's "
+        "about Person: a read across entities needs an encoded aggregation"
+    ) in program.reasons()
+    program.file("root", RELATION, _usd("out", "sum(member_of_home.pay)"), pay)
     assert program.reasons() == []
 
 

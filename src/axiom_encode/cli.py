@@ -395,6 +395,7 @@ from .harness.source_completeness import (
     recognize_source_structure,
     split_imprecise_deferral_branches,
 )
+from .harness.split_offer import check_split_section_request, load_split_section
 from .harness.start_date_evidence import ReplacedModule, version_bound
 from .harness.unique_key_yaml import safe_load_unique_keys_with_position
 from .harness.validator_pipeline import (
@@ -421,6 +422,7 @@ from .harness.validator_pipeline import (
     _is_structural_selector_result_literal,
     _is_structural_selector_rule,
     _matching_delegated_setting_rule_names,
+    _matching_executable_rules,
     _normalize_rulespec_dependency_roots,
     _normalize_validation_staging_text,
     _numeric_profile_for_citation_path,
@@ -429,7 +431,6 @@ from .harness.validator_pipeline import (
     _resolve_rulespec_target_file,
     _rule_versions_are_constant_false,
     _rulespec_declared_relation_slots,
-    _rulespec_executable_index_for_roots,
     _rulespec_executable_signature,
     _rulespec_import_prefix_static,
     _rulespec_index_selector_keys,
@@ -575,6 +576,14 @@ from .live_run_telemetry import (
     github_run_identity,
     report_phase,
     telemetry_blocked_for_tests,
+)
+from .new_rulemaking_module import (
+    NewRulemakingModule,
+    create_new_files,
+    modules_citing,
+    new_rulemaking_module,
+    require_new,
+    require_only_its_files,
 )
 from .numeric_equality import rulespec_numeric_values_equal
 from .oracles.policyengine.pending import (
@@ -4582,6 +4591,21 @@ def main():
         ),
     )
     encode_parser.add_argument(
+        "--new-rulemaking-module",
+        action="store_true",
+        help=(
+            "Write a new module for a <jurisdiction>/rulemaking/... page (Federal "
+            "Register, state register) at the path that the citation gives, "
+            "<jurisdiction>/policies/rulemaking/.... The page's corpus row must "
+            "state a first day in force, and no row of the document may call it "
+            "only proposed. Refused when a module, companion test or manifest is "
+            "there already, when a module of the checkout cites the document or "
+            "can't be searched, and with --replace-rulespec-path. Whether the "
+            "document is in force remains a question for the judge who reads the "
+            "encoding."
+        ),
+    )
+    encode_parser.add_argument(
         "--replace-legacy-rulespec-path",
         type=Path,
         help=(
@@ -4600,6 +4624,26 @@ def main():
             "trial: nothing is written to the RuleSpec checkout, and the output "
             "is marked so that --repair-candidate-root refuses it. See "
             "axiom_encode.replacement_trial."
+        ),
+    )
+    encode_parser.add_argument(
+        "--split-section-file",
+        type=Path,
+        help=(
+            "Without --apply, encode one paragraph of a split: this file is the "
+            "landed module of the whole section, which is no longer in the "
+            "RuleSpec checkout. The prompt gets the rule names of the section that "
+            "can belong to the paragraph, and a rule that keeps its name may keep "
+            "its start. Requires --split-section-path. See "
+            "axiom_encode.harness.split_offer."
+        ),
+    )
+    encode_parser.add_argument(
+        "--split-section-path",
+        type=Path,
+        help=(
+            "The checkout-relative path that the module of --split-section-file "
+            "has on the base branch, such as us/regulations/7-cfr/273/5.yaml."
         ),
     )
     encode_parser.add_argument(
@@ -12048,8 +12092,10 @@ def _review_surrounding_context(
 ) -> _surrounding_context.SurroundingContext:
     """The text around the attested unit, as the encoder input holds it."""
 
+    from .harness.evals import review_surrounding_context
+
     requested = source_attestation.get("requested_corpus_citation_path")
-    return _surrounding_context.surrounding_context(
+    return review_surrounding_context(
         requested if isinstance(requested, str) else None, release
     )
 
@@ -14260,6 +14306,32 @@ def _replaced_module_for_starts(primary: Path, raw: bytes) -> ReplacedModule | N
     if not _start_basis_manifest.writer_enabled():
         return None
     return ReplacedModule(path=primary.as_posix(), content=raw.decode("utf-8"))
+
+
+def _trial_replaced_module(
+    args: argparse.Namespace, target: "_EncodeReplacementTarget | None"
+) -> ReplacedModule | None:
+    """The module that a local replacement trial replaces at the same path.
+
+    A trial signs nothing: the promotion of its candidate checks each carried
+    start again (:func:`_replaced_module_for_starts`). An ``--apply`` encode
+    signs without a start label, so it gets none and carries no start.
+    """
+
+    if (
+        not is_replacement_trial(args)
+        or target is None
+        or target.legacy_replacement is not None
+        or target.replaced_pair is None
+    ):
+        return None
+    try:
+        content = target.replaced_pair[0].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return ReplacedModule(
+        path=Path(args.replace_rulespec_path).as_posix(), content=content
+    )
 
 
 def _add_promotion_start_basis(
@@ -43923,6 +43995,7 @@ def cmd_encode(args):
         raise ValueError(landing_refusal)
     check_encode_review_record_request(args)
     check_replacement_trial_request(args)
+    check_split_section_request(args)
     local_roots = _local_verification_encode_roots(args)
     if local_roots is None:
         return _cmd_encode_under_current_trust(args)
@@ -45449,6 +45522,9 @@ _REPLACEMENT_OVERLAY_SCOPE_ATTR = "_axiom_replacement_overlay_scope"
 _REPLACED_MODULE_SUMMARY_ATTR = "_axiom_replaced_module_summary"
 _SUMMARY_WHITESPACE_RESTORED_ATTR = "_axiom_summary_whitespace_restored"
 _IMMUTABLE_RULESPEC_SHA256_ATTR = "_axiom_immutable_rulespec_sha256"
+# The `NewRulemakingModule` of `--new-rulemaking-module`. The installation
+# creates its three files where nothing is, and no other file.
+_NEW_RULEMAKING_MODULE_ATTR = "_axiom_new_rulemaking_module"
 _MANIFEST_ONLY_REFRESH_ATTR = "_axiom_manifest_only_refresh"
 _GENERALIST_REVIEW_STATE_ATTR = "_axiom_generalist_review_state"
 # The record the manifest writer built against the files it signs.
@@ -45461,6 +45537,8 @@ _REVIEWED_REPLACEMENT_BASELINE_ATTR = "_axiom_reviewed_replacement_baseline_root
 # The module that a reviewed replacement replaces (`ReplacedModule`): the start
 # check may carry its start when the source states no date.
 _REPLACED_MODULE_ATTR = "_axiom_replaced_module"
+# On the encode arguments: the section of a split, loaded by the first try.
+_SPLIT_SECTION_ATTR = "_axiom_split_section"
 
 
 def _reviewed_replacement_baseline_root(
@@ -49248,6 +49326,9 @@ def _record_pre_encode_gate_block(
         }
     )
     mark_replacement_trial_outcome(args, outcome)
+    if isinstance(getattr(args, "split_section_file", None), (str, Path)):
+        # The section is not read yet. The record says what the run is for.
+        outcome["split_offer"] = {"section": str(args.split_section_path)}
     db_path = getattr(args, "db", DEFAULT_DB)
     run = EncodingRun(
         citation=str(args.citation),
@@ -49434,6 +49515,66 @@ def _restore_module_summary_whitespace(
     return apply_stamp_dump(payload)
 
 
+def _new_rulemaking_module_probes(policy_checkout_path: Path) -> dict[str, Any]:
+    """How ``require_new`` looks into the checkout: for a file, and for citations."""
+
+    from .prepare_signed_backfill import _checkout_path_exists_without_indirection
+
+    roots = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
+    return {
+        "path_exists": lambda path: _checkout_path_exists_without_indirection(
+            policy_checkout_path, path, label="new rulemaking module"
+        ),
+        "citing_modules": lambda page: modules_citing(
+            policy_checkout_path,
+            page,
+            is_rule_file=lambda path: _is_protected_rulespec_yaml_path(
+                path, roots=roots
+            ),
+        ),
+    }
+
+
+def _resolve_new_rulemaking_module(
+    args,
+    *,
+    policy_checkout_path: Path,
+    policy_repo_path: Path,
+    source_unit,
+    corpus_release: LocalCorpusRelease,
+) -> NewRulemakingModule | None:
+    """The new module for ``--new-rulemaking-module``, else ``None``."""
+
+    if getattr(args, "new_rulemaking_module", False) is not True:
+        return None
+    for option in ("replace_rulespec_path", "replace_legacy_rulespec_path"):
+        if getattr(args, option, None) is not None:
+            raise ValueError(
+                "encode --new-rulemaking-module cannot be used with "
+                f"--{option.replace('_', '-')}"
+            )
+    page = source_unit.requested
+    if not is_rulemaking_source_identifier(page):
+        raise ValueError(
+            "encode --new-rulemaking-module is for <jurisdiction>/rulemaking/... "
+            f"pages only, not for {page}"
+        )
+    jurisdiction, document_class = page.split("/")[:2]
+    return new_rulemaking_module(
+        source_unit,
+        rows=iter_active_local_corpus_rows(
+            corpus_release,
+            jurisdiction=jurisdiction,
+            document_class=document_class,
+            include_bodyless=True,
+        ),
+        policy_repo_name=policy_repo_path.name,
+        **_new_rulemaking_module_probes(policy_checkout_path),
+        companion_path=_rulespec_test_path,
+        manifest_path=_applied_encoding_manifest_path,
+    )
+
+
 def _run_encode_attempt(
     args,
     *,
@@ -49510,6 +49651,13 @@ def _run_encode_attempt(
         source_unit.citation_path,
         policy_checkout_path,
     )
+    new_rulemaking = _resolve_new_rulemaking_module(
+        args,
+        policy_checkout_path=policy_checkout_path,
+        policy_repo_path=policy_repo_path,
+        source_unit=source_unit,
+        corpus_release=corpus_release,
+    )
     replacement_target = _resolve_encode_replacement_target(
         args,
         policy_checkout_path=policy_checkout_path,
@@ -49517,8 +49665,10 @@ def _run_encode_attempt(
         source_unit=source_unit,
         corpus_release=corpus_release,
     )
-    if replacement_target is None and is_rulemaking_source_identifier(
-        source_unit.requested
+    if (
+        replacement_target is None
+        and new_rulemaking is None
+        and is_rulemaking_source_identifier(source_unit.requested)
     ):
         singular_modules, other_citing_modules = _rulespec_modules_citing_source(
             policy_repo_path,
@@ -49696,6 +49846,20 @@ def _run_encode_attempt(
         # never activate the accept-valid-retry-candidate generation shortcut.
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
     write_replacement_trial_marker(args)
+    replaced_module = _trial_replaced_module(args, replacement_target)
+    # Read once: every try of this encode gets the same section.
+    split_section = vars(args).get(_SPLIT_SECTION_ATTR)
+    if split_section is None and isinstance(
+        getattr(args, "split_section_file", None), (str, Path)
+    ):
+        split_section = load_split_section(
+            args.split_section_file,
+            args.split_section_path,
+            unit_citation=source_unit.requested,
+            policy_repo_path=policy_repo_path,
+            module_path=_resolve_eval_output_path,
+        )
+        setattr(args, _SPLIT_SECTION_ATTR, split_section)
     generate_from_repair_candidate = (
         getattr(args, "generate_from_repair_candidate", False) is True
     )
@@ -49730,6 +49894,8 @@ def _run_encode_attempt(
         target_relative_output=(
             replacement_target.relative_output
             if replacement_target is not None
+            else Path(*new_rulemaking.module.parts[1:])
+            if new_rulemaking is not None
             else None
         ),
         validation_retry_feedback=validation_retry_feedback,
@@ -49774,12 +49940,16 @@ def _run_encode_attempt(
             else None
         ),
         replacement_overlay_scope=replacement_target is not None,
+        **({"replaced_module": replaced_module} if replaced_module is not None else {}),
+        **({"split_section": split_section} if split_section is not None else {}),
         # A candidate that is not applied here is promoted later as it stands,
         # so it is bound before validation. --apply keeps its own stamp.
         bind_source_verification=getattr(args, "apply", False) is not True,
     )
 
     result = results[0]
+    if new_rulemaking is not None:
+        setattr(result, _NEW_RULEMAKING_MODULE_ATTR, new_rulemaking)
     if getattr(args, "preserve_repair_companion", False) is True:
         _validate_preserved_repair_companion(args, initial_retry_candidate)
         # Keep the original hash-checked seed, not validation_retry_candidate,
@@ -49894,6 +50064,8 @@ def _run_encode_attempt(
     if not apply_requested:
         _record_encode_source_binding(result, outcome)
         mark_replacement_trial_outcome(args, outcome)
+    if split_section is not None:
+        outcome["split_offer"] = split_section.record()
     if (
         replacement_target is not None
         and replacement_target.retired_source_admission is not None
@@ -74319,6 +74491,11 @@ def _apply_generated_encoding_result(
             synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(result),
         )
     )
+    new_rulemaking = vars(result).get(_NEW_RULEMAKING_MODULE_ATTR)
+    if new_rulemaking is not None:
+        require_only_its_files(
+            new_rulemaking, [Path(content_root.name) / path for path in planned]
+        )
     immutable_issue = _immutable_planned_rulespec_digest_issue(
         result,
         planned,
@@ -74567,18 +74744,35 @@ def _apply_generated_encoding_result(
             signing_broker=signing_broker,
         )
 
-    _install_apply_transaction(
-        transaction_files,
-        checkout_root=checkout_root,
-        expected_originals=expected_originals,
-        pre_install_check=pre_install_check,
-        post_install_check=post_install_check,
-        historical_manifest_deletions=(
-            frozenset({checkout_root / legacy_replacement.legacy_manifest.path})
-            if legacy_replacement is not None
-            else frozenset()
-        ),
-    )
+    if new_rulemaking is not None:
+        contents = dict(transaction_files)
+        with _exclusive_apply_transaction_lock(checkout_root):
+            _recover_apply_transaction_locked(checkout_root)
+            pre_install_check()
+            create_new_files(
+                checkout_root,
+                [
+                    (path, contents[checkout_root / path])
+                    for path in new_rulemaking.files
+                ],
+                before=lambda: require_new(
+                    new_rulemaking, **_new_rulemaking_module_probes(checkout_root)
+                ),
+                after=post_install_check,
+            )
+    else:
+        _install_apply_transaction(
+            transaction_files,
+            checkout_root=checkout_root,
+            expected_originals=expected_originals,
+            pre_install_check=pre_install_check,
+            post_install_check=post_install_check,
+            historical_manifest_deletions=(
+                frozenset({checkout_root / legacy_replacement.legacy_manifest.path})
+                if legacy_replacement is not None
+                else frozenset()
+            ),
+        )
     applied.append(manifest_path)
     if receipt_relative is not None:
         applied.append(checkout_root / receipt_relative)
@@ -77450,8 +77644,8 @@ def _upstream_placement_duplicate_targets(
         current_file = Path(rules_file)
     try:
         candidate_roots = _candidate_upstream_rulespec_roots(repo_root)
-        index = _rulespec_executable_index_for_roots(
-            tuple(str(root.resolve()) for root in candidate_roots)
+        index = _matching_executable_rules(
+            tuple(str(root.resolve()) for root in candidate_roots), rules
         )
     except OSError:
         return {}, set()

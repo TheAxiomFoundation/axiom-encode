@@ -58,22 +58,51 @@ gets every other block of its page in page order. When their text is longer
 than ``PAGE_BLOCK_TEXT_LIMIT`` it gets none, and the context is *incomplete*:
 the pre-encode gate then stops the encode before any model call.
 
+**Other text that can limit the unit.** A limit can stand in none of these places:
+"(b) Paragraph (a)(1) does not apply to ..." beside the unit, an exception that
+opens the next page, a condition in the other part of a manual. ``limiting_text``
+selects such text in groups. A group is given whole or not at all: it is left out
+when all text around the unit would be longer than ``CONTEXT_TEXT_LIMIT``. A group
+that is left out is named in the prompt, with its paths, so it is never cut in
+silence; it does not stop the encode. A row whose own text is not proven is named
+in the same way. A row that stands inside another given row is given once.
+
+A unit of a manual with printed page numbers gets more pages: whole pages, in the
+order of ``subject_pages``, while all given pages stay within
+``SUBJECT_TEXT_LIMIT``. A page that does not fit is named with its heading.
+
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
 excerpt. A proof atom may quote it only under the citation path that prints
 it; under the unit's path the excerpt check refuses it.
 
-A unit whose ancestors have no own text, and a unit with no other block on its
-page, get nothing at all. A heading is a label of text that is given; a heading
+A unit for which none of this text exists gets nothing at all. A heading is a label of text that is given; a heading
 alone is not given.
+
+**The unit's own heading, for the reviewer.** The encoder reads the unit's
+publisher heading in ``provision-metadata.txt`` when the corpus record shows
+that the heading is the unit's own (``start_date_evidence``). It can limit the
+unit ("... Simplified SNAP work requirements") although no block states the
+limit. ``evals.review_surrounding_context`` gives the reviewer the same heading
+in ``unit_heading``. It is no part of ``text``, so the encoder input and its
+record do not change.
+
+The reviewer gets the heading only together with all other text of the page.
+Another part can say that the rule covers more than the heading suggests
+("follow the verification requirements in application"). Without that part, a
+reviewer could refuse a right module. So the heading stays out for a page that
+is too long to show, for a page of one block (its manual can be stored in
+sections), for a page with text outside its blocks, and for a unit outside a
+manual.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
@@ -86,6 +115,8 @@ from axiom_encode.corpus_resolver import (
     parent_citation_paths,
 )
 from axiom_encode.generalist_review_chunks import quoted_block
+
+from .limiting_text import GROUP_NAMES, SUBJECT, limiting_groups, subject_pages
 
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
@@ -105,6 +136,13 @@ CHILD_TEXT_PRINTED = "text-of-a-lower-row-inside-this-row"
 #: The most text of other page blocks that a unit gets, in characters. It
 #: counts the stored bodies; headings and labels come on top.
 PAGE_BLOCK_TEXT_LIMIT = 40_000
+#: The most text around a unit when other limiting text joins it, counted the same.
+CONTEXT_TEXT_LIMIT = PAGE_BLOCK_TEXT_LIMIT
+#: The most paths of a group that the prompt names when the group is left out.
+_NAMED_PATHS = 40
+#: The most characters of other manual pages that ``subject_pages`` may fill, with
+#: the pages of the two groups before it. 0 gives none of these pages.
+SUBJECT_TEXT_LIMIT = 60_000
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
@@ -190,32 +228,63 @@ class IncompleteContext:
 
 
 @dataclass(frozen=True)
+class LimitingText:
+    """A row beside the unit that can limit it: whole, or only its own text."""
+
+    citation_path: str
+    heading: str
+    pieces: tuple[str, ...]
+    #: Another part of this row's own text is not proven and is not given.
+    partial: bool = False
+    #: The digest of the row's stored body when the row is given whole.
+    body_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class LeftOutText:
+    """Limiting text that is not given: a group that is too long, or rows whose own
+    text is not proven (``characters`` is then ``None``)."""
+
+    group: str
+    citation_paths: tuple[str, ...]
+    characters: int | None = None
+    limit: int = CONTEXT_TEXT_LIMIT
+    #: The heading of each path, where the prompt names it.
+    headings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class SurroundingContext:
-    """The text around one unit: ancestors outermost first, or page blocks."""
+    """The text around one unit: ancestors outermost first, or page blocks, and
+    then other text that can limit the unit."""
 
     ancestors: tuple[AncestorText, ...] = ()
     unproven: tuple[UnprovenText, ...] = ()
     page_blocks: tuple[PageBlock, ...] = ()
     incomplete: IncompleteContext | None = None
+    limiting: tuple[LimitingText, ...] = ()
+    left_out: tuple[LeftOutText, ...] = ()
+    #: The unit's own publisher heading as the encoder input shows it. Only a
+    #: review has it; empty otherwise.
+    unit_heading: str = ""
+    #: The page has text outside its blocks (a section below it, for example),
+    #: which ``page_blocks`` does not give. Never set without ``page_blocks``.
+    text_outside_blocks: bool = False
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
 
     @property
+    def shows_whole_page(self) -> bool:
+        """Whether all other text of the unit's manual page is given."""
+
+        return bool(self.page_blocks) and not self.text_outside_blocks
+
+    @property
     def text(self) -> str:
         """The labelled text; empty when no text is given."""
 
-        parts = []
-        for ancestor in self.ancestors:
-            body = "\n[child units stand here]\n".join(ancestor.pieces)
-            note = (
-                "\n[another part of this unit's own text is not shown]"
-                if ancestor.partial
-                else ""
-            )
-            parts.append(
-                _labelled(ancestor.citation_path, ancestor.heading, body + note)
-            )
+        parts = [_labelled_own_text(ancestor) for ancestor in self.ancestors]
         before = [block for block in self.page_blocks if not block.after_unit]
         after = [block for block in self.page_blocks if block.after_unit]
         if self.page_blocks:
@@ -223,6 +292,11 @@ class SurroundingContext:
                 *(_labelled(b.citation_path, b.heading, b.body) for b in before),
                 "[the unit to encode stands here]",
                 *(_labelled(b.citation_path, b.heading, b.body) for b in after),
+            ]
+        if self.limiting:
+            parts += [
+                f"[{LIMITING_LABEL}]",
+                *(_labelled_own_text(item) for item in self.limiting),
             ]
         return "\n\n".join(parts) + "\n" if parts else ""
 
@@ -259,6 +333,34 @@ class SurroundingContext:
                 }
                 for item in self.page_blocks
             ]
+        if self.limiting:
+            payload["limiting_text"] = [
+                {
+                    "corpus_citation_path": item.citation_path,
+                    **(
+                        {"body_sha256": item.body_sha256}
+                        if item.body_sha256
+                        else {"own_text": list(item.pieces)}
+                    ),
+                }
+                for item in self.limiting
+            ]
+        if self.left_out:
+            payload["left_out"] = [
+                {
+                    "group": item.group,
+                    "corpus_citation_paths": list(item.citation_paths),
+                    **(
+                        {}
+                        if item.characters is None
+                        else {
+                            "characters": item.characters,
+                            "limit": item.limit,
+                        }
+                    ),
+                }
+                for item in self.left_out
+            ]
         if self.incomplete:
             payload["context_incomplete"] = {
                 "page": self.incomplete.page,
@@ -271,6 +373,14 @@ class SurroundingContext:
 def _labelled(citation_path: str, heading: str, text: str) -> str:
     label = f"\n[heading: {heading}]" if heading else ""
     return f"--- {citation_path} ---{label}\n{text}"
+
+
+def _labelled_own_text(item: AncestorText | LimitingText) -> str:
+    body = "\n[child units stand here]\n".join(item.pieces)
+    note = (
+        "\n[another part of this unit's own text is not shown]" if item.partial else ""
+    )
+    return _labelled(item.citation_path, item.heading, body + note)
 
 
 def _one_line(text: str | None) -> str:
@@ -777,9 +887,14 @@ def page_blocks(
         return SurroundingContext()
     page, number = unit.group("page"), int(unit.group("number"))
     others: list[tuple[int, ActiveCorpusBodyRow]] = []
+    outside = False
     for path, row in rows.items():
+        if path == citation_path:
+            continue
         other = _PAGE_BLOCK_PATH.fullmatch(path)
-        if other is None or other.group("page") != page or path == citation_path:
+        if other is None or other.group("page") != page:
+            on_page = path == page or path.startswith(f"{page}/")
+            outside = outside or (on_page and bool(row.body.strip()))
             continue
         if row.body.strip():
             others.append((int(other.group("number")), row))
@@ -797,7 +912,158 @@ def page_blocks(
                 body_sha256=row.row.body_sha256,
             )
             for other_number, row in others
+        ),
+        text_outside_blocks=outside and bool(others),
+    )
+
+
+def _limiting_text(
+    path: str, whole: bool, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> tuple[LimitingText | None, tuple[str, ...]]:
+    """One selected row as it is given, and the reasons for what is not."""
+
+    row = rows[path]
+    reasons: tuple[str, ...] = ()
+    if whole:
+        pieces = (_without_own_marker(row.body.strip(), path.rpartition("/")[2]),)
+    else:
+        pieces, reasons = _own_text(path, rows)
+    if not any(pieces):
+        return None, reasons
+    heading = _one_line(row.heading)
+    if _squash(heading) in _squash("".join(pieces)):
+        heading = ""
+    return (
+        LimitingText(
+            path,
+            heading,
+            pieces,
+            partial=bool(reasons),
+            body_sha256=row.row.body_sha256 if whole else None,
+        ),
+        reasons,
+    )
+
+
+def _with_subject_pages(
+    citation_path: str,
+    rows: Mapping[str, ActiveCorpusBodyRow],
+    given: dict[str, LimitingText],
+) -> LeftOutText | None:
+    """Add whole pages to ``given`` while they fit; the pages that do not fit."""
+
+    if not SUBJECT_TEXT_LIMIT:
+        return None
+    used = sum(len(piece) for item in given.values() for piece in item.pieces)
+    total, too_long = used, []
+    for page in subject_pages(citation_path, rows):
+        items = [
+            item
+            for path in page
+            if path not in given
+            and (item := _limiting_text(path, True, rows)[0]) is not None
+        ]
+        size = sum(len(piece) for item in items for piece in item.pieces)
+        total += size
+        if used + size <= SUBJECT_TEXT_LIMIT:
+            given.update((item.citation_path, item) for item in items)
+            used += size
+        elif items:
+            too_long.append(items[0].citation_path)
+    if not too_long:
+        return None
+    names = []
+    for path in too_long:
+        block = _PAGE_BLOCK_PATH.fullmatch(path)
+        names.append(block.group("page") if block else path)
+    return LeftOutText(
+        SUBJECT,
+        tuple(names),
+        total,
+        SUBJECT_TEXT_LIMIT,
+        tuple(_one_line(rows[name].heading) if name in rows else "" for name in names),
+    )
+
+
+def with_limiting_text(
+    citation_path: str,
+    rows: Mapping[str, ActiveCorpusBodyRow],
+    context: SurroundingContext,
+) -> SurroundingContext:
+    """``context`` with the groups of ``limiting_text`` that fit beside it."""
+
+    if context.incomplete:
+        return context
+    used = sum(len(piece) for item in context.ancestors for piece in item.pieces)
+    used += sum(len(block.body) for block in context.page_blocks)
+    given: dict[str, LimitingText] = {}
+    left_out: list[LeftOutText] = []
+    unproven = list(context.unproven)
+    for group in limiting_groups(citation_path, rows, _own_text):
+        joined, not_proven = dict(given), []
+        for selected in group.items:
+            item, reasons = _limiting_text(selected.citation_path, selected.whole, rows)
+            unproven += [UnprovenText(selected.citation_path, r) for r in reasons]
+            if item is None:
+                not_proven.append(selected.citation_path)
+            else:
+                joined[selected.citation_path] = item
+        whole = [path for path, item in joined.items() if item.body_sha256]
+        joined = {
+            path: item
+            for path, item in joined.items()
+            if not any(path.startswith(f"{outer}/") for outer in whole)
+        }
+        size = sum(len(piece) for item in joined.values() for piece in item.pieces)
+        if not_proven:
+            left_out.append(LeftOutText(group.name, tuple(not_proven)))
+        if used + size <= CONTEXT_TEXT_LIMIT:
+            given = joined
+            continue
+        # A row of which only the own text is given is still missing.
+        missing = [path for path, item in joined.items() if given.get(path) != item]
+        left_out.append(LeftOutText(group.name, tuple(missing), used + size))
+    more = _with_subject_pages(citation_path, rows, given)
+    if more is not None:
+        left_out.append(more)
+    # Another group can give a row whole, or the row around it. The own text of a
+    # row is the whole row when no row with text stands below it.
+    whole = [
+        path
+        for path, item in given.items()
+        if item.body_sha256
+        or not (
+            item.partial
+            or any(
+                other.startswith(f"{path}/") and row.body.strip()
+                for other, row in rows.items()
+            )
         )
+    ]
+    left_out = [
+        replace(
+            item,
+            citation_paths=missing,
+            headings=tuple(
+                title
+                for path, title in zip(item.citation_paths, item.headings)
+                if path in missing
+            ),
+        )
+        for item in left_out
+        if (
+            missing := tuple(
+                path
+                for path in item.citation_paths
+                if not any(f"{path}/".startswith(f"{outer}/") for outer in whole)
+            )
+        )
+    ]
+    return replace(
+        context,
+        unproven=tuple(unproven),
+        limiting=tuple(given.values()),
+        left_out=tuple(left_out),
     )
 
 
@@ -814,11 +1080,12 @@ def surrounding_context(
     if citation_path is None:
         return SurroundingContext()
     parents = parent_citation_paths(citation_path)
-    block = _PAGE_BLOCK_PATH.fullmatch(citation_path)
     if parents:
         top, build = parents[-1], ancestor_texts
-    elif block is not None:
-        top, build = block.group("page"), page_blocks
+    elif citation_path.split("/")[1:2] == ["manual"]:
+        block = _PAGE_BLOCK_PATH.fullmatch(citation_path)
+        page = block.group("page") if block is not None else citation_path
+        top, build = page.rpartition("/")[0], page_blocks
     else:
         return SurroundingContext()
     jurisdiction, document_class = citation_path.split("/")[:2]
@@ -832,28 +1099,94 @@ def surrounding_context(
         )
         if (row.row.citation_path + "/").startswith(top + "/")
     }
-    return build(citation_path, rows)
+    return with_limiting_text(citation_path, rows, build(citation_path, rows))
 
 
+LIMITING_LABEL = "other text that can limit this unit"
 _ANCESTOR_USE = """\
 - Give this unit's rule the effect and direction that the ancestor text states:
   whether it includes or excludes, requires or exempts, to whom, when, and
   "only" or "unless". Never encode an exclusion as an inclusion or an exemption
   as a requirement."""
 _PAGE_BLOCK_USE = """\
-- Read which people, cases and costs this unit covers. When another block limits
-  the whole page or this unit's item (for example to elderly participants, or
-  to costs that nobody else pays), this unit's rule must carry that limit:
-  import that block's rule when the workspace has it, or else use an input that
-  names the real fact (the participant is elderly or disabled), never the block
-  that states it. A limit that a block states for its own item only does not
-  apply to this unit."""
+- Read which people, cases and costs this unit covers. Another block can limit
+  the whole page or this unit's item, for example to elderly participants."""
+_LIMITING_USE = f"""\
+- The parts under the label "[{LIMITING_LABEL}]" have rules of their
+  own; do not encode those rules here. Read them for one question: does a
+  statement there limit a rule of this unit?"""
+#: One text for the limits that all shown text states. A module refers to the rule
+#: of another paragraph and never restates it: a rule stands in one place.
+_REFER_TO_LIMITS = """\
+- The shown text can state a limit for this unit: a statement that, for a case
+  that this unit's text covers, gives another result, allows the result only
+  under a condition, or changes an amount or a period. A definition that narrows
+  or widens a word of this unit is a limit too. Read the shown text to the end.
+  Test each statement and each list item on its own; one part, one sentence or one
+  list can hold several limits.
+- Refer to a limit. Do not restate it. The other rule stands in its own module;
+  this module only asks for its outcome. Import the exact output of that rule when
+  the context has it. Otherwise declare one local input for each limit:
+  - its name says the outcome in the text's own words and then the place as the
+    text prints it (a paragraph, a page number or a heading), for example
+    `late_filing_excused_under_paragraph_c_2` or
+    `interview_waived_under_wag_04_07_02`. When the note on modules that are not
+    import targets lists a name for exactly this outcome, the input has that name.
+    One case goes before both, also when that note or a later rule gives another
+    name: when this unit's own text cites the paragraph in an exception, the name
+    says in this unit's words that the paragraph takes the case out. For "except as provided in subsection (c)" it is
+    `credit_excepted_as_provided_in_subsection_c`. For another wording, such as
+    "unless paragraph (h) applies" or "except as specified in paragraph (h)", it is
+    `paragraph_h_applies`;
+  - its type follows the limit. A limit that takes a case out or lets a case in is
+    a Boolean: `and not` it, `and` it, or `or` it. A limit that is an amount, a
+    period or a defined quantity is an input of that type;
+  - one more source proof atom quotes the limit under the path of the part that
+    states it;
+  - two test cases differ only in this input and show both results.
+- No fact, amount, comparison, list item or step of the other rule comes into this
+  module. One input never stands for this unit's own rule: every condition and
+  amount that this unit's text states stays here.
+- Use the outcome in every output that the limit governs. When the limit takes a
+  case out of an amount, give the amount before the limit, with a name that says
+  so, and one Judgment output that says whether the amount applies.
+- When this unit's text cites the limiting paragraph of its own section and there
+  is no output of it to import, also give the result before the limit as its own
+  output. Its name ends with the paragraph, as in
+  `credit_allowed_before_subsection_c_limit` or
+  `household_may_appeal_before_paragraph_h_2_limit`.
+- When this unit itself cites the limiting paragraph or provision, and another
+  rule of this prompt gives an import or input form for it, use that form; it is a
+  reference too. Only the name of an input for a cited exception comes from the
+  naming rule above. In every other case use the form above, also where a later rule
+  says to defer, or not to create a local input, because a provision is not
+  encoded, or is encoded without an output for this limit.
+- These are no limits: a statement that does not mention the case, a duty of
+  staff, a later calculation that uses this unit's result, and a limit that a part
+  states for its own item only. The words above this unit that its own sentence
+  completes are not another rule: their conditions belong to this unit.
+"""
+
+
+def _left_out_note(context: SurroundingContext) -> str:
+    """The groups that are too long to give, by name and path."""
+
+    notes = []
+    for item in context.left_out:
+        titles = item.headings or ("",) * len(item.citation_paths)
+        paths = ", ".join(
+            f"{path} ({title})" if title else path
+            for path, title in list(zip(item.citation_paths, titles))[:_NAMED_PATHS]
+        )
+        more = len(item.citation_paths) - _NAMED_PATHS
+        rest = f", and {more} more" if more > 0 else ""
+        notes.append(f"{GROUP_NAMES[item.group]} ({paths}{rest})")
+    return "; ".join(notes)
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
-    """The encoder prompt section; empty when there is no text to give."""
+    """The encoder prompt section; empty when there is nothing to say."""
 
-    text = context.text if context is not None else ""
     if context is not None and context.incomplete:
         return f"""
 Surrounding context: NOT SHOWN. This unit is one block of a manual page, and
@@ -861,14 +1194,39 @@ Surrounding context: NOT SHOWN. This unit is one block of a manual page, and
 Another block can limit whom or what this unit covers. Say in `module.summary`
 that the page was not shown, and do not state that no such limit exists.
 """
-    if context is None or not text:
+    if context is None:
         return ""
+    left_out = _left_out_note(context)
+    if left_out:
+        left_out = f"""
+Text beside this unit that is NOT SHOWN, because it is too long or cannot be
+separated from other text: {left_out}.
+It can limit this unit. Do not state that no such limit exists.
+"""
+    text = context.text
+    if not text:
+        return left_out
+    whats, uses, owners = [], [], []
     if context.page_blocks:
-        what = "the other blocks of this unit's manual page, in page order"
-        use, owner = _PAGE_BLOCK_USE, "block"
-    else:
-        what = "the own text of the units that contain this unit, outermost first"
-        use, owner = _ANCESTOR_USE, "ancestor"
+        whats.append("the other blocks of this unit's manual page, in page order")
+        uses.append(_PAGE_BLOCK_USE)
+        owners.append("block")
+    elif context.ancestors:
+        whats.append(
+            "the own text of the units that contain this unit, outermost first"
+        )
+        uses.append(_ANCESTOR_USE)
+        owners.append("ancestor")
+    if context.limiting:
+        manual = context.limiting[0].citation_path.split("/")[1] == "manual"
+        whats.append(
+            f"{'other pages of the manual' if manual else 'other text of the section'} "
+            "that can limit this unit"
+        )
+        uses.append(_LIMITING_USE)
+        owners.append("part")
+    what, owner = ", and then ".join(whats), " or ".join(owners)
+    use = "\n".join(uses)
     return f"""
 Surrounding context (`./{SURROUNDING_CONTEXT_FILE_NAME}`): {what}.
 Each part stands under its corpus citation path. It is authoritative for how this
@@ -876,7 +1234,7 @@ unit applies.
 - The unit to encode is still `./source.txt` alone. Do not encode the other
   items, amounts or results that the surrounding context states.
 {use}
-- Each rule still needs its proof excerpt from this unit. When the surrounding
+{_REFER_TO_LIMITS}- Each rule still needs its proof excerpt from this unit. When the surrounding
   context decides the effect of a rule, add one more source proof atom that
   quotes it verbatim, with `corpus_citation_path` set to that {owner}'s path
   below. Never quote it under this unit's own path: that excerpt is refused.
@@ -887,55 +1245,111 @@ unit applies.
   basis for a start, also when a label calls it "effective" or "revised"; the
   same date stays valid when those instructions give it. A date that limits
   which cases this unit covers is still a condition. The quote is allowed although
-  this unit does not cite that {owner}; it supports a direction or a condition,
-  not an amount, not a start date and not an `else: 0`. Do not defer a rule, and
-  do not require an import, only because its direction or condition is printed
-  here and not in `./source.txt`.
+  this unit does not cite that {owner}; it supports a direction, a condition
+  or a reference to a limit, not a printed amount, not a start date and not an
+  `else: 0`. Do not defer a rule only because its direction, its condition or its
+  limit is printed here and not in `./source.txt`: import when the context has the
+  output, otherwise use the input.
 === BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
 {text.rstrip()}
 === END {SURROUNDING_CONTEXT_FILE_NAME} ===
-"""
+{left_out}"""
 
 
 def reviewer_guidance(
     context: SurroundingContext | None, *, marked: bool = False
 ) -> str:
-    """The reviewer's context section; empty when there is no text to give.
+    """The reviewer's context section; empty when there is nothing to give.
 
-    ``marked`` puts the text into a block that carries its digest.
+    ``marked`` puts the text and the heading each into a block that carries its
+    digest. Without it, the heading is one quoted line.
     """
 
-    text = context.text if context is not None else ""
-    if context is not None and context.incomplete:
+    if context is None:
+        return ""
+    return _reviewer_text_guidance(context, marked=marked) + _reviewer_heading_guidance(
+        context, marked=marked
+    )
+
+
+def _reviewer_heading_guidance(context: SurroundingContext, *, marked: bool) -> str:
+    if not context.unit_heading:
+        return ""
+    heading = json.dumps(context.unit_heading, ensure_ascii=False)
+    block = ""
+    if marked:
+        heading = "the text of the PUBLISHER HEADING block below"
+        block = "\n" + quoted_block(
+            "PUBLISHER HEADING", context.unit_heading.rstrip()
+        ).rstrip("\n")
+    return f"""
+
+Publisher heading of the source slice: {heading}. It stands over the slice, or over the section that holds it, in the source document. It is not part of the slice text. Use it for one question only: does the heading state a condition or a scope that the RuleSpec lacks? For this question the rules that ask you to judge the slice text alone do not apply. Where the slice text or the surrounding context states its own coverage, that text decides.
+- A scope says for whom, where, when or under which program the slice applies: a program, a group of people, a State or an area, a kind of case, a stage of a case, an old or a new process. A subject says what the slice is about: a fact, an item, a document, an action, or a term that the slice defines. When you can read the heading both ways, treat it as a subject and give at most a non-blocking note. A word such as "Application" is a stage only when the page has a heading for another stage.
+- BLOCKING only when your issue gives all three: (1) a quote of the words of the heading that state the condition or the scope; (2) one concrete case outside it to which the RuleSpec gives the slice's effect and no other shown text gives the same effect; (3) that nothing in the RuleSpec carries the condition or the scope: no condition, import or input, and no name, label or entity. Example: the heading "Self-employed applicants" over a deduction that the RuleSpec gives to an employee.
+- NOT blocking: the heading names the subject of the slice ("Vehicles", "Proof of age"), its position in the document or its type of text ("Exceptions", "Procedures", "Part 3"). A case about another fact, item or document is no concrete case for (2). What the citation of the source already says (its State, a manual for one program) needs no other carrier. Do not ask that a name, a label or the summary repeats a word of the heading. An effective date, a revision date or a section number in the heading is by itself no condition (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading.{block}"""
+
+
+def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:
+    text = context.text
+    if context.incomplete:
         return f"""
 
 Surrounding context: NOT SHOWN. The source slice is one block of a manual page, and {context.incomplete.message}. Do not state that the RuleSpec carries every limit of the page. Name this gap as a non-blocking note."""
-    if context is None or not text:
-        return ""
+    left_out = _left_out_note(context)
+    if left_out:
+        left_out = f"""
+
+Text beside the source slice that is NOT SHOWN, because it is too long or cannot be separated from other text: {left_out}. It can limit the slice. Do not state that the RuleSpec carries every limit."""
+    if not text:
+        return left_out
+    whats, blockings, wholes = [], [], []
     if context.page_blocks:
-        what = "the other blocks of the manual page of this source slice, in page order"
-        blocking = (
+        whats.append(
+            "the other blocks of the manual page of this source slice, in page order"
+        )
+        blockings.append(
             "the RuleSpec gives the slice's effect to a person, case or cost that "
             "another block excludes from it, and no condition, import or input "
             "carries that limit. Example: a block limits the page to elderly "
             "participants and the RuleSpec allows the item for every participant. "
             "A limit that a block states for its own item only does not count."
         )
-        whole = "the other blocks, or omits their items, conditions or amounts"
-    else:
-        what = (
+        wholes.append("the other blocks, or omits their items, conditions or amounts")
+    elif context.ancestors:
+        whats.append(
             "the own text of the units that contain this source slice, outermost first"
         )
-        blocking = (
+        blockings.append(
             "the direction that the RuleSpec encodes for this slice contradicts the "
             "ancestor text. Examples: the ancestor text excludes the item and the "
             "RuleSpec includes it; the ancestor text exempts the person and the "
             "RuleSpec imposes the requirement; or the reverse of either."
         )
-        whole = (
+        wholes.append(
             "the whole parent rule, omits the parent's other items, conditions or "
             "amounts, or states the slice's condition without its effect"
         )
+    if context.limiting:
+        whats.append(
+            f'under the label "[{LIMITING_LABEL}]", other paragraphs or pages that can '
+            "limit the slice"
+        )
+        blockings.append(
+            "a part under that label excepts a person, case, time or amount from the "
+            "slice's rule, or allows the rule only under a condition, and the RuleSpec "
+            "gives the slice's effect without it: no condition, import or input, and "
+            "no input name, carries that limit. Your issue must quote the words of the "
+            "limit and give one concrete case with the result by the text and the "
+            "result by the RuleSpec. A limit that a part states for its own item only, "
+            "a duty of staff (what to ask for, record or send), and a later calculation "
+            "that uses the slice's result do not count."
+        )
+        wholes.append(
+            "the rules of those parts, or the conditions and amounts of their own items"
+        )
+    what, blocking = ", and ".join(whats), " Also blocking: ".join(blockings)
+    whole = "; or ".join(wholes)
     given = f"""=== BEGIN SURROUNDING CONTEXT ===
 {text.rstrip()}
 === END SURROUNDING CONTEXT ==="""
@@ -947,5 +1361,6 @@ Surrounding context: {what}, each part under its corpus citation path. It is aut
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
 - For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
+- A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit, or is the name that a module outside the import targets gives to that outcome. When the slice itself cites the paragraph in an exception, a name such as `paragraph_h_applies` or `credit_excepted_as_provided_in_subsection_c` carries it too. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
-{given}"""
+{given}{left_out}"""
