@@ -308,6 +308,7 @@ from .start_date_evidence import (
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
+from .unit_subject import states_a_result_for_the_unit
 from .us_code_source_labels import read_unit_source_label
 
 logger = logging.getLogger(__name__)
@@ -26970,6 +26971,11 @@ def _source_scope_mismatch_issues(
             and normalized_entity in _UNIT_SCOPED_ENTITY_NAMES
         ):
             if _taxunit_money_rule_can_use_individual_tax_credit_amount_source(rule):
+                continue
+            if any(
+                map(states_a_result_for_the_unit, _rule_proof_source_excerpts(rule))
+            ):
+                # The person is only in a condition of the unit's result.
                 continue
             issues.append(
                 "Source scope mismatch: "
