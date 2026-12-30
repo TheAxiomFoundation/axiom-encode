@@ -1,0 +1,1196 @@
+{
+ "jurisdiction": "us-ri",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/guidance/tax/adv-2025-22/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/guidance/tax/adv-2025-22/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:20:07Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:18:05Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-103",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:10:43Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-104",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:32:35Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-105",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T19:56:21Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-106",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:18:59Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-107",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:19:29Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-113",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:20:47Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-114",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:10:46Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-114",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:21:07Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-115",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-04T19:59:01Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-116",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:22:59Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-118",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:21:51Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-119",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:24:25Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-120",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:02:47Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-121",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:41:54Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-122",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:24:19Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-126",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:24:53Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-128",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:44:35Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-129",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:47:49Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-130",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:14:43Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-131",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:51:18Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-132",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:18:04Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-133",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:54:50Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-136",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:22:02Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-141",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:09:41Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-141",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:23:32Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-144",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:23:50Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-145",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:05:55Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-146",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:26:39Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-149",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:13:21Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-149",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:26:38Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-155",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:53:27Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-16",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:54:24Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-17",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:13:34Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-17",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:27:31Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-172",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:10:37Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-173",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:57:31Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-174",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:00:04Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-189",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:56:21Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-19",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:17:55Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-19",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:14:00Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-192",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:23:39Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-2",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:40:45Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-201",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-30T07:22:36Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-202",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q839-ri-snap-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:03:10Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-203",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a03-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:26:21Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-206",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:09:08Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-207",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:05:11Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-208",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:26:50Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-209",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:57:27Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-21",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:16:59Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-21",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:26:22Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-210",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:27:52Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-211",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:28:27Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-212",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:29:18Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-216",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:30:21Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-217",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:31:35Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-218",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:58:08Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-22",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:41:44Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-221",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-24T13:45:31Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-228",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:07:17Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-228",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:10:05Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-230",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:16:54Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-231",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:12:51Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-236",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:14:48Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-238",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:43:18Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-239",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:19:06Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-24",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:45:00Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-244",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:46:53Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-248",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:48:25Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-258",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:59:19Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-26",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:49:49Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-260",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T21:49:48Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-262",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q767-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:17:59Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-266",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:59:06Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-27",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-30T17:19:00Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-271",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a04-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:29:58Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-272",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:00:48Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-29",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:20:23Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-29",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:30:41Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-3",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:31:11Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-4",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:02:29Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-40",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:02:29Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-43",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:57:39Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-47",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:03:42Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-48",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:04:56Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-49",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-21T08:31:27Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-5",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q468-t1r-t1g-snap-held-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:04:41Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-50",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:21:58Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-50",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:07:46Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-54",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:07:11Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-55",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:07:55Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-59",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:09:19Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-60",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:09:37Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-64",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:11:47Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-65",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:11:52Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-67",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:12:22Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-69",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T00:55:04Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-7",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:12:53Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-70",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:13:17Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-71",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:14:40Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-72",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T22:22:56Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-72",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q769-midmonth-snap-b01-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:21:59Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-73",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:25:14Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-75",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:08:32Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-76",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:19:35Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-77",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:21:46Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-78",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:26:04Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-79",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T20:27:39Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-80",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q55-r1-b02-2416-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:15:55Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-82",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:15:31Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-83",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-30T16:30:06Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-91",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-28T01:17:19Z",
+   "citation": "us-ri/regulation/218-ricr/20/00/1/page-99",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q742-ri-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-1.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-09T01:02:01Z",
+   "citation": "us-ri/statute/44-30-103",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-18",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-2.6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-2.8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-25",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-25.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-32",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T03:48:47Z",
+   "citation": "us-ri/statute/44-30-87.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
