@@ -52,6 +52,13 @@
    "state": "refused",
    "updated_at": "2026-12-30T05:39:50Z"
   },
+  "us-al/manual/dhr/poe/chapter-05-students/501": {
+   "attempts": 0,
+   "reported_by": "PavelMakarchuk",
+   "state": "blocked",
+   "unblock": "start day: the page names an Act with a year and states no start; the start rule reads the year as a stated date. Opens when the encoder change for Act names is merged and in the runtime; a person requeues it",
+   "updated_at": "2026-12-30T16:24:55Z"
+  },
   "us-al/manual/dhr/poe/chapter-07-work-requirements/701": {
    "attempts": 1,
    "category": "ci:complete-source-unit:deferral/reason-imprecise",
