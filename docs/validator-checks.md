@@ -1165,20 +1165,22 @@ Known limits of the rule:
   (`approved`, `implemented`).
 - In a unit whose cited pages are all of the class `manual`, the year of an Act is
   part of its name where the Act only identifies a thing
-  (`without_identifying_act_years`): "housing built under either Section 202 of the
-  Housing Act of 1959", "wages mandated by the ... Act of 1989", "a program under the
-  WIA of 1998". Two conditions hold together. The Act is the object of a listed
-  noun, directly (`under`) or through `built`, `funded`, `made`, `provided` or
-  `received`; no auxiliary verb and no noun for a rule (`limit`, `standard`) stands
-  between them. And no word that can date something stands anywhere on the page:
-  neither a word of `_CAN_DATE_WORDS` nor a word that says who made or changed the
-  policy (`_MAKES_OR_CHANGES_POLICY`: `created`, `formerly`, `the Act requires`). A
-  range of years and an edition stamp such as `(10-98)` also keep the page closed.
-  The code reads past such a word only in a phrase of `_SPEAKS_OF_A_CASE`, which
-  names an event of a household's case ("prior to the date of application") or only
-  looks like a date ("through no fault of his own"). That list is closed and taken
-  from the pages of one manual: another wording keeps the page closed, and an entry
-  must not fit a sentence about the policy. The start is then the snapshot (the basis `unchanged_since` opens with it),
+  (`without_identifying_act_years`): "housing built under either Section 202 of
+  the Housing Act of 1959", "wages mandated by the ... Act of 1989", "a program
+  under the WIA of 1998". Two conditions hold together. The Act is the object of a
+  listed noun, directly (`under`) or through `built`, `funded`, `made`, `provided`
+  or `received` at most ten words later, with no auxiliary verb and no noun for a
+  rule (`limit`, `standard`) between them; or it follows `leave from ... pursuant
+  to` or `wages mandated by`. And no word that can date something stands anywhere
+  on the page: neither a word of `_CAN_DATE_WORDS` nor a word that says who made
+  or changed the policy (`_MAKES_OR_CHANGES_POLICY`: `created`, `formerly`, `the
+  Act requires`). A range of years and an edition stamp such as `(10-98)` also
+  keep the page closed. The code reads past such a word only in a phrase of
+  `_SPEAKS_OF_A_CASE`, which names an event of a household's case ("prior to the
+  date of application") or only looks like a date ("through no fault of his own").
+  That list is closed and taken from the pages of one manual: another wording
+  keeps the page closed, and an entry must not fit a sentence about the policy.
+  The start is then the snapshot (the basis `unchanged_since` opens with it),
   which says that the page was in force on that day, not that the policy began on
   it. Limit: a sentence about the policy that uses none of the listed words is not
   seen ("The exclusion is the first of its kind").

@@ -1586,7 +1586,8 @@ _CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNOREC
 #    :data:`_CAN_DATE_WORDS` and :data:`_MAKES_OR_CHANGES_POLICY` count anywhere,
 #    in every sentence, and one keeps every Act year. Only the phrases of
 #    :data:`_SPEAKS_OF_A_CASE` are read past: they name the event of a household's
-#    own case ("prior to the date of application"). A wording that is not in that
+#    own case ("prior to the date of application") or only look like a date
+#    ("through no fault of his own"). A wording that is not in that
 #    list keeps the page closed.
 _GAP_WORD = (
     r"(?!(?:is|are|was|were|be|been|being|am|has|have|had|do|does|did|not|gets?|got"
@@ -1595,7 +1596,9 @@ _GAP_WORD = (
     # The Act gives the ground of these: "the limit provided under the ... Act".
     r"|limits?|limitations?|rules?|bars?|bans?|options?|standards?|requirements?"
     r"|exclusions?|exemptions?|policy|policies|provisions?|restrictions?"
-    r"|disregards?|rates?|amounts?|tests?)\b)[A-Za-z'\u2019-]+"
+    r"|disregards?|rates?|amounts?|tests?|caps?|levels?|periods?|ceilings?"
+    r"|criteria|formulas?|deductions?|maximum|minimum|eligibility)\b)"
+    r"[A-Za-z'\u2019-]+"
 )
 _IDENTIFIED_THING = (
     r"(?:[Pp]rograms?|[Pp]ayments?|[Bb]enefits?|[Aa]llowances?|[Aa]ssistance"
@@ -1637,6 +1640,10 @@ _MAKES_OR_CHANGES_POLICY = re.compile(
     r"|publish\w*|Federal\s+Register"
     # An Act that does something, or that is the cause of it.
     r"|(?:the|this|that)\s+(?:act|law|statute|bill)\s+(?!(?:of|is|are)\b)[a-z]\w*"
+    r"|act\s+(?:requires?|provides?|allows?|permits?|prohibits?|excludes?|exempts?"
+    r"|required|provided|allowed|permitted|prohibited|excluded|exempted|made|gave"
+    r"|gives?|sets?)"
+    r"|under\s+(?:the|this|that)\s+(?:act|law|statute|bill)"
     r"|(?:because\s+of|due\s+to|as\s+a\s+result\s+of)\s+(?:the|this|that)"
     r"\s+(?:act|law|statute|bill)"
     r"|Congress|Congressional|legislation|legislature|policy\s+(?:is|was|has))\b",

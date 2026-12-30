@@ -4298,8 +4298,12 @@ def test_an_act_that_identifies_a_thing_counts_outside_a_manual(path):
         "The benefit remains funded under the Recovery Act of 2009.",
         "Benefits will go to those that funds provided under the Recovery Act of 2009 "
         "reach not, but payments that must be made under the Recovery Act of 2009 do.",
-        "Benefits go to a person who lives in a small home in a town by the river "
-        "funded under the Recovery Act of 2009.",
+        "The payments a State must count and made under the Recovery Act of 2009 "
+        "count.",
+        "The payments that people like and made under the Recovery Act of 2009 count.",
+        # More than ten words stand between them.
+        "Benefits go to people in small homes in one town by one river on one side of "
+        "one hill in town funded under the Recovery Act of 2009.",
         # The lead-in of a list, a blank line and an abbreviation shield nothing.
         "The following are now excluded as income: 1. Payments received under the "
         "Maine Indian Settlement Act of 1980. 2. Loans.",
@@ -4311,6 +4315,11 @@ def test_an_act_that_identifies_a_thing_counts_outside_a_manual(path):
         _IDENTIFIES + " The Act created this exclusion.",
         _IDENTIFIES + " This exclusion was established by the Act.",
         _IDENTIFIES + " The Act requires the State to exclude these payments.",
+        _IDENTIFIES + " The Claims Resolution Act requires the State to exclude them.",
+        _IDENTIFIES + " Under the Act, States exclude them.",
+        _IDENTIFIES + " Under this law, these payments do not count.",
+        _IDENTIFIES + " The State counted these payments prior to the application of "
+        "this rule.",
         _IDENTIFIES + " The law allows States to exclude these payments.",
         _IDENTIFIES + " Because of the Act, these payments do not count.",
         _IDENTIFIES + " ARRA increased the weekly benefit by $25.",
@@ -4359,6 +4368,28 @@ def test_an_act_that_can_date_a_manual_page_still_bars(text):
 )
 def test_each_word_that_can_date_counts_anywhere_on_a_manual_page(word):
     _bars_the_snapshot(f"{_IDENTIFIES}\n\nCounted ({word.strip()}) by the county.")
+
+
+@pytest.mark.parametrize(
+    "noun",
+    """
+    limit|limits|limitation|rule|rules|bar|ban|option|standard|requirement|requirements
+    exclusion|exclusions|exemption|policy|policies|provision|provisions|restriction
+    disregard|rate|amount|test|cap|level|period|ceiling|criteria|formula|deduction
+    maximum|minimum|eligibility
+    """.strip()
+    .replace("\n", "|")
+    .split("|"),
+)
+def test_a_noun_for_a_rule_behind_a_thing_keeps_the_act_year(noun):
+    _bars_the_snapshot(
+        f"The benefit {noun.strip()} provided under the Budget Act of 1997 applies."
+    )
+
+
+def test_a_carried_start_still_sees_the_act_year():
+    assert sde.without_identifying_act_years(_IDENTIFIES) != _IDENTIFIES
+    assert [_IDENTIFIES[a:b] for a, b in sde.carry_date_spans(_IDENTIFIES)] == ["1959"]
 
 
 def test_the_manual_act_reader_is_fast_on_a_long_page():
