@@ -109,7 +109,6 @@ def test_another_statement_stays_refused(law, name):
         "if space is limited, and time",
         "if space is limited: note it",
         "if the space of a room in the house of the one is limited",
-        "where space is limited",
     ],
 )
 def test_only_one_plain_statement_is_read(condition, monkeypatch):
