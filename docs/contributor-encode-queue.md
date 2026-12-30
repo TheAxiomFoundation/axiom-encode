@@ -251,6 +251,8 @@ on the newest main with only the module and test (origin must be
 `TheAxiomFoundation/rulespec-us`), the review record for the PR body (one
 reviewer call), and the push and draft-PR commands (`--push` runs them). For
 an existing candidate branch: `contributor record --branch B --citation C --out F`.
+The branch's worktree is `<rulespec-us checkout>-contrib-<login>-<unit>/rulespec-us`:
+the reviewer reads only a checkout folder with that last name.
 
 ## What happens after publish
 

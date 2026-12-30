@@ -56,6 +56,7 @@ merges.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import datetime as dt
 import hashlib
@@ -89,6 +90,9 @@ from axiom_encode.runtime_attestation import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RULESPEC_REPO = "TheAxiomFoundation/rulespec-us"
+# `review-record create` reads a RuleSpec checkout only from a folder with
+# exactly this name.
+RULESPEC_CHECKOUT_NAME = RULESPEC_REPO.split("/", 1)[1]
 RUNNER_DIR = REPO_ROOT / "scripts" / "local_encode_runner"
 ENV_CONFIG = "AXIOM_ENCODE_CONTRIBUTOR_CONFIG"
 RUN_SCHEMA = "axiom-encode/contributor-run/v1"
@@ -2253,6 +2257,31 @@ def check_origin(url: str) -> None:
         )
 
 
+def _new_worktree_path(rulespec: Path, label: str, advice: str) -> Path:
+    """Where a new worktree goes: ``<checkout>-<label>/rulespec-us``.
+
+    The label is in the outer folder and never in the worktree's own name,
+    because the reviewer refuses a checkout with another name.
+    """
+
+    folder = rulespec.parent / f"{rulespec.name}-{label}"
+    if folder.exists() or folder.is_symlink():
+        raise KitError(f"{folder} exists; {advice}")
+    return folder / RULESPEC_CHECKOUT_NAME
+
+
+def _remove_worktree(rulespec: Path, worktree: Path, *, git: str = "git") -> None:
+    """Remove a worktree of the kit and its outer folder, if that is empty."""
+
+    subprocess.run(
+        [git, "worktree", "remove", "--force", str(worktree)],
+        cwd=rulespec,
+        capture_output=True,
+    )
+    with contextlib.suppress(OSError):
+        worktree.parent.rmdir()
+
+
 def prepare_candidate_branch(
     rulespec: Path, candidate: Candidate, person: str, *, git: str = "git"
 ) -> dict[str, Any]:
@@ -2277,19 +2306,15 @@ def prepare_candidate_branch(
     run("fetch", "--quiet", "origin", "main")
     base = run("rev-parse", "origin/main")
     branch = branch_name(person, candidate.citation)
-    worktree = rulespec.parent / f"{rulespec.name}-{branch.replace('/', '-')}"
-    if worktree.exists():
-        raise KitError(f"{worktree} exists; remove it or publish from it")
+    worktree = _new_worktree_path(
+        rulespec, branch.replace("/", "-"), "remove it or publish from it"
+    )
     run("worktree", "add", "--quiet", "-b", branch, str(worktree), base)
     try:
         return _fill_branch(candidate, worktree, branch, base, run)
     except BaseException:
         # Leave nothing behind, so the next publish can try again.
-        subprocess.run(
-            [git, "worktree", "remove", "--force", str(worktree)],
-            cwd=rulespec,
-            capture_output=True,
-        )
+        _remove_worktree(rulespec, worktree, git=git)
         subprocess.run([git, "branch", "-D", branch], cwd=rulespec, capture_output=True)
         raise
 
@@ -2696,9 +2721,9 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         raise KitError(
             f"branch {args.branch} changes {changed}, not {target} and its test"
         )
-    worktree = rulespec.parent / f"{rulespec.name}-record-{slugify(args.citation)}"
-    if worktree.exists():
-        raise KitError(f"{worktree} exists; remove it first")
+    worktree = _new_worktree_path(
+        rulespec, f"record-{slugify(args.citation)}", "remove it first"
+    )
     git(
         "worktree", "add", "--quiet", "--detach", str(worktree), f"origin/{args.branch}"
     )
@@ -2717,8 +2742,4 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         print(f"kit: review record block written to {args.out}")
         return 0
     finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=rulespec,
-            capture_output=True,
-        )
+        _remove_worktree(rulespec, worktree)

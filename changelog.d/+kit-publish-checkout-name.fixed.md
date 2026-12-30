@@ -1,0 +1,1 @@
+`axiom-encode contributor publish` and `contributor record` put the worktree of a candidate branch in a folder named `rulespec-us`. The old folder name held the login and the unit, and `review-record create` accepts only a RuleSpec checkout with the exact name, so no review record could pass and no candidate could be published.

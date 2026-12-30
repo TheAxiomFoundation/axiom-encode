@@ -22,6 +22,7 @@ from axiom_encode.encode_queue.cli import run_queue, seed_document
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
+from axiom_encode.repo_routing import canonical_rulespec_root_identity
 from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
@@ -1720,7 +1721,8 @@ def git(cwd: Path, *argv: str) -> str:
 def test_publish_prepares_a_branch_with_only_the_module_and_test(
     tmp_path: Path,
 ) -> None:
-    origin = tmp_path / "origin.git"
+    # Named like the repository: the reviewer reads the name after insteadOf.
+    origin = tmp_path / "rulespec-us.git"
     seed = tmp_path / "seed"
     seed.mkdir()
     git(seed, "init", "-q", "-b", "main")
@@ -1756,6 +1758,8 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
     )
     assert prepared["branch"] == "contrib/octocat/us-ks-statute-79-32-296"
     worktree = Path(prepared["worktree"])
+    # The rule that `review-record create` puts on its checkout.
+    assert canonical_rulespec_root_identity(worktree / "us-ks") == "rulespec-us/us-ks"
     changed = git(worktree, "diff", "--name-only", "origin/main", "HEAD").splitlines()
     assert sorted(changed) == prepared["files"]
     assert len(changed) == 2
@@ -1770,6 +1774,28 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
             ),
             "octocat",
         )
+
+
+def test_a_failed_publish_leaves_no_folder_and_no_branch(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation, on_main=True)
+    module = tmp_path / "m.yaml"
+    module.write_text("format: rulespec/v1\n")
+    module.with_name("m.test.yaml").write_text("- name: t\n")
+    before = sorted(path.name for path in tmp_path.iterdir())
+    with pytest.raises(kit.KitError, match="already on main"):
+        kit.prepare_candidate_branch(
+            checkout,
+            kit.Candidate(
+                citation,
+                module,
+                module.with_name("m.test.yaml"),
+                model.target_path(citation),
+            ),
+            "octocat",
+        )
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
+    assert git(checkout, "branch", "--list", "contrib/*") == ""
 
 
 def test_the_worklist_has_the_runner_columns(tmp_path: Path) -> None:
@@ -2352,21 +2378,27 @@ def test_recover_takes_the_run_lock(queue: EncodeQueue, tmp_path: Path) -> None:
         lock.close()
 
 
-def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
-    origin = tmp_path / "origin.git"
+def _checkout_with_a_candidate_branch(
+    tmp_path: Path, citation: str, *, on_main: bool = False, extra: bool = False
+) -> Path:
+    """A RuleSpec checkout with the unit on branch ``cand``, or on ``main``."""
+
+    # Named like the repository: the reviewer reads the name after insteadOf.
+    origin = tmp_path / "rulespec-us.git"
     seed = tmp_path / "seed"
     seed.mkdir()
     git(seed, "init", "-q", "-b", "main")
     (seed / "README.md").write_text("x\n")
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "base")
-    citation = "us-ks/statute/79-32-296"
     target = seed / model.target_path(citation)
-    git(seed, "checkout", "-q", "-b", "cand")
+    if not on_main:
+        git(seed, "checkout", "-q", "-b", "cand")
     target.parent.mkdir(parents=True)
     target.write_text("format: rulespec/v1\n")
     target.with_name(target.name[:-5] + ".test.yaml").write_text("- name: t\n")
-    (seed / "extra.txt").write_text("not part of the unit\n")
+    if extra:
+        (seed / "extra.txt").write_text("not part of the unit\n")
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "candidate")
     git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
@@ -2375,20 +2407,48 @@ def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
     github = "https://github.com/TheAxiomFoundation/rulespec-us.git"
     git(checkout, "remote", "set-url", "origin", github)
     git(checkout, "config", f"url.{origin}.insteadOf", github)
-    cfg = make_cfg(tmp_path, rulespec_path=checkout)
-    args = kit._parser().parse_args(  # noqa: SLF001
-        [
-            "record",
-            "--branch",
-            "cand",
-            "--citation",
-            citation,
-            "--out",
-            str(tmp_path / "r.md"),
-        ]
+    return checkout
+
+
+def _record_args(citation: str, out: Path) -> argparse.Namespace:
+    return kit._parser().parse_args(  # noqa: SLF001
+        ["record", "--branch", "cand", "--citation", citation, "--out", str(out)]
     )
+
+
+def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation, extra=True)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
     with pytest.raises(kit.KitError, match="extra.txt"):
-        kit._record(cfg, args)  # noqa: SLF001
+        kit._record(cfg, _record_args(citation, tmp_path / "r.md"))  # noqa: SLF001
+    assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_record_reviews_in_a_checkout_that_the_reviewer_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    seen: list[str | None] = []
+
+    def commands(cfg, prepared, records, run_id) -> list[list[str]]:
+        root = Path(prepared["worktree"]) / "us-ks"
+        seen.append(canonical_rulespec_root_identity(root))
+        create = [sys.executable, "-c", f"raise SystemExit({0 if passes else 1})"]
+        return [create, [sys.executable, "-c", "print('block')"]]
+
+    monkeypatch.setattr(kit, "review_record_commands", commands)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    out = tmp_path / "r.md"
+    if passes:
+        assert kit._record(cfg, _record_args(citation, out)) == 0  # noqa: SLF001
+        assert out.read_text() == "block\n"
+    else:
+        with pytest.raises(kit.KitError, match="did not pass"):
+            kit._record(cfg, _record_args(citation, out))  # noqa: SLF001
+    assert seen == ["rulespec-us/us-ks"]
     assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()
 
 
