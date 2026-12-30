@@ -225,6 +225,7 @@ from axiom_encode.statute import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .companion_period_start import period_before_start, starts_after
+from .compared_limit import compared_limits
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -29255,7 +29256,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
     }:
         return []
 
-    modifier_parameters: list[str] = []
+    modifier_texts: dict[str, list[str]] = {}
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return []
@@ -29267,15 +29268,17 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         name = str(rule.get("name") or "").strip()
         if not name:
             continue
-        source_context = "\n".join(
-            [
-                *_source_field_texts(rule.get("source")),
-                *_rule_proof_source_texts(rule),
-            ]
-        )
-        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search(source_context):
-            modifier_parameters.append(name)
+        source_texts = [
+            *_source_field_texts(rule.get("source")),
+            *_rule_proof_source_texts(rule),
+        ]
+        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(source_texts)):
+            modifier_texts[name] = source_texts
 
+    # A limit that a yes/no rule compares changes no amount.
+    modifier_parameters = set(modifier_texts) - compared_limits(
+        modifier_texts, [rule for rule in rules if isinstance(rule, dict)]
+    )
     if not modifier_parameters:
         return []
 
@@ -29299,7 +29302,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
 
     issues: list[str] = []
     if not numeric_derived_formulas:
-        for parameter_name in sorted(set(modifier_parameters)):
+        for parameter_name in sorted(modifier_parameters):
             if parameter_name in deferred_source_value_symbols:
                 continue
             issues.append(
@@ -29314,7 +29317,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
             )
         return issues
 
-    for parameter_name in sorted(set(modifier_parameters)):
+    for parameter_name in sorted(modifier_parameters):
         if any(
             parameter_name in _formula_local_identifiers(formula)
             for formula in numeric_derived_formulas.values()
