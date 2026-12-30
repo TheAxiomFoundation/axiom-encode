@@ -18,11 +18,13 @@ deadline, and the rule that states it is a decision.
   not directly behind "to", "of", "than" or "from", and "issued at least 10 days
   before" (or "no later than", "sent", "given", "mailed", "filed", "after" and so on).
 * **The number has no other place** in the texts of the parameter, but for a bare
-  "within 10 days". It is read in digits and, up to ninety-nine, as a word.
+  "within 10 days". It is read in digits, also in "5-10" and "20/10", and up to
+  ninety-nine as a word.
 
 ``_ANOTHER_READING`` lists words that a text must not hold, because they can state
-another amount, a sum that the time measures ("increased by"), a wording that is struck
-or replaced, or an example. The list can only keep a finding. Every other form stays with the check.
+another amount, a sum that the time measures ("increased by", "wages earned within"), a
+wording that is struck or replaced, or an example. The list can only keep a finding.
+Every other form stays with the check.
 """
 
 from __future__ import annotations
@@ -73,13 +75,16 @@ _RULE = (
 _ANOTHER_READING = re.compile(
     # Another amount, or a sum that the number helps to measure.
     r"[$£€¢%]|\b(?:dollars?|cents?|usd|percent|per\s+cent(?:um)?|percentage|half|"
-    r"third|quarter|twice|double|times|multipl[a-z]*)\b"
+    r"third|quarter|twice|double|times|multipl[a-z]*|[a-z]+fold)\b|\d/\d"
     rf"|\b{_CHANGED}[a-z]*\s+(?:\w+\s+){{0,6}}by\b|\b(?:equal|averag|includ)[a-z]*\b"
+    r"|\b(?:tax|wage|earning|expense|cost|bill|contribution|gift|payment|overpayment|"
+    r"bonus|premium|amount|income|benefit)(?:e?s)?\s+(?:\w+\s+)?"
+    r"(?:paid|made|received|earned|incurred|lost|recovered)\s+within\b"
     # A quotation, or a wording that is replaced or no longer in force.
     r"|[\"“”‘]|``|(?:^|\s)'(?=\w)|\bsubstitut[a-z]*\b"
     r"|\b(?:rather\s+than|instead\s+of|in\s+(?:lieu|place)\s+of)\b"
     r"|\b(?:formerly|previously|no\s+longer|used\s+to|had\s+to|(?:was|were)\s+within)\b"
-    r"|\b(?:delet|repeal|rescind|rescission|strik|struck|abolish|current)[a-z]*\b"
+    r"|\b(?:delet|repeal|rescind|rescission|strik|struck|abolish|current|supersed)[a-z]*\b"
     rf"|\b(?:{_CHANGED}|remov|eliminat|suspend)[a-z]*\s+(?:the|a|any)\s+{_RULE}\b"
     rf"|\b(?:prior|previous|old|former)\s+{_RULE}\b"
     rf"|\bwithin\b[^.;]{{0,120}}\b(?:is|are|was|were|been|be)\s+{_CHANGED}[a-z]*\b"
@@ -146,8 +151,10 @@ def _written(number: str) -> str:
 
 
 def _is_a_deadline(number: str, text: str) -> bool:
-    """Whether ``number`` stands in one of the phrases, and nowhere outside them."""
+    """Whether ``number`` stands in a phrase, and nowhere else but in a bare one."""
 
+    if re.search(rf"(?<![-–/\d])\d+[-–/]{number}(?![-–/\d])", text):
+        return False
     found = False
     for match in re.finditer(_written(number), text, re.IGNORECASE):
         before = text[max(0, match.start() - 60) : match.start()]

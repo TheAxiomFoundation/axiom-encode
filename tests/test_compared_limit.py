@@ -86,6 +86,7 @@ def _is_found(*args, **kwargs):
         ("Replace the card within 7.5 hours of the report.", "7.50"),
         ("Replace the card within 1,000 working days of the report.", "1000"),
         ("Notice of a decrease is sent within 10 days before the change.", "10"),
+        ("PM 18-04-10. Increase it within 10 days of the report.", "10"),
         ("Increase within 10 days of the report. It is due within 10 days.", "10"),
         ("If aid decreases, notice is issued at least 10 days before it.", "10"),
         ("If aid decreases, notice is sent no later than 10 days after it.", "10"),
@@ -161,6 +162,19 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "This eliminates a rule to report an increase within 10 days of it.",
         "This suspends any policy to report an increase within 10 days of it.",
         "This changes the time to report an increase within 10 days of it.",
+        "The limit within 10 days of the report was increased.",
+        "The limits within 10 days of the report were increased.",
+        "The limit within 10 days of the report may be increased.",
+        "The deadline is increased to  within 10 days of the report.",
+        "Replace it within ten days of the report. Ten more are added.",
+        "Increased visits are made within 10 days oftentimes.",
+        "Increased hours are 5-10 a week; report within 10 days of the change.",
+        "Increased hours are up to 20/10; report within 10 days of the change.",
+        "The aid increases 1/2 if it is reported within 10 days of the change.",
+        "The aid increases tenfold if it is reported within 10 days of the change.",
+        "This act supersedes the increase that is due within 10 days of the change.",
+        "The increased aid is the wages earned within 10 months before the injury.",
+        "The increase is the taxes actually paid within 10 months before the claim.",
         "The words ``within 10 days of the increase'' leave the act.",
         "Substitute a new card within 10 days of the report.",
         "This extends the deadline to report an increase within 10 days of it.",
@@ -215,7 +229,7 @@ def test_a_text_with_an_amount_stays_refused(amount):
     + ["extended", "changed", "raised", "lowered"],
 )
 def test_a_number_that_measures_the_change_stays_refused(verb):
-    text = "Increase it. The aid is {} the bills paid within 10 days of the report."
+    text = "Increase it. The aid is {} the bills due within 10 days of the report."
     assert _is_found(text.format(f"{verb} by"))
     assert _is_found(text.format(f"{verb} each month by"))
     assert _is_found(text.format(f"{verb} for the whole of that month by"))
@@ -319,6 +333,10 @@ def test_a_numeric_result_keeps_the_check(result, found):
         "days_to_issuance <= limit and base == limit",
         "days_to_issuance <= limit and limit",
         "limit == days_to_issuance",
+        "days_to_issuance <= limit and base - other > total",
+        "days_to_issuance <= limit and base + other > total",
+        "days_to_issuance <= limit and base / other > total",
+        "days_to_issuance <= limit and base % other > total",
         "days_to_issuance <= limit == raised",
         "0 <= days_to_issuance <= limit",
         "base <= limit <= days_to_issuance",
@@ -455,3 +473,24 @@ def test_an_ordinal_is_the_same_number():
     ):
         assert _is_found(text.format(word, ordinal), value)
         assert not _is_found(text.format(word, "same"), value)
+
+
+def test_a_parameter_with_an_odd_name_or_version_is_no_limit():
+    parameter = {"kind": "parameter", "dtype": "Count"}
+    decision = _derived("decision", "days_to_issuance <= limit", "Judgment")
+    for name, versions, expected in (
+        ("limit", [{"formula": "10"}], {"limit"}),
+        ("limit", ["10"], set()),
+        ("limit(", [{"formula": "10"}], set()),
+        ("x|limit", [{"formula": "10"}], set()),
+        ("li.it", [{"formula": "10"}], set()),
+    ):
+        rule = {**parameter, "name": name, "versions": versions}
+        assert deadlines({name: [DAYS]}, [rule, decision]) == expected
+
+
+def test_each_text_of_a_name_is_read():
+    module = yaml.safe_load(_module("Increase it by 10 days after the report."))
+    second = yaml.safe_load(_module())["rules"][0]
+    module["rules"].insert(1, second)
+    assert find_unused_modifier_parameter_issues(yaml.safe_dump(module))

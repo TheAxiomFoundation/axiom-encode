@@ -29273,7 +29273,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
             *_rule_proof_source_texts(rule),
         ]
         if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(source_texts)):
-            modifier_texts[name] = source_texts
+            modifier_texts.setdefault(name, []).extend(source_texts)
 
     if not modifier_texts:
         return []
