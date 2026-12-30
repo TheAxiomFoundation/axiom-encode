@@ -20,11 +20,14 @@ _UNIT = (
     # assistance group, eligibility determination group, budgetary unit.
     r"|(?-i:(?:AU|EU|AG|EDG|BU)s?|SNAP\s+cases?))"
 )
+_PERSON = (
+    r"(?:members?|participants?|persons?|individuals?|clients?|recipients?"
+    r"|applicants?|child(?:ren)?|heads?)"
+)
 # "The household members", "the household's income" and "the AG size" name
 # something of the unit, not the unit.
 _OF_THE_UNIT = (
-    r"(?:members?|participants?|persons?|individuals?|clients?|recipients?"
-    r"|applicants?|heads?|size|composition|income|resources?|expenses?"
+    rf"(?:{_PERSON}|size|composition|income|resources?|expenses?"
     r"|benefits?|eligibility|case|application)"
 )
 _THE_UNIT = (
@@ -50,20 +53,20 @@ _UNIT_AND_ITS_VERB = re.compile(rf"{_THE_UNIT}{_DESCRIBED}\s+{_VERB}", re.IGNORE
 _APPLIES_TO_THE_UNIT = (
     rf"(?:(?:is|are)\s+(?:not\s+)?applied|appl(?:y|ies))\s+to\s+{_THE_UNIT}"
 )
+# "Resource standards are applied to budgetary units", not "a person who applies".
 _STANDARD_FOR_THE_UNIT = re.compile(
-    rf"[^,;:.()]{{0,120}}?\b{_APPLIES_TO_THE_UNIT}", re.IGNORECASE
+    rf"(?:(?!\b{_PERSON}\b)[^,;:.()]){{0,120}}?\b{_APPLIES_TO_THE_UNIT}", re.IGNORECASE
 )
 _UNIT_IS_CONSIDERED_ELIGIBLE = re.compile(
     rf"(?:do\s+not\s+)?(?:consider|treat)\s+{_THE_UNIT}[^.;:]{{0,320}}?\beligible\b",
     re.IGNORECASE,
 )
-_ELIGIBILITY_EXISTS = re.compile(
+_ELIGIBILITY_EXISTS_WHEN_THE_UNIT = re.compile(
     r"(?:[\w()-]+\s+){0,6}eligibility(?:\s*\([^()]*\)){0,2}\s+"
-    r"(?:exists|applies|does\s+not\s+(?:exist|apply))\s+(?:when|if|unless|for)\b",
+    r"(?:exists|applies|does\s+not\s+(?:exist|apply))\s+(?:when|if|unless)\s+"
+    rf"(?:{_THE_UNIT}\s+{_VERB}"
+    rf"|(?:all|any|one)\s+of\s+the\s+following\s+{_APPLIES_TO_THE_UNIT})",
     re.IGNORECASE,
-)
-_CONDITION_OF_THE_UNIT = re.compile(
-    rf"{_THE_UNIT}\s+{_VERB}|\b{_APPLIES_TO_THE_UNIT}", re.IGNORECASE
 )
 _CONDITION_FIRST = re.compile(
     r"(?:if|when|whenever|unless|where|because|since|although|even\s+though|after"
@@ -96,7 +99,6 @@ def states_a_result_for_the_unit(text: str) -> bool:
             return True
         if _UNIT_IS_CONSIDERED_ELIGIBLE.match(sentence):
             return True
-        exists = _ELIGIBILITY_EXISTS.match(sentence)
-        if exists and _CONDITION_OF_THE_UNIT.search(sentence, exists.end()):
+        if _ELIGIBILITY_EXISTS_WHEN_THE_UNIT.match(sentence):
             return True
     return False
