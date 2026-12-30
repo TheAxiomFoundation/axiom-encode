@@ -69,7 +69,7 @@ from axiom_encode.checks import (
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.harness import bracket_schedule_rows as brackets
-from axiom_encode.harness import reviewed_readings
+from axiom_encode.harness import clause_readings, reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -301,6 +301,12 @@ class SourceStructureBranch:
     # The printed tax schedule whose row this clause is.
     schedule: brackets.Schedule | None = dataclass_field(
         default=None, compare=False, repr=False
+    )
+    clause_part: dict[str, Any] | None = dataclass_field(
+        default=None, compare=False, repr=False
+    )
+    clause_rules: frozenset[str] = dataclass_field(
+        default=frozenset(), compare=False, repr=False
     )
 
     # The publisher's marks of a New Zealand row, on its formula clauses, and
@@ -11054,7 +11060,12 @@ def analyze_complete_source_unit(
                     source_context=source_context,
                 )
                 analysis = None
-                if brackets.schedules(source_text):
+                if clause_readings.has_split(corpus_citation_path, source_text):
+                    # One printed clause may already have a witness as a whole.
+                    analysis = read(split_clauses=False)
+                if brackets.schedules(source_text) and (
+                    analysis is None or partition_by_enforcement(analysis.issues)[0]
+                ):
                     # What the ordinary reading accepts stays accepted, also with
                     # an advisory finding: on a page with one table a formula can
                     # carry every printed number.
@@ -11306,6 +11317,7 @@ def _analyze_rulespec_payload(
     execution_evidence: SameCaseEvidence | None = None,
     local_relation_context: object | None = None,
     referral_context: Any = None,
+    split_clauses: bool = True,
 ) -> CompleteSourceUnitAnalysis:
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
@@ -11399,6 +11411,7 @@ def _analyze_rulespec_payload(
         deferred_clauses=deferred_clauses,
         imprecise_paths=imprecise_deferral_paths,
         marked_words=marked.own_words,
+        marked_branches=marked.branches,
     )
     if not (deferred_paths or imprecise_deferrals or deferred_clauses):
         imprecise_deferrals = _no_rule_foreign_deferral_issues(
@@ -11704,8 +11717,21 @@ def _analyze_rulespec_payload(
         else None,
     )
     joined_positions: set[int] = set()
+    reading_failures = []
+    clause_entries = clause_readings.bound(
+        corpus_citation_path,
+        source_text,
+        branches,
+        payload.get("rules", ()),
+        reading_failures,
+    )
+    if not split_clauses:
+        clause_entries = {
+            span: row for span, row in clause_entries.items() if len(row["parts"]) == 1
+        }
     all_formula_branches = _source_formula_branches(
         source_text,
+        clause_entries=clause_entries,
         joined_positions=joined_positions,
         printed_operations=printed_operations,
         corpus_citation_path=corpus_citation_path,
@@ -11715,6 +11741,7 @@ def _analyze_rulespec_payload(
     )
     formula_branches = _source_formula_branches(
         source_text,
+        clause_entries=clause_entries,
         printed_operations=printed_operations,
         corpus_citation_path=corpus_citation_path,
         branches=branches,
@@ -11722,11 +11749,17 @@ def _analyze_rulespec_payload(
         deferred_paths=deferred_paths,
     )
     application_heading = None
-    if publisher_spans is not None or (corpus_citation_path or "").startswith("nz/"):
+    if (
+        clause_entries
+        or publisher_spans is not None
+        or (corpus_citation_path or "").startswith("nz/")
+    ):
+        written_numbers = {}
         stray_uses = _stray_number_uses(
             named_rules,
             publisher_spans
             or PublisherSpans(corpus_citation_path, source_text, (), ()),
+            written_numbers=written_numbers if clause_entries else None,
             constants=artifact_numeric_bindings or (),
             extract_numeric_occurrences=extract_numeric_grounding_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -11750,6 +11783,13 @@ def _analyze_rulespec_payload(
             replace(
                 branch,
                 publisher_spans=publisher_spans,
+                clause_rules=clause_readings.allowed_rules(
+                    branch.clause_part,
+                    stray_uses,
+                    written_numbers,
+                    artifact_numeric_bindings or (),
+                    named_rules,
+                ),
                 rules_without_stray_numbers=rules_without_stray_numbers,
                 module_rules=named_rules,
                 rules_without_stray_readers=rules_without_stray_readers,
@@ -11944,7 +11984,6 @@ def _analyze_rulespec_payload(
     absorbed_companion_demands: list[
         tuple[SourceStructureBranch | None, tuple[str, ...] | None]
     ] = []
-    reading_failures = []
     formula_environment = {}
     if principal_rules:
         imported_parameters = _resolved_imported_parameter_rules(
@@ -14809,6 +14848,7 @@ def _deferred_coverage(
     deferred_clauses: list[SourceStructureBranch] | None = None,
     imprecise_paths: list[tuple[int, tuple[str, ...]]] | None = None,
     marked_words: Mapping[tuple[str, ...], str] | None = None,
+    marked_branches: Sequence[SourceStructureBranch] = (),
 ) -> tuple[set[tuple[str, ...]], list[str]]:
     """Return precisely deferred paths and the deferral findings.
 
@@ -14843,6 +14883,13 @@ def _deferred_coverage(
                 ]
         return set(), []
     deferral_anchors = _deferral_anchor_bases(corpus_citation_path)
+    referrals = clause_readings.referrals(
+        corpus_citation_path,
+        source_text,
+        branches,
+        marked_branches,
+        payload.get("rules", ()),
+    )
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
     uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
@@ -14971,6 +15018,16 @@ def _deferred_coverage(
             candidate_scope_text: str,
             candidate_path: tuple[str, ...],
         ) -> bool:
+            if candidate_scope_text and (targets := referrals.get(candidate_path)):
+                if "blocked_by" in record and not exact_blockers:
+                    return False
+                return clause_readings.precise(
+                    reason,
+                    corpus_citation_path,
+                    candidate_path,
+                    targets,
+                    blocker_targets if "blocked_by" in record else None,
+                )
             if "blocked_by" in record:
                 return (
                     exact_blockers
@@ -36383,6 +36440,7 @@ def _source_formula_branches(
     deferred_paths: set[tuple[str, ...]],
     printed_operations: _PrintedOperationContext | None = None,
     joined_positions: set[int] | None = None,
+    clause_entries: dict | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Return every explicit computation clause with its structural owner."""
 
@@ -36659,6 +36717,14 @@ def _source_formula_branches(
             obligations=obligations,
             deferred_intervals=deferred_intervals,
             worksheet_labels=worksheet_labels,
+        )
+    if clause_entries is None:
+        clause_entries = clause_readings.bound(
+            corpus_citation_path, source_text, branches
+        )
+    if clause_entries:
+        return tuple(
+            clause_readings.apply(obligations, clause_entries, joined_positions)
         )
     return tuple(obligations)
 
@@ -39709,6 +39775,30 @@ def _formula_clause_readings(
     """
 
     yield branch, operation_kinds
+    yield from _marked_clause_readings(
+        branch,
+        operation_kinds,
+        path=path,
+        rule_name=rule_name,
+        formula=formula,
+        environment=environment,
+        source_text=source_text,
+        rule_text=rule_text,
+    )
+    yield from clause_readings.reading(branch, rule_name, formula, environment)
+
+
+def _marked_clause_readings(
+    branch,
+    operation_kinds,
+    *,
+    path,
+    rule_name,
+    formula,
+    environment,
+    source_text,
+    rule_text,
+):
     marks = branch.publisher_spans
     shape = None
     if rule_text is not None and path.startswith("nz/"):
@@ -39862,6 +39952,7 @@ def _stray_number_uses(
     constants: Iterable[tuple[str, float]],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     numeric_value_is_grounded: NumericGroundingPredicate,
+    written_numbers: dict[str, set[float]] | None = None,
 ) -> tuple[frozenset[str], frozenset[str], dict[str, set[str]]]:
     """The rules, the names that hold a stray number, and what each rule reads.
 
@@ -39930,9 +40021,12 @@ def _stray_number_uses(
             if isinstance(version, Mapping):
                 parts += [version.get("formula"), version.get("values")]
         text = "\n".join(written(parts))
-        if stray & {
+        values = {
             float(number.replace("_", "")) for number in _WRITTEN_NUMBER.findall(text)
-        }:
+        }
+        if written_numbers is not None:
+            written_numbers[name] = values
+        if stray & values:
             using.add(name)
         relation = rule.get("derived_relation")
         links = [relation, rule.get("entity"), rule.get("source_relation")]
@@ -41718,7 +41812,7 @@ def _formula_execution_matches_source_branch(
             )
         ),
         raw_text=operation_text,
-        source_text=source_text or operation_text,
+        source_text=clause_readings.shape_source(branch, source_text or operation_text),
     ):
         return False
     artifact_operations = _formula_ast_operation_kinds(

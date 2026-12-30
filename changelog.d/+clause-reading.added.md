@@ -1,0 +1,1 @@
+Complete-source validation can use a reviewed reading of an exact clause to distinguish references from calculations, separate calculations that belong to different rules, and check a formula without treating labels or hyphens as arithmetic.

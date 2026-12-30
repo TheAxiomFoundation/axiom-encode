@@ -533,6 +533,63 @@ decision of its own. For that decision the author first works out, for the provi
 files that take another amount and files that use the result in another way, with the
 numbers that tell each of them from the right file.
 
+## How to read a formula clause
+
+Use `clause_reading` when the check takes a reference for a calculation, reads
+a label as an operand, or puts separate definitions into one formula. Get the
+words and their place with
+`uv run python scripts/reviewed_reading_digest.py SOURCE.txt --clauses --citation-path PATH`.
+Copy the whole JSON line for the clause, including its punctuation, internal
+line breaks and any label it holds. Supply the same citation path and the
+usual review fields. Use `parts` in place of `operand_words`.
+
+A part begins at `at` and runs up to the next part or the end of the clause.
+Start at zero, go in order and give each part some words. Split only where the
+words belong to separate rules. Every `at`, even inside a later part, counts
+characters from the start of the clause. Each `print` gives exactly the signs
+or words there, within that part. No two of these places overlap.
+
+* For `states` set to `no_computation`, leave `not_operands`, `not_operations`
+  and `operations` empty. List in `points_to` the citation paths of provisions
+  these words only point to, if any. Leave out this unit and everything below
+  it. A reference to a formula in another section can be such a part. The
+  words ask for no calculation. If a rule quotes only this part and calculates,
+  the whole entry stands aside. A rule adding up several items can quote this
+  part together with other items.
+* For `a_computation`, leave `points_to` empty. Give each operation in
+  `operations` with its `at`, `print` and `kind`. Use `add`, `subtract`,
+  `multiply` or `divide` where the check can compare the operation. Use
+  `by_review` for a step such as taking a maximum. For each such step add a
+  separate question quoting its full `print` to `reviewer_must_verify`.
+  A computation needs at least one operation.
+* In `not_operations` give the `at` and `print` of signs or words with another
+  meaning, such as the hyphens in “end-of-year”. In `not_operands` give the
+  same fields for a whole number, in digits or words, and say why in
+  `because`. A `label`, `reference` or `name` states no value. Its number
+  cannot be a constant of the rule showing the calculation, of a rule it
+  reads or of a rule that reads it, even through other rules. A `condition`,
+  `period` or `precision` states a value used elsewhere. A rule of the file
+  must print that value in a formula or a value.
+
+Include the questions from `clause_readings.questions(row)` word for word.
+The reviewer checks whether the file claims a calculation for words that
+state none, whether the rule performs each operation in the order the law
+gives, and whether the parts belong to different rules.
+
+The entry applies only where the formula check asks for the exact clause.
+It leaves a calculation shared with a lead-in alone. The check tries the
+printed calculation first. In the reviewed reading it blanks the two lists
+of exceptions before comparing the printed expression. The operation words
+and kinds it detects must be accounted for and the divisors must hold.
+Other demands, including numeric recall and cases for conditions, still apply.
+
+When the whole deferred provision is one such clause stating no computation,
+its reason can cite the provision in full and name a path in `points_to` as
+the missing dependency. For another section of the same Act the reason can
+also use “section 111 of this Act”. For example, the Student Loan Scheme Act
+reason can read “nz/statute/act/public/2011/0062/section/191(3) cannot be
+encoded until section 111(2) of this Act is encoded.”
+
 ## Readings that need no entry
 
 `src/axiom_encode/harness/proven_readings.py` holds the few words that have one
