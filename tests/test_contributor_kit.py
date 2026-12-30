@@ -2611,6 +2611,9 @@ def _checkout_with_a_candidate_branch(
     github = "https://github.com/TheAxiomFoundation/rulespec-us.git"
     git(checkout, "remote", "set-url", "origin", github)
     git(checkout, "config", f"url.{origin}.insteadOf", github)
+    # The kit commits with the contributor's own git identity; CI has none.
+    git(checkout, "config", "user.name", "t")
+    git(checkout, "config", "user.email", "t@example.invalid")
     return checkout
 
 
