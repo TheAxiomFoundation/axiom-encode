@@ -103,6 +103,43 @@ def test_a_number_that_can_be_the_rules_keeps_its_demand(source, kept):
     assert kept in _demand(source)
 
 
+@pytest.mark.parametrize(
+    ("example", "kept"),
+    [
+        ("Example: The child receives $600.", []),
+        (
+            "Example: The child receives $600. The standard deduction is $300 for "
+            "each unit.",
+            [300.0],
+        ),
+        (
+            "Example: The unit pays rent $600 The shelter cap is $300 for all units.",
+            [300.0, 600.0],
+        ),
+        (
+            "Example: The unit pays $40. If the unit reports within 10 days, allow $45.",
+            [10.0, 45.0],
+        ),
+        ("Example: A fee of $600 Exception: a limit of $300", [300.0, 600.0]),
+        ("Example: The unit pays $300/month.", []),
+        ("Example: The members pay $50 each.", [50.0]),
+        ("Example: The unit deducts up to $198.", [198.0]),
+        ("Example: The worker earns $7.25 at a job.", []),
+        ("Example: Use the 3-month base period for the unit.", [3.0]),
+        ("Example: 3 persons share the cost.", [3.0]),
+        ("EXAMPLE: The member is age 60 and pays $40.", [60.0]),
+        ("For example, 3 persons share the $40 cost.", [3.0, 40.0]),
+        (
+            "Example: A child receives $600.\n\nThe maximum allotment for the unit is "
+            "$535.",
+            [535.0],
+        ),
+    ],
+)
+def test_the_acceptance_cases_of_the_page_roles_keep_the_rules_numbers(example, kept):
+    assert _demand(RULE + example) == kept
+
+
 def test_the_rule_is_registered_and_reads_only_units_of_the_united_states():
     source = RULE + "Example: Ms. C reports rent of $175."
     assert set(forms.WORKED_EXAMPLE_RULES) <= set(labels.STRUCTURAL_LABEL_RULES)
