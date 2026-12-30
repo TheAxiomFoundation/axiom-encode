@@ -2432,13 +2432,13 @@
     {
       "category": "rulespec:undeclared-input",
       "cause": "encoder_output",
-      "fix": "Give the input one name, spelled the same in the `inputs` list, in each formula and in each companion case. Add an input that has no entry.",
+      "fix": "Give the input one name, spelled the same in the `inputs` list, in each formula, in each `indexed_by` and in each companion case. Remove an entry in another spelling with an item containing only name: <old spelling> and repair_remove: true. Add an entry for an input that has none. If the name is no input, correct the formula or the `indexed_by` that has it.",
       "gate": "ci",
       "id": "rulespec:undeclared-input",
-      "requires": "A module with an `inputs` list declares each input that its own rules read, under the name that they read.",
+      "requires": "A module with an `inputs` list declares each input that its own formulas and table indexes read, under the name that they read.",
       "severity": "important",
       "site": "axiom_encode/harness/declared_inputs.py:find_declared_input_issues",
-      "title": "A rule reads an input that the module does not declare",
+      "title": "Compiled input is not declared",
       "why": "The compiler makes an input from any name that it does not know, so a request built from the declarations leaves this input out."
     },
     {

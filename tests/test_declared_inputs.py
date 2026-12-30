@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
-from axiom_encode.harness.declared_inputs import find_declared_input_issues
+from axiom_encode.harness.declared_inputs import (
+    UNDECLARED_INPUT,
+    UNREAD_INPUT,
+    find_declared_input_issues,
+)
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from tests.release_object_fixtures import bind_test_corpus_release
 
@@ -73,7 +78,9 @@ def test_a_module_that_declares_what_it_reads_has_no_finding():
 def test_one_input_in_two_spellings_gives_one_finding_with_both(declared):
     (issue,) = _found(_module("age", declared), _compiled("age", READ))
 
-    assert issue.startswith(f"[rulespec:undeclared-input] A rule reads `{READ}`, ")
+    assert issue.startswith(
+        f"[rulespec:undeclared-input] A formula or an `indexed_by` reads `{READ}`, "
+    )
     assert f" It declares `{declared}`. Give the input one name" in issue
 
 
@@ -83,6 +90,13 @@ def test_a_name_that_no_rule_can_read_is_unread():
     assert issue.startswith(f"{UNREAD}`sf pss_member`. ")
 
 
+def test_two_names_with_other_digits_are_two_inputs():
+    undeclared, unread = _found(_module("age_18"), _compiled("age_60"))
+
+    assert "reads `age_60`" in undeclared and "It declares" not in undeclared
+    assert unread.startswith(f"{UNREAD}`age_18`. ")
+
+
 def test_unread_and_undeclared_names_are_told_apart():
     undeclared, unread = _found(_module("b", "a", "age"), _compiled("age", "income"))
 
@@ -90,11 +104,19 @@ def test_unread_and_undeclared_names_are_told_apart():
     assert unread.startswith(f"{UNREAD}`a`, `b`. ")
 
 
-def test_a_table_index_that_a_rule_computes_needs_no_declaration():
-    compiled = _compiled("age", "age_band")
+@pytest.mark.parametrize("index", ["age_band", ["size", "age_band"]])
+@pytest.mark.parametrize("kind", ["derived", "parameters"])
+def test_a_table_index_that_a_rule_computes_needs_no_declaration(index, kind):
+    content = _module("age", "size", rules=("age_band", "cap"))
+    table = yaml.safe_load(content)
+    table["rules"][1]["indexed_by"] = index
+    compiled = _compiled("age", "size", "age_band")
+    computed = {**compiled, "program": {kind: [{"name": "age_band"}]}}
 
-    assert _found(_module("age", rules=("age_band", "cap")), compiled) == []
-    assert len(_found(_module("age", rules=("cap",)), compiled)) == 1
+    assert _found(yaml.safe_dump(table), computed) == []
+    # No compiled rule has the name, or no table has the index.
+    assert len(_found(yaml.safe_dump(table), compiled)) == 1
+    assert len(_found(content, computed)) == 1
 
 
 def test_inputs_of_an_imported_module_are_not_inputs_of_this_module():
@@ -115,18 +137,12 @@ def test_the_findings_are_in_the_order_of_the_names():
     declared, slots = [f"b_a_{n}" for n in "hdgbface"], list("hdgbface")
 
     found = _found(_module(*declared), _compiled(*slots))
-    assert [issue.split("`")[1] for issue in found[:-1]] == sorted(slots)
+    assert [issue.split("`")[3] for issue in found[:-1]] == sorted(slots)
     assert found[-1].startswith(f"{UNREAD}`b_a_a`, `b_a_b`, `b_a_c`, ")
 
     spellings = ["a__g_e", "a_g_e", "A_ge", "ag e", "ag_e", "a ge", "Age", "AGE"]
     (issue,) = _found(_module(*spellings), _compiled("age"))
-    assert issue.split("`")[5:-2:2] == sorted(spellings)
-
-
-def test_a_mapping_from_name_to_entry_declares_its_names():
-    content = "format: rulespec/v1\ninputs:\n  age: {entity: Person}\nrules: []\n"
-
-    assert _found(content, _compiled("age")) == []
+    assert re.findall(r"`([^`]*)`", issue.split(". Give")[0])[3:] == sorted(spellings)
 
 
 @pytest.mark.parametrize("value", ["age", "5"])
@@ -159,22 +175,11 @@ def test_a_compiled_module_without_a_catalog_is_refused(compiled):
     assert "has no usable input catalog" in issue
 
 
-def test_a_path_that_is_not_ascii_is_compared_like_any_other():
-    # On main as us/statutes/42/1437c\u20131.yaml: git prints this path in quotes.
-    prefix = "us:statutes/42/1437c\u20131#input."
-
-    assert _found(_module("age"), _compiled("age", prefix=prefix), prefix) == []
-    (issue,) = _found(_module("age"), _compiled("ages", prefix=prefix), prefix)[:1]
-    assert "reads `ages`" in issue
+PATH = "statutes/7/2015/f.yaml"
+IMPORTED = "statutes/7/2014/a.yaml"
 
 
-def _pipeline_findings(
-    tmp_path: Path, relative: str, *, new: bool, compiles: bool = True
-) -> list[str]:
-    root = tmp_path / "rulespec-us" / "us"
-    rules_file = root / relative
-    rules_file.parent.mkdir(parents=True)
-    rules_file.write_text(_module("non citizen"))
+def _pipeline(tmp_path: Path, *, new: bool, engine: Path) -> ValidatorPipeline:
     corpus = tmp_path / "axiom-corpus"
     provisions = corpus / "data/corpus/provisions/us/statute/v1.jsonl"
     provisions.parent.mkdir(parents=True)
@@ -195,9 +200,9 @@ def _pipeline_findings(
         )
         + "\n"
     )
-    pipeline = ValidatorPipeline(
-        policy_repo_path=root,
-        axiom_rules_path=tmp_path / "axiom-rules-engine",
+    return ValidatorPipeline(
+        policy_repo_path=tmp_path / "rulespec-us" / "us",
+        axiom_rules_path=engine,
         enable_oracles=False,
         enforce_repository_layout=False,
         require_complete_source_unit=new,
@@ -206,38 +211,147 @@ def _pipeline_findings(
             corpus, "test-release", [("us", "statute", "v1")]
         ),
     )
-    prefix = f"us:{relative.removesuffix('.yaml')}#input."
-    program = {
-        "program": {"parameters": [], "derived": [], "relations": []},
-        **_compiled("noncitizen", prefix=prefix),
-    }
-    pipeline._compile_rulespec_to_artifact = lambda *_: (  # type: ignore[method-assign]
-        subprocess.CompletedProcess(
-            ["axiom-rules-engine"], 0 if compiles else 1, "", ""
-        ),
-        program if compiles else None,
-    )
+
+
+def _input_findings(pipeline: ValidatorPipeline, modules: dict[str, str]) -> list:
+    """Store the modules and return the findings of the first one."""
+
+    files = [Path(pipeline.policy_repo_path) / path for path in modules]
+    for file, content in zip(files, modules.values(), strict=True):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content)
     return [
-        str(issue)
-        for issue in pipeline._run_ci(rules_file).issues
-        if "-input] " in str(issue)
+        issue for issue in pipeline._run_ci(files[0]).issues if "-input] " in str(issue)
     ]
 
 
-@pytest.mark.parametrize(
-    "relative", ["statutes/7/2015/f.yaml", "statutes/42/1437c\u20131.yaml"]
-)
-def test_the_validation_of_a_new_module_compares_the_two(tmp_path, relative):
-    (issue,) = _pipeline_findings(tmp_path, relative, new=True)
-
-    assert "reads `noncitizen`" in issue and "It declares `non citizen`." in issue
-
-
-def test_the_validation_of_a_landed_module_does_not(tmp_path):
-    assert _pipeline_findings(tmp_path, "statutes/7/2015/f.yaml", new=False) == []
+def _compiles_to(pipeline: ValidatorPipeline, payload: dict | None) -> None:
+    done = subprocess.CompletedProcess([], 1 if payload is None else 0, "", "")
+    pipeline._compile_rulespec_to_artifact = lambda *_: (  # type: ignore[method-assign]
+        done,
+        payload,
+    )
 
 
 def test_a_module_that_does_not_compile_gets_the_compile_finding_only(tmp_path):
-    path = "statutes/7/2015/f.yaml"
+    pipeline = _pipeline(tmp_path, new=True, engine=tmp_path / "no-engine")
+    _compiles_to(pipeline, None)
 
-    assert _pipeline_findings(tmp_path, path, new=True, compiles=False) == []
+    assert _input_findings(pipeline, {PATH: _module("age")}) == []
+
+
+def test_only_a_new_module_is_compared(tmp_path):
+    program = {"program": {"parameters": [], "derived": [], "relations": []}}
+    compiled = {**program, **_compiled("noncitizen")}
+
+    for new, count in ((True, 1), (False, 0)):
+        pipeline = _pipeline(tmp_path / str(new), new=new, engine=tmp_path)
+        _compiles_to(pipeline, compiled)
+        assert len(_input_findings(pipeline, {PATH: _module("non citizen")})) == count
+
+
+def _rule(name: str, formula: str, dtype: str = "Judgment") -> dict:
+    version = {"effective_from": "2024-01-01", "formula": formula}
+    frame = {"entity": "Household", "dtype": dtype, "period": "Month"}
+    return {"name": name, "kind": "derived", **frame, "versions": [version]}
+
+
+def _table(name: str, index: str) -> dict:
+    version = {"effective_from": "2024-01-01", "values": {1: 10, 2: 20}}
+    frame = {"kind": "parameter", "dtype": "Integer", "indexed_by": index}
+    return {"name": name, **frame, "versions": [version]}
+
+
+def _source(inputs: list[str], *rules: dict, imports: tuple[str, ...] = ()) -> str:
+    frame = {"entity": "Household", "dtype": "Integer", "period": "Month"}
+    verification = {"corpus_citation_path": "us/statute/7/2015/f"}
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {"source_verification": verification},
+            "imports": list(imports),
+            "inputs": [{"name": name, **frame} for name in inputs],
+            "rules": list(rules),
+        },
+        sort_keys=False,
+    )
+
+
+MEMBERS = {
+    "name": "member_of_household",
+    "kind": "data_relation",
+    "data_relation": {"arity": 2, "arguments": ["Person", "Household"]},
+}
+BAND = _source(["age"], _rule("band", "age", "Integer"))
+CAP = [_table("cap", "band"), _rule("amount", "cap[band]", "Integer")]
+
+
+@pytest.mark.parametrize(
+    ("content", "undeclared", "declared_as"),
+    [
+        (_source(["age"], _rule("old", "age > 60")), None, []),
+        (_source(["Age"], _rule("old", "age > 60")), "age", ["Age"]),
+        (_source(["age"], _rule("old", "age > limit")), "limit", []),
+        # A table index: an imported rule or a local rule computes it, or nothing.
+        (_source([], *CAP, imports=("us:statutes/7/2014/a#band",)), None, []),
+        (_source(["age"], _rule("band", "age", "Integer"), *CAP), None, []),
+        (_source([], *CAP), "band", []),
+        # The name of a relation is no value: the formula reads an input.
+        (
+            _source(["age"], MEMBERS, _rule("old", "age > 1 and member_of_household")),
+            "member_of_household",
+            [],
+        ),
+    ],
+    ids=[
+        "declared",
+        "another spelling",
+        "no entry",
+        "index from an import",
+        "index of a local rule",
+        "index that nothing computes",
+        "name of a relation",
+    ],
+)
+def test_the_real_engine_and_the_check_agree(
+    real_engine, tmp_path, content, undeclared, declared_as
+):
+    pipeline = _pipeline(tmp_path, new=True, engine=real_engine.root)
+
+    found = _input_findings(pipeline, {PATH: content, IMPORTED: BAND})
+
+    assert [(issue.check, issue.found) for issue in found] == (
+        [(UNDECLARED_INPUT.id, json.dumps(declared_as) if declared_as else "no entry")]
+        if undeclared
+        else []
+    )
+    for issue in found:
+        assert issue.expected == f"an `inputs` entry with the name `{undeclared}`"
+        assert issue.subject.module == "us/statutes/7/2015/f.yaml"
+
+
+def test_the_real_engine_names_a_declared_input_that_nothing_reads(
+    real_engine, tmp_path
+):
+    pipeline = _pipeline(tmp_path, new=True, engine=real_engine.root)
+    content = _source(["age", "sf pss"], _rule("old", "age > 60"))
+
+    (issue,) = _input_findings(pipeline, {PATH: content})
+
+    assert (issue.check, issue.found) == (UNREAD_INPUT.id, '["sf pss"]')
+
+
+def test_a_path_that_the_engine_does_not_take_gives_no_input_finding(
+    real_engine, tmp_path
+):
+    # On main as us/statutes/42/1437c\u20131.yaml: git prints this path in quotes.
+    pipeline = _pipeline(tmp_path, new=True, engine=real_engine.root)
+    path = "statutes/42/1437c\u20131.yaml"
+
+    assert (
+        _input_findings(pipeline, {path: _source(["Age"], _rule("old", "age"))}) == []
+    )
+    assert any(
+        "compile failed" in str(issue)
+        for issue in pipeline._run_ci(Path(pipeline.policy_repo_path) / path).issues
+    )
