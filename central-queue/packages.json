@@ -65,12 +65,16 @@
   {
    "added_at": "2026-12-30T20:09:05Z",
    "added_by": "PavelMakarchuk",
+   "assigned_to": "hua7450",
    "id": "snap-us-in",
    "jurisdiction": "us-in",
    "note": "",
+   "one_attempt": true,
    "program": "snap",
    "rank": 5,
    "status": "active",
+   "status_at": "2026-12-30T20:09:12Z",
+   "status_by": "PavelMakarchuk",
    "unblock": ""
   }
  ],
