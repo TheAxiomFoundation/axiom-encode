@@ -1,0 +1,2773 @@
+{
+ "jurisdiction": "us-la",
+ "list": "holds",
+ "part": 0,
+ "rows": [
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/form/individual-income-tax/2026/it-540es-instructions/document-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-0220-fitap-eligibility-requirement-non-citizen-status-398657/page-9",
+   "class": "start-basis-wait",
+   "source": "signing-start-basis-wait"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-0220-snap-eligibility-requirement-non-citizen-status-398700/page-6",
+   "class": "start-basis-wait",
+   "source": "signing-start-basis-wait"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-0820-fitap-required-verification-397012/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1020-snap-whose-resources-are-considered-398825--edition-2026-10/b-1022-po",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1020-snap-whose-resources-are-considered-398825--edition-2026-10/b-1022-pr",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1030-snap-resource-limits-398860--edition-2026-10/document-1",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1040-snap-types-of-resources-398828/page-1",
+   "class": "source-stale:state-text-behind-federal-change",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1040-snap-types-of-resources-398828/page-1",
+   "class": "state-text-behind-federal-change",
+   "source": "signing-source-currency"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1480-snap-snap-employment-training-398652/page-3",
+   "class": "excluded:procedure",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-640-snap-income-limits-399187--edition-2026-10/gross-income-eligibility-standard",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-640-snap-income-limits-399187--edition-2026-10/net-income-eligibility-standard",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-653-1-po",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-653-2-po",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-653-po",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-653-pr",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-6-po",
+   "class": "text-conflict:old-amount-left-in-a-new-edition",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-po",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-pr",
+   "class": "text-conflict:old-amount-left-in-a-new-edition",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-656-pr",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-657-pr",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/manual/dcfs/economic-independence/c-0920-snap-benefit-amount-398707--edition-2026-10/document-1",
+   "class": "reference-number-wait:number-only-points-to-something",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-14-0002-mc1/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-14-0003-mc2/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-14-0004-mc3/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-18-0008/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0013/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0022/factsheet/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0022/factsheet/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0022/factsheet/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-19-0022/factsheet/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-20-0008/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-100",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-101",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-102",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-103",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-104",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-105",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-106",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-107",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-108",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-109",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-110",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-111",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-112",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-113",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-114",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-115",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-116",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-117",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-118",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-119",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-120",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-121",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-122",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-123",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-125",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-126",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-127",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-128",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-129",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-130",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-135",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-136",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-141",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-142",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-143",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-64",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-67",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-71",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-72",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-74",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-76",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-77",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-78",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-94",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-96",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-97",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-98",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0001/approval-package/page-99",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0010/approval-package/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-22-0010/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-23-0042/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0003/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0003/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0003/approval-package/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0003/approval-package/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0003/approval-package/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0003/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0005-a/approval-package/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0015-and-la-25-0015-a/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/chip-state-plan/spa/la-25-0015-and-la-25-0015-a/approval-package/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-13-56/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-14-15/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-15-0010/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-15-0010/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-15-0016/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-16-0010/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-16-0010/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-16-0010/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-16-0010/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-16-0010/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-18-0027/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-18-0027/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-18-0027/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-18-0027/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-18-0027/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-19-0023/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-21-0010/approval-document/page-3",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-21-0010/approval-document/page-4",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-21-0010/approval-document/page-5",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-21-0010/approval-document/page-6",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0002/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0004/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0004/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0004/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0004/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0004/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0028/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0028/approval-document/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0028/approval-document/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0028/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-23-0028/approval-document/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/cms/medicaid-state-plan/spa/la-25-0004/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-100",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-101",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-102",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-103",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-104",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-114",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-72",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-73",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-74",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-75",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-76",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-77",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-78",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-79",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-80",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-81",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-82",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-83",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-84",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-85",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-86",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-87",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-88",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-89",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-90",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-91",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-92",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-93",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-94",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-95",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-96",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-97",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-98",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/policy/snap-et-state-plan/ffy2026/page-99",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-la/statute/legislature/viewdocument-1331562/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
