@@ -394,9 +394,9 @@ def _binding_context(
     statuses: Sequence[tuple[Path, str]],
 ) -> str:
     remediation = (
-        f"run `{' '.join(ENGINE_RELEASE_BUILD_COMMAND)}` in {engine_checkout}, "
-        f"or `axiom-encode engine-bind --axiom-rules-engine-path "
-        f"{engine_checkout} --pin {pin.sha}`"
+        f"run `axiom-encode engine-bind --axiom-rules-engine-path "
+        f"{engine_checkout} --pin {pin.sha}` where `cargo` is available "
+        "(a plain `cargo build` writes no receipt)"
     )
     return (
         f"; pin {pin.sha} declared by {pin.source}; "

@@ -415,7 +415,7 @@ class Probe:
     # is shallow, the merge of the signing version's bump on origin/main, and
     # whether HEAD contains it. None: not read, which preflight refuses.
     checkout: dict[str, Any] | None = None
-    # Why an encode would refuse the engine checkout (:func:`engine_error`);
+    # Why the runner or an encode would refuse the engine (:func:`engine_error`);
     # None: its binary is bound. The default refuses: not checked.
     engine_error: Callable[[], str | None] = lambda: "it was not checked"
     # Opens the pinned corpus release as an encode does
@@ -466,7 +466,9 @@ class Probe:
             declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
             main_fetched=main_fetched,
             checkout=checkout_state(REPO_ROOT, signing_version),
-            engine_error=lambda: engine_error(cfg.engine_path, cfg.engine_ref),
+            engine_error=lambda: engine_error(
+                cfg.engine_path, cfg.engine_ref, cfg.rulespec_path
+            ),
             open_corpus=lambda: corpus_release_state(
                 cfg.corpus_path, cfg.rulespec_path
             ),
@@ -702,29 +704,44 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
     return state
 
 
-def engine_error(engine_path: Path, engine_ref: str) -> str | None:
-    """Why an encode would refuse this engine checkout, or None.
+def engine_error(engine_path: Path, engine_ref: str, rulespec_path: Path) -> str | None:
+    """Why the runner or an encode would refuse this engine checkout, or None.
 
-    The encode's own check, without its build: the checkout is at
-    ``engine_ref`` and a binary in it has a receipt for that commit. An encode
-    builds a binary that has none, but the runner's environment has no
-    ``cargo``, so every encode would stop before the model call. A plain
-    ``cargo build`` writes no receipt; ``engine-bind`` does.
+    The encode's own checks, without its build: no part of the path is a
+    symlink, the checkout is at ``engine_ref``, and a binary in it has a
+    receipt for that commit. An encode builds a binary that has none, but the
+    runner's environment has no ``cargo``, so every encode would stop before
+    the model call. The runner also needs the release binary, and refuses an
+    ``engine_ref`` that is not the engine that ``rulespec_path`` pins.
     """
 
     from axiom_encode.engine_binding import (
+        ENGINE_BINARY_NAME,
         EnginePin,
+        load_workflow_engine_pin,
         require_engine_ref_sha,
         resolve_pinned_engine_binary,
     )
+    from axiom_encode.signing_cli import resolve_explicit_existing_directory
 
     try:
         ref = require_engine_ref_sha(engine_ref, description="engine_ref")
-        head = _git_out(engine_path, "rev-parse", "HEAD")
+        engine = resolve_explicit_existing_directory(
+            engine_path, label="Axiom rules engine"
+        )
+        pinned = load_workflow_engine_pin(rulespec_path)
+        if pinned is not None and pinned.sha != ref:
+            return f"rulespec-us pins the engine {pinned.sha}, engine_ref is {ref}"
+        head = _git_out(engine, "rev-parse", "HEAD")
+        if head is None:
+            return "git cannot read a commit there"
         if head != ref:
             return f"the checkout is at {head}, not at engine_ref {ref}"
         pin = EnginePin(sha=ref, source=Path("<contributor-config>"))
-        resolve_pinned_engine_binary(engine_path, pin, allow_build=False)
+        resolve_pinned_engine_binary(engine, pin, allow_build=False)
+        release = engine / "target" / "release" / ENGINE_BINARY_NAME
+        if not release.is_file():
+            return f"the runner needs the release binary {release}"
     except (ValueError, OSError) as exc:
         return str(exc)
     return None
@@ -978,12 +995,11 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
         report["engine_error"] = error = probe.engine_error()
         if error:
             problems.append(
-                f"an encode would refuse the rules engine in {cfg.engine_path}, so "
-                "every unit would stop. Check it out at engine_ref, then run "
-                "`uv run axiom-encode engine-bind --axiom-rules-engine-path "
-                f"{cfg.engine_path} --pin {cfg.engine_ref}` in a shell that has "
-                "`cargo` (`cargo build` alone writes no receipt). Reason: "
-                f"{error}"
+                f"no unit can be encoded with the rules engine in {cfg.engine_path}: "
+                f"{error}. It must be a clean checkout, without a symlink in its "
+                "path, at the engine that rulespec-us pins, bound with "
+                "`axiom-encode engine-bind` "
+                "(docs/contributor-encode-queue.md, setup step 2)"
             )
     for label, path in (("results_root", cfg.results_root),):
         if _inside_git(path):

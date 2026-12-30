@@ -585,16 +585,44 @@ def engine_checkout(tmp_path: Path) -> tuple[Path, str, Path]:
 
 def test_the_engine_needs_a_receipt_for_its_ref(tmp_path: Path) -> None:
     engine, ref, binary = engine_checkout(tmp_path)
-    assert "no receipt" in kit.engine_error(engine, ref)
+    assert "no receipt" in kit.engine_error(engine, ref, tmp_path)
 
     write_engine_binding_receipt(binary, ref, "release")
-    assert kit.engine_error(engine, ref) is None
+    assert kit.engine_error(engine, ref, tmp_path) is None
+    assert "40-hex" in kit.engine_error(engine, "main", tmp_path)
 
-    assert "not at engine_ref" in kit.engine_error(engine, "f" * 40)
-    assert "40-hex" in kit.engine_error(engine, "main")
+    git(engine, "commit", "-q", "--allow-empty", "-m", "moved")
+    assert "not at engine_ref" in kit.engine_error(engine, ref, tmp_path)
+    git(engine, "checkout", "-q", "--detach", ref)
 
     binary.write_bytes(b"another build")
-    assert "do not match the receipt" in kit.engine_error(engine, ref)
+    assert "do not match the receipt" in kit.engine_error(engine, ref, tmp_path)
+
+
+def test_the_engine_check_refuses_what_the_encode_and_the_runner_refuse(
+    tmp_path: Path,
+) -> None:
+    engine, ref, binary = engine_checkout(tmp_path)
+    write_engine_binding_receipt(binary, ref, "release")
+
+    (tmp_path / "leaf").symlink_to(engine)
+    (tmp_path / "parent").symlink_to(tmp_path)
+    for path in (tmp_path / "leaf", tmp_path / "parent" / engine.name):
+        assert "symlink" in kit.engine_error(path, ref, tmp_path)
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert "git cannot read" in kit.engine_error(plain, ref, tmp_path)
+
+    pins = tmp_path / "rules" / ".axiom" / "workflow-toolchain.toml"
+    pins.parent.mkdir(parents=True)
+    for pinned, refused in ((ref, False), ("f" * 40, True)):
+        pins.write_text(f'[workflow_toolchain]\naxiom_rules_engine_ref = "{pinned}"\n')
+        error = kit.engine_error(engine, ref, tmp_path / "rules")
+        assert (error is not None and "rulespec-us pins" in error) is refused
+
+    binary.parent.rename(engine / "target" / "debug")
+    assert "release binary" in kit.engine_error(engine, ref, tmp_path)
 
 
 def test_the_engine_check_never_builds(
@@ -606,7 +634,9 @@ def test_the_engine_check_never_builds(
 
     monkeypatch.setattr(engine_binding, "_build_pinned_release_binary", never)
     engine, ref, _ = engine_checkout(tmp_path)
-    assert "building is disabled" in kit.engine_error(engine, ref)
+    error = kit.engine_error(engine, ref, tmp_path)
+    assert "building is disabled" in error
+    assert error.count("engine-bind") == 1 and "run `cargo build" not in error
 
 
 def test_preflight_refuses_an_engine_that_an_encode_refuses(tmp_path: Path) -> None:
@@ -616,8 +646,8 @@ def test_preflight_refuses_an_engine_that_an_encode_refuses(tmp_path: Path) -> N
     cfg = make_cfg(tmp_path)
     ready = probe(engine_error=lambda: "no receipt", open_corpus=never)
     (problem,), report = kit.preflight(cfg, ready)
-    assert "engine-bind" in problem and problem.endswith("Reason: no receipt")
-    assert f"{cfg.engine_path} --pin {cfg.engine_ref}" in problem
+    assert f"the rules engine in {cfg.engine_path}: no receipt" in problem
+    assert "engine-bind" in problem
     assert report["engine_error"] == "no receipt"
 
     ready.engine_error = kit.Probe.engine_error  # the field's default
@@ -687,7 +717,7 @@ def test_the_live_probe_checks_the_configured_engine(
     monkeypatch.setattr(kit, "_gh_login", lambda: None)
     cfg = make_cfg(tmp_path)
     found = kit.Probe.live(cfg).engine_error()
-    assert found == repr((cfg.engine_path, cfg.engine_ref))
+    assert found == repr((cfg.engine_path, cfg.engine_ref, cfg.rulespec_path))
 
 
 def test_the_live_probe_opens_the_configured_checkouts(

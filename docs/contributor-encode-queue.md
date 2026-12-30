@@ -93,11 +93,14 @@ your runtime.
 1. Install `uv`, Rust (`cargo`) and the Go version that `go.mod` names. Clone
    `axiom-encode` (main) and run `uv sync --python 3.13 --extra dev`.
 2. Check out `rulespec-us` (main), and `axiom-corpus` and `axiom-rules-engine`
-   at the owner's commits. Build and bind the engine, in a shell that has
-   `cargo`, again after each change of `engine_ref`:
-   `uv run axiom-encode engine-bind --axiom-rules-engine-path <engine checkout> --pin <engine_ref>`.
+   at the owner's commits. Build and bind the engine: in the `axiom-encode`
+   checkout, in a shell that has `cargo`, and again after each change of
+   `engine_ref`, run
+   `uv run axiom-encode engine-bind --axiom-rules-engine-path <engine_path> --pin <engine_ref>`.
    `cargo build` alone is not enough: it writes no receipt, and an encode
-   without one stops before the model call. Preflight refuses such an engine.
+   without one stops before the model call. No part of `engine_path` may be a
+   symlink. Preflight refuses such an engine. Keep this checkout for the
+   encodes: the program engine of step 4 needs its own when its pin differs.
 3. Log in with subscriptions only: `codex login` (ChatGPT) and `claude`.
 4. Prepare the runtime in a new folder `<prep>`, without sudo:
    - `VERSION` = the version on main; `COMMIT` =
@@ -217,8 +220,8 @@ version, or that does not contain the floor commit; your checkout is not the sig
 `origin/main`; an API key or provider variable is set (names are listed;
 `--allow-env-names` starts anyway and still removes them for the runner); the
 `gh` login is not `person`; the Codex login file is missing; another encode or
-signing supervisor runs; the rules engine is not at `engine_ref` or its binary
-has no receipt for it (setup, step 2); the pinned corpus release cannot be opened
+signing supervisor runs; the rules engine is not at the pinned commit or
+its binary has no receipt for it (setup, step 2); the pinned corpus release cannot be opened
 ([Corpus files](#corpus-files)); the disk is nearly full; the lid is closed or the
 battery is low. Then each batch (one unit per worker) is claimed, screened
 (open PR or module on main: not encoded), run with `scripts/local_encode_runner/`
