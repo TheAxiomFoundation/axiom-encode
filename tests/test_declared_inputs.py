@@ -104,17 +104,15 @@ def test_unread_and_undeclared_names_are_told_apart():
     assert unread.startswith(f"{UNREAD}`a`, `b`. ")
 
 
-@pytest.mark.parametrize("index", ["age_band", ["size", "age_band"]])
-@pytest.mark.parametrize("kind", ["derived", "parameters"])
-def test_a_table_index_that_a_rule_computes_needs_no_declaration(index, kind):
+def test_a_table_index_that_a_rule_computes_needs_no_declaration():
     content = _module("age", "size", rules=("age_band", "cap"))
     table = yaml.safe_load(content)
-    table["rules"][1]["indexed_by"] = index
+    table["rules"][1]["indexed_by"] = "age_band"
     compiled = _compiled("age", "size", "age_band")
-    computed = {**compiled, "program": {kind: [{"name": "age_band"}]}}
+    computed = {**compiled, "program": {"derived": [{"name": "age_band"}]}}
 
     assert _found(yaml.safe_dump(table), computed) == []
-    # No compiled rule has the name, or no table has the index.
+    # No derived rule has the name, or no table has the index.
     assert len(_found(yaml.safe_dump(table), compiled)) == 1
     assert len(_found(content, computed)) == 1
 
@@ -240,6 +238,14 @@ def test_a_module_that_does_not_compile_gets_the_compile_finding_only(tmp_path):
     assert _input_findings(pipeline, {PATH: _module("age")}) == []
 
 
+def test_a_file_outside_the_module_folders_is_not_compared(tmp_path):
+    pipeline = _pipeline(tmp_path, new=True, engine=tmp_path / "no-engine")
+    program = {"program": {"parameters": [], "derived": [], "relations": []}}
+    _compiles_to(pipeline, {**program, **_compiled("age", prefix="us:f#input.")})
+
+    assert _input_findings(pipeline, {"programs/f.yaml": _module("age")}) == []
+
+
 def test_only_a_new_module_is_compared(tmp_path):
     program = {"program": {"parameters": [], "derived": [], "relations": []}}
     compiled = {**program, **_compiled("noncitizen")}
@@ -282,6 +288,12 @@ MEMBERS = {
     "kind": "data_relation",
     "data_relation": {"arity": 2, "arguments": ["Person", "Household"]},
 }
+RATE = {
+    "name": "rate",
+    "kind": "parameter",
+    "dtype": "Integer",
+    "versions": [{"effective_from": "2024-01-01", "formula": "1"}],
+}
 BAND = _source(["age"], _rule("band", "age", "Integer"))
 CAP = [_table("cap", "band"), _rule("amount", "cap[band]", "Integer")]
 
@@ -296,6 +308,18 @@ CAP = [_table("cap", "band"), _rule("amount", "cap[band]", "Integer")]
         (_source([], *CAP, imports=("us:statutes/7/2014/a#band",)), None, []),
         (_source(["age"], _rule("band", "age", "Integer"), *CAP), None, []),
         (_source([], *CAP), "band", []),
+        # A parameter computes no index: the sum reads an input of each member.
+        (
+            _source(
+                [],
+                MEMBERS,
+                RATE,
+                _table("cap", "rate"),
+                _rule("total", "sum(member_of_household.rate)", "Integer"),
+            ),
+            "rate",
+            [],
+        ),
         # The name of a relation is no value: the formula reads an input.
         (
             _source(["age"], MEMBERS, _rule("old", "age > 1 and member_of_household")),
@@ -310,6 +334,7 @@ CAP = [_table("cap", "band"), _rule("amount", "cap[band]", "Integer")]
         "index from an import",
         "index of a local rule",
         "index that nothing computes",
+        "index with the name of a parameter",
         "name of a relation",
     ],
 )

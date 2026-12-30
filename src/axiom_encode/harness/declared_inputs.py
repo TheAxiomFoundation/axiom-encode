@@ -1,13 +1,13 @@
 """The `inputs` list of a module names the inputs that its rules read.
 
 In general, the rules engine does not compare the two. It makes a request name
-from each name that a formula reads and that is no rule, and a companion case that sets this name passes. A
+from each name that a formula reads and that is no derived rule or parameter, and a companion case that sets this name passes. A
 declaration in another spelling (`non citizen_status` for `noncitizen_status`)
 therefore changes no result, but a request that is built from the declarations
 uses a name that the compiled module does not have.
 
 The compiled input catalog decides what is read, not a second reading of the
-formulas. It also holds the index of each table (`indexed_by`). If a compiled
+formulas. It also holds the index of each table (`indexed_by`). If a derived
 rule computes that index, it is no input and needs no declaration.
 """
 
@@ -107,19 +107,19 @@ def _names(entries: Any) -> set[str]:
 
 
 def _computed_indexes(payload: dict[str, Any], program: Any) -> set[str]:
-    """Return the indexes of the module's tables that a compiled rule computes."""
+    """Return the indexes of the module's tables that a derived rule computes.
+
+    A parameter does not count: `sum(relation.name)` reads an input also if a
+    parameter has the name.
+    """
 
     rules = payload.get("rules")
-    indexes: set[str] = set()
-    for rule in rules if isinstance(rules, list) else []:
-        index = rule.get("indexed_by") if isinstance(rule, dict) else None
-        indexes |= {
-            str(name) for name in (index if isinstance(index, list) else [index])
-        }
-    program = program if isinstance(program, dict) else {}
-    return indexes & (
-        _names(program.get("derived")) | _names(program.get("parameters"))
-    )
+    derived = _names(program.get("derived") if isinstance(program, dict) else None)
+    return derived & {
+        str(rule.get("indexed_by"))
+        for rule in (rules if isinstance(rules, list) else [])
+        if isinstance(rule, dict)
+    }
 
 
 def _letters(name: str) -> str:
