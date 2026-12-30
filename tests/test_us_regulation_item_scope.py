@@ -493,6 +493,29 @@ def test_a_list_inside_a_line_hides_what_comes_after_it():
             "(A) gas:",
             ["(c)(2)(ii)"],
         ),
+        # The same, and the text has no gap.
+        (
+            "/c/2",
+            "(2) Pay: / (i) rent, or (ii) cost, if: / (A) gas; / (B) oil: / "
+            "(1)(i) a hut; / (ii) a boat. / (iii) tips: / (A) old.",
+            "(A) gas;",
+            ["(c)(2)(ii)"],
+        ),
+        (
+            "/c",
+            "(c) Pay: / (1) rent, or (2) cost, if: / (i) hut; / (ii) car: / (A) old; / "
+            "(B)(1) red; / (2) blue. / (3) Tips: / (i) wage: / (A) new.",
+            "(ii) car:",
+            ["(c)(2)", "(c)(2)(ii)"],
+        ),
+        # The same for (2), a level above the cited (i).
+        (
+            "/c",
+            "(c) Pay: / (1) rent, or (2) cost, if: / (i) hut; / (ii) car: / (A) old; / "
+            "(B)(1) red; / (2) blue: / (i) one; / (A) six. / (3) Tips.",
+            "(i) hut;",
+            ["(c)(2)(i)"],
+        ),
         # The wage after the boat moves the boat to (c)(2).
         (
             "/c",
@@ -504,10 +527,29 @@ def test_a_list_inside_a_line_hides_what_comes_after_it():
         ),
     ],
 )
-def test_a_gap_makes_each_place_in_the_text_unsure(unit, text, quote, tails):
+def test_an_item_inside_a_line_can_make_each_place_unsure(unit, text, quote, tails):
     where = {"text": text.replace(" / ", "\n\n"), "unit": SECTION + unit}
     for tail in tails:
         assert left_out(quote, CITE + tail, **where) is None
+
+
+def test_a_label_in_another_list_changes_no_place():
+    text = printed(
+        "(c) Pay:",
+        "(1) rent:",
+        "(i) cost:",
+        "(A) gas;",
+        "(B) oil;",
+        "(ii) hut, no (A).",
+    )
+    assert left_out("(B) oil;", f"{CITE}(c)(1)(i)(A)", text=text) == "B"
+
+
+def test_the_last_place_of_an_item_begins_its_list():
+    # One reading takes the (2) after "not" for an item, and (2) begins again later.
+    lines = ["(c) Pay:", "(1) rent:", "(i) gas;", "(2) hut:", "(i) oil;", "(ii) car:"]
+    lines += ["(A) old:", "(1) red, not (2) x;", "(2) blue;", "(3) green."]
+    assert left_out("(2) hut:", f"{CITE}(c)(1)", text=printed(*lines)) == "2"
 
 
 def test_a_quote_that_also_opens_the_unit_is_not_left_out():
@@ -535,7 +577,7 @@ def test_a_reference_to_the_label_before_hides_no_list():
     for words, item in [
         ("see paragraph (2).", "3"),
         ("see paragraphs (2) and (4).", "3"),
-        ("see (1) and (2) of this section.", "3"),
+        ("see (2)(i) and (1) of this section.", None),
         ("see (2)(i) of this section.", "3"),
         ("see (c)(2).", "3"),
         ("see 9.9(2).", "3"),
@@ -543,6 +585,10 @@ def test_a_reference_to_the_label_before_hides_no_list():
         ("as in that paragraph (2).", None),
         ("as in each paragraph (2).", None),
         ("as in the paragraph (2).", None),
+        ("This paragraph (2).", None),
+        ("as in the next paragraph (2).", None),
+        ("as in these paragraphs (2).", None),
+        ("See paragraph (2).", "3"),
         ("as in such paragraph (2).", None),
         ("as in any paragraph (2).", None),
         ("as in a paragraph (2).", None),
@@ -558,7 +604,8 @@ def test_a_reference_to_the_label_before_hides_no_list():
 def test_a_reference_before_the_label_before_hides_no_list():
     text = printed("(c) Gains, but see (2):", "(1) Pay.", "(2) Costs.", "(3) Rent.")
     assert left_out("(3) Rent.", f"{CITE}(c)(1)", text=text) == "3"
-    assert left_out("(1) Pay.", f"{CITE}(c)(2)", text=text) == "1"
+    # The cited (2) can also begin in the first line.
+    assert left_out("(1) Pay.", f"{CITE}(c)(2)", text=text) is None
 
 
 def test_a_list_without_its_first_item_has_no_plain_place():

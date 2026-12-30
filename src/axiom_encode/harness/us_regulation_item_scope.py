@@ -48,12 +48,12 @@ _ITEM = re.compile(
     rf"(?P<including>including\s+)?(?:paragraphs?\s+)?(?P<chain>(?:{_LABEL})+)"
 )
 _ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|last|final)"
-_NO_DETERMINER = "".join(
-    rf"(?<!\b{word}\s)" for word in ("this", "that", "each", "the", "such", "any", "a")
+# "in paragraph (ii)" and "(ii) of this section" name an item and don't begin one. In
+# "under this paragraph (ii)" the label can do both.
+_IN_PARAGRAPH = re.compile(
+    r"\b(?:at|by|in|of|see|to|under|with|and|or)\s+paragraphs?\s\Z", re.IGNORECASE
 )
-_NO_REFERENCE = "".join(
-    rf"(?<!{_NO_DETERMINER}\b{word}\s)" for word in ("paragraph", "paragraphs")
-)
+_OF_THIS_SECTION = re.compile(rf"(?:{_LABEL})+\s+of\s+this\s+section\b")
 # Words for a part of the provision before them.
 _PART = re.compile(
     rf"(?:(?:the\s+)?{_ORDINAL}(?:(?:,\s*(?:and\s+)?|\s+and\s+){_ORDINAL})*\s+sentences?"
@@ -284,22 +284,39 @@ class _Reading:
 
         return frozenset(start for start, _ in self.outline.openings)
 
+    def stands_in_a_reference(self, start: int) -> bool:
+        """Tell whether the label at this place only names an item."""
+
+        return bool(
+            _IN_PARAGRAPH.search(self.text, max(0, start - 40), start)
+            or _OF_THIS_SECTION.match(self.text, start)
+        )
+
     def prints_unread(self, label: str, start: int, end: int) -> bool:
         """Tell whether an item with this label can begin unseen from start to end.
 
-        The outline sees no item after "or" or a comma. The label in "paragraph (ii)"
-        and in "(ii) of this section" begins no item. In "under this paragraph (ii)"
-        it can begin one.
+        The outline sees no item after "or" or a comma.
         """
 
-        plain = re.compile(
-            rf"(?<![\w)]){_NO_REFERENCE}\({label}\)"
-            rf"(?!(?:{_LABEL})*\s+of\s+this\s+section\b)"
-        )
+        labels = re.compile(rf"(?<![\w)])\({label}\)").finditer(self.text, start, end)
         return any(
             match.start() not in self.read
-            for match in plain.finditer(self.text, start, end)
+            and not self.stands_in_a_reference(match.start())
+            for match in labels
         )
+
+    def can_begin_elsewhere(self, item: Chain) -> bool:
+        """Tell whether the item, or a level above it, can begin unseen elsewhere.
+
+        In "(1)(i) a car; / (ii) a boat; / (B) a hut, or (ii) a tip" the outline can
+        take the boat for the clause that begins in the last line.
+        """
+
+        for depth in range(len(self.unit), len(item)):
+            above = self.spans(item[:depth]) or [(0, len(self.text))]
+            if self.prints_unread(item[depth], *above[-1]):
+                return True
+        return False
 
     @cached_property
     def sees_each_list(self) -> bool:
@@ -371,6 +388,8 @@ def item_that_the_regulation_source_leaves_out(
     for provision in reading.cited:
         spans = reading.spans(provision.chain)
         if not spans or any(start in starts for start, _ in spans):
+            return None
+        if reading.can_begin_elsewhere(provision.chain):
             return None
         first, end = spans[-1]
         if any(first < start < end for start in starts):
