@@ -1947,6 +1947,7 @@ def test_a_failed_review_leaves_only_its_record(
         ('{"status": "failed"}', True, "did not pass"),
         ('{"status": "unavailable"}', False, r"no verdict \(status unavailable\)"),
         ('{"status": "error"}', False, r"no verdict \(status error\)"),
+        ('{"status": "partial"}', True, "said yes but did not see everything"),
         ('{"status": "passed"}', True, "the review passed"),
         ("not json", False, r"no verdict \(status unreadable\)"),
         (None, True, "no record is there"),
@@ -1994,8 +1995,9 @@ def test_two_publishes_of_one_checkout_do_not_run_at_once(tmp_path: Path) -> Non
     assert not list(tmp_path.glob("rulespec-record-*"))
     # A refused record releases the lock.
     (tmp_path / "rulespec-record-us-ks-statute-79-32-296").write_text("x")
-    with pytest.raises(kit.KitError, match="exists from an earlier run"):
+    with pytest.raises(kit.KitError, match=r"earlier run\. Remove it") as error:
         kit._record(cfg, args)  # noqa: SLF001
+    assert "push that branch" not in str(error.value)
     kit._publish_lock(checkout).close()  # noqa: SLF001
 
 

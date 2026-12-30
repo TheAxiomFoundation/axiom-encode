@@ -2285,8 +2285,9 @@ def _new_worktree_path(rulespec: Path, label: str, branch: str | None = None) ->
             left.append(f"branch {branch}")
     if left:
         raise KitError(
-            f"{' and '.join(left)} exists from an earlier run. If its review "
-            "passed, push that branch. Otherwise remove it (a command for a part "
+            f"{' and '.join(left)} exists from an earlier run. "
+            + ("If its review passed, push that branch. " if branch else "")
+            + f"{'Otherwise remove' if branch else 'Remove'} it (a command for a part "
             "that is already gone fails; go on with the next one):\n  "
             + "\n  ".join(shlex.join(command) for command in remove)
             + f"\nIf {folder} is still there after that, look at what it holds and "
@@ -2335,6 +2336,11 @@ def _review_result(record: Path) -> str:
         return f"the review passed; see {record}"
     if status == "failed":
         return f"the review did not pass; see {record}"
+    if status == "partial":
+        return (
+            "the reviewer said yes but did not see everything, which does not "
+            f"count as passed (status partial); see {record}"
+        )
     return f"the review gave no verdict (status {status}); see {record}"
 
 
@@ -2811,10 +2817,10 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         raise KitError(
             f"branch {args.branch} changes {changed}, not {target} and its test"
         )
-    record = _record_path(args.out.parent, args.citation)
     head = f"origin/{args.branch}"
     lock = _publish_lock(rulespec)
     try:
+        record = _record_path(args.out.parent, args.citation)
         worktree = _new_worktree_path(rulespec, f"record-{slugify(args.citation)}")
     except BaseException:
         lock.close()
