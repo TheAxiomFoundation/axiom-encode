@@ -226,7 +226,7 @@ class _Reading:
         return (
             not is_lone
             and bool(self.spans(item))
-            and not self.can_follow_an_unread_item(item)
+            and self.begins[item] < self.sure_end
             and not self.can_begin_elsewhere(item)
         )
 

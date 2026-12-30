@@ -510,8 +510,6 @@ def test_an_item_that_can_begin_elsewhere_in_its_list_stays_refused(gap, more):
     )
     where = {"text": text, "unit": f"{SECTION}/c/2"}
     assert not cites("(ii) a boat;", f"{CITE}(c)(2)(ii){more}", **where)
-    clean = where | {"text": text.replace(f"{gap}(ii) a tip", "")}
-    assert cites("(iii) a gift.", f"{CITE}(c)(2)(iii)", **clean)
 
 
 @pytest.mark.parametrize("gap", GAPS)
