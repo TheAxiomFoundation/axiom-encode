@@ -29,7 +29,7 @@ text only, so it has two groups.
 
 1. *Paragraphs below the unit*: "Subsequent verification will be required if ..."
    in 003.03(C)(vi)(1) limits 003.03(C)(vi).
-2. *Siblings*: all other rows below the unit's parent.
+2. *Beside the unit*: all other rows below the nearest row above the unit.
 
 The references that such a document prints ("475 NAC 3-002") are not followed.
 
@@ -75,6 +75,7 @@ NAMING = "paragraphs-that-name-the-unit"
 NAMED = "paragraphs-that-the-unit-names"
 BELOW = "paragraphs-below-the-unit"
 SIBLINGS = "sibling-paragraphs"
+BESIDE = "paragraphs-under-the-row-above-the-unit"
 PAGES_ABOVE = "pages-above-and-other-part"
 NEIGHBOURS = "pages-before-and-after"
 SUBJECT = "pages-on-the-subject"
@@ -87,6 +88,7 @@ GROUP_NAMES = {
     NAMED: "paragraphs of the same section that this unit names",
     BELOW: "the paragraphs below this unit, which are units of their own",
     SIBLINGS: "the other paragraphs directly under this unit's parent",
+    BESIDE: "the other paragraphs under the nearest paragraph above this unit",
     PAGES_ABOVE: (
         "the manual page above this one, or the page with its number in the other "
         "part of the manual"
@@ -359,12 +361,12 @@ def _flat_list_groups(
     beside = {path: row for path, row in rows.items() if _parent(path) == folder}
     below = {path for path, row in beside.items() if contains(unit, row)}
     above = [path for path, row in beside.items() if contains(row, unit)]
-    siblings: set[str] = set()
+    others: set[str] = set()
     if above:
         # The paths above a row are parts of its path, so the longest is nearest.
-        parent = beside[max(above, key=len)]
-        siblings = {path for path, row in beside.items() if contains(parent, row)}
-        siblings -= below | {citation_path}
+        nearest = beside[max(above, key=len)]
+        others = {path for path, row in beside.items() if contains(nearest, row)}
+        others -= below | {citation_path}
     order = _file_order(rows)
     return tuple(
         Group(
@@ -375,7 +377,7 @@ def _flat_list_groups(
                 if _has_text(path, rows)
             ),
         )
-        for name, paths in ((BELOW, below), (SIBLINGS, siblings))
+        for name, paths in ((BELOW, below), (BESIDE, others))
     )
 
 

@@ -408,7 +408,7 @@ def test_flat_siblings_that_are_too_long_are_named_and_the_rows_below_stay(tmp_p
     context = _context(tmp_path, rows)
     assert _limiting(context) == [f"{UNIT}.1"]
     [left] = context.left_out
-    assert left.group == lt.SIBLINGS
+    assert left.group == lt.BESIDE
     assert left.citation_paths == (
         f"{PARENT}.ii",
         f"{PARENT}.iv",
