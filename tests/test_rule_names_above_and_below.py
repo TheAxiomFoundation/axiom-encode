@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,8 @@ from axiom_encode.harness.rule_names_above_and_below import (
     find_rule_names_taken_above_or_below,
     modules_above,
 )
+from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from tests.release_object_fixtures import bind_test_corpus_release
 
 # Modules that are on main for a whole subsection, and a paragraph of each.
 PARENTS = [
@@ -132,14 +135,86 @@ def test_a_module_that_is_not_on_the_path_is_not_read(tmp_path, other):
     assert _found(tmp_path, "us/statutes/7/2015/e/8.yaml", "shared") == []
 
 
-def test_every_kind_of_rule_counts(tmp_path):
-    parent = tmp_path / "us/statutes/7/2015/e.yaml"
-    parent.parent.mkdir(parents=True)
-    parent.write_text(
-        "format: rulespec/v1\nrules:\n  - name: limit\n    kind: parameter\n"
+HOUSEHOLD = "{predicate: member_of_household, arity: 2, arguments: [Household, Person]}"
+TAX_UNIT = HOUSEHOLD.replace("[Household", "[TaxUnit")
+
+
+def _pair(root: Path, above: tuple[str, str], below: tuple[str, str]) -> int:
+    """Count the findings in the module below and in the module above."""
+
+    texts = [
+        "format: rulespec/v1\nrules:\n"
+        f"  - name: shared\n    kind: {kind}\n    data_relation: {relation}\n"
+        for kind, relation in (above, below)
+    ]
+    paths = [root / "us/statutes/7/2015/e.yaml", root / "us/statutes/7/2015/e/8.yaml"]
+    paths[1].parent.mkdir(parents=True, exist_ok=True)
+    for path, text in zip(paths, texts, strict=True):
+        path.write_text(text)
+    first, second = (
+        len(find_rule_names_taken_above_or_below(text, path))
+        for path, text in zip(paths, texts, strict=True)
+    )
+    assert first == second
+    return first
+
+
+@pytest.mark.parametrize(
+    ("above", "below"),
+    [
+        (("parameter", "null"), ("derived", "null")),
+        (("parameter", "null"), ("parameter", "null")),
+        (("derived_relation", "null"), ("derived_relation", "null")),
+        (("data_relation", HOUSEHOLD), ("derived", "null")),
+        (("data_relation", HOUSEHOLD), ("parameter", HOUSEHOLD)),
+        (("data_relation", HOUSEHOLD), ("derived_relation", "null")),
+        # One name for two relations: the compiler refuses the program.
+        (("data_relation", HOUSEHOLD), ("data_relation", TAX_UNIT)),
+        (("data_relation", HOUSEHOLD), ("data_relation", "null")),
+        ((" Derived ", "null"), ("derived", "null")),
+        (("null", "null"), ("null", "null")),
+    ],
+)
+def test_every_kind_of_rule_that_the_compiler_refuses_counts(tmp_path, above, below):
+    assert _pair(tmp_path, above, below) == 1
+
+
+@pytest.mark.parametrize(
+    ("above", "below"),
+    [
+        # Each module that aggregates over a data relation must declare it.
+        (("data_relation", HOUSEHOLD), ("data_relation", HOUSEHOLD)),
+        ((" Data_Relation ", HOUSEHOLD), ("data_relation", HOUSEHOLD)),
+        # The compiler does not take a source relation for a rule.
+        (("source_relation", "null"), ("source_relation", "null")),
+        (("source_relation", "null"), ("derived", "null")),
+        (("source_relation", "null"), ("data_relation", HOUSEHOLD)),
+    ],
+)
+def test_relations_that_the_compiler_takes_together_pass(tmp_path, above, below):
+    assert _pair(tmp_path, above, below) == 0
+
+
+def test_blanks_around_a_name_do_not_hide_it(tmp_path):
+    _store(tmp_path, "us/statutes/7/2015/e.yaml", "' shared '")
+
+    for name in ("shared", "' shared '"):
+        assert len(_found(tmp_path, "us/statutes/7/2015/e/8.yaml", name)) == 1
+
+
+def test_a_second_rule_with_the_name_counts(tmp_path):
+    relation = (
+        f"  - name: shared\n    kind: data_relation\n    data_relation: {HOUSEHOLD}\n"
+    )
+    parent = _store(tmp_path, "us/statutes/7/2015/e.yaml")
+    parent.write_text(_module("shared") + relation)
+    content = f"format: rulespec/v1\nrules:\n  - other\n{relation}"
+
+    (issue,) = find_rule_names_taken_above_or_below(
+        content, tmp_path / "us/statutes/7/2015/e/8.yaml"
     )
 
-    assert len(_found(tmp_path, "us/statutes/7/2015/e/8.yaml", "limit")) == 1
+    assert "rule `shared` is also a rule of `statutes/7/2015/e.yaml`" in issue
 
 
 @pytest.mark.parametrize("content", ["", "rules: {}\n", "rules: [", "- a\n"])
@@ -185,14 +260,36 @@ def test_the_finding_has_the_declared_check(tmp_path):
     assert issue.check == names.CHECK_NAME_ABOVE_OR_BELOW.id
 
 
-def test_validation_runs_the_check():
-    import inspect
-
-    from axiom_encode.harness import validator_pipeline
-
-    assert (
-        inspect.getsource(validator_pipeline).count(
-            "issues.extend(find_rule_names_taken_above_or_below(content, rules_file))"
-        )
-        == 1
+def test_validation_runs_the_check(tmp_path):
+    root = tmp_path / "rulespec-us/us"
+    _store(root, "statutes/7/2015/e.yaml", "shared")
+    child = _store(root, "statutes/7/2015/e/8.yaml", "shared", "own_rule")
+    corpus = tmp_path / "axiom-corpus"
+    provisions = corpus / "data/corpus/provisions/us/statute/v1.jsonl"
+    provisions.parent.mkdir(parents=True)
+    provisions.write_text(
+        '{"id": "1", "jurisdiction": "us", "document_class": "statute", '
+        '"version": "v1", "citation_path": "us/statute/7/2015/e", "body": "Text."}\n'
     )
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        enforce_repository_layout=False,
+        local_corpus_release=bind_test_corpus_release(
+            corpus, "test-release", [("us", "statute", "v1")]
+        ),
+    )
+    program = {"program": {"parameters": [], "derived": [], "relations": []}}
+    pipeline._compile_rulespec_to_artifact = lambda *_: (  # type: ignore[method-assign]
+        subprocess.CompletedProcess(["axiom-rules-engine"], 0, "", ""),
+        program,
+    )
+
+    found = [
+        issue
+        for issue in pipeline._run_ci(child).issues
+        if str(issue).startswith("Rule name taken above or below: ")
+    ]
+
+    assert len(found) == 1
