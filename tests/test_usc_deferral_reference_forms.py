@@ -33,6 +33,23 @@ T = (
     "the term “controlled substance” has the meaning given such term in "
     "section 802 of title 21"
 )
+HEALTH = "Cannot be computed until 42 USC 300gg–91 is encoded."
+INDIAN = "Cannot be computed until 25 U.S.C. 1603 is encoded."
+PLANS = (
+    "The terms “group health plan”, “group health insurance coverage”, and “health "
+    "insurance coverage” have the meanings given such terms in section 300gg–91 of "
+    "this title ."
+)
+TRIBES = (
+    "The terms “Indian”, “Indian tribe”, “tribal organization”, and “urban Indian "
+    "organization” have the meanings given such terms in section 4 of the Indian "
+    "Health Care Improvement Act ( 25 U.S.C. 1603 )."
+)
+SECTION = (
+    "In this section, the terms “allotment”, “benefit”, “household”, “retail food "
+    "store”, and “State agency” have the meaning given those terms in section 662(e) "
+    "of this title ."
+)
 
 
 def _bound(source: str, reason: str, unit: str = "us/statute/42/503/d/2") -> bool:
@@ -72,6 +89,19 @@ def _bound(source: str, reason: str, unit: str = "us/statute/42/503/d/2") -> boo
         (f"The{T[3:]}", DRUG),
         (T.replace("the meaning", "the same meaning"), DRUG),
         (T.replace("802 of title 21", "662(e) of this title"), LEGAL),
+        # Two or more terms that one provision defines.
+        (PLANS, HEALTH),
+        (f"(3) {PLANS}", HEALTH),
+        (PLANS.replace("the meanings", "the same meanings"), HEALTH),
+        (PLANS.replace("given such", "given to the"), HEALTH),
+        (PLANS.replace(", and", " and"), HEALTH),
+        (PLANS.replace("“group health plan”, ", "").replace("”, and", "” and"), HEALTH),
+        (PLANS.replace("300gg–91 of this title", "802 of title 21"), DRUG),
+        (TRIBES, INDIAN),
+        (TRIBES.replace("the Indian Health Care Improvement", "such"), INDIAN),
+        (SECTION, LEGAL),
+        (SECTION.replace("this section", "this subsection"), LEGAL),
+        (SECTION.replace("In this section, the", "The"), LEGAL),
     ],
 )
 def test_a_unit_that_is_one_reference_binds(source, reason):
@@ -259,6 +289,41 @@ def test_a_unit_that_is_one_reference_binds(source, reason):
             LEGAL,
         ),
         ("two terms", f"the term “test” means any drug test, and {T}", DRUG),
+        # Terms with a text of their own, or with two provisions.
+        *[
+            (f"terms: {words}", PLANS.replace(old, words), HEALTH)
+            for old, words in (
+                (
+                    "“group health plan”",
+                    "“group health plan” (other than a State plan)",
+                ),
+                ("“group health plan”", "group health plan"),
+                (", and “health", ", or “health"),
+                ("have the", "do not have the"),
+                ("have the", "include a plan of the State and have the"),
+                ("The terms", "Except for a State plan, the terms"),
+                ("The terms", "In this chapter, the terms"),
+                ("the meanings given such", "the broad meanings given such"),
+                ("this title .", "this title, except that a State plan is included."),
+                ("this title .", "this title . Such terms include a State plan."),
+                ("this title", "this title and section 1167(1) of title 29"),
+                ("this title", "this chapter"),
+                ("300gg–91", "300gg–92"),
+                ("300gg–91", "300gg/91"),
+                ("300gg–91", "300gg"),
+                ("section 300gg–91", "sections 300gg–91 and 300gg–92"),
+                ("section 300gg–91", "section 300gg–91(b)"),
+            )
+        ],
+        ("terms: other Act citation", TRIBES.replace("1603", "1604"), INDIAN),
+        ("terms: a paragraph of the Act", TRIBES.replace("4 of", "4(a) of"), INDIAN),
+        ("terms: more", TRIBES.replace("1603 ).", "1603 ), or a member."), INDIAN),
+        ("terms: note", TRIBES.replace("1603 )", "1603 note )"), INDIAN),
+        (
+            "no term",
+            "The terms have the meanings given such terms in " + PLANS[-34:],
+            HEALTH,
+        ),
         # A second citation.
         ("second U.S.C.", f"{AGREED}{ACT} or 26 U.S.C. 6402(f).", SNAP),
         (
@@ -311,6 +376,8 @@ def test_the_forms_need_a_unit_of_the_us_code():
         "the amount" + " " * 40000,
         "any amount determined through legal process " + "(as defined in " * 3000,
         T + " " * 40000 + "x",
+        "The terms " + "“a”, " * 8000 + "and “b” have the meaning",
+        "The terms " + "“" * 40000,
         "the amount determined under section 1(a) of the " + "Food " * 8000,
     ],
 )
