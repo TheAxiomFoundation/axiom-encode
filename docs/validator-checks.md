@@ -876,7 +876,9 @@ checkout says it for one page and one exact text (`axiom_encode.act_year_pages`)
   place, if the year goes on (`1998-99`), or if a word such as "passage",
   "effective", "since", "eliminated" or "new" stands in the name or within 60
   characters of it (`year_problems`; the words are those of
-  `axiom_encode.dating_words` and some more). The reach counts from the first
+  `axiom_encode.dating_words` and some more, without "through", "as amended"
+  behind a name, and the words of a few names such as "Deficit Reduction Act"). An
+  acronym counts only if it is one of a short list, such as WIA. The reach counts from the first
   capitalized word of the name, also when the record has only a part of the name. A
   sentence further away that points back ("From that year on") is for the readers.
 - Only the years that the record names are left out. A month, a day, a fiscal year

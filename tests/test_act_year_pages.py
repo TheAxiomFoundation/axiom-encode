@@ -140,6 +140,8 @@ def test_the_code_refuses_a_dated_act_that_both_readers_approved():
         ("Under the ", ", income is no longer counted."),
         ("The ", " raised the deduction to $134."),
         ("The limit was amended by the ", "."),
+        ("The limit, as amended by the ", ", is $134."),
+        ("The ", " lowered the limit."),
         ("The ", " ended the purchase requirement."),
         ("The ", " removed the limit."),
         ("This deduction expired with the ", "."),
@@ -176,6 +178,29 @@ def test_a_shortened_name_does_not_hide_a_dating_word(act):
 def test_a_name_with_other_words_of_the_sentence_is_refused(act):
     text = f"{act}, households buy no stamps."
     assert ayp.year_problems(text, years_of(text, act))
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "Deficit Reduction Act of 2005",
+        "Adoption and Safe Families Act of 1997",
+        "Adoption Assistance and Child Welfare Act of 1980",
+        "Fostering Connections to Success and Increasing Adoptions Act of 2008",
+        "Head Start Act of 1981",
+        "Workforce Investment Act (WIA) of 1998",
+        "Protection from Abuse Act of 1976",
+        "Food Stamp Act Amendments of 1980",
+        "PRWORA of 1996",
+    ],
+)
+def test_a_common_name_is_accepted_and_still_guarded(act):
+    text = f"It is paid under the {act}."
+    page = parsed(row(text, years_of(text, act)))
+    assert not text_prints_any_date(page.without_years(text))
+    for before in ("Since the ", "SINCE THE ", "Adoption of the "):
+        text = f"{before}{act}, it is paid."
+        assert ayp.year_problems(text, years_of(text, act))
 
 
 @pytest.mark.parametrize(
@@ -227,6 +252,9 @@ def test_a_name_at_another_place_is_refused():
         "CY of 1959",
         "MARCH of 1959",
         "SUMMER of 1959",
+        "COLA of 1959",
+        "SUA of 1959",
+        "Food " * 60 + "Act of 1959",
         "The limit was cut in the Food Act of 1959",
         "Fiscal Year of 1959",
         "October 1, 1959",

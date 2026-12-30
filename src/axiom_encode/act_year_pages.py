@@ -58,14 +58,19 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _YEAR = re.compile(r"(?:19|20)\d{2}", re.ASCII)
 # "Housing Act of 1959", "Food Stamp Act Amendments of 1980", "WIA of 1998" and
-# the "W I A of 1998" of a scanned page. An acronym of an Act ends in A, so
-# "FFY of 2009" and "MARCH of 2009" are none. A name has capitalized and joining
+# the "W I A of 1998" of a scanned page. Only a listed acronym counts: "FFY of 2009",
+# "MARCH of 2009" and "COLA of 2009" are none. A name has capitalized and joining
 # words only: "limit was cut in the Food Act of 1977" is no name.
+_ACT_ACRONYMS = (
+    "ACA ADA ARPA ARRA BBA BIPA CARA CHIPRA COBRA DRA FFCRA FLSA FMLA IIRIRA INA "
+    "JTPA MIPPA OBRA PRWORA TEFRA TWWIIA WIA WIOA"
+).split()
+_ACRONYM = "|".join(r"\s?".join(name) for name in _ACT_ACRONYMS)
 _CAPITAL_WORD = r"[A-Z][\w.,'\u2019&()-]*"
-_JOINING_WORD = r"(?:and|of|for|the|in|on|to|with|&)"
+_JOINING_WORD = r"(?:and|or|of|for|from|the|in|on|to|with|&)"
 _ACT_NAME = re.compile(
     rf"(?P<words>(?:{_CAPITAL_WORD}\s+(?:{_JOINING_WORD}\s+)*)*)"
-    r"(?:Acts?|ACTS?|Amendments?|AMENDMENTS?|[A-Z](?:\s?[A-Z])*\s?A)"
+    rf"(?:(?:Acts?|ACTS?)(?:\s+\([A-Z]+\))?|Amendments?|AMENDMENTS?|{_ACRONYM})"
     r"\s+of\s+(?:19|20)\d{2}"
 )
 # The words of a name that stand in front of the part that a reader copied.
@@ -76,14 +81,22 @@ _LONGEST_NAME = 300
 _YEAR_GOES_ON = re.compile(r"\d|\s?[-/\u2010-\u2015\u2212]\s?\d")
 # Words that can make the Act the start, the end or the change of a rule. "Through"
 # mostly names a way ("eligible through a program under the W I A of 1998"), "one
-# of the following" is a list, and "as amended" belongs to the name of a law.
+# of the following" is a list, and "as amended" behind a name belongs to it.
 _NO_DATING_WORDS = {"through", "thru", r"amend\w*"}
 _DATING_WORDS = re.compile(
     r"\b(?:"
     + "|".join(word for word in CAN_DATE_WORDS if word not in _NO_DATING_WORDS)
-    + r"|(?<!\bas\s)amend\w*|(?<!\bthe\s)following|formerly|old|eliminat\w*|remov\w*|"
-    r"reduc\w*|discontinu\w*|supersed\w*|abolish\w*|introduc\w*|result\s+of)\b",
+    + r"|(?<!\bas\s)amend\w*|amend\w*\s+(?:by|in|under|with)|(?<!\bthe\s)following|"
+    r"formerly|old|eliminat\w*|remov\w*|"
+    r"reduc\w*|discontinu\w*|supersed\w*|lower\w*|modif\w*|abolish\w*|introduc\w*|result\s+of)\b",
     re.IGNORECASE,
+)
+
+# Words of common names that date nothing there, in the spelling of a name only. The
+# text ends in front of "Act", so "Adoptions" at the end belongs to a name.
+_WORDS_OF_NAMES = re.compile(
+    r"\bDeficit\s+Reduction\b|\bHead\s+Start\b|"
+    r"\b(?:Increasing\s+)?Adoptions?(?=\s+(?:and\s+Safe|Assistance)\b|\s+\Z)"
 )
 
 _FILE_FIELDS = {"schema", "document", "pages"}
@@ -222,12 +235,14 @@ def year_problems(text: str, years: Iterable[ActYear]) -> list[str]:
         lead = _NAME_GOES_BACK.search(text[max(0, begin - _LONGEST_NAME) : begin])
         first = begin - len(lead.group()) if lead else begin
         near = (
-            text[max(0, first - DATING_WORD_REACH) : begin],
-            name["words"] if name else year.act,
+            text[
+                max(0, first - DATING_WORD_REACH) : begin
+                + len(name["words"] if name else year.act)
+            ],
             text[year.end : year.end + DATING_WORD_REACH],
         )
         for part in near:
-            word = _DATING_WORDS.search(part)
+            word = _DATING_WORDS.search(_WORDS_OF_NAMES.sub("#", part))
             if word is not None:
                 problems.append(
                     f"`{' '.join(word.group().split())}` stands next to `{year.act}`"
@@ -325,7 +340,10 @@ def _parse_page(value: object, document: str, label: str) -> ActYearPage:
             isinstance(text, str) and _YEAR.fullmatch(text), f"{name}.text is no year"
         )
         _require(
-            isinstance(act, str) and _ACT_NAME.fullmatch(act) and act.endswith(text),
+            isinstance(act, str)
+            and len(act) <= _LONGEST_NAME
+            and _ACT_NAME.fullmatch(act)
+            and act.endswith(text),
             f"{name}.act must be the name of an Act that ends with its year",
         )
         _require(
