@@ -147,6 +147,28 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "The amounts within 10 days of the report are increased.",
         "The phrase “within 10 days of the report replaces the old one.",
         "The phrase within 10 days of the report” replaces the old one.",
+        "deleted text begin Increase it within 10 days of the report. deleted text end",
+        "Strike ``within 10 days of the increase'' and insert ``within 5 days of it''.",
+        "Striking within 10 days of the increase and inserting within 5 days of it.",
+        "Within 10 days of the increase was struck in the last act.",
+        "The act deleted a notice of a decrease within 10 days of the decision.",
+        "The act repealed a notice of a decrease within 10 days of the decision.",
+        "The act rescinded a notice of a decrease within 10 days of the decision.",
+        "The rescission of a notice of a decrease within 10 days of the decision.",
+        "The act abolished a notice of a decrease within 10 days of the decision.",
+        "The time is increased; currently it is within 10 days of the notice.",
+        "This removes the requirement to report an increase within 10 days of it.",
+        "This eliminates a rule to report an increase within 10 days of it.",
+        "This suspends any policy to report an increase within 10 days of it.",
+        "This changes the time to report an increase within 10 days of it.",
+        "Under the old rule an increase was reported within 10 days of it.",
+        "Under prior policy an increase was reported within 10 days of it.",
+        "Under former provisions an increase was reported within 10 days of it.",
+        "Under the previous timeframe an increase was due within 10 days of it.",
+        "The increase equals the aid lost within 10 months before the request.",
+        "Replace it with the average of the pay received within 10 days before it.",
+        "Increase it to include bills that are due within 10 months before it.",
+        "Increase it within 10 days of the report, by the tenth day.",
         "Formerly it was replaced if asked within 10 days of the report.",
         "Previously it was replaced if asked within 10 days of the report.",
         "They no longer replace it within 10 days of the report.",
@@ -191,6 +213,7 @@ def test_a_number_that_measures_the_change_stays_refused(verb):
     text = "Increase it. The aid is {} the bills paid within 10 days of the report."
     assert _is_found(text.format(f"{verb} by"))
     assert _is_found(text.format(f"{verb} each month by"))
+    assert _is_found(text.format(f"{verb} for the whole of that month by"))
     assert not _is_found(text.format("above"))
 
 
@@ -210,6 +233,8 @@ def test_a_number_that_measures_the_change_stays_refused(verb):
         ("one hundred", "1"),
         ("one hundred ten", "10"),
         ("the", "10"),
+        ("twenty (30)", "20"),
+        ("twenty (30)", "30"),
     ],
 )
 def test_the_number_is_taken_whole(written, value):
@@ -288,6 +313,7 @@ def test_a_numeric_result_keeps_the_check(result, found):
         "days_to_issuance <= limit and us:rules/x#limit > base",
         "days_to_issuance <= limit and base == limit",
         "days_to_issuance <= limit and limit",
+        "limit == days_to_issuance",
         "days_to_issuance <= limit == raised",
         "0 <= days_to_issuance <= limit",
         "base <= limit <= days_to_issuance",
@@ -412,3 +438,15 @@ def test_long_texts_end(text):
     start = time.monotonic()
     deadlines({"limit": [text]}, yaml.safe_load(_module())["rules"])
     assert time.monotonic() - start < 10
+
+
+def test_an_ordinal_is_the_same_number():
+    text = "Increase it within {} days of the report, on the {} day."
+    for word, value, ordinal in (
+        ("two", "2", "second"),
+        ("ten", "10", "tenth"),
+        ("twenty", "20", "twentieth"),
+        ("twenty-one", "21", "twenty-first"),
+    ):
+        assert _is_found(text.format(word, ordinal), value)
+        assert not _is_found(text.format(word, "same"), value)

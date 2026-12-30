@@ -16,12 +16,13 @@ deadline, and the rule that states it is a decision.
 * **The text has the number of each version in one of two phrases** that say when
   something happens: "within 10 days of" (or "after", "from", "following", "before"),
   not directly behind "to", "of", "than" or "from", and "issued at least 10 days
-  before" (or "sent", "given", "mailed", "provided", "filed", "received", "submitted").
+  before" (or "no later than", "sent", "given", "mailed", "filed", "after" and so on).
 * **The number has no other place** in the texts of the parameter, but for a bare
   "within 10 days". It is read in digits and, up to ninety-nine, as a word.
 
-``_ANOTHER_READING`` lists what a text must not hold: another amount, "increased by",
-an old or replaced wording, an example. Every other form stays with the check.
+``_ANOTHER_READING`` lists words that a text must not hold, because they can state
+another amount, a sum that the time measures ("increased by"), a wording that is struck
+or replaced, or an example. The list can only keep a finding. Every other form stays with the check.
 """
 
 from __future__ import annotations
@@ -46,6 +47,10 @@ _UNITS = (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen "
     "fourteen fifteen sixteen seventeen eighteen nineteen"
 ).split()
+_ORDINALS = (
+    "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh "
+    "twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth"
+).split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 
 _TIME = r"(?:(?:calendar|working|business)[\s-]+)?(?:hour|day|week|month|year)s?"
@@ -61,16 +66,22 @@ _PHRASES = (
 )
 _BARE = (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\b")
 _CHANGED = r"(?:increas|decreas|reduc|replac|extend|chang|rais|lower)"
+_RULE = (
+    r"(?:requirements?|rules?|provisions?|polic(?:y|ies)|deadlines?|periods?|limits?|"
+    r"times?|timeframes?)"
+)
 _ANOTHER_READING = re.compile(
     # Another amount, or a sum that the number helps to measure.
     r"[$£€¢%]|\b(?:dollars?|cents?|usd|percent|per\s+cent(?:um)?|percentage|half|"
     r"third|quarter|twice|double|times|multipl[a-z]*)\b"
-    rf"|\b{_CHANGED}[a-z]*\s+(?:\w+\s+){{0,6}}by\b"
+    rf"|\b{_CHANGED}[a-z]*\s+(?:\w+\s+){{0,6}}by\b|\b(?:equal|averag|includ)[a-z]*\b"
     # A quotation, or a wording that is replaced or no longer in force.
-    r"|[\"“”‘]|(?:^|\s)'(?=\w)|\bsubstitut[a-z]*\b"
+    r"|[\"“”‘]|``|(?:^|\s)'(?=\w)|\bsubstitut[a-z]*\b"
     r"|\b(?:rather\s+than|instead\s+of|in\s+(?:lieu|place)\s+of)\b"
     r"|\b(?:formerly|previously|no\s+longer|used\s+to|had\s+to|(?:was|were)\s+within)\b"
-    r"|\breplac[a-z]*\s+(?:the|a|any)\s+(?:requirement|rule|deadline|period|limit|time)\b"
+    r"|\b(?:delet|repeal|rescind|rescission|strik|struck|abolish|current)[a-z]*\b"
+    rf"|\b(?:{_CHANGED}|remov|eliminat|suspend)[a-z]*\s+(?:the|a|any)\s+{_RULE}\b"
+    rf"|\b(?:prior|previous|old|former)\s+{_RULE}\b"
     rf"|\bwithin\b[^.;]{{0,120}}\b(?:is|are|was|were|been|be)\s+{_CHANGED}[a-z]*\b"
     # An example.
     r"|\bexamples?\b|\b(?:mr|mrs|ms)\b",
@@ -114,7 +125,7 @@ def _numbers(rule: Mapping[str, Any]) -> list[str] | None:
 
 
 def _written(number: str) -> str:
-    """A pattern for ``number`` as a text writes it, also as an ordinal in digits."""
+    """A pattern for ``number`` as a text writes it, also as an ordinal."""
 
     whole, _, part = number.partition(".")
     part = part.rstrip("0")
@@ -122,10 +133,14 @@ def _written(number: str) -> str:
     digits = rf"(?:{value:,}|{value})"
     forms = [digits + (rf"\.{part}0*" if part else r"(?:\.0+|st|nd|rd|th)?")]
     if not part and value < 20:
-        forms.append(_UNITS[value])
+        forms += [_UNITS[value], _ORDINALS[value]]
     elif not part and value < 100:
         tens, ones = _TENS[value // 10 - 2], value % 10
-        forms.append(tens + (rf"[\s-]{_UNITS[ones]}" if ones else ""))
+        forms += (
+            [rf"{tens}[\s-]{_UNITS[ones]}", rf"{tens}[\s-]{_ORDINALS[ones]}"]
+            if ones
+            else [tens, f"{tens[:-1]}ieth"]
+        )
     either = f"(?:{'|'.join(forms)})"
     return rf"(?<![\w.,/$-]){either}(?!\w|[.,/]\d)(?:\s*\({either}\))?"
 
