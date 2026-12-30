@@ -99,52 +99,49 @@
    "updated_at": "2026-12-30T16:25:10Z"
   },
   "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1108": {
-   "attempts": 0,
-   "claimed_at": "2026-12-30T17:13:33Z",
+   "attempts": 1,
+   "category": "ci:complete-source-unit:tests/boundary-unexercised",
+   "closed_lease_id": "snap-us-al:9559bfa343f64684b398eaf13df1c2c9",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T17:13:47Z",
-   "lease_expires_at": "2026-12-30T17:43:47Z",
-   "lease_id": "snap-us-al:9559bfa343f64684b398eaf13df1c2c9",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261230T171331Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-30T17:13:47Z"
+   "refused_versions": [
+    "0.2.2584"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-30T17:28:30Z"
   },
   "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1109": {
-   "attempts": 0,
-   "claimed_at": "2026-12-30T17:13:33Z",
+   "attempts": 1,
+   "category": "ci:complete-source-unit:tests/exception-pair-missing",
+   "closed_lease_id": "snap-us-al:d386c5fc89c0416e99636ac10185cea1",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T17:13:47Z",
-   "lease_expires_at": "2026-12-30T17:43:47Z",
-   "lease_id": "snap-us-al:d386c5fc89c0416e99636ac10185cea1",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261230T171331Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-30T17:13:47Z"
+   "refused_versions": [
+    "0.2.2584"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-30T17:28:30Z"
   },
   "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1705": {
-   "attempts": 0,
-   "claimed_at": "2026-12-30T17:13:33Z",
+   "attempts": 1,
+   "category": "ci:source_stated_modifier_parameter_is_not",
+   "closed_lease_id": "snap-us-al:640c89a81e0f40af9687f1de98775b64",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-30T17:13:47Z",
-   "lease_expires_at": "2026-12-30T17:43:47Z",
-   "lease_id": "snap-us-al:640c89a81e0f40af9687f1de98775b64",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261230T171331Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-30T17:13:47Z"
+   "refused_versions": [
+    "0.2.2584"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-30T17:28:30Z"
   }
  }
 }
