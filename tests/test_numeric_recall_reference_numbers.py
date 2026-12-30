@@ -483,8 +483,6 @@ def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
         ("The payment from SSA- 943 for the month is income.", 943.0),
         ("The payment (from SSA-94) and SSA- 943 are income.", 943.0),
         ("The DCO-2630 and the DCO- 263 are sent.", 263.0),
-        ("See SNAP 9440-9446.500 for the terms.", 9446.5),
-        ("The DCO-263/12 is sent.", 263.0),
         ("The form (DCO- 263–500) is sent.", 263.0),
         ("Send the notice (DCO- 263%) to the client.", 2.63),
         # A paragraph behind the running line that is a sentence.
@@ -515,6 +513,18 @@ def test_a_number_of_a_snap_page_without_the_form_keeps_its_demand(source, kept)
 )
 def test_a_number_beside_a_hawaii_citation_keeps_its_demand(source, kept):
     assert kept in _both_gates(source, HAWAII)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "See SNAP 9440-9446.500 for the terms.",
+        "See SNAP 9440-9446,500 for the terms.",
+        "The box (DCO- 263kg) is sent.",
+    ],
+)
+def test_a_number_that_goes_on_is_no_section_or_form_code(text):
+    assert not list(forms.reference_number_spans(text, corpus_citation_path=SNAP_PAGE))
 
 
 @pytest.mark.parametrize(
