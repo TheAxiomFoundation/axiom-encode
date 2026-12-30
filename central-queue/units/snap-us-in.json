@@ -1,0 +1,86 @@
+{
+ "built_at": "2026-12-30T20:09:19Z",
+ "inputs": {
+  "corpus_ref": "1b0dd88ba74899430a39ec905d2fcd4ff7b2f9d9",
+  "open_prs_listed": true,
+  "rulespec_ref": "c081164d712ebb7cfccd64696ac89765d51a24d2",
+  "worklist_sha256": "968b8561bd84f00ba3295cce35b4be3861405691b8326cae1cb4370e7ec35394"
+ },
+ "on_main": 0,
+ "package": "snap-us-in",
+ "schema": "axiom-encode/central-queue/units/v2",
+ "units": [
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3445.35.00",
+   "rank": 1
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3025.10.00",
+   "rank": 2
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3405.10.05",
+   "rank": 3
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3010.05.00",
+   "rank": 4
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3010.05.05",
+   "rank": 5
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3425.10.00",
+   "rank": 6
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3439.00.00",
+   "rank": 7
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3440.20.00",
+   "rank": 8
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3440.25.00",
+   "rank": 9
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3440.10.10",
+   "rank": 10
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3440.90.00",
+   "rank": 11
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3445.10.00",
+   "rank": 12
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3415.05.00",
+   "rank": 13
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3445.20.00",
+   "rank": 14
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3025.15.00",
+   "rank": 15
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3415.05.05",
+   "rank": 16
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3440.55.00",
+   "rank": 17
+  },
+  {
+   "citation": "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3400--edition-2026-10/3437.00.00",
+   "rank": 18
+  }
+ ]
+}
