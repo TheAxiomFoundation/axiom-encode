@@ -148,7 +148,7 @@ def _is_only_compared(name: str, rules: Sequence[Mapping[str, Any]]) -> bool:
     fixed = [
         re.escape(str(rule.get("name"))) for rule in rules if _is_a(rule, "parameter")
     ]
-    fact = rf"(?!(?:{'|'.join([*fixed, 'true', 'false'])})\b){_NAME}"
+    fact = rf"(?!(?:{'|'.join([*fixed, '(?i:true|false)'])})\b){_NAME}"
     compared = re.compile(
         rf"{_LEFT_END}{fact}\s*(?:<=|>=|<|>)\s*{name}\b{_RIGHT_END}"
         rf"|{_LEFT_END}{name}\s*(?:<=|>=|<|>)\s*{fact}{_RIGHT_END}"

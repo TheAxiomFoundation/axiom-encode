@@ -235,6 +235,7 @@ def test_a_numeric_result_keeps_the_check(result, found):
         "decided  # days_to_issuance <= limit",
         "10 <= limit",
         "true <= limit",
+        "True <= limit",
         "limit > false",
         "sum(days_to_issuance <= limit) > base",
         "(days_to_issuance <= limit) * 50 > base",
