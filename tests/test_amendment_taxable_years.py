@@ -130,7 +130,9 @@ def refused(*atoms, documents=None, unit=UNIT, starts=(START,)):
     return [issue.found for issue in issues]
 
 
-def section_refused(section, *, quote=None, words="are not eligible aliens", start=START):
+def section_refused(
+    section, *, quote=None, words="are not eligible aliens", start=START
+):
     amendment, commencement = section
     return refused(
         period(quote or commencement.body, commencement.citation_path),
@@ -245,15 +247,12 @@ def test_only_the_words_put_into_the_law_count(section):
 def test_the_named_section_dates_a_unit_below_the_target(section):
     assert section_refused(section) == []
     assert section_refused(section, quote=SECTION) == [START]
-    assert (
-        refused(
-            period(C_TEXT, C),
-            change("are not eligible aliens", C),
-            documents=section,
-            unit=f"{TARGET}/A",
-        )
-        == [START]
-    )
+    assert refused(
+        period(C_TEXT, C),
+        change("are not eligible aliens", C),
+        documents=section,
+        unit=f"{TARGET}/A",
+    ) == [START]
 
 
 def test_the_section_excludes_the_named_subsection(section):
@@ -312,7 +311,9 @@ def test_the_section_can_except_one_other_subsection(section, noun, excluded):
         C_TEXT.replace("(c)", "(cc)"),
         C_TEXT.replace("(c)", "(1)"),
         C_TEXT.replace("(c)", "(c) and (d)"),
-        C_TEXT.replace("(c))", "(c)) (other than the amendment made by subsection (d))"),
+        C_TEXT.replace(
+            "(c))", "(c)) (other than the amendment made by subsection (d))"
+        ),
         C_TEXT.replace("other than", "except for"),
         SECTION.replace("this section", "subsection (a)"),
         SECTION.replace("The amendments", "The amendments and repeal"),
@@ -511,7 +512,9 @@ def test_the_message_names_the_taxable_year_example():
     message = available_start_bases_text(
         StartDateEvidence(day, day, amendment_context=True), SOURCE
     )
-    assert f'"{SECTION}" for a start on January 1, 2027 of a rule of 26 U.S.C.' in message
+    assert (
+        f'"{SECTION}" for a start on January 1, 2027 of a rule of 26 U.S.C.' in message
+    )
 
 
 def test_two_hundred_paragraphs_without_a_match_stay_fast():

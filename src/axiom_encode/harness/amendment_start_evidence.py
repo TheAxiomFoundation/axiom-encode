@@ -431,7 +431,7 @@ def _insertions(text: str) -> Iterator[str]:
     # Keep the spans of the outer quotations so a direction inside struck
     # text cannot introduce an insertion.
     closing: list[str] = []
-    outside = 0
+    opening = outside = 0
     for index, char in enumerate(text):
         if closing and char in closing[-1]:
             closing.pop()
@@ -545,7 +545,9 @@ def amendment_start_supported(
             and unit_paths[0].startswith("us/statute/26/")
             and path in starts.sentence_paths
             and (
-                amendments := _taxable_year_amendments(starts, path, page, value, quotes)
+                amendments := _taxable_year_amendments(
+                    starts, path, page, value, quotes
+                )
             )
             and _quotes_inserted_words(starts, rule, field, unit_paths, amendments)
         ):
