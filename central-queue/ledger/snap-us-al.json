@@ -4,7 +4,17 @@
  "units": {
   "us-al/manual/dhr/poe/chapter-01-household-concept/100": {
    "attempts": 0,
-   "reported_by": "PavelMakarchuk",
+   "claimed_at": "2026-12-30T05:33:25Z",
+   "encoder_version": "0.2.2584",
+   "heartbeat_at": "2026-12-30T05:33:25Z",
+   "lease_expires_at": "2026-12-30T06:03:25Z",
+   "lease_id": "snap-us-al:b94f3eaeca464a5b8414e53040715f38",
+   "lease_seconds": 1800,
+   "owner": {
+    "machine": "tax-mac",
+    "person": "hua7450"
+   },
+   "request_id": "tax-mac-20261230T053323Z-b001-00",
    "requeues": [
     {
      "at": "2026-12-30T05:24:52Z",
@@ -15,12 +25,22 @@
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
     }
    ],
-   "state": "ready",
-   "updated_at": "2026-12-30T05:24:52Z"
+   "state": "reserved",
+   "updated_at": "2026-12-30T05:33:25Z"
   },
   "us-al/manual/dhr/poe/chapter-01-household-concept/104": {
    "attempts": 0,
-   "reported_by": "PavelMakarchuk",
+   "claimed_at": "2026-12-30T05:33:25Z",
+   "encoder_version": "0.2.2584",
+   "heartbeat_at": "2026-12-30T05:33:25Z",
+   "lease_expires_at": "2026-12-30T06:03:25Z",
+   "lease_id": "snap-us-al:d2a950903e454ea591d9929399b0eef9",
+   "lease_seconds": 1800,
+   "owner": {
+    "machine": "tax-mac",
+    "person": "hua7450"
+   },
+   "request_id": "tax-mac-20261230T053323Z-b001-00",
    "requeues": [
     {
      "at": "2026-12-30T05:24:59Z",
@@ -31,12 +51,22 @@
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
     }
    ],
-   "state": "ready",
-   "updated_at": "2026-12-30T05:24:59Z"
+   "state": "reserved",
+   "updated_at": "2026-12-30T05:33:25Z"
   },
   "us-al/manual/dhr/poe/chapter-07-work-requirements/701": {
    "attempts": 0,
-   "reported_by": "PavelMakarchuk",
+   "claimed_at": "2026-12-30T05:33:25Z",
+   "encoder_version": "0.2.2584",
+   "heartbeat_at": "2026-12-30T05:33:25Z",
+   "lease_expires_at": "2026-12-30T06:03:25Z",
+   "lease_id": "snap-us-al:1a8324813c5b4341a2851e710642c64d",
+   "lease_seconds": 1800,
+   "owner": {
+    "machine": "tax-mac",
+    "person": "hua7450"
+   },
+   "request_id": "tax-mac-20261230T053323Z-b001-00",
    "requeues": [
     {
      "at": "2026-12-30T05:25:05Z",
@@ -47,8 +77,8 @@
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
     }
    ],
-   "state": "ready",
-   "updated_at": "2026-12-30T05:25:05Z"
+   "state": "reserved",
+   "updated_at": "2026-12-30T05:33:25Z"
   }
  }
 }
