@@ -12,13 +12,14 @@ too many other words for it.
   words. It has no number, no negation, no "and" or "or", and no word that ties it to
   something else ("that", "before", "than", "other").
 * **The name holds every other word of the condition, in the same order, and ends with
-  its last word.** A word can differ only in a plural "s" or in "change" and "changed".
+  its last word.** A word can differ only in a plural "s" or in a past "d" or "ed".
 * **Each further word of the name stands before that end and in the same sentence of
   the law.** None of them denies, joins or shifts the statement ("not", "or",
   "former", "request").
 * **The pair shows the direction of the sentence.** The result is a yes or no, and
-  neither the sentence nor the result's name denies it. The fact turns it on after "if" or "when" and off after
-  "unless".
+  neither the sentence nor the result's name denies it. Where the sentence takes
+  something away ("ends", "is suspended"), the result's name says so too. The fact
+  turns the result on after "if" or "when" and off after "unless".
 """
 
 from __future__ import annotations
@@ -56,7 +57,27 @@ _SHIFTS = re.compile(
     r"say\w*|said|declares?|declared|notif\w*|inform\w*|notice|appl(?:y|ies|ied)|"
     r"verif\w*|determin\w*|decid\w*|decision|find\w*|found|expect\w*|appear\w*|"
     r"seem\w*|requir\w*|need\w*|becom\w*|became|partly|partial\w*|almost|part|"
-    r"den(?:y|ies|ied|ial)|exceed\w*|un\w+|in(?:eligible|valid|complete|correct))\b",
+    r"exceed\w*|un\w+|in(?:complete|correct))\b",
+    re.IGNORECASE,
+)
+# Before the cue: it states no condition of its own.
+_NO_CONDITION = re.compile(
+    r"\b(?:even|as|not|regardless|irrespective|whether|except|than|until|till|to|of|"
+    r"on|by|from|before|after|since|about|for)\s*$",
+    re.IGNORECASE,
+)
+# Before "when": it only names a time or a case.
+_A_TIME = re.compile(
+    r"\b(?:date|day|time|week|month|year|period|point|moment|case|instance|situation|"
+    r"circumstance|event)s?\s*$",
+    re.IGNORECASE,
+)
+# The sentence takes something away. The result must then name the same act.
+_TAKES_AWAY = re.compile(
+    r"\b(?:(end)(?:s|ed|ing)?|(los)(?:es?|t|ing|s)|"
+    r"(ceas|stop|terminat|clos|discontinu|suspen|reduc|limit|restrict|remov|withdr|"
+    r"revok|cancel|expir|exclu|exempt|waiv|disregard|omit|disqualif|forfeit|withh|"
+    r"reject|refus|return)\w*)\b",
     re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"[.?!](?:\s|$)")
@@ -68,9 +89,9 @@ def _same_word(left: str, right: str) -> bool:
     short, long = sorted((left, right), key=len)
     if short == long:
         return True
-    return len(short) >= 4 and long[len(short) :] in (
-        {"s", "d"} if short.endswith("e") else {"s", "ed"}
-    )
+    if len(short) < 4 or not long.startswith(short):
+        return False
+    return long[len(short) :] in ({"s", "d"} if short.endswith("e") else {"s", "ed"})
 
 
 def _sentence(source_text: str, start: int | None, clause: str) -> str:
@@ -132,11 +153,18 @@ def states_the_condition(
     ]
     sentence = _sentence(source_text, branch.start, condition[0])
     result = sc._normalized_selector_name(witness.rule_name).replace("_", " ")
+    before, _cue, behind = sentence.partition(condition[0])
     if (
         not words
         or not sentence
-        or _DENIAL.search(sentence.replace(condition[0], " "))
+        or _NO_CONDITION.search(before)
+        or (condition["cue"].lower() == "when" and _A_TIME.search(before))
+        or _DENIAL.search(f"{before} {behind}")
         or _DENIAL.search(result)
+        or any(
+            not re.search(rf"\b{act[act.lastindex]}", result, re.IGNORECASE)
+            for act in _TAKES_AWAY.finditer(f"{before} {behind}")
+        )
     ):
         return False
     turns_off = condition["cue"].lower() == "unless"
