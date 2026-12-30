@@ -36,16 +36,19 @@
   },
   "us-al/manual/dhr/poe/chapter-07-work-requirements/701": {
    "attempts": 0,
-   "category": "infra_gave_up",
-   "closed_lease_id": "snap-us-al:55e23bd32c10450c99602d9a00573b5d",
-   "encoder_version": "0.2.2584",
-   "owner": {
-    "machine": "tax-mac",
-    "person": "hua7450"
-   },
-   "state": "blocked",
-   "unblock": "attempted once (infra_gave_up); a person requeues it",
-   "updated_at": "2026-12-30T04:35:12Z"
+   "reported_by": "PavelMakarchuk",
+   "requeues": [
+    {
+     "at": "2026-12-30T05:25:05Z",
+     "by": "PavelMakarchuk",
+     "from_category": "infra_gave_up",
+     "from_state": "blocked",
+     "override": true,
+     "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
+    }
+   ],
+   "state": "ready",
+   "updated_at": "2026-12-30T05:25:05Z"
   }
  }
 }
