@@ -48,10 +48,11 @@ _ITEM = re.compile(
     rf"(?P<including>including\s+)?(?:paragraphs?\s+)?(?P<chain>(?:{_LABEL})+)"
 )
 _ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|last|final)"
+_NO_DETERMINER = "".join(
+    rf"(?<!\b{word}\s)" for word in ("this", "that", "each", "the", "such", "any", "a")
+)
 _NO_REFERENCE = "".join(
-    rf"(?<!{no_determiner}{word}\s)"
-    for no_determiner in [r"(?<!\bthis\s)(?<!\bthat\s)(?<!\beach\s)(?<!\bthe\s)"]
-    for word in ("paragraph", "paragraphs")
+    rf"(?<!{_NO_DETERMINER}\b{word}\s)" for word in ("paragraph", "paragraphs")
 )
 # Words for a part of the provision before them.
 _PART = re.compile(
