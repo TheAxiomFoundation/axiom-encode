@@ -27,10 +27,10 @@ must hold:
   ``dtype: Count`` parameter whose every version is the same literal, and it
   equals the source number.
 * ``P`` is a local derived rule with ``entity: Person`` built only from
-  comparisons, ``and``, ``or``,
-  ``not``, numeric or Boolean literals (``true`` and ``false``), member input
-  names, resolved parameters, and other local derived rules of the same form (no cycles). No
-  number that ``P`` compares with equals the source number.
+  comparisons, ``and``, ``or``, ``not``, numeric or Boolean literals, member
+  input names, resolved parameters, and other local derived rules of the same
+  form (no cycles). No number that ``P`` compares with equals the source number.
+* ``true`` and ``false`` are truth values in every formula that is read here.
 * Every case used is in a period whose first day is on or after the start,
   and not after the end, of every version of the covering rule,
   ``P`` (and the rules it reaches) and ``K`` is in effect.
@@ -468,6 +468,18 @@ def _member_values(
     return values
 
 
+def _same_input(one: Any, other: Any) -> bool:
+    """Equal values. In Python 1 equals True, but they are two inputs."""
+
+    if isinstance(one, dict) and isinstance(other, dict):
+        return one.keys() == other.keys() and all(
+            _same_input(value, other[key]) for key, value in one.items()
+        )
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(map(_same_input, one, other))
+    return isinstance(one, bool) is isinstance(other, bool) and bool(one == other)
+
+
 def _relation_key(case: Mapping[str, Any], relation: str) -> str | None:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -684,18 +696,15 @@ def witnesses(
         for at_case, at_key, at_count, at_output in counted:
             if at_count != value:
                 continue
-            # As text: in Python 1 equals True, but they are two inputs.
-            rest_at = {k: repr(v) for k, v in at_case["input"].items() if k != at_key}
+            rest_at = {k: v for k, v in at_case["input"].items() if k != at_key}
             witnessed_sides: set[int] = set()
             for other, other_key, other_count, other_output in counted:
                 if other is at_case or other_key != at_key:
                     continue
                 if case_period(other) != case_period(at_case) or other_count == value:
                     continue
-                rest_other = {
-                    k: repr(v) for k, v in other["input"].items() if k != other_key
-                }
-                if rest_other != rest_at:
+                rest_other = {k: v for k, v in other["input"].items() if k != other_key}
+                if not _same_input(rest_other, rest_at):
                     continue
                 side = 1 if other_count > value else -1
                 at_truth, other_truth = _as_truth(at_output), _as_truth(other_output)

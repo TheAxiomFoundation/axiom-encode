@@ -11,6 +11,7 @@ import functools
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.count_where_witness import _same_input
 from axiom_encode.harness.validator_pipeline import (
     _numeric_profile_for_citation_path,
     extract_named_scalar_occurrences,
@@ -839,7 +840,7 @@ def test_the_count_itself_is_not_compared_with_true():
 def test_a_number_and_true_are_two_values_of_a_fact_beside_the_count(term, number):
     content = _module(f"{COUNT_FORMULA} and {term}")
     one = _household("one", [_member(60)], True, household_flag=True)
-    for value, refused in ((True, False), (number, True)):
+    for value, refused in ((True, False), (number, True), ("True", True)):
         none = _household("none", [_member(59)], False, household_flag=value)
         found = BOUNDARY in _checks(content, [*PERSON_CASES, none, one])
         assert found is refused
@@ -871,3 +872,24 @@ def test_true_is_read_in_a_rule_that_the_counted_rule_reads():
         _household("one", [_flagged(60, True)], True),
     ]
     assert BOUNDARY not in _checks(content + helper, people + households)
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        (1200, 1200.0, True),
+        ({"a": 1, "b": True}, {"b": True, "a": 1}, True),
+        ([{"a": 1}], [{"a": 1.0}], True),
+        ([{"a": 1}], [{"a": True}], False),
+        ([1], [True], False),
+        ([1], [1, 1], False),
+        ({"a": 1}, {"a": 1, "b": 1}, False),
+        ({"a": 1}, {"b": 1}, False),
+        (0, False, False),
+        (1, 2, False),
+        ("a", "b", False),
+    ],
+)
+def test_when_two_inputs_beside_the_members_are_the_same(one, other, same):
+    assert _same_input(one, other) is same
+    assert _same_input(other, one) is same
