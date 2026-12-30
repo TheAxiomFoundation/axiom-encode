@@ -59,6 +59,9 @@ _CLAUSE_OPENS = re.compile(
     r"\b(?:is|are|was|were|becomes?|became|(?:shall|will) be)\s*$", re.IGNORECASE
 )
 _STATEMENT_STARTS = re.compile(r"(?:^|[.;:\u2022\u25cf\u25aa])\s*$")
+# Where benefits follow the income of an earlier month, the budget month is not the
+# month from which a benefit changes.
+_OTHER_MONTH = re.compile(r"\b(?:payment|issuance) months?\b", re.IGNORECASE)
 # The date line of a page: "last revised 03/23/2026; effective 03/01/2026".
 _REVISED_BEFORE = re.compile(
     r"\blast revised \d{1,2}/\d{1,2}/\d{4};?\s*$", re.IGNORECASE
@@ -228,7 +231,8 @@ def prints_effective_date(text: str, value: date) -> bool:
     03/2026 and ongoing`` and ``effective for the budget month of 03/2026 and
     ongoing``. The words must open their clause. A printed date without them
     ("updated as of 03/23/2026") dates no start, and "budget month" alone dates
-    none: it can name the month whose income counts.
+    none: it can name the month whose income counts. It does so too in a
+    paragraph that names a payment or issuance month.
     """
 
     from axiom_encode.harness import start_date_evidence as dates
@@ -252,10 +256,13 @@ def prints_effective_date(text: str, value: date) -> bool:
                 rf"\b(?:effective(?: dates?)? ?:? ?(?:(?:in|with|for) )?"
                 rf"(?:the month of )?{month}"
                 rf"|(?:for (?:the )?)?benefit month (?:of )?{month} and ongoing\b"
-                rf"|effective for the (?:budget|benefit) month of {month} and ongoing\b)",
+                rf"|effective for the (?:budget|benefit) month of {month} and ongoing"
+                r"(?=[.,;:]|$)(?P<of_a_month>))",
                 folded,
                 re.IGNORECASE,
             ):
+                if match["of_a_month"] is not None and _OTHER_MONTH.search(folded):
+                    continue
                 if _opens(folded, match.start()):
                     return True
     return False

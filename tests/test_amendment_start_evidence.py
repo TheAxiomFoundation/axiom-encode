@@ -978,6 +978,24 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Effective for the budget month of 03/2026 through 09/2026", False),
         ("Effective for the budget month of 03/2026 and prior months", False),
         ("Effective for the budget month of 03/2026 and ongoingly", False),
+        ("Effective for the budget month of 03/2026 and ongoing until 9/2026", False),
+        ("Effective for the budget month of 03/2026 and ongoing-only", False),
+        ("Effective for the budget month 03/2026 and ongoing", False),
+        ("Effective for budget month of 03/2026 and ongoing", False),
+        ("Effective with the budget month of 03/2026 and ongoing", False),
+        ("Effective: for the budget month of 03/2026 and ongoing", False),
+        ("Effective for the budget month of 03/2026, and ongoing", False),
+        # Benefits follow the income of an earlier month.
+        (
+            "Effective for the budget month of 03/2026 and ongoing, which affects "
+            "the May payment month",
+            False,
+        ),
+        (
+            "The issuance month is two months later. Effective for the budget "
+            "month of 03/2026 and ongoing",
+            False,
+        ),
         ("Effective for the budget month before 03/2026 and ongoing", False),
         ("Effective for the budget month of 04/2026 and ongoing", False),
         ("Effective for the budget month of 03/2025 and ongoing", False),
@@ -1099,22 +1117,26 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
 
 
 def test_a_notice_for_a_budget_month_dates_a_rule():
-    body = "Allotments change. Effective for the budget month of 10/2026 and ongoing, use the new amounts."
-    notice = [
-        SimpleNamespace(
-            citation_path=NOTICE,
-            body=body,
-            metadata={},
-            required_for_target=True,
-            match_tier="structured",
-        )
-    ]
+    body = (
+        "EFFECTIVE DATE: For determinations completed on or after 11/2026.\n\n"
+        "The deduction has increased.\n\nEffective for the budget month of 10/2026 "
+        "and ongoing, the following updates apply:\n\nThe deduction is now $160 "
+        "(up from $145)."
+    )
     quote = "Effective for the budget month of 10/2026 and ongoing"
+    notice = bound(body=body)
     assert refused(("2026-10-01", NOTICE, quote), documents=notice) == []
-    # Another day, and a quote or a page that leaves "Effective" out.
-    for start in ("2026-10-02", "2026-11-01", "2025-10-01"):
+    # The month of the other sentence is a day of decisions, not a start.
+    determined = "EFFECTIVE DATE: For determinations completed on or after 11/2026."
+    for text in (quote, determined, body):
+        found = refused(("2026-11-01", NOTICE, text), documents=notice)
+        assert found == ["2026-11-01"]
+    wrong_quotes = (determined, quote.removeprefix("Effective "), "(up from $145)")
+    for text in wrong_quotes:
+        found = refused(("2026-10-01", NOTICE, text), documents=notice)
+        assert found == ["2026-10-01"]
+    for start in ("2026-10-02", "2025-10-01"):
         assert refused((start, NOTICE, quote), documents=notice) == [start]
-    cut = quote.removeprefix("Effective ")
-    assert refused(("2026-10-01", NOTICE, cut), documents=notice) == ["2026-10-01"]
-    notice[0].body = body.replace("Effective for", "Income counts in")
-    assert refused(("2026-10-01", NOTICE, quote), documents=notice) == ["2026-10-01"]
+    # The notice itself must hold the form.
+    other = bound(body=body.replace("Effective for", "Income counts in"))
+    assert refused(("2026-10-01", NOTICE, quote), documents=other) == ["2026-10-01"]
