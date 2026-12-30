@@ -7,8 +7,8 @@ the waived module's own pairs. The incremental scope used to select every
 waiver below a changed module's jurisdiction. It now selects a waiver for a
 changed module of a search root only when:
 
-- the changed module is a sibling of the waived module, is above or below it,
-  or is in a statute section that holds it (the validator's other scans), or
+- the changed module is a sibling of the waived module, is below it, or is in
+  a statute section that holds it (the validator's other directory scans), or
 - the changed module has, or had at the base, an executable rule with a
   (name, signature) pair of the waived module, or
 - the changed module was added: the validator tests whether paths that a
@@ -205,12 +205,8 @@ def test_changed_module_without_the_base_revision_selects_its_search_scope(
         ("us/regulations/7-cfr/273/10/a.yaml", False),
         # A child fragment of the waived module.
         ("us/regulations/7-cfr/273/9/a/1.yaml", True),
-        # The modules of the provisions that contain the waived module.
-        ("us/regulations/7-cfr/273.yaml", True),
-        ("us/regulations/7-cfr.yaml", True),
         # Another part of the same title.
         ("us/regulations/7-cfr/274/1.yaml", False),
-        ("us/regulations/7-cfr/274.yaml", False),
     ],
 )
 def test_directory_scans_around_the_waived_module_select_by_location(
@@ -234,9 +230,7 @@ def test_directory_scans_around_the_waived_module_select_by_location(
     [
         ("us/statutes/26/32/b.yaml", True),
         ("us/statutes/26/32/c/1/A.yaml", True),
-        # The module of the section contains the waived module.
-        ("us/statutes/26/32.yaml", True),
-        ("us/statutes/26/33.yaml", False),
+        ("us/statutes/26/32.yaml", False),
         ("us/statutes/26/33/a.yaml", False),
         ("us/statutes/27/32/a.yaml", False),
     ],

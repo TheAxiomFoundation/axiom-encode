@@ -246,18 +246,17 @@ module forces the full audit.
 ## Search rule
 
 The validator reads the other modules of a waived module's search roots (its
-own jurisdiction and each ancestor jurisdiction) in five directory scans, and
+own jurisdiction and each ancestor jurisdiction) in four directory scans, and
 in the federal slot check (below):
 
 | Scan | Reads | What it uses of a module |
 | --- | --- | --- |
 | Upstream placement index | every module of each search root | the name and the signature of each executable rule (`parameter`, `derived`, `derived_relation`) |
 | Sibling rule names | the modules in the waived module's directory | rule names |
-| Rule names above and below | the modules above the waived module on its path, and the modules below `<module>/` | rule names, and the kind and the arity of a relation |
 | Child fragments (two checks) | the modules below `<module>/`, and the module that each of them imports (one hop; the read set follows the whole closure of each child) | inputs and exception exports; the exported rule names of a child's imports |
 | Same statute section | the modules of `statutes/<a>/<b>/` of the waived module's jurisdiction | defined and deferred symbols |
 
-The last four scans are decided by where the changed module is, and the
+The last three scans are decided by where the changed module is, and the
 scope selects the waiver for every module in those places. The placement
 check compares each executable rule of the waived module with the index and
 keeps only an entry with the same name and the same signature. A module with

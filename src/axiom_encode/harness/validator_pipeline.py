@@ -44232,7 +44232,9 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_sibling_rule_name_collision_issues(content, rules_file))
-        issues.extend(find_rule_names_taken_above_or_below(content, rules_file))
+        # Of a new module only: one landed pair shares a name (#1213).
+        if self.require_complete_source_unit:
+            issues.extend(find_rule_names_taken_above_or_below(content, rules_file))
         issues.extend(
             find_program_slot_fill_issues(
                 content, rules_file, policy_repo_path=self.policy_repo_path

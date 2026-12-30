@@ -12,8 +12,8 @@ of different arity are refused: the compiler can refuse a formula over them.
 
 The modules above are read where the file is stored. ``encode --apply
 --apply-target-only`` takes them out of its overlay, except those that the
-candidate imports, so there only the validation of the whole repository sees
-such a pair. The path ends at the nearest folder of modules (``statutes``).
+candidate imports, so the check does not see them there. The path ends at the
+nearest folder of modules (``statutes``).
 """
 
 from __future__ import annotations
@@ -104,10 +104,7 @@ def find_rule_names_taken_above_or_below(
     above = modules_above(rules_file)
     if above is None:
         return []
-    others = above
-    # An absent folder is not listed: the waiver audit cannot place such a read.
-    if (below := rules_file.with_suffix("")).is_dir():
-        others = [*above, *sorted(below.rglob("*.yaml"))]
+    below = sorted(rules_file.with_suffix("").rglob("*.yaml"))
     jurisdiction = rules_file.parents[len(above) + 1]
     return [
         ValidationIssue(
@@ -119,7 +116,7 @@ def find_rule_names_taken_above_or_below(
             "rule a name that says what this provision states.",
             check=CHECK_NAME_ABOVE_OR_BELOW,
         )
-        for other in others
+        for other in [*above, *below]
         if not other.name.endswith(".test.yaml")
         for name in sorted(names & _rulespec_rule_names_from_file(other))
         if not all(

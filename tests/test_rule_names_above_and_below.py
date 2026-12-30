@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -299,7 +300,8 @@ def test_the_finding_has_the_declared_check(tmp_path):
     assert issue.check == names.CHECK_NAME_ABOVE_OR_BELOW.id
 
 
-def test_validation_runs_the_check(tmp_path):
+@pytest.mark.parametrize(("new", "count"), [(True, 1), (False, 0)])
+def test_the_validation_of_a_new_module_runs_the_check(tmp_path, new, count):
     root = tmp_path / "rulespec-us/us"
     _store(root, "statutes/7/2015/e.yaml", "shared")
     child = _store(root, "statutes/7/2015/e/8.yaml", "shared", "own_rule")
@@ -307,14 +309,29 @@ def test_validation_runs_the_check(tmp_path):
     provisions = corpus / "data/corpus/provisions/us/statute/v1.jsonl"
     provisions.parent.mkdir(parents=True)
     provisions.write_text(
-        '{"id": "1", "jurisdiction": "us", "document_class": "statute", '
-        '"version": "v1", "citation_path": "us/statute/7/2015/e", "body": "Text."}\n'
+        json.dumps(
+            {
+                "id": "1",
+                "jurisdiction": "us",
+                "document_class": "statute",
+                "version": "v1",
+                "citation_path": "us/statute/7/2015/e",
+                "body": "Text.",
+                "source_path": "sources/us/statute/7.xml",
+                "source_format": "uslm",
+                "source_as_of": "2026-01-01",
+                "expression_date": "2026-01-01",
+            }
+        )
+        + "\n"
     )
     pipeline = ValidatorPipeline(
         policy_repo_path=root,
         axiom_rules_path=tmp_path / "axiom-rules-engine",
         enable_oracles=False,
         enforce_repository_layout=False,
+        require_complete_source_unit=new,
+        source_citation_path="us/statute/7/2015/e",
         local_corpus_release=bind_test_corpus_release(
             corpus, "test-release", [("us", "statute", "v1")]
         ),
@@ -331,4 +348,4 @@ def test_validation_runs_the_check(tmp_path):
         if str(issue).startswith("Rule name taken above or below: ")
     ]
 
-    assert len(found) == 1
+    assert len(found) == count
