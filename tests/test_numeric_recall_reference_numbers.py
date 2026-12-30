@@ -463,6 +463,7 @@ def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
         ("The terms explained in SNAP-ED 1500-1600 for the month.", 1600.0),
         ("They oversee SNAP 1500-1600 for the month.", 1600.0),
         ("See SNAP 9440-9446 or more for the terms.", 9446.0),
+        ("See SNAP 1500-1600 dollars.", 1600.0),
         ("See SNAP 9446-9440 for the terms.", 9440.0),
         ("See SNAP 9440-9446% for the terms.", 94.46),
         ("See SNAP 9440-9446/12 for the terms.", 9446.0),
