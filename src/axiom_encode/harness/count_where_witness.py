@@ -45,6 +45,27 @@ must hold:
   inside the source interval asserts it true and the other case asserts it
   false.
 
+A count of one ("more than one member", "at least one member") is often one
+alternative of a wider condition, so the caller may pass ``compound=True``
+for that shape only. Then two more forms are read, and nothing else changes:
+
+* The count comparison may be one operand of a top-level ``or`` as well as
+  of a top-level ``and``.
+* Another operand may itself count members:
+  ``count_where(S, Q) OP Y`` with ``Q`` a Person rule of the form above that
+  shares no rule and reads no member input with ``P`` (otherwise it can be
+  a second bound on the same count), and
+  ``Y`` either ``len(S)`` or a number that is not the source number. ``S``
+  may be the counted relation ``R``. The witness evaluates that operand in
+  each case of the pair from the members' inputs; it must give the neutral
+  value of the top-level operator (false for ``or``, true for ``and``) in
+  both cases, so the count comparison alone decides the output. Every case
+  that asserts ``Q`` must agree with that evaluation. The input rule
+  compares input names only: a differently named input with the same
+  meaning is not detected.
+
+The comparison with the source number must still be the only one.
+
 Anything that does not resolve gives no witness, and the boundary stays
 missing.
 """
@@ -514,6 +535,136 @@ def _predicate_witnessed(
     return seen == {True, False}
 
 
+def _asserted_cases_agree(
+    predicate: _Predicate,
+    cases: Sequence[Mapping[str, Any]],
+    key_names: Callable[[object], set[str]],
+) -> bool:
+    """Every case that asserts ``predicate`` agrees with its evaluation."""
+
+    for case in cases:
+        has, value = _output_value(case, predicate.name)
+        truth = _as_truth(value) if has else None
+        if truth is None:
+            return False
+        try:
+            evaluated = predicate.evaluate(
+                _member_values(case.get("input"), predicate.inputs, key_names)
+            )
+        except _Unresolved:
+            return False
+        if evaluated != truth:
+            return False
+    return True
+
+
+def _threshold_number(
+    threshold: ast.expr,
+    rules: Mapping[str, Mapping[str, Any]],
+    parse: Callable[[str], ast.expr | None],
+) -> tuple[float | None, Mapping[str, Any] | None]:
+    """A numeric literal, or a ``dtype: Count`` parameter with one value."""
+
+    if isinstance(threshold, ast.Constant):
+        return _number(threshold.value), None
+    if isinstance(threshold, ast.Name):
+        threshold_rule = rules.get(threshold.id)
+        if str((threshold_rule or {}).get("dtype") or "") != "Count":
+            return None, threshold_rule
+        return _parameter_value(threshold_rule, parse), threshold_rule
+    return None, None
+
+
+class _MemberCountTerm:
+    """An operand ``count_where(S, Q) OP Y`` that the witness evaluates."""
+
+    def __init__(
+        self,
+        relation: str,
+        predicate: _Predicate,
+        op: ast.cmpop,
+        count_left: bool,
+        number: float | None,
+        number_rule: Mapping[str, Any] | None = None,
+    ):
+        self.number_rule = number_rule
+        self.relation = relation
+        self.predicate = predicate
+        self.op = op
+        self.count_left = count_left
+        # ``None`` compares with the relation's own length.
+        self.number = number
+
+    def evaluate(
+        self, case: Mapping[str, Any], key_names: Callable[[object], set[str]]
+    ) -> bool:
+        key = _relation_key(case, self.relation)
+        if key is None:
+            raise _Unresolved
+        members = case["input"][key]
+        if not isinstance(members, list):
+            raise _Unresolved
+        count = sum(
+            self.predicate.evaluate(
+                _member_values(member, self.predicate.inputs, key_names)
+            )
+            for member in members
+        )
+        other = float(len(members)) if self.number is None else self.number
+        left, right = (count, other) if self.count_left else (other, count)
+        if isinstance(self.op, ast.Lt):
+            return left < right
+        if isinstance(self.op, ast.LtE):
+            return left <= right
+        if isinstance(self.op, ast.Gt):
+            return left > right
+        if isinstance(self.op, ast.GtE):
+            return left >= right
+        return left == right
+
+
+def _member_count_term(
+    term: ast.expr,
+    value: float,
+    rules: Mapping[str, Mapping[str, Any]],
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+    parse: Callable[[str], ast.expr | None],
+    declared_input_names: frozenset[str],
+) -> _MemberCountTerm | None:
+    comparisons = _count_comparisons(term)
+    if len(comparisons) != 1 or not isinstance(term, ast.Compare):
+        return None
+    call, op, other, count_left = comparisons[0]
+    if not (term.left is call or term.comparators[0] is call):
+        return None
+    relation = call.args[0].id  # type: ignore[attr-defined]
+    predicate = _Predicate(
+        call.args[1].id,  # type: ignore[attr-defined]
+        principal_rules,
+        parameter_rules,
+        parse,
+    )
+    if not predicate.ok or not predicate.inputs <= declared_input_names:
+        return None
+    if any(math.isclose(number, value) for number in predicate.constants()):
+        return None
+    if (
+        isinstance(other, ast.Call)
+        and isinstance(other.func, ast.Name)
+        and other.func.id == "len"
+        and len(other.args) == 1
+        and not other.keywords
+        and isinstance(other.args[0], ast.Name)
+        and other.args[0].id == relation
+    ):
+        return _MemberCountTerm(relation, predicate, op, count_left, None)
+    number, number_rule = _threshold_number(other, rules, parse)
+    if number is None or math.isclose(number, value):
+        return None
+    return _MemberCountTerm(relation, predicate, op, count_left, number, number_rule)
+
+
 def witnesses(
     boundary_value: float,
     source_interval: Any,
@@ -528,6 +679,7 @@ def witnesses(
     source_polarity: int = 0,
     boundary_value_is_unique: bool = False,
     declared_input_names: frozenset[str] = frozenset(),
+    compound: bool = False,
 ) -> bool:
     if source_interval is None or source_polarity < 0 or not boundary_value_is_unique:
         return False
@@ -566,6 +718,16 @@ def witnesses(
         if expression is None:
             continue
         comparisons = _count_comparisons(expression)
+        if compound:
+            # Only the comparison with the source number is the count term;
+            # every other count must be an evaluated member-count operand.
+            comparisons = [
+                comparison
+                for comparison in comparisons
+                if (number := _threshold_number(comparison[2], rules, parse)[0])
+                is not None
+                and math.isclose(number, value)
+            ]
         if len(comparisons) != 1:
             continue
         call, op, threshold, count_left = comparisons[0]
@@ -578,12 +740,15 @@ def witnesses(
         ):
             continue
         # The count comparison is the whole formula, or one operand of a
-        # top-level ``and``; the other operands are the "rest" terms.
+        # top-level ``and`` (or, for a compound count, ``or``); the other
+        # operands are the "rest" terms.
         if isinstance(expression, ast.Compare) and (
             expression.left is call or expression.comparators[0] is call
         ):
             rest_terms: list[ast.expr] = []
-        elif isinstance(expression, ast.BoolOp) and isinstance(expression.op, ast.And):
+        elif isinstance(expression, ast.BoolOp) and (
+            isinstance(expression.op, ast.And) or compound
+        ):
             count_terms = [
                 term
                 for term in expression.values
@@ -599,22 +764,63 @@ def witnesses(
             continue
         relation_name = call.args[0].id  # type: ignore[attr-defined]
         predicate_name = call.args[1].id  # type: ignore[attr-defined]
-        threshold_rule = None
-        if isinstance(threshold, ast.Constant):
-            threshold_value = _number(threshold.value)
-        elif isinstance(threshold, ast.Name):
-            threshold_rule = rules.get(threshold.id)
-            threshold_value = _parameter_value(threshold_rule, parse)
-            if str((threshold_rule or {}).get("dtype") or "") != "Count":
-                threshold_value = None
-        else:
-            threshold_value = None
+        threshold_value, threshold_rule = _threshold_number(threshold, rules, parse)
         if threshold_value is None or not math.isclose(threshold_value, value):
             continue
+        # A compound count reads its other member counts as evaluated
+        # operands; every other operand holds no call, as before.
+        count_terms_to_evaluate: list[_MemberCountTerm] = []
+        if compound and rest_terms:
+            plain_terms = []
+            for term in rest_terms:
+                if not any(isinstance(node, ast.Call) for node in ast.walk(term)):
+                    plain_terms.append(term)
+                    continue
+                member_count = _member_count_term(
+                    term,
+                    value,
+                    rules,
+                    principal_rules,
+                    parameter_rules,
+                    parse,
+                    declared_input_names,
+                )
+                if member_count is None:
+                    break
+                count_terms_to_evaluate.append(member_count)
+            else:
+                rest_terms = plain_terms
+            if (
+                len(plain_terms) + len(count_terms_to_evaluate)
+                != len(
+                    expression.values  # type: ignore[attr-defined]
+                )
+                - 1
+            ):
+                continue
+        isolated_expression = (
+            next(
+                term
+                for term in expression.values  # type: ignore[attr-defined]
+                if isinstance(term, ast.Compare)
+                and (term.left is call or term.comparators[0] is call)
+            )
+            if count_terms_to_evaluate
+            else expression
+        )
         if not _isolated_relation(
-            expression, relation_name, predicate_name, principal_rules, parse
+            isolated_expression, relation_name, predicate_name, principal_rules, parse
         ):
             continue
+        if count_terms_to_evaluate and any(
+            isinstance(node, ast.Name) and node.id == relation_name
+            for term in rest_terms
+            for node in ast.walk(term)
+        ):
+            continue
+        neutral = isinstance(expression, ast.BoolOp) and isinstance(
+            expression.op, ast.And
+        )
         sides = needed_sides
         predicate = _Predicate(predicate_name, principal_rules, parameter_rules, parse)
         if not predicate.ok or not predicate.inputs <= declared_input_names:
@@ -623,7 +829,30 @@ def witnesses(
             # The source number is also a predicate threshold: which of the
             # two the boundary names is ambiguous, so no witness.
             continue
-        timed_rules = [rule, *(principal_rules[name] for name in predicate.expressions)]
+        if any(
+            set(term.predicate.expressions) & set(predicate.expressions)
+            or term.predicate.inputs & predicate.inputs
+            for term in count_terms_to_evaluate
+        ):
+            # An evaluated operand that counts by the same rule, or by a rule
+            # that reads any of the same member inputs (a renamed copy
+            # included), can put a second bound on the same count; that is
+            # not an independent alternative.
+            continue
+        timed_rules = [
+            rule,
+            *(principal_rules[name] for name in predicate.expressions),
+            *(
+                principal_rules[name]
+                for term in count_terms_to_evaluate
+                for name in term.predicate.expressions
+            ),
+            *(
+                term.number_rule
+                for term in count_terms_to_evaluate
+                if term.number_rule is not None
+            ),
+        ]
         if threshold_rule is not None:
             timed_rules.append(threshold_rule)
 
@@ -635,6 +864,15 @@ def witnesses(
         if not all(in_effect(case) for case in predicate_cases):
             continue
         if not _predicate_witnessed(predicate, predicate_cases, key_names):
+            continue
+        if not all(
+            _asserted_cases_agree(
+                term.predicate,
+                asserted_by_rule.get(term.predicate.name, ()),
+                key_names,
+            )
+            for term in count_terms_to_evaluate
+        ):
             continue
         rest = _rest_names_and_numbers(rest_terms, principal_rules, rules, parse)
         if rest is None:
@@ -667,6 +905,11 @@ def witnesses(
                     )
                     for member in members
                 )
+                if any(
+                    term.evaluate(case, key_names) is not neutral
+                    for term in count_terms_to_evaluate
+                ):
+                    continue
             except _Unresolved:
                 continue
             counted.append((case, key, count, output))
