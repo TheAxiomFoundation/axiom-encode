@@ -68,7 +68,33 @@ PERCENT = "us-zz/manual/agency/130-percent-gross-income/block-1"
 SOUTH_CAROLINA = "us-sc/manual/dss/snap-policy-manual/page-60"
 ILLINOIS = "us-il/manual/agency/handbook/page-3"
 ARKANSAS = "us-ar/manual/dco/medicaid/policy-manual/page-7"
+HAWAII = "us-hi/regulation/har/17/676/page-10"
+SNAP_PAGE = "us-ar/manual/dhs/snap-policy-manual/page-12"
+RUNNING = "SNAP CERTIFICATION MANUAL – SECTION 9000"
 POINTS = [
+    (forms.RULE_STATE_RULE_NUMBER, "(Imp: HRS §§346-14, 346-29)", HAWAII),
+    (forms.RULE_STATE_RULE_NUMBER, "(Auth: HRS §346-53) Ask first.", HAWAII),
+    (forms.RULE_STATE_RULE_NUMBER, "(Imp: HRS §§231-51 to -59)", HAWAII),
+    (forms.RULE_NAMED_FORM, "Send the notice (DCO- 263) to the client.", SNAP_PAGE),
+    (forms.RULE_NAMED_FORM, "Give the client the SSA-\n2853 and wait.", SNAP_PAGE),
+    (forms.RULE_OWN_MANUAL_SECTION, "See SNAP 981.1-981.4 for the terms.", SNAP_PAGE),
+    (forms.RULE_OWN_MANUAL_SECTION, "This is told in SNAP 4800-4870.", SNAP_PAGE),
+    (forms.RULE_OWN_MANUAL_SECTION, "Ask first (SNAP 8200-\n8260).", SNAP_PAGE),
+    (
+        forms.RULE_OWN_MANUAL_SECTION,
+        f"{RUNNING} 9400 Processing Standards 9441.1 Postponed Proof\n\nAsk first.",
+        SNAP_PAGE,
+    ),
+    (
+        forms.RULE_OWN_MANUAL_SECTION,
+        f"{RUNNING} 9400 Processing Standards\n\n9441 Proof (When Needed)\n\nAsk.",
+        SNAP_PAGE,
+    ),
+    (
+        forms.RULE_OWN_MANUAL_SECTION,
+        f"{RUNNING}\n\nAsk first. 9441 How Often Is It? SNAP Manual 04/01/2022 Ask.",
+        SNAP_PAGE,
+    ),
     (forms.RULE_STATE_RULE_NUMBER, "Ask first (see OAR 461-160 -0015).", OREGON),
     (forms.RULE_STATE_RULE_NUMBER, "See OAR 407-005-0100 to 407-\n005-0120.", OREGON),
     (forms.RULE_STATE_RULE_NUMBER, "See chapter 388-02 WAC for the terms.", WASHINGTON),
@@ -406,11 +432,55 @@ def test_only_rules_with_a_closed_end_have_no_guard_case():
         ("The home is on MS A-120 acres.", ARKANSAS, [120.0]),
         ("Refer to 130.50 as the limit.", PERCENT, [130.5]),
         ("Send the checklist (IL444-0267) to the client.", PLAIN, [267.0]),
+        ("(Imp: HRS §§346-14, 346-29)", FLORIDA, [29.0]),
+        ("Send the notice (DCO- 263) to the client.", MICHIGAN, [263.0]),
+        ("See SNAP 9440-9446 for the terms.", ARKANSAS, [9446.0]),
+        (
+            f"{RUNNING}\n\nAsk first. 9441 Proof SNAP Manual 04/01/2022 Ask.",
+            MICHIGAN,
+            [9441.0],
+        ),
     ],
 )
 def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
     found = _both_gates(source, citation)
     assert [value for value in kept if value not in found] == []
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # A value behind the program's name.
+        ("The household gets SNAP 1500-1600 per month.", 1600.0),
+        ("The household gets SNAP 1500-1600 or more.", 1600.0),
+        ("The household gets SNAP 1500-1600 dollars.", 1600.0),
+        ("The household gets SNAP 1500-1600 Monthly.", 1600.0),
+        ("The household gets SNAP 30-60 for a while.", 60.0),
+        # The running line: a number of another section, a sentence, an amount.
+        (f"{RUNNING} 7400 Processing Standards\n\nAsk.", 7400.0),
+        (f"{RUNNING} 9400 dollars are counted\n\nAsk.", 9400.0),
+        (f"{RUNNING} 9400 People apply. 9500 People ask\n\nAsk.", 9400.0),
+        # A heading that the manual does not close with its date.
+        (f"{RUNNING}\n\nAsk first. 9441 Proof Ask for it.", 9441.0),
+        (
+            f"{RUNNING}\n\nAsk. 9441 Dollars are due. Proof SNAP Manual 04/01/2022",
+            9441.0,
+        ),
+        (f"{RUNNING}\n\nAsk first. 7441 Proof SNAP Manual 04/01/2022 Ask.", 7441.0),
+        # A paragraph behind the running line that is a sentence.
+        (f"{RUNNING}\n\n9441 People ask for proof.\n\nAsk.", 9441.0),
+        (f"{RUNNING}\n\nAsk first.\n\n9441 Monthly Income\n\nAsk.", 9441.0),
+        # No running line, or two of them: the section is not known.
+        ("Ask first. 9441 Proof SNAP Manual 04/01/2022 Ask.", 9441.0),
+        (f"{RUNNING}\n\n{RUNNING} 9400 Processing Standards\n\nAsk.", 9400.0),
+        (
+            f"{RUNNING}\n\n{RUNNING}\n\nAsk. 9441 Proof SNAP Manual 04/01/2022",
+            9441.0,
+        ),
+    ],
+)
+def test_a_number_of_a_snap_page_without_the_form_keeps_its_demand(source, kept):
+    assert kept in _both_gates(source, SNAP_PAGE)
 
 
 def test_a_zip_after_a_state_name_needs_its_street_or_box():

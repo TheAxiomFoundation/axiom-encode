@@ -224,7 +224,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
 
 The closed forms of citations, form codes and addresses, the paragraph lists
 and the English article are in ``numeric_recall_closed_forms``. The numbers that
-only point to something are in ``numeric_recall_reference_numbers``.
+only point to something are in ``numeric_recall_reference_numbers``. The amounts
+and ages of the case in a labelled example are in
+``numeric_recall_worked_examples``.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -253,6 +255,10 @@ from axiom_encode.harness.numeric_recall_page_references import (
 from axiom_encode.harness.numeric_recall_reference_numbers import (
     REFERENCE_NUMBER_RULES,
     reference_number_spans,
+)
+from axiom_encode.harness.numeric_recall_worked_examples import (
+    WORKED_EXAMPLE_RULES,
+    worked_example_fact_spans,
 )
 from axiom_encode.harness.running_header_witness import (
     EDGE_BOTTOM,
@@ -359,6 +365,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     **CLOSED_FORM_RULES,
     **REFERENCE_NUMBER_RULES,
     **PAGE_REFERENCE_RULES,
+    **WORKED_EXAMPLE_RULES,
 }
 
 
@@ -2524,6 +2531,10 @@ def structural_label_discharges(
             for rule, span, matched in page_reference_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in worked_example_fact_spans(source_text)
         ),
         *register_history_discharges(
             source_text, corpus_citation_path=corpus_citation_path
