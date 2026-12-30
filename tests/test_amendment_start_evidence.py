@@ -1022,6 +1022,7 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
     from axiom_encode.harness import validator_pipeline as vp
 
     pipeline = object.__new__(vp.ValidatorPipeline)
+    pipeline.policy_repo_path = None  # no checkout: no reviewed Act-year record
     pipeline.local_corpus_release = None
     assert pipeline._release_page_text(OLD_PAGE) is None
 

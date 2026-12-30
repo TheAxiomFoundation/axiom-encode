@@ -454,6 +454,8 @@ def _validator_refuses(written, unit, documents) -> set[str]:
     module, source, release = written
     pipeline = object.__new__(vp.ValidatorPipeline)
     pipeline.local_corpus_release = release
+    # The audit reads no RuleSpec checkout, so no reviewed Act-year record counts.
+    pipeline.policy_repo_path = None
     pipeline.repair_predecessor_rulespec = None
     pipeline.replaced_module = None
     pipeline.source_metadata = json.loads(
