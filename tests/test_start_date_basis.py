@@ -11,6 +11,7 @@ import copy
 import dataclasses
 import json
 import re
+import time
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -4082,6 +4083,143 @@ def test_a_year_that_only_names_an_act_is_no_stated_date(text):
     ev = evidence()
     assert ev.snapshot_barriers(text) == ()
     assert found(module("2026-08-01"), ev, text=text) == []
+
+
+# Pages of a manual where the Act only identifies a thing. The household words
+# beside it ("before", "change", "end") date no rule.
+_IDENTIFIES = (
+    "Tenants of housing built under Section 202 of the Housing Act of 1959 can apply."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _IDENTIFIES,
+        "1. Residents of subsidized housing, built under either Section 202 of the "
+        "Housing Act of 1959 or Section 236 of the National Housing Act.",
+        "The training wages mandated by the Fair Labor Standards Act of 1989 shall be "
+        "substituted for the minimum wage.",
+        "Leave from paid employment pursuant to the provisions of the Family Medical "
+        "Leave Act of 1993.",
+        "The student is in one of these: a) A program under the W I A of 1998. b) A "
+        "program under Section 236 of the Trade Act of 1974.",
+        "A program under the WIA of 1998 counts.",
+        "Payments received pursuant to the Maine Indian Settlement Act of 1980 are "
+        "excluded.",
+        # A word that can date something speaks of the household.
+        _IDENTIFIES + " Report a change before the end of the month.",
+        "The household applies after its release. " + _IDENTIFIES,
+        _IDENTIFIES + " Return the form prior to the effective date of the adverse "
+        "action.",
+        _IDENTIFIES + " The disqualification action is effective the next month.",
+        _IDENTIFIES + " Count an adoptive parent. If he quits, then deny the case.",
+    ],
+)
+def test_an_act_that_identifies_a_thing_in_a_manual_dates_nothing(text):
+    ev = evidence()
+    assert sde.text_prints_any_date(text)
+    assert ev.snapshot_barriers(text) == ()
+    assert found(module("2026-08-01"), ev, text=text) == []
+
+
+@pytest.mark.parametrize("path", ["us/statute/7/2015", "us-zz/regulation/1/2"])
+def test_an_act_that_identifies_a_thing_counts_outside_a_manual(path):
+    for paths in ((path,), (MANUAL, path), ()):
+        ev = evidence(unit_citation_paths=paths)
+        assert "the unit text prints a date" in ev.snapshot_barriers(_IDENTIFIES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Shapes of stored manual pages where the Act is the start of the rule or
+        # tells what it did (Georgia Medicaid 2826, POMS SI 02220.021 and
+        # 00730.008, Delaware DSSM 16000, Texas A-1320, Minnesota appendix B).
+        "With passage of the Fostering Success Act of 2008, the old criteria for "
+        "redeterminations was eliminated.",
+        "Prior to the passage of the Protection Act of 2004, the agency had limited "
+        "authority to collect.",
+        "The Work Opportunity Act of 1996 provides that payments begin with the month "
+        "after the application.",
+        "Under section 53103(b)(2) of the BBA of 2018 the requirement to count "
+        "winnings applies only to the person who won.",
+        "Under the Recovery Act of 2009, some veterans receive a payment.",
+        "Section 1002 of the Recovery Act of 2009 established the fund.",
+        "The additional compensation of $25 a week enacted through the Recovery Act "
+        "of 2009.",
+        "The program was funded under the Recovery Act of 2009.",
+        "The limit is required by the Balanced Budget Act of 1997.",
+        "The limit is now required by the Balanced Budget Act of 1997.",
+        "The limit was first required by the Balanced Budget Act of 1997.",
+        "Pursuant to Title VI of the Civil Rights Act of 1964, the agency serves all.",
+        # An accepted form on a page that dates a rule elsewhere.
+        _IDENTIFIES + " This policy took effect with that law.",
+        _IDENTIFIES + " Since then the limit is $50.",
+        _IDENTIFIES + " The rule applies from that date.",
+        _IDENTIFIES + " The limit started with the Act.",
+        _IDENTIFIES + " Congress changed the limit.",
+        _IDENTIFIES + " It was adopted by the department.",
+        _IDENTIFIES + " The effective date of the policy is the day of the Act.",
+        _IDENTIFIES + " The effective date of the change is the first of the month.",
+        "Since housing built under Section 202 of the Housing Act of 1959 counts, the "
+        "limit is $50.",
+        "Before housing built under Section 202 of the Housing Act of 1959, no limit "
+        "applied.",
+        # A doubtful sentence end: the word before it still counts.
+        "Beginning with Pub. Housing built under Section 202 of the Housing Act of "
+        "1959.",
+        # Another Act or another date on the page, or a recent Act.
+        _IDENTIFIES + " The Trade Act of 1974 sets the limit.",
+        _IDENTIFIES + " The 2025 limit is $50.",
+        _IDENTIFIES + " (October 1)",
+        "Tenants of housing built under Section 202 of the Housing Act of 2021 apply.",
+        "A program under the WIA of 2024 counts.",
+        "Housing built under the Budget Act of 2014\u20132015 counts.",
+        "Housing built under the Act of 1959 counts.",
+        "Housing built. Under the Housing Act of 1959 tenants can apply.",
+        "Housing built\n\nunder the Housing Act of 1959 counts.",
+    ],
+)
+def test_an_act_that_can_date_a_manual_page_still_bars(text):
+    _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "verb",
+    "is|are|was|were|be|been|being|has|have|had|not|is also|was first|are only".split(
+        "|"
+    ),
+)
+def test_a_participle_behind_a_verb_tells_what_the_act_did(verb):
+    _bars_the_snapshot(f"Rents {verb} mandated by the Housing Act of 1959.")
+
+
+@pytest.mark.parametrize("word", sorted({
+    "effect", "effective", "effectively", "eff", "enacted", "enactment", "re-enacted",
+    "reenacted", "passage", "commences", "commencement", "repealed", "sunsets",
+    "superseded", "amended", "amendment", "was adopted", "were adopted", "in force",
+    "operative", "retroactive", "retroactively", "thereafter", "hereafter",
+    "afterward", "afterwards", "first time", "since then", "by then", "until then",
+    "from then", "before then", "since that time", "until that time", "that date",
+    "this date", "which date", "such date", "that day", "that year",
+}))  # fmt: skip
+def test_each_word_that_dates_a_rule_counts_anywhere_on_a_manual_page(word):
+    _bars_the_snapshot(f"{_IDENTIFIES}\n\nCounted ({word}) by the county.")
+
+
+def test_the_manual_act_reader_is_fast_on_a_long_page():
+    for piece in (
+        "housing built under Section 202 of the National and Community ",
+        "A B C D E ",
+        "wages mandated by the Fair Labor Standards Act of ",
+        "Word word. ",
+        "effective date of the ",
+    ):
+        text = piece * (200_000 // len(piece))
+        started = time.perf_counter()
+        sde.without_identifying_act_years(text + _IDENTIFIES)
+        assert time.perf_counter() - started < 5
 
 
 _NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded."

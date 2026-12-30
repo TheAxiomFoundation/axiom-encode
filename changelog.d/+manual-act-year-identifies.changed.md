@@ -1,0 +1,1 @@
+In a manual page, the year in an Act's name no longer bars the snapshot start of a new candidate where the Act only identifies a thing, such as housing built under a section of an Act or wages mandated by it. An Act that is the subject of the sentence, opens it or made something keeps its year, and so does every Act on a page with a word that can date a rule.
