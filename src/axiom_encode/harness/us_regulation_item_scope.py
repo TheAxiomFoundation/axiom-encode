@@ -277,12 +277,6 @@ class _Reading:
             return None
 
     @cached_property
-    def begins(self) -> dict[Chain, int]:
-        """Return the place where each item begins."""
-
-        return {path: start for start, path in self.outline.openings}
-
-    @cached_property
     def read(self) -> frozenset[int]:
         """Return the places of the labels that the outline reads as items."""
 
@@ -306,27 +300,29 @@ class _Reading:
         )
 
     @cached_property
-    def sure_end(self) -> int:
-        """Return the place up to which the outline can have missed no list.
+    def sees_each_list(self) -> bool:
+        """Tell whether the outline reads each list from its first item without a gap.
 
         If "(1) old; or (2) new;" stands in one line and "(3) lent." in the next one,
-        the outline can take (3) for a paragraph far above, with all that comes after
-        it. So nothing is sure from the first item on whose list isn't read without a
-        gap from its first item, or from the unit if the unit stands in it.
+        the outline can take (3) for a paragraph far above. Then items before and after
+        it can also have a wrong place, so one gap makes the whole text unsure. The
+        list that the unit stands in is read from the unit on.
         """
 
+        begins: dict[Chain, int] = {}
         for start, path in self.outline.openings:
+            begins.setdefault(path, start)
             order, label = _LEVELS[len(path) - 1], path[-1]
             if _is_under(self.unit, path) or label == order[0]:
                 continue
             if label not in order:
-                return start
+                return False
             before = (*path[:-1], order[order.index(label) - 1])
             # The text begins with the unit, also if its label isn't printed.
-            begin = 0 if _is_under(self.unit, before) else self.begins.get(before)
+            begin = 0 if _is_under(self.unit, before) else begins.get(before)
             if begin is None or self.prints_unread(before[-1], begin, start):
-                return start
-        return len(self.text)
+                return False
+        return True
 
 
 def _read(
@@ -368,7 +364,7 @@ def item_that_the_regulation_source_leaves_out(
     starts = [start for start, _ in reading.places]
     if any(start not in labels or start in above for start in starts):
         return None
-    if any(start >= reading.sure_end for start in starts):
+    if not reading.sees_each_list:
         return None
     for provision in reading.cited:
         spans = reading.spans(provision.chain)
