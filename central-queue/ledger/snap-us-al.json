@@ -28,17 +28,8 @@
    "updated_at": "2026-12-30T05:39:50Z"
   },
   "us-al/manual/dhr/poe/chapter-01-household-concept/104": {
-   "attempts": 1,
-   "category": "ci:complete-source-unit:deferral/reason-imprecise",
-   "closed_lease_id": "snap-us-al:d2a950903e454ea591d9929399b0eef9",
-   "encoder_version": "0.2.2584",
-   "owner": {
-    "machine": "tax-mac",
-    "person": "hua7450"
-   },
-   "refused_versions": [
-    "0.2.2584"
-   ],
+   "attempts": 0,
+   "reported_by": "PavelMakarchuk",
    "requeues": [
     {
      "at": "2026-12-30T05:24:59Z",
@@ -47,37 +38,55 @@
      "from_state": "blocked",
      "override": true,
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
+    },
+    {
+     "at": "2026-12-30T19:50:52Z",
+     "by": "PavelMakarchuk",
+     "from_category": "ci:complete-source-unit:deferral/reason-imprecise",
+     "from_state": "blocked",
+     "override": true,
+     "reason": "text correction only: blocked again in the same commit with the right cause; no new attempt"
     }
    ],
-   "state": "refused",
-   "updated_at": "2026-12-30T05:39:50Z"
+   "state": "blocked",
+   "unblock": "start day: the page names an Act with a year and prints no start; the start rule reads the year as a stated date. Opens only when the Act-year record is in rulespec-us and an installed runtime has axiom-encode#3496 (not #3495); a person requeues it",
+   "updated_at": "2026-12-30T19:50:52Z"
   },
   "us-al/manual/dhr/poe/chapter-02-application-processing/203": {
    "attempts": 0,
    "reported_by": "PavelMakarchuk",
+   "requeues": [
+    {
+     "at": "2026-12-30T19:50:52Z",
+     "by": "PavelMakarchuk",
+     "from_state": "blocked",
+     "override": true,
+     "reason": "text correction only: blocked again in the same commit with the right cause; no new attempt"
+    }
+   ],
    "state": "blocked",
-   "unblock": "start day: the page names an Act with a year and states no start; the start rule reads the year as a stated date. Opens when the encoder change for Act names is merged and in the runtime; a person requeues it",
-   "updated_at": "2026-12-30T16:25:03Z"
+   "unblock": "start day: the page prints 'September 30' as a yearly day, not as a start; it names no Act year. It does not open with the Act-name change; it needs its own route, and a person requeues it",
+   "updated_at": "2026-12-30T19:50:52Z"
   },
   "us-al/manual/dhr/poe/chapter-05-students/501": {
    "attempts": 0,
    "reported_by": "PavelMakarchuk",
+   "requeues": [
+    {
+     "at": "2026-12-30T19:50:52Z",
+     "by": "PavelMakarchuk",
+     "from_state": "blocked",
+     "override": true,
+     "reason": "text correction only: blocked again in the same commit with the right cause; no new attempt"
+    }
+   ],
    "state": "blocked",
-   "unblock": "start day: the page names an Act with a year and states no start; the start rule reads the year as a stated date. Opens when the encoder change for Act names is merged and in the runtime; a person requeues it",
-   "updated_at": "2026-12-30T16:24:55Z"
+   "unblock": "start day: the page names an Act with a year and prints no start; the start rule reads the year as a stated date. Opens only when the Act-year record is in rulespec-us and an installed runtime has axiom-encode#3496 (not #3495); a person requeues it",
+   "updated_at": "2026-12-30T19:50:52Z"
   },
   "us-al/manual/dhr/poe/chapter-07-work-requirements/701": {
-   "attempts": 1,
-   "category": "ci:complete-source-unit:deferral/reason-imprecise",
-   "closed_lease_id": "snap-us-al:1a8324813c5b4341a2851e710642c64d",
-   "encoder_version": "0.2.2584",
-   "owner": {
-    "machine": "tax-mac",
-    "person": "hua7450"
-   },
-   "refused_versions": [
-    "0.2.2584"
-   ],
+   "attempts": 0,
+   "reported_by": "PavelMakarchuk",
    "requeues": [
     {
      "at": "2026-12-30T05:25:05Z",
@@ -86,17 +95,35 @@
      "from_state": "blocked",
      "override": true,
      "reason": "infra failure: the engine checkout had no binding receipt; no model attempt completed (run 20261230T043417Z)"
+    },
+    {
+     "at": "2026-12-30T19:50:52Z",
+     "by": "PavelMakarchuk",
+     "from_category": "ci:complete-source-unit:deferral/reason-imprecise",
+     "from_state": "blocked",
+     "override": true,
+     "reason": "text correction only: blocked again in the same commit with the right cause; no new attempt"
     }
    ],
-   "state": "refused",
-   "updated_at": "2026-12-30T05:39:50Z"
+   "state": "blocked",
+   "unblock": "start day: two blind readers were not sure. The page says that the Fair Labor Standards Act of 1989 mandates the training wage, so the year can date the rule. It gets no Act-year record and does not open with axiom-encode#3496; a person requeues it after a decision on the start",
+   "updated_at": "2026-12-30T19:50:52Z"
   },
   "us-al/manual/dhr/poe/chapter-07-work-requirements/709": {
    "attempts": 0,
    "reported_by": "PavelMakarchuk",
+   "requeues": [
+    {
+     "at": "2026-12-30T19:50:52Z",
+     "by": "PavelMakarchuk",
+     "from_state": "blocked",
+     "override": true,
+     "reason": "text correction only: blocked again in the same commit with the right cause; no new attempt"
+    }
+   ],
    "state": "blocked",
-   "unblock": "start day: the page names an Act with a year and states no start; the start rule reads the year as a stated date. Opens when the encoder change for Act names is merged and in the runtime; a person requeues it",
-   "updated_at": "2026-12-30T16:25:10Z"
+   "unblock": "start day: the page names an Act with a year and prints no start; the start rule reads the year as a stated date. Opens only when the Act-year record is in rulespec-us and an installed runtime has axiom-encode#3496 (not #3495); a person requeues it",
+   "updated_at": "2026-12-30T19:50:52Z"
   },
   "us-al/manual/dhr/poe/chapter-11-action-on-households-with-special-circumstances/1108": {
    "attempts": 1,
