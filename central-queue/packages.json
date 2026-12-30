@@ -57,10 +57,10 @@
    "one_attempt": true,
    "program": "snap",
    "rank": 4,
-   "status": "active",
-   "status_at": "2026-12-21T14:38:36Z",
+   "status": "paused",
+   "status_at": "2026-12-30T19:55:57Z",
    "status_by": "PavelMakarchuk",
-   "unblock": ""
+   "unblock": "opens on the coordinator's go for a third Alabama batch"
   }
  ],
  "schema": "axiom-encode/central-queue/packages/v1"
