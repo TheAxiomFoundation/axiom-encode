@@ -39,7 +39,6 @@ UNIT = [
     # What is applied to the unit.
     "Resource standards are applied to NA budgetary units when a participant is "
     "disqualified.",
-    "This limit applies to a household with a disqualified member.",
     # An instruction about the unit.
     "Consider EUs with all members eligible for SSI as categorically eligible.",
     "Do not consider an EU categorically eligible if a member is disqualified.",
@@ -66,7 +65,16 @@ PERSON = [
     "The member is disqualified from the household.",
     "Consider the member of a household eligible.",
     "The rule applies to any participant of a household.",
-    "The rule applies to household members.",
+    "The rule is applied to household members.",
+    "The rule is applied to the household member.",
+    "Eligibility exists when all of the following apply to the AU member:",
+    "Consider the household member eligible.",
+    "Consider the AG with a member, but the member is not eligible.",
+    "If a member is disqualified, a household member is ineligible.",
+    "If the household is disqualified the member is ineligible.",
+    "A member is ineligible, the household is a condition.",
+    "The participant is disqualified. For the household, see below.",
+    "The unit is ineligible.",
     "Expanded eligibility exists when a participant of the household is eligible.",
     "Expanded eligibility exists when a participant who applies to the household "
     "is eligible.",
@@ -75,6 +83,49 @@ PERSON = [
     "The ag is ineligible.",
     "",
 ]
+
+
+# One sentence for each word that the reading knows.
+WORDS = [
+    ("{} is ineligible.", "Households|An AU|The EUs|Each AG|The EDG|The SNAP case"),
+    ("{} is ineligible.", "A family|Families|The budgetary unit|No assistance unit"),
+    ("{} is ineligible.", "The food assistance unit|Every eligibility unit"),
+    ("{} is ineligible.", "A financial group|The filing group|The assistance groups"),
+    ("{} household is ineligible.", "An|The|Any|Each|Every|No|All|Such|That"),
+    ("The {} household is ineligible.", "entire|new|SNAP|WV WORKS"),
+    ("The household {}.", "is out|are out|was out|has income|have income|does not"),
+    ("The household {}.", "do not|may appeal|must report|shall report|will lose"),
+    ("The household {}.", "can appeal|cannot appeal|become eligible|becomes one"),
+    ("The household {}.", "remain in|remains in|lose it|loses it|meet it|meets it"),
+    ("The household {}.", "continue|continues|qualify|qualifies|fail|fails"),
+    ("The household {} a disqualified member is ineligible.", "that has|which has"),
+    ("The household {} a disqualified member is ineligible.", "who has|with"),
+    ("The household {} a disqualified member is ineligible.", "without|containing"),
+    ("The household {} a member is disqualified is ineligible.", "in which"),
+    ("The household {} is ineligible.", "also|then"),
+    ("{} a member is disqualified, the household is out.", "If|When|Unless"),
+    ("{} a member is disqualified, the household is out.", "Even though|After"),
+    ("{} the month, the household is out.", "For|In|During"),
+    ("{} The household is ineligible.", "Note:|Exception:|(iv)|2.|b)|•|*|–|-"),
+    ("{} if a member is disqualified, the household is out.", "Note:|(1)|3.|•"),
+    ("The limit {} applied to a household.", "is|is not|are|are not"),
+    ("The limit is applied to a household{}", "|, always|; then|: a|. A"),
+    ("The limit is applied to a household {} it.", "with|that|when|if|unless"),
+    ("{} the EU as eligible.", "Consider|Do not consider"),
+    ("Consider the EU {}eligible.", "|as |categorically |as categorically "),
+    ("Eligibility {} the household is in.", "exists when|exists if"),
+    ("Eligibility {} the household is in.", "does not exist when|does not exist if"),
+    ("Eligibility exists when {} to the AU: a", "all of the following apply"),
+    ("Eligibility exists when {} to the AU: a", "any of the following applies"),
+    ("Eligibility exists when {} to the AU: a", "one of the following applies"),
+]
+
+
+@pytest.mark.parametrize(
+    "text", [frame.format(word) for frame, words in WORDS for word in words.split("|")]
+)
+def test_each_form_of_a_sentence_about_the_unit(text):
+    assert states_a_result_for_the_unit(text)
 
 
 @pytest.mark.parametrize("text", UNIT)
