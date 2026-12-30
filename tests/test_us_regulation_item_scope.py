@@ -579,6 +579,7 @@ def test_a_reference_to_the_label_before_hides_no_list():
         ("see paragraphs (2) and (4).", "3"),
         ("see (2)(i) and (1) of this section.", None),
         ("see (2)(i) of this section.", "3"),
+        ("see (2) of this sectional plan.", None),
         ("see (c)(2).", "3"),
         ("see 9.9(2).", "3"),
         ("as in this paragraph (2).", None),
@@ -598,6 +599,20 @@ def test_a_reference_to_the_label_before_hides_no_list():
         ("see (2)(i).", None),
     ]:
         text = printed("(c) Gains:", "(1) Pay.", f"(2) Costs, {words}", "(3) Rent.")
+        assert left_out("(3) Rent.", f"{CITE}(c)(1)", text=text) == item
+
+
+@pytest.mark.parametrize(
+    "word", ["at", "by", "in", "of", "see", "to", "under", "with", "and", "or"]
+)
+def test_these_words_before_a_paragraph_make_a_reference(word):
+    for words, item in [
+        (f"{word} paragraph (2)", "3"),
+        (f"{word} paragraphs (2)", "3"),
+        (f"{word} subparagraph (2)", None),
+        (f"x{word} paragraph (2)", None),
+    ]:
+        text = printed("(c) Gains:", "(1) Pay.", f"(2) Costs {words}.", "(3) Rent.")
         assert left_out("(3) Rent.", f"{CITE}(c)(1)", text=text) == item
 
 
