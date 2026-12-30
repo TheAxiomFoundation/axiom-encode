@@ -237,6 +237,36 @@ def cites(quote, source, *, text, unit):
     )
 
 
+@pytest.mark.parametrize(
+    ("unit", "lines", "quote", "tail"),
+    [
+        (
+            "c/1",
+            ["(1) Gains:", "(ii) new;", "(iii) lent;", "(iv) old."],
+            "(iii) lent;",
+            "(c)(1)(iii)",
+        ),
+        (
+            "c/1",
+            ["(1) Gains:", "(i) hut:", "(B) new;", "(C) lent;", "(ii) old."],
+            "(C) lent;",
+            "(c)(1)(i)(C)",
+        ),
+    ],
+)
+def test_an_item_of_a_list_without_its_first_item_is_not_cited(
+    unit, lines, quote, tail
+):
+    where = {"unit": f"{SECTION}/{unit}"}
+    assert not cites(quote, CITE + tail, text=printed(*lines), **where)
+    # With the first item of the list, the text shows the place.
+    first = "(A) gas;" if "(B) new;" in lines else "(i) gas;"
+    lines = [
+        part for line in lines for part in ([first, line] if "new;" in line else [line])
+    ]
+    assert cites(quote, CITE + tail, text=printed(*lines), **where)
+
+
 @pytest.mark.parametrize("tail", ["(b)", "", "(b)(2)", "(b), first sentence"])
 def test_text_after_the_end_of_the_unit_is_not_in_the_unit(tail):
     text = printed("(b) Income:", "(1) pay;", "(2) tips.", "(c) Costs:", "(1) rent.")
