@@ -999,7 +999,7 @@ def with_limiting_text(
     given: dict[str, LimitingText] = {}
     left_out: list[LeftOutText] = []
     unproven = list(context.unproven)
-    for group in limiting_groups(citation_path, rows, _own_text):
+    for group in limiting_groups(citation_path, rows, _own_text, _contains_by_number):
         joined, not_proven = dict(given), []
         for selected in group.items:
             item, reasons = _limiting_text(selected.citation_path, selected.whole, rows)

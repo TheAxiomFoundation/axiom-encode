@@ -22,8 +22,16 @@ that this module does not know ("par. (b)", "s. 49.143") gives no link.
 
 The section is the highest row of an unbroken chain of rows with text above the
 unit. A part, a title or a chapter row has no text, so sections are no siblings.
-Rows of a flat list (``<chapter>/006.02.g``) have no row above them by path, so
-they get none of these groups.
+
+**A paragraph of a flat list** (``<chapter>/006.02.g``) has no row above it by
+path; the printed numbers state what stands below what. Its row holds its own
+text only, so it has two groups.
+
+1. *Paragraphs below the unit*: "Subsequent verification will be required if ..."
+   in 003.03(C)(vi)(1) limits 003.03(C)(vi).
+2. *Siblings*: all other rows below the unit's parent.
+
+The references that such a document prints ("475 NAC 3-002") are not followed.
 
 **A manual unit** has two groups.
 
@@ -60,9 +68,12 @@ from axiom_encode.corpus_resolver import ActiveCorpusBodyRow, parent_citation_pa
 Rows = Mapping[str, ActiveCorpusBodyRow]
 #: A row's own text: its proven pieces and the reasons for what is not given.
 OwnText = Callable[[str, Rows], tuple[tuple[str, ...], tuple[str, ...]]]
+#: Whether the printed number of the first row contains that of the second.
+Contains = Callable[[ActiveCorpusBodyRow, ActiveCorpusBodyRow], bool]
 
 NAMING = "paragraphs-that-name-the-unit"
 NAMED = "paragraphs-that-the-unit-names"
+BELOW = "paragraphs-below-the-unit"
 SIBLINGS = "sibling-paragraphs"
 PAGES_ABOVE = "pages-above-and-other-part"
 NEIGHBOURS = "pages-before-and-after"
@@ -74,6 +85,7 @@ GROUP_NAMES = {
         "contains it"
     ),
     NAMED: "paragraphs of the same section that this unit names",
+    BELOW: "the paragraphs below this unit, which are units of their own",
     SIBLINGS: "the other paragraphs directly under this unit's parent",
     PAGES_ABOVE: (
         "the manual page above this one, or the page with its number in the other "
@@ -337,6 +349,36 @@ def _paragraph_groups(
     return tuple(Group(name, tuple(items)) for name, items in groups)
 
 
+def _flat_list_groups(
+    citation_path: str, rows: Rows, contains: Contains
+) -> tuple[Group, ...]:
+    unit = rows.get(citation_path)
+    if unit is None:
+        return ()
+    folder = _parent(citation_path)
+    beside = {path: row for path, row in rows.items() if _parent(path) == folder}
+    below = {path for path, row in beside.items() if contains(unit, row)}
+    above = [path for path, row in beside.items() if contains(row, unit)]
+    siblings: set[str] = set()
+    if above:
+        # The paths above a row are parts of its path, so the longest is nearest.
+        parent = beside[max(above, key=len)]
+        siblings = {path for path, row in beside.items() if contains(parent, row)}
+        siblings -= below | {citation_path}
+    order = _file_order(rows)
+    return tuple(
+        Group(
+            name,
+            tuple(
+                Selected(path)
+                for path in sorted(paths, key=order)
+                if _has_text(path, rows)
+            ),
+        )
+        for name, paths in ((BELOW, below), (SIBLINGS, siblings))
+    )
+
+
 # -- pages of a manual ----------------------------------------------------------
 
 
@@ -593,7 +635,7 @@ def subject_pages(citation_path: str, rows: Rows) -> tuple[tuple[str, ...], ...]
 
 
 def limiting_groups(
-    citation_path: str, rows: Rows, own_text: OwnText
+    citation_path: str, rows: Rows, own_text: OwnText, contains: Contains
 ) -> tuple[Group, ...]:
     """The groups of a unit in the order in which they get the room."""
 
@@ -609,5 +651,7 @@ def limiting_groups(
             pages.group(NEIGHBOURS, _neighbours(page, pages)),
         )
     else:
-        groups = _paragraph_groups(citation_path, rows, own_text)
+        groups = _paragraph_groups(citation_path, rows, own_text) or _flat_list_groups(
+            citation_path, rows, contains
+        )
     return tuple(group for group in groups if group.items)
