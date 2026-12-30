@@ -1,0 +1,3403 @@
+{
+ "jurisdiction": "us-ct",
+ "list": "holds",
+ "part": 0,
+ "rows": [
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/guidance/sde/om14-22/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/guidance/sde/om14-22/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/guidance/sde/om14-22/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/chip",
+   "class": "pin-move-wait",
+   "source": "signing-pin-move-vt-ga-ct-1229"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/medicaid",
+   "class": "pin-move-wait",
+   "source": "signing-pin-move-vt-ga-ct-1229"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap",
+   "class": "start-basis-wait:web-server-date-in-the-row-until-3006",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap",
+   "class": "pin-move-wait",
+   "source": "signing-pin-move-vt-ga-ct-1229"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap",
+   "class": "start-basis-wait",
+   "source": "signing-start-basis-wait"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/a1/block-1",
+   "class": "state-text-behind-federal-change",
+   "source": "signing-source-currency"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/abawdtracking/block-1",
+   "class": "scaffold 0001-01-01",
+   "source": "signing-effective-from"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/abawdtracking/block-2",
+   "class": "scaffold 0001-01-01",
+   "source": "signing-effective-from"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/addictiontreatmentcenters2",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/addictiontreatmentcenters2/block-5",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/application",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/assets",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/assets2",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/assets2/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/assets2/block-3",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/benefits1",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/categoricaleligibility",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/changeprocessing1",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/citizennon-citizen",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/elderlysimplifiedapplicationproj",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/elderlysimplifiedapplicationproj/block-2",
+   "class": "unsupported (probe; may include unread printed dates)",
+   "source": "signing-effective-from"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/excludedassets/block-1",
+   "class": "state-text-behind-federal-change",
+   "source": "signing-source-currency"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/expensesanddeductions",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/generalworkrequirements",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/glossary",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/homelesssheltersandmealproviders",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/homelesssheltersandmealproviders/block-4",
+   "class": "reader-compares-the-day-with-the-content",
+   "source": "signing-source-currency"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/householdcompositionandtheedgcg",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/income",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/income9",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/intentionalprogramviolation",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/ipvestablishment1/block-4",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/navigation/block-6",
+   "class": "excluded:other",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/overpaymentsandclaims",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/qualitycontrolqc/block-5",
+   "class": "scaffold 0001-01-01",
+   "source": "signing-effective-from"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/qualitycontrolqc/block-6",
+   "class": "scaffold 0001-01-01",
+   "source": "signing-effective-from"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/renewal6",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/replacementofstolensnapbenefits",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/screeningrequirements/block-2",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/self-employment",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/simplifiedreporting",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/socialsecuritynumber/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/specialsituations",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/students",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/timelimitforabawds",
+   "class": "page-effective-date-not-in-row",
+   "source": "signing-page-effective-date"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/manual/dss/snap/voluntarysnapemploymentandtraini/block-1",
+   "class": "content-fault",
+   "source": "signing-constant-reads-1228"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/compiled/current-state-plan/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-14-0003-mc3/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-64",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-17-0010-chip/approval-package/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-67",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-73",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-76",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-77",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-81",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-18-0011/approval-package/page-82",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-38",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-67",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-71",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-72",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-73",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-74",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-77",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-80",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-81",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-85",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0001-amp-ct-22-0001-chip/approval-package/page-86",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-22-0005/approval-package/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-23-0002-chip/approval-package/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-24-0001-chip/approval-package/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-24-0001-chip/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/chip-state-plan/spa/ct-cspa-7/final-approved-state-plan/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0001-mm1/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0002-mm2/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0002-mm2/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0004-mm4/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0004-mm4/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-14-0004-mm4/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-37",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-20-0003/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-11",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-4",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-7",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001-a/approval-document/page-9",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-10",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-4",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-21-0001/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-14",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-15",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-16",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-18",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-7",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0004/approval-document/page-9",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0016/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0016/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0016/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-12",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-19",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-20",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-22",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-22-0031/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-12",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-19",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-20",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-22",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-5",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0003/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-7",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-24-0006/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0019/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0019/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0019/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0019/approval-document/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0019/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0019/approval-document/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0037/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0037/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0037/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0037/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0037/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-25-0037/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-26-0006/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-26-0006/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-26-0006/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-26-0022/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-26-0022/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/cms/medicaid-state-plan/spa/ct-26-0022/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-48",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-49",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-51",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-56",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-64",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-67",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-71",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-72",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-73",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-74",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-75",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-76",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-77",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-78",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-79",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-80",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-81",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-82",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-83",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-84",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-85",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-86",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-87",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-88",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ct/policy/snap-et-state-plan/ffy2026/page-96",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
