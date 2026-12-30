@@ -134,6 +134,7 @@ import yaml
 
 from axiom_encode import act_year_pages
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.dating_words import CAN_DATE_WORDS
 from axiom_encode.harness import reviewed_date_readings
 from axiom_encode.harness.amendment_start_evidence import (
     AmendmentStarts,
@@ -1516,64 +1517,7 @@ _ACT_NAME_YEAR = re.compile(
     rf"{_SPACE}{_ACT_LOCATOR})"
     rf"{_ACT_NAME}"
 )
-_CAN_DATE_WORDS = (
-    # A stem with every ending, so that no form of the word is missed.
-    r"effect\w*",
-    "eff",
-    r"re-?enact\w*",
-    r"enact\w*",
-    r"pass(?:age|ed|es|ing)",
-    r"becom\w*",
-    "became",
-    r"adopt\w*",
-    r"sign(?:ed|ing|ature)",
-    "since",
-    "after",
-    r"afterwards?",
-    "thereafter",
-    "hereafter",
-    "before",
-    "prior",
-    r"previous(?:ly)?",
-    "earlier",
-    "later",
-    "until",
-    "till",
-    "through",
-    "thru",
-    "upon",
-    r"as\s+of",
-    r"time\s+of",
-    r"wake\s+of",
-    r"first\s+time",
-    r"first\s+appl\w*",
-    r"beg[aiu]n\w*",
-    r"commenc\w*",
-    r"start\w*",
-    r"end(?:s|ed|ing)?",
-    r"ceas\w*",
-    r"no\s+longer",
-    r"expir\w*",
-    r"sunset\w*",
-    r"terminat\w*",
-    r"date[sd]?",
-    r"in\s+force",
-    "operative",
-    r"retroactive(?:ly)?",
-    r"amend\w*",
-    r"repeal\w*",
-    r"revis\w*",
-    r"replac\w*",
-    r"chang\w*",
-    r"rais\w*",
-    r"increas\w*",
-    r"decreas\w*",
-    r"added",
-    "new",
-    "now",
-    r"(?:fiscal|calendar|tax|taxable|plan|program)\s+years?",
-)
-_CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNORECASE)
+_CAN_DATE = re.compile(r"\b(?:" + "|".join(CAN_DATE_WORDS) + r")\b", re.IGNORECASE)
 
 
 def _act_name_years(text: str) -> Iterator[tuple[int, int]]:
@@ -1631,15 +1575,20 @@ def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
                 yield start + member.start("number"), start + member.end("number")
 
 
-def _without_name_and_section_years(text: str) -> str:
-    """``text`` with each year blanked that is a section number or only names an Act."""
+def section_number_years(text: str) -> set[tuple[int, int]]:
+    """The places of the numbers that look like a year and are a section's."""
 
-    spans = {
+    return {
         *(match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)),
         *(match.span("year") for match in _US_CODE_NUMBER_YEAR.finditer(text)),
         *_listed_section_years(text),
-        *_act_name_years(text),
     }
+
+
+def _without_name_and_section_years(text: str) -> str:
+    """``text`` with each year blanked that is a section number or only names an Act."""
+
+    spans = section_number_years(text) | set(_act_name_years(text))
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
     return text

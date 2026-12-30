@@ -868,13 +868,17 @@ checkout says it for one page and one exact text (`axiom_encode.act_year_pages`)
 - `scripts/act_year_record.py packet` writes the pages for two or more
   independent readers, together with planted pages in which an Act does start a
   rule. `record` writes the record from their verdict files. It refuses a reader
-  who misses a planted page, readers who differ, a confidence that is not high, a
-  page whose stored text has another digest, and a page on which a date is left.
+  who misses a planted page, one reader in two files, readers who differ, a
+  confidence that is not high, a page whose stored text has another digest, and a
+  page on which a date is left.
 - The code reads the page again each time. The record opens nothing if the digest
   of the text differs, if a year does not end the name of an Act at the recorded
   place, if the year goes on (`1998-99`), or if a word such as "passage",
-  "effective", "since", "eliminated" or "new" stands within 60 characters of the
-  name (`year_problems`).
+  "effective", "since", "eliminated" or "new" stands in the name or within 60
+  characters of it (`year_problems`; the words are those of
+  `axiom_encode.dating_words` and some more). The reach counts from the first
+  capitalized word of the name, also when the record has only a part of the name. A
+  sentence further away that points back ("From that year on") is for the readers.
 - Only the years that the record names are left out. A month, a day, a fiscal year
   and every other year still bar the snapshot, and so does every other condition
   above.
@@ -884,7 +888,8 @@ checkout says it for one page and one exact text (`axiom_encode.act_year_pages`)
   (`act-year-pages:change`). A record can be added, or withdrawn with a reason; it
   can't be edited or deleted. It lands before the module of its page, never with it
   (`act-year-pages:module`). After a withdrawal a changed module of the page is
-  refused if a start has no other basis. A landed module that no change touches is
+  refused if a start has no other basis. The guard doesn't look for a missing
+  record: the start-date check refuses such a module before it is signed. A landed module that no change touches is
   not judged again, so look it up when you withdraw a record.
 
 The validator, the encoder prompt and the promotion manifest writer build the

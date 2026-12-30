@@ -36,6 +36,7 @@ from typing import Any
 from axiom_encode import reviewed_unit_rows as rows
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.corpus_resolver import require_canonical_corpus_citation_path
+from axiom_encode.dating_words import CAN_DATE_WORDS
 
 logger = logging.getLogger(__name__)
 
@@ -57,19 +58,31 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _YEAR = re.compile(r"(?:19|20)\d{2}", re.ASCII)
 # "Housing Act of 1959", "Food Stamp Act Amendments of 1980", "WIA of 1998" and
-# the "W I A of 1998" of a scanned page. Not "FY of 2009" or "April of 2008".
+# the "W I A of 1998" of a scanned page. An acronym of an Act ends in A, so
+# "FFY of 2009" and "MARCH of 2009" are none. A name has capitalized and joining
+# words only: "limit was cut in the Food Act of 1977" is no name.
+_CAPITAL_WORD = r"[A-Z][\w.,'\u2019&()-]*"
+_JOINING_WORD = r"(?:and|of|for|the|in|on|to|with|&)"
 _ACT_NAME = re.compile(
-    r"(?=[A-Z])(?:[^\W\d_][\w.,'\u2019&()-]*\s+)*"
-    r"(?:Acts?|Amendments?|(?!F\s?Y\s)[A-Z](?:\s?[A-Z])+)\s+of\s+(?:19|20)\d{2}"
+    rf"(?P<words>(?:{_CAPITAL_WORD}\s+(?:{_JOINING_WORD}\s+)*)*)"
+    r"(?:Acts?|ACTS?|Amendments?|AMENDMENTS?|[A-Z](?:\s?[A-Z])*\s?A)"
+    r"\s+of\s+(?:19|20)\d{2}"
 )
+# The words of a name that stand in front of the part that a reader copied.
+_NAME_GOES_BACK = re.compile(rf"(?:{_CAPITAL_WORD}\s+(?:{_JOINING_WORD}\s+)*)+\Z")
+#: No name is longer; a bound for the search backwards.
+_LONGEST_NAME = 300
 # A range ("Act of 1998-99") or a longer number behind the year.
 _YEAR_GOES_ON = re.compile(r"\d|\s?[-/\u2010-\u2015\u2212]\s?\d")
-# Words that can make the Act the start, the end or the change of a rule.
+# Words that can make the Act the start, the end or the change of a rule. "Through"
+# mostly names a way ("eligible through a program under the W I A of 1998"), "one
+# of the following" is a list, and "as amended" belongs to the name of a law.
+_NO_DATING_WORDS = {"through", "thru", r"amend\w*"}
 _DATING_WORDS = re.compile(
-    r"\b(?:passage|pass(?:ed|es|ing)|enact\w*|adopt\w*|effect\w*|commenc\w*|"
-    r"beg[aiu]n\w*|start\w*|became|becomes?|since|before|until|prior\s+to|"
-    r"previously|formerly|after|(?<!the\s)following|as\s+of|repeal\w*|eliminat\w*|"
-    r"replac\w*|supersed\w*|chang\w*|new|old|no\s+longer)\b",
+    r"\b(?:"
+    + "|".join(word for word in CAN_DATE_WORDS if word not in _NO_DATING_WORDS)
+    + r"|(?<!\bas\s)amend\w*|(?<!\bthe\s)following|formerly|old|eliminat\w*|remov\w*|"
+    r"reduc\w*|discontinu\w*|supersed\w*|abolish\w*|introduc\w*|result\s+of)\b",
     re.IGNORECASE,
 )
 
@@ -200,14 +213,17 @@ def year_problems(text: str, years: Iterable[ActYear]) -> list[str]:
         ):
             problems.append(f"`{year.act}` does not stand at {year.physical_start}")
             continue
-        if _ACT_NAME.fullmatch(year.act) is None or (
-            begin and re.match(r"\w", text[begin - 1])
-        ):
+        name = _ACT_NAME.fullmatch(year.act)
+        if name is None or (begin and re.match(r"\w", text[begin - 1])):
             problems.append(f"`{year.act}` is not the name of an Act and its year")
         if _YEAR_GOES_ON.match(text, year.end):
             problems.append(f"the year of `{year.act}` goes on behind it")
+        # The name may begin before the copied part, so the reach counts from there.
+        lead = _NAME_GOES_BACK.search(text[max(0, begin - _LONGEST_NAME) : begin])
+        first = begin - len(lead.group()) if lead else begin
         near = (
-            text[max(0, begin - DATING_WORD_REACH) : begin],
+            text[max(0, first - DATING_WORD_REACH) : begin],
+            name["words"] if name else year.act,
             text[year.end : year.end + DATING_WORD_REACH],
         )
         for part in near:
@@ -527,15 +543,19 @@ def module_issues(
         return [issue(f"its page is not named: {exc}")] if changed_files else []
     try:
         for relative in changed_files:
-            for page in (*_file_pages(base, relative), *_file_pages(head, relative)):
+            before = {
+                (_reading(p), p.withdrawn): p for p in _file_pages(base, relative)
+            }
+            after = {(_reading(p), p.withdrawn): p for p in _file_pages(head, relative)}
+            for state in before.keys() ^ after.keys():
+                page = before.get(state) or after[state]
                 if f"{citation_path}/".startswith(
                     f"{page.citation_path}/"
                 ) or page.citation_path.startswith(f"{citation_path}/"):
                     return [
                         issue(
-                            f"the same change edits {relative}, which has a record "
-                            f"of {page.citation_path}; land the records first, then "
-                            "the module"
+                            f"the same change edits the record of {page.citation_path} "
+                            f"in {relative}; land the records first, then the module"
                         )
                     ]
         withdrawn = tuple(

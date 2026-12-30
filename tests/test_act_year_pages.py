@@ -10,9 +10,12 @@ import pytest
 
 from axiom_encode import act_year_pages as ayp
 from axiom_encode import reviewed_unit_rows as rows
+from axiom_encode import start_basis_manifest
 from axiom_encode.corpus_resolver import resolve_local_corpus_source
+from axiom_encode.harness import evals
 from axiom_encode.harness import start_date_evidence as sde
 from axiom_encode.harness.start_date_evidence import text_prints_any_date
+from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.unit_classification import SCHEMA
 from scripts import act_year_record as tool
 from tests.test_evals import _write_test_corpus_release
@@ -135,6 +138,13 @@ def test_the_code_refuses_a_dated_act_that_both_readers_approved():
         ("The ", " eliminated the limit."),
         ("The ", " changed the limit."),
         ("Under the ", ", income is no longer counted."),
+        ("The ", " raised the deduction to $134."),
+        ("The limit was amended by the ", "."),
+        ("The ", " ended the purchase requirement."),
+        ("The ", " removed the limit."),
+        ("This deduction expired with the ", "."),
+        ("It applies from the day the ", " was signed."),
+        ("As a result of the ", ", aliens under 18 are eligible."),
     ],
 )
 def test_a_dating_word_next_to_the_act_refuses_the_record(before, after):
@@ -142,6 +152,43 @@ def test_a_dating_word_next_to_the_act_refuses_the_record(before, after):
     years = years_of(text, "Example Relief Act of 2003")
     assert ayp.year_problems(text, years)
     assert parsed(row(text, years)).without_years(text) == text
+
+
+LONG = "Personal Responsibility and Work Opportunity Reconciliation Act of 1996"
+
+
+@pytest.mark.parametrize("act", [LONG, "Reconciliation Act of 1996", "Act of 1996"])
+def test_a_shortened_name_does_not_hide_a_dating_word(act):
+    text = f"Effective with the {LONG}, aliens are not eligible."
+    assert ayp.year_problems(text, years_of(text, act))
+    held = f"An alien, as defined under the {LONG}, is not eligible."
+    assert ayp.year_problems(held, years_of(held, act)) == []
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "Since the Food Stamp Act of 1977",
+        "Effective with the Food Stamp Act of 1977",
+        "The limit was eliminated by Congress in the Food Stamp Act of 1977",
+    ],
+)
+def test_a_name_with_other_words_of_the_sentence_is_refused(act):
+    text = f"{act}, households buy no stamps."
+    assert ayp.year_problems(text, years_of(text, act))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A person who has one of the conditions due to the Coal Mine Act of 1969.",
+        "It is paid under the Food Stamp Act of 1977, as amended.",
+        "It is paid through the Food Stamp Act of 1977.",
+    ],
+)
+def test_a_phrase_that_dates_nothing_is_no_dating_word(text):
+    act = "Coal Mine Act of 1969" if "Coal" in text else "Food Stamp Act of 1977"
+    assert ayp.year_problems(text, years_of(text, act)) == []
 
 
 def test_one_of_the_following_is_no_dating_word():
@@ -175,6 +222,12 @@ def test_a_name_at_another_place_is_refused():
         "April of 1959",
         "FY of 1959",
         "F Y of 1959",
+        "FFY of 1959",
+        "SFY of 1959",
+        "CY of 1959",
+        "MARCH of 1959",
+        "SUMMER of 1959",
+        "The limit was cut in the Food Act of 1959",
         "Fiscal Year of 1959",
         "October 1, 1959",
         "housing act of 1959",
@@ -366,6 +419,48 @@ def test_the_release_and_the_checkout_together_open_the_page(tmp_path):
     assert page(checkout(tmp_path / "with", {PATH: GOOD})) == parsed(row())
 
 
+def test_validator_prompt_and_promotion_read_the_same_record(tmp_path):
+    release = _write_test_corpus_release(
+        tmp_path, [{"citation_path": PAGE, "body": TEXT}]
+    )
+    attestation = resolve_local_corpus_source(PAGE, release).to_attestation()
+    metadata = {"source_attestation": attestation}
+
+    def read(root):
+        (root / "us-xx/policies").mkdir(parents=True)
+        validator = ValidatorPipeline(
+            root / "us-xx",
+            tmp_path,
+            enable_oracles=False,
+            local_corpus_release=release,
+            require_complete_source_unit=True,
+            source_metadata=metadata,
+        )._complete_source_start_date_evidence(PAGE)
+        prompt = evals._workspace_start_date_evidence(
+            metadata, release, amendment_context=False, rulespec_root=root / "us-xx"
+        )
+
+        def promotion():
+            return start_basis_manifest.promotion_start_basis(
+                corpus_citation_path=PAGE,
+                rulespec_content=MODULE_TEXT,
+                source_text=TEXT,
+                source_attestation=attestation,
+                local_corpus_release=release,
+                rulespec_checkout=root,
+            )
+
+        return [item.snapshot_barriers(TEXT) for item in (validator, prompt)], promotion
+
+    barriers, promotion = read(checkout(tmp_path / "a/rulespec-us", {PATH: GOOD}))
+    assert barriers == [(), ()]
+    assert [entry["basis"] for entry in promotion()] == ["snapshot"]
+    barriers, promotion = read(tmp_path / "b/rulespec-us")
+    assert barriers == [(sde.TEXT_PRINTS_A_DATE,)] * 2
+    with pytest.raises(ValueError):
+        promotion()
+
+
 # -- the guard ------------------------------------------------------------------
 
 MODULE = "us-xx/policies/agency/snap/104.yaml"
@@ -473,6 +568,22 @@ def test_the_guard_admits_a_module_with_the_record_of_another_page(
     other = row(citation_path=f"{DOCUMENT}/1040")
     head = {PATH: raw(row(), other), MODULE: MODULE_TEXT.replace("/104\n", "/9\n")}
     assert _guard(tmp_path, monkeypatch, {PATH: GOOD}, head, source=TEXT) == []
+
+
+def test_the_guard_admits_a_module_when_only_its_neighbour_gets_a_record(
+    tmp_path, monkeypatch
+):
+    other = row(citation_path=f"{DOCUMENT}/105")
+    head = {PATH: raw(row(), other), MODULE: MODULE_TEXT}
+    assert _guard(tmp_path, monkeypatch, {PATH: GOOD}, head, source=TEXT) == []
+
+
+def test_the_guard_refuses_a_module_with_the_withdrawal_of_its_record(
+    tmp_path, monkeypatch
+):
+    head = {PATH: WITHDRAWN, MODULE: MODULE_TEXT}
+    (issue,) = _guard(tmp_path, monkeypatch, {PATH: GOOD}, head, source=TEXT)
+    assert "land the records first" in issue
 
 
 def test_the_guard_refuses_a_start_after_the_withdrawal(tmp_path, monkeypatch):
@@ -606,7 +717,7 @@ def test_a_page_with_another_date_gets_no_record():
     assert set(known) == {item["id"] for item in judged["pages"]}
     one = json.dumps(judged).encode()
     rows, refused = tool.make_records(
-        key, {PAGE: text}, [("a", one), ("b", one + b" ")]
+        key, {PAGE: text}, [("a", one), ("b", one.replace(b"A reason.", b"Another."))]
     )
     assert rows == []
     assert refused[PAGE] == ["the page prints a date beside the recorded years"]
@@ -637,6 +748,32 @@ def test_a_packet_needs_a_planted_page_and_two_different_files():
         item["citation_path"] = PAGE
     with pytest.raises(ayp.ActYearRecordError, match="no planted page"):
         tool.make_records(unplanted, {PAGE: TEXT}, [("a", one), ("b", one + b" ")])
+
+
+def test_one_reader_in_two_files_counts_once():
+    _text, shown, key = packet()
+    one = verdict(shown, key)
+    files = [("a", one), ("b", one + b"\n")]
+    with pytest.raises(ayp.ActYearRecordError, match="repeats every word"):
+        tool.make_records(key, {PAGE: TEXT}, files)
+
+
+@pytest.mark.parametrize("wrong", [{"id": ["x"]}, {"why": None}, {"why": " "}])
+def test_a_malformed_verdict_is_refused(wrong):
+    _text, shown, key = packet()
+    bad = verdict(shown, key, note="2", change=lambda item: item.update(wrong))
+    with pytest.raises(ayp.ActYearRecordError, match="malformed"):
+        tool.make_records(key, {PAGE: TEXT}, [("a", verdict(shown, key)), ("b", bad)])
+
+
+def test_a_section_number_is_no_year_to_judge():
+    text = f"{TEXT} See 7 U.S.C. 2014(d) and Section 2015(e) of the Act."
+    assert [year for _start, year in tool.printed_years(text)] == ["1959", "1998"]
+
+
+def test_the_brief_shows_no_answer():
+    example = tool.BRIEF[tool.BRIEF.index('{"schema"') :]
+    assert not any(verdict in example for verdict in ayp.VERDICTS)
 
 
 def test_the_packet_does_not_name_its_planted_pages():

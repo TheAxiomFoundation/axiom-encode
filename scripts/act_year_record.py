@@ -30,7 +30,10 @@ from pathlib import Path
 from typing import Any
 
 from axiom_encode import act_year_pages as pages
-from axiom_encode.harness.start_date_evidence import text_prints_any_date
+from axiom_encode.harness.start_date_evidence import (
+    section_number_years,
+    text_prints_any_date,
+)
 
 KEY_SCHEMA = "axiom-encode/act-year-packet-key/v1"
 VERDICT_SCHEMA = "axiom-encode/act-year-verdicts/v1"
@@ -72,7 +75,7 @@ Write one JSON file and nothing else:
 
     {"schema": "%s", "model": "<your model>", "date": "YYYY-MM-DD",
      "pages": [{"id": "P01", "source_text_sha256": "<copy it from the page>",
-                "verdict": "NAME_ONLY", "confidence": "high",
+                "verdict": "<one of the three>", "confidence": "<one of the three>",
                 "years": [{"number": 1, "act": "<the name of the Act with its year, exactly as printed>"}],
                 "why": "<one sentence, in your own words>"}]}
 
@@ -113,9 +116,17 @@ def _stored_texts(provisions: list[Path], wanted: set[str]) -> dict[str, str]:
 
 
 def printed_years(text: str) -> list[tuple[int, str]]:
-    """The years that a reader judges, numbered from 1 in this order."""
+    """The years that a reader judges, numbered from 1 in this order.
 
-    return [(match.start(), match.group()) for match in _YEAR_WORD.finditer(text)]
+    The number of a section ("7 U.S.C. 2014(d)") is no year for the encoder.
+    """
+
+    sections = section_number_years(text)
+    return [
+        (match.start(), match.group())
+        for match in _YEAR_WORD.finditer(text)
+        if match.span() not in sections
+    ]
 
 
 def make_packet(
@@ -184,7 +195,10 @@ def _verdicts(raw: bytes, label: str) -> tuple[dict[str, Any], dict[str, Any]]:
                 f"{label}: a page must have {sorted(_VERDICT_PAGE_FIELDS)}"
             )
         if (
-            item["id"] in found
+            not isinstance(item["id"], str)
+            or not isinstance(item["why"], str)
+            or not item["why"].strip()
+            or item["id"] in found
             or item["verdict"] not in pages.VERDICTS
             or item["confidence"] not in pages.CONFIDENCES
             or not isinstance(item["years"], list)
@@ -267,6 +281,11 @@ def make_records(
             raise pages.ActYearRecordError(
                 f"{label} calls planted pages {pages.NAME_ONLY} ({', '.join(missed)}): "
                 "no verdict of this reader counts"
+            )
+        if any(found == other for _label, _payload, other, _digest in readers):
+            raise pages.ActYearRecordError(
+                f"{label} repeats every word of another verdict file; "
+                "two readers do not write the same reasons"
             )
         readers.append((label, payload, found, digest))
     records, refused = [], {}
