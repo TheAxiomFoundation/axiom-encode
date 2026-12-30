@@ -305,32 +305,28 @@ class _Reading:
             for match in plain.finditer(self.text, start, end)
         )
 
-    def can_follow_an_unread_item(self, item: Chain) -> bool:
-        """Tell whether the item can stand on a list that the outline doesn't see.
+    @cached_property
+    def sure_end(self) -> int:
+        """Return the place up to which the outline can have missed no list.
 
         If "(1) old; or (2) new;" stands in one line and "(3) lent." in the next one,
         the outline can take (3) for a paragraph far above, with all that comes after
-        it. So the lists of the item and of each level above it are read from their
-        first item on, and the list that the unit stands in from the unit on.
+        it. So nothing is sure from the first item on whose list isn't read without a
+        gap from its first item, or from the unit if the unit stands in it.
         """
 
-        for depth, label in enumerate(item):
-            order, above = _LEVELS[depth], item[:depth]
-            holds_the_unit = depth < len(self.unit) and above == self.unit[:depth]
-            start = self.unit[depth] if holds_the_unit else order[0]
-            if label not in order or start not in order:
-                return True
-            labels = order[order.index(start) : order.index(label) + 1]
-            begins = [self.begins.get((*above, one)) for one in labels]
-            if holds_the_unit:
-                # The text begins with the unit, also if its label isn't printed.
-                begins[:1] = [0]
-            if None in begins or any(
-                self.prints_unread(one, start, end)
-                for one, start, end in zip(labels, begins, begins[1:], strict=False)
-            ):
-                return True
-        return False
+        for start, path in self.outline.openings:
+            order, label = _LEVELS[len(path) - 1], path[-1]
+            if _is_under(self.unit, path) or label == order[0]:
+                continue
+            if label not in order:
+                return start
+            before = (*path[:-1], order[order.index(label) - 1])
+            # The text begins with the unit, also if its label isn't printed.
+            begin = 0 if _is_under(self.unit, before) else self.begins.get(before)
+            if begin is None or self.prints_unread(before[-1], begin, start):
+                return start
+        return len(self.text)
 
 
 def _read(
@@ -372,10 +368,7 @@ def item_that_the_regulation_source_leaves_out(
     starts = [start for start, _ in reading.places]
     if any(start not in labels or start in above for start in starts):
         return None
-    if any(
-        start in starts and reading.can_follow_an_unread_item(path)
-        for start, path in openings
-    ):
+    if any(start >= reading.sure_end for start in starts):
         return None
     for provision in reading.cited:
         spans = reading.spans(provision.chain)

@@ -464,6 +464,15 @@ def test_the_paragraph_after_the_unit_is_left_out():
     assert left_out("(2) tips.", f"{CITE}(b)(1)", **where) == "2"
 
 
+def test_a_list_inside_a_line_hides_what_comes_after_it():
+    # (iii) can go on after the blue, and then (2) and (3) stand under (A).
+    lines = ["(c) Costs:", "(1) rent:", "(i) cost:", "(ii) hut:", "(A) house:"]
+    lines += ["(1) old:", "(i) red, or (ii) blue;", "(iii) green.", "(2) new:"]
+    text = printed(*lines, "(3) lent.")
+    for quote in ("(iii) green.", "(2) new:", "(3) lent."):
+        assert left_out(quote, f"{CITE}(c)(1)(ii)(A)", text=text) is None
+
+
 def test_a_reference_to_the_label_before_hides_no_list():
     for words, item in [
         ("see paragraph (2).", "3"),
