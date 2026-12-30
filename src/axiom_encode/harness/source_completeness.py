@@ -308,6 +308,9 @@ class SourceStructureBranch:
     clause_rules: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
+    whole_share_factors: tuple[str, ...] = dataclass_field(
+        default=(), compare=False, repr=False
+    )
 
     # The publisher's marks of a New Zealand row, on its formula clauses, and
     # the rules that may be held against a clause without its marked numbers
@@ -35897,6 +35900,8 @@ def _companion_test_issues(
                 _fractional_rounding_case_witnesses(
                     name,
                     principal_rules[name],
+                    source_text=source_text,
+                    corpus_citation_path=corpus_citation_path,
                     principal_rules=principal_rules,
                     parameter_rules=parameter_rules,
                     asserted_by_rule=asserted_by_rule,
@@ -39746,6 +39751,8 @@ def _formula_clause_readings(
     environment: dict[str, Any],
     source_text: str = "",
     rule_text: Callable[[str], str | None] | None = None,
+    case: dict[str, Any] | None = None,
+    execution: _FormulaExecution | None = None,
 ) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
     """Read a formula clause as printed, then without its labels.
 
@@ -39785,7 +39792,16 @@ def _formula_clause_readings(
         source_text=source_text,
         rule_text=rule_text,
     )
-    yield from clause_readings.reading(branch, rule_name, formula, environment)
+    yield from clause_readings.reading(
+        branch,
+        rule_name,
+        formula,
+        environment,
+        path=path,
+        source=source_text,
+        case=case,
+        execution=execution,
+    )
 
 
 def _marked_clause_readings(
@@ -40277,6 +40293,8 @@ def _formula_execution_is_source_branch_witness(
                 rule_name=str(rule.get("name") or "").strip(),
                 formula=binding_execution.leaf,
                 environment=binding_execution.constant_environment,
+                case=case,
+                execution=binding_execution,
                 path=corpus_citation_path or "",
                 source_text=source_text,
                 rule_text=nz_shape_rule_text,
@@ -41938,6 +41956,7 @@ def _formula_execution_matches_source_branch(
         for evidence_text in evidence_texts
         for name in _FORMULA_IDENTIFIER.findall(evidence_text)
     }
+    leaf_names.update(branch.whole_share_factors)
     candidate_values = [
         float(value)
         for name, value in binding_environment.items()
@@ -60663,6 +60682,8 @@ def _fractional_rounding_case_witnesses(
     rule_name: str,
     rule: dict[str, Any],
     *,
+    source_text: str = "",
+    corpus_citation_path: str = "",
     principal_rules: dict[str, dict[str, Any]],
     parameter_rules: Mapping[str, dict[str, Any]],
     asserted_by_rule: dict[str, list[dict[str, Any]]],
@@ -60752,10 +60773,18 @@ def _fractional_rounding_case_witnesses(
             execution.evaluates_to_zero,
             execution.constant_environment,
         )
-        operative_leaf = _simplified_formula_text(
-            execution.leaf,
-            environment=execution.constant_environment,
-        )
+        # Keep the named factor on the operand of the rounding call until
+        # the reviewed clause has checked its multiplication.
+        operative_leaf = execution.leaf
+        if not any(
+            clause_readings.has_whole_share(branch.clause_part)
+            and rule_name in branch.clause_rules
+            for branch in source_formula_branches
+        ):
+            operative_leaf = _simplified_formula_text(
+                execution.leaf,
+                environment=execution.constant_environment,
+            )
         input_environment = _case_input_formula_environment(case)
         if input_environment is None:
             continue
@@ -60849,6 +60878,10 @@ def _fractional_rounding_case_witnesses(
                     rule_name=rule_name,
                     formula=source_binding_operand,
                     environment=execution.constant_environment,
+                    case=case,
+                    execution=execution,
+                    path=corpus_citation_path,
+                    source_text=source_text,
                 )
             ):
                 continue

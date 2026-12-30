@@ -562,6 +562,14 @@ or words there, within that part. No two of these places overlap.
   `by_review` for a step such as taking a maximum. For each such step add a
   separate question quoting its full `print` to `reviewer_must_verify`.
   A computation needs at least one operation.
+* Use `whole_share` for a multiplication printed as “100%”, “100 %”,
+  “100 percent” or “one hundred percent”, including “per cent” and any
+  capitalization. The rule or a rule it reads must multiply a nonconstant
+  amount by a named `Rate` parameter worth exactly one in the case, with
+  proof for that version quoting the percentage at this place in the unit.
+  List the other operations in calculation order, including any other
+  percentage, addition, subtraction or cap. The check compares the remaining
+  calculation and still asks for the printed numbers and evidence of rounding.
 * In `not_operations` give the `at` and `print` of signs or words with another
   meaning, such as the hyphens in “end-of-year”. In `not_operands` give the
   same fields for a whole number, in digits or words, and say why in

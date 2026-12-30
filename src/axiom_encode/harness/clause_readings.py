@@ -4,17 +4,36 @@ import ast
 import re
 from dataclasses import replace
 
-from .entry_evidence import quotes
+from .entry_evidence import covers, quotes
 
 _NO_CALCULATION = "Does the file claim no calculation for these words?"
 _CALCULATION = "Does the rule for these words perform each listed operation in the order the law gives?"
+_WHOLE = (
+    "Is the printed hundred percent the whole of the thing it stands before, "
+    "with nothing added, taken away or capped that the entry leaves out?"
+)
 _SEPARATE = "Does each part belong to a different rule?"
 _NO_VALUE = ("label", "reference", "name")
 _VALUE = ("condition", "period", "precision")
-_KINDS = ("add", "subtract", "multiply", "divide", "by_review")
+_KINDS = ("add", "subtract", "multiply", "divide", "by_review", "whole_share")
+_HUNDRED = re.compile(
+    r"(?<![\w.,])(?:100\s*%|(?:100|one\s+hundred)\s+per\s*cent)(?![\w%])",
+    re.I,
+)
 _FIELDS = {"not_operands": {"because"}, "not_operations": set(), "operations": {"kind"}}
 _PATH = re.compile(r"[\w-]+(?:/[\w-]+(?:[.:][\w-]+)*)+")
 _DIGITS = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+")
+
+
+def has_whole_share(part):
+    return (
+        bool(part)
+        and isinstance(part["operations"], list)
+        and any(
+            isinstance(op, dict) and op.get("kind") == "whole_share"
+            for op in part["operations"]
+        )
+    )
 
 
 def questions(row):
@@ -25,6 +44,8 @@ def questions(row):
         result.append(_NO_CALCULATION)
     if "a_computation" in states:
         result.append(_CALCULATION)
+    if any(has_whole_share(part) for part in row["parts"]):
+        result.append(_WHOLE)
     if len(row["parts"]) > 1:
         result.append(_SEPARATE)
     return result
@@ -157,6 +178,14 @@ def valid(row):
                         return False
                 elif item["kind"] not in _KINDS:
                     return False
+                elif item["kind"] == "whole_share":
+                    match = _HUNDRED.match(text, at)
+                    if not match or match.end() != stop:
+                        return False
+                    if printed[0].isalpha() and re.search(
+                        rf"\b{sc._ENGLISH_NUMBER_WORD}[-\s]+$", text[:at], re.I
+                    ):
+                        return False
                 elif item["kind"] == "by_review":
                     question = next(
                         (
@@ -363,7 +392,181 @@ def shape_source(branch, source):
     return source[: branch.start] + branch.text + source[branch.end :]
 
 
-def reading(branch, rule_name, formula, environment):
+_BINARY = {ast.Add: "add", ast.Sub: "subtract", ast.Mult: "multiply", ast.Div: "divide"}
+_CAP = re.compile(r"\bcapped\s+(?:at|by)\b", re.I)
+_ADDITION = re.compile(r"\b(?:plus|add)\b", re.I)
+_LESS = re.compile(r"\bless\b", re.I)
+
+
+def _steps(node):
+    """Operations in evaluation order, including calls that select an amount."""
+    if isinstance(node, (ast.Name, ast.Constant)):
+        return
+    if isinstance(node, ast.BinOp):
+        yield from _steps(node.left)
+        yield from _steps(node.right)
+        yield _BINARY.get(type(node.op)), node
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in ("min", "max")
+        and len(node.args) >= 2
+        and not node.keywords
+    ):
+        for arg in node.args:
+            yield from _steps(arg)
+        yield "by_review", node
+    else:
+        yield None, node
+
+
+def _share_name(product, branch, item, environment, case, path, source):
+    """Find the named factor whose selected formula quotes this occurrence."""
+    from . import source_completeness as sc
+
+    start = branch.start + item["at"] - branch.clause_part["at"]
+    stop = start + len(item["print"])
+    for factor, base in ((product.left, product.right), (product.right, product.left)):
+        if not isinstance(factor, ast.Name):
+            continue
+        name = factor.id
+        parameter = branch.module_rules.get(name, {})
+        if (
+            parameter.get("kind") != "parameter"
+            or parameter.get("dtype") != "Rate"
+            or sc._rulespec_runtime_decimal(environment.get(name)) != 1
+        ):
+            continue
+        version = sc._selected_rule_formula_version_index(parameter, case)
+        if version is None:
+            continue
+        # The decimal printed in a literal formula can differ from one
+        # even when its floating-point value rounds to one.
+        literal = sc._rule_version_scalar(parameter["versions"][version])
+        if literal is not None and literal != 1:
+            continue
+        if not any(
+            sc._formula_proof_version_index(atom) == version
+            and cite.strip("/").casefold() == path.strip("/").casefold()
+            and covers(source, quote, start, stop, once=True)
+            for atom, cite, quote in quotes(parameter)
+        ):
+            continue
+        base = sc._simplify_formula_expression(base, environment=environment)
+        if sc._known_numeric_formula_value(base, environment) is None and not any(
+            isinstance(node, ast.Name) and node.id == name for node in ast.walk(base)
+        ):
+            return name
+
+
+def _share_factors(
+    branch, rule_name, formula, environment, case, execution, path, source
+):
+    """Check the reached product and compare the remaining calculation step by step."""
+    from . import source_completeness as sc
+
+    if (
+        case is None
+        or execution is None
+        or not sc._asserted_formula_runtime_values_equal(
+            branch.module_rules[rule_name],
+            sc._formula_execution_runtime_value(execution),
+            sc._test_case_asserted_output_value(case, rule_name),
+        )
+    ):
+        return
+    expression = sc._parse_formula_expression(formula)
+    # A local intermediate needs the case's corroborated expansion. Otherwise
+    # a name alone could conceal a constant base or a further calculation.
+    if expression is None or any(
+        isinstance(node, ast.Name)
+        and branch.module_rules.get(node.id, {}).get("kind") == "derived"
+        for node in ast.walk(expression)
+    ):
+        return
+    direction = sc._rounding_direction(branch.text)
+    if (
+        direction
+        and isinstance(expression, ast.Call)
+        and isinstance(expression.func, ast.Name)
+        and expression.func.id == ("ceil" if direction == "upward" else "floor")
+        and len(expression.args) == 1
+        and not expression.keywords
+    ):
+        operand = sc._rounding_demonstrated_operand(
+            ast.unparse(expression.args[0]),
+            direction=direction,
+            environment=environment,
+        )
+        if operand is None:
+            return
+        expression = sc._parse_formula_expression(operand)
+    factors = []
+    rest = []
+    operations = branch.clause_part["operations"]
+    steps = list(_steps(expression))
+    if len(steps) != len(operations):
+        return
+    for item, (kind, node) in zip(operations, steps, strict=True):
+        if item["kind"] == "whole_share":
+            if kind != "multiply":
+                return
+            name = _share_name(node, branch, item, environment, case, path, source)
+            if not name:
+                return
+            factors.append(name)
+        elif item["kind"] != kind:
+            return
+        elif _CAP.search(item["print"]) and (
+            kind != "by_review" or node.func.id != "min"
+        ):
+            return
+        else:
+            rest.append(kind)
+    simplified = sc._simplify_formula_expression(expression, environment=environment)
+    if [kind for kind, _ in _steps(simplified)] == rest:
+        return tuple(factors)
+
+
+def _other_operations(branch, text, span):
+    """Account for each printed rate and the words that go with the product."""
+    from . import source_completeness as sc
+
+    operations = branch.clause_part["operations"]
+    rates = list(re.finditer(sc._EXCESS_BOUND_TAX_RATE_VALUE, branch.text, re.I))
+    accounted = set()
+    for matches, kinds in (
+        (rates, ("whole_share", "multiply")),
+        (_CAP.finditer(branch.text), ("by_review",)),
+        (_ADDITION.finditer(branch.text), ("add",)),
+        (_LESS.finditer(branch.text), ("subtract",)),
+    ):
+        for match in matches:
+            for item in operations:
+                a, b = span(item)
+                if item["kind"] in kinds and a <= match.start() and match.end() <= b:
+                    if a in accounted:
+                        return
+                    accounted.add(a)
+                    break
+            else:
+                return
+    # A rate in words includes "percent" but the operation reader also
+    # takes the following "of". Each such product has its own listed step.
+    return sc._mask_numeric_spans(text, (m.span() for m in rates))
+
+
+def reading(
+    branch,
+    rule_name,
+    formula,
+    environment,
+    *,
+    path="",
+    source="",
+    case=None,
+    execution=None,
+):
     """Read the masked part only when the entry accounts for the operations in it."""
     from . import source_completeness as sc
 
@@ -380,21 +583,40 @@ def reading(branch, rule_name, formula, environment):
         (span(item) for item in part["not_operands"] + part["not_operations"]),
     )
     places = [span(item) for item in part["operations"]]
+    operation_text = text
+    if has_whole_share(part):
+        factors = _share_factors(
+            branch, rule_name, formula, environment, case, execution, path, source
+        )
+        if not factors:
+            return
+        branch = replace(branch, whole_share_factors=factors)
+        # Only operation detection sets the proved prints aside. Numeric
+        # evidence still has to cover each percentage at its original place.
+        operation_text = _other_operations(branch, text, span)
+        if operation_text is None:
+            return
     if any(
         not any(a <= match.start() and match.end() <= b for a, b in places)
-        for match in sc._UNREAD_OPERATION.finditer(text)
+        for match in sc._UNREAD_OPERATION.finditer(operation_text)
     ):
         return
-    kinds = frozenset(op["kind"] for op in part["operations"]) - {"by_review"}
-    detected = sc._formula_operation_kinds(text)
+    kinds = frozenset(op["kind"] for op in part["operations"]) - {
+        "by_review",
+        "whole_share",
+    }
+    detected = sc._formula_operation_kinds(operation_text)
     detected.update(
         kind
         for kind, pattern in sc._MARKED_CLAUSE_OPERATIONS.items()
-        if pattern.search(text)
+        if pattern.search(operation_text)
     )
     if not detected <= kinds:
         return
-    divisors = sc._numbers_divided_by(text)
+    divisor_text = text
+    if branch.whole_share_factors:
+        divisor_text = re.sub(r"\bdivided(?=\s+by\b)", "dividing", text, flags=re.I)
+    divisors = sc._numbers_divided_by(divisor_text)
     if divisors is None or not all(
         sc._formula_has_numeric_divisor(formula, environment, n) for n in divisors
     ):
