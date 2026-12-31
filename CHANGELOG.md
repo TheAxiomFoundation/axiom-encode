@@ -1,3 +1,8 @@
+## 0.2.2590
+
+- Put the kit's candidate worktrees in a folder that the reviewer accepts (#3497)
+- Read the slash in Colorado's "cable/internet fees" as joining two words (#3464)
+
 ## 0.2.2589
 
 - Refuse a contributor machine that cannot open the pinned corpus release or use the engine (#3486)
