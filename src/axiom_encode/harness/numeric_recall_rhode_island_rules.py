@@ -12,8 +12,11 @@ a part of the RICR (``218-ricr/20/00/1``). Each rule is one closed printed form:
     ``A.`` can also stand behind the title of its section, and a ``1.`` behind the title
     of its letter (``B. Social Security Numbers 1. The``). A list opens with a ``1.``
     behind a letter and goes up by one; the outline is read from the pages before. An
-    item follows each label: a clause, or a title with its ``a.``. The sentence or title
-    in front of the ``1.`` does not count or measure.
+    item follows each label: a clause, or a title with its ``a.``. The whole list keeps
+    its demand when its numbers can be keys: the words from the letter to the ``1.`` have
+    a word like ``number`` or ``size`` or a phrase like ``per violation``, or the items
+    count (``1. First violation``, ``1. Person ... 2. Persons``, or one sentence with
+    other amounts).
 ``rhode-island-rule/section-heading``
     ``1.12 Quality Control Sanctions A.``: the number of the part, as the citation path
     names it, the number of the section, a title, and the first label of the section.
@@ -80,18 +83,21 @@ _TITLE_AND_LETTER = re.compile(r"[A-Z][^.:;?!]{0,120}\sa\.\s[A-Z]")
 _SMALL_WORDS = frozenset(
     "a an and by during for from in of on or the through to with without".split()
 )
-# A heading that counts or measures, and a last word that takes the number.
+# Words in front of a list that count, measure or name what the numbers stand for.
 _COUNTS = re.compile(r"\b(?:number|size|count|how many|times)\b", re.IGNORECASE)
-_TAKES_A_NUMBER = re.compile(
-    r"\b(?:level|tier|step|class|category|phase|part|section|chapter|table|form|group|type"
-    r"|code|schedule|page|appendix|title|item|line|unit|zone|region|stage|option|round|grade"
-    r"|violation|offense|occurrence|age|day|month|year|week|than|least|most|exceeds?|equals?"
-    r"|is|are|a|an|the|and|or|of|to|by|for|from|in|at|on|with|over|under|above|below|per"
-    r"|until)\s*\Z",
+_KEYED = re.compile(
+    r"\b(?:by|per|for\s(?:each|every))\s(?:[a-z]+\s){0,3}(?:persons?|members?|homes?|households?"
+    r"|child|children|adults?|bedrooms?|violations?|offenses?|occurrences?|months?|years?)\b",
+    re.IGNORECASE,
+)
+# A last word that takes the number, beside the ones of the older heading rule.
+_ALSO_TAKES_A_NUMBER = re.compile(
+    r"(?:code|day|least|most|occurrence|offense|option|region|round|stage|through"
+    r"|violation)",
     re.IGNORECASE,
 )
 _SECTION_HEADING = re.compile(
-    r"(?P<section>(?P<part>[1-9][0-9]?)\.[1-9][0-9]?)\s(?P<title>[A-Z][^.:;?!]{2,120})\s"
+    r"(?<![:;]\s)(?P<section>(?P<part>[1-9][0-9]?)\.[1-9][0-9]?)\s(?P<title>[A-Z][^.:;?!]{2,120})\s"
     r"(?:A\.|(?P=section)\.1)\s[A-Z]"
 )
 # A mark ends the citation, and no digit goes on behind it.
@@ -115,13 +121,16 @@ def _is_a_heading(title: str) -> bool:
 
     if len(title) > _HEADING_LENGTH:
         return False
+    from .numeric_recall_structural_labels import _TAKES_A_NUMBER
+
     words = _WORD.findall(title)
     return (
         0 < len(words) <= _HEADING_WORDS
         and all(word[0].isupper() or word in _SMALL_WORDS for word in words)
         and not re.search(r"[.:;?!]", title)
         and not _COUNTS.search(title)
-        and not _TAKES_A_NUMBER.search(title)
+        and not _TAKES_A_NUMBER.fullmatch(words[-1])
+        and not _ALSO_TAKES_A_NUMBER.fullmatch(words[-1])
     )
 
 
@@ -168,23 +177,56 @@ def _pages_before(corpus_citation_path: str) -> str:
     return before
 
 
-def _list_labels(text: str, labels: list[re.Match[str]]) -> Iterator[re.Match[str]]:
-    """The list labels that go up by one from a ``1.`` behind a letter."""
+def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
+    """Whether the numbers can count the items or be the keys of a schedule."""
 
-    front, last = None, 0
+    from .numeric_recall_structural_labels import (
+        _LIST_FORMS,
+        _NUMBER_OPENS_ITEM,
+        _inline_label,
+        _inline_run_counts_its_items,
+        _words_agree_in_number,
+    )
+
+    items = [
+        _inline_label(text, _LIST_FORMS["dot"].match(text, label.start()), "stop")
+        for label in run
+    ]
+    numbered = [bool(_NUMBER_OPENS_ITEM.match(text, item.label[1])) for item in items]
+    return (
+        numbered[0]
+        or sum(numbered) > 1
+        or _inline_run_counts_its_items(items)
+        # `a` and `as` are no forms of one word.
+        or _words_agree_in_number([item.word for item in items if len(item.word) > 2])
+    )
+
+
+def _list_labels(text: str, labels: list[re.Match[str]]) -> Iterator[re.Match[str]]:
+    """The labels of each list that goes up by one from a ``1.`` behind a letter."""
+
+    flat = re.sub(r"\s", " ", text)
+    runs: list[list[re.Match[str]]] = []
+    run: list[re.Match[str]] = []
+    front = None
     for label in labels:
         number = int(label["number"] or 0)
-        if number == 1:
-            lead = text[front.end() : label.start()] if front else ""
-            sentence = re.split(r"[.?!]\s", lead.rstrip(" .:?!"))[-1]
-            fits = bool(front and front["letter"]) and not _COUNTS.search(sentence)
+        if number == 1 and front and front["letter"]:
+            lead = flat[front.end() : label.start()]
+            fits = not _COUNTS.search(lead) and not _KEYED.search(lead)
+            run = []
+            runs.append(run)
         else:
-            fits = last == number - 1
+            fits = number == len(run) + 1
         # A label that does not fit ends the list: the next one has no label before it.
-        last = number if fits and _opens_an_item(text, label.end()) else 0
+        if fits and _opens_an_item(text, label.end()):
+            run.append(label)
+        else:
+            run = []
         front = label
-        if last:
-            yield label
+    for run in runs:
+        if run and not _items_are_keyed(flat, run):
+            yield from run
 
 
 def rhode_island_rule_spans(

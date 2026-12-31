@@ -139,12 +139,16 @@ def test_a_form_leaves_recall(rule, source, monkeypatch):
         (ONE + "The office reads it.2. The home signs the form.", ["1"]),
         (ONE + "At St. Ives. 2. The home signs the form.", ["1", "2"]),
         (ONE + "The casino. 2. The home signs the form.", ["1", "2"]),
+        (ONE + "The home has pets (at most) 2. The home signs the form.", ["1"]),
+        (ONE + "The home has at most, 2. The home signs the form.", ["1"]),
+        (ONE + "See form no. 2. The home signs the form.", ["1"]),
         ("A. Marriage 1. The home signs the form.", ["1"]),
         (ONE + "It pays $2. The home signs the form.", ["1"]),
         (ONE + "The office reads it 2. The home signs it.", ["1"]),
         (ONE + "2 homes sign the form.", ["1"]),
         (ONE + "2. homes sign the form each day.", ["1"]),
         ("A. Homes With Less Than 1. The home signs the form.", []),
+        ("A. Homes ask 1. The home signs the form.", []),
         ("A. Benefit Level 1. The home signs the form.", []),
         ("A. The home gets 1. The home signs the form.", []),
         ("A. Homes - Tier 1. The home signs the form.", []),
@@ -158,7 +162,7 @@ def test_a_form_leaves_recall(rule, source, monkeypatch):
         ("A. Number of Homes 1. The home gets the first sum.", []),
         ("A. It pays by the number of homes. 1. The home gets the sum.", []),
         ("A. It pays by the size: 1. The home gets the sum. 2. The home asks it.", []),
-        ("A. It has a number. It asks. 1. The home gets the sum.", ["1"]),
+        ("A. It has a number. It asks. 1. The home gets the sum.", []),
         # No clause and no title follows.
         (ONE + "2. Two homes. 3. The home sends the form.", ["1"]),
         (ONE + "2. Pets: 3. The home sends the form.", ["1"]),
@@ -169,12 +173,56 @@ def test_the_outline_proves_a_list_label(source, listed):
     assert _listed(source) == listed
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "A. Income Limits by Household Members 1. The limit is $1,696 a month. 2. The "
+        "limit is $2,292 a month.",
+        "A. Deduction. It is as follows for persons: 1. The deduction is $209 a month. "
+        "2. The deduction is $223 a month.",
+        "A. Household Size. It is so: 1. The home gets $209 a month. 2. The home "
+        "gets $223 a month.",
+        "A. Allotments by Home Member. It is as told: 1. The home gets $209 a month.",
+        "A. The penalties for each violation are: 1. The person waits for a while. 2. "
+        "The case is closed for good.",
+        "A. The penalties for every later violation are: 1. The person waits a while.",
+        "A. The penalties per violation are: 1. The person waits for a while.",
+        "A. Allotments 1. Person in the home gets $298 a month. 2. Persons in the home "
+        "get $546 a month.",
+        "A. Allotments 1. The office reads the form. 2. Child in the home gets it. 3. "
+        "Children in the home get it.",
+        "A. Penalties 1. First violation ends the benefits of the home.",
+        "A. Penalties 1. The office writes to the home. 2. Second violation ends the "
+        "benefits. 3. Upon the third violation the case is closed.",
+    ],
+)
+def test_a_list_whose_numbers_are_keys_keeps_its_demand(source):
+    numbers = [float(n) for n in "123" if f" {n}. " in source]
+    assert _listed(source) == []
+    assert [value for value in _demanded(source) if value < 4] == numbers
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "A. The office asks each home. 1. The home signs the form.",
+        "A. Penalties 1. The office writes to the home. 2. Second homes are left out.",
+        "A. Notices 1. A home signs the form. 2. If told, the home asks for it. 3. "
+        "As told, the home signs it.",
+        "A. The office asks by letter. The home gets it. 1. The home signs the form.",
+    ],
+)
+def test_a_list_without_keys_leaves_recall(source):
+    assert _listed(source) == [n for n in "123" if f" {n}. " in source]
+
+
 TAKES_A_NUMBER = (
     "Level Tier Step Class Category Phase Part Section Chapter Table Form Group Type "
     "Code Schedule Page Appendix Title Item Line Unit Zone Region Stage Option Round "
-    "Grade Violation Offense Occurrence Age Day Month Year Week Than Least Most Exceed "
-    "Exceeds Equal Equals Is Are A An The And Or Of To By For From In At On With Over "
-    "Under Above Below Per Until"
+    "Grade Violation Offense Occurrence Age Aged Ages Day Month Year Week Than Least "
+    "Most Exceed Exceeds Equal Equals Is Are A An The And Or Of To By For From In At On "
+    "With Over Under Above Below Per Until Through Before After Between Each Every Has "
+    "Only Up Within through"
 ).split()
 ABBREVIATIONS = (
     "No Nos Sec Secs Pub Stat Art Arts Ch Chs Vol Vols Rev Fig Figs Pt Pts Par Pars "
@@ -203,6 +251,21 @@ def test_words_that_count_are_in_front_of_no_list(word):
     assert _listed(f"A. The xy{word} it has. 1. The home signs the form.") == ["1"]
     source = f"The office reads it. 7.5 {word} the Sum Due A. The office reads it."
     assert _demanded(source) == [7.5]
+
+
+@pytest.mark.parametrize(
+    "word",
+    "person persons member members home homes household households child children adult "
+    "adults bedroom bedrooms violation violations offense offenses occurrence occurrences "
+    "month months year years".split(),
+)
+def test_a_phrase_that_names_the_key_is_in_front_of_no_list(word):
+    item = "1. The office reads the form."
+    for phrase in ("by", "per", "for each", "for every", "by the new"):
+        assert _listed(f"A. The sums {phrase} {word} are told. {item}") == []
+    assert _listed(f"A. The sums by the {word}xy are told. {item}") == ["1"]
+    assert _listed(f"A. The sums nearby {word} are told. {item}") == ["1"]
+    assert _listed(f"A. The sums for the {word} are told. {item}") == ["1"]
 
 
 def test_the_outline_is_read_from_the_pages_before():
@@ -253,6 +316,8 @@ def test_a_section_can_open_a_page():
         # A number of the shape of a section is a value.
         ("The office reads it. 1.12 Quality Control A. The office.", [1.12]),
         ("The factor is 7.5 Quality Control A. The office reads.", [7.5]),
+        ("The factor is this: 7.5 Pay Periods A. The office reads it.", [7.5]),
+        ("It is so; 7.5 Pay Periods A. The office reads it.", [7.5]),
         ("The office reads it. 7.5 Times the Level A. The office reads it.", [7.5]),
         ("The office reads it. 7.5 times the level A. The office reads it.", [7.5]),
         ("The office reads it. 7.5 The home reads it. A. The office.", [7.5]),
