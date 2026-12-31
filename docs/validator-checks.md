@@ -600,7 +600,8 @@ budget month of 03/2026 and ongoing`; `harness/amendment_start_evidence.py`). Th
 last form counts only for a publisher of the reviewed list
 `BUDGET_MONTH_PUBLISHERS`, because in some States the budget month comes before the
 month of the benefit, and only when the whole notice names no payment, issuance,
-allotment or benefit month. The word must open its statement: with a
+allotment or benefit month. A notice stored as two documents is read for the cited one
+only. The word must open its statement: with a
 capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
 bullet, or after "is", "becomes" or "shall be", or in small letters after "last
 revised 03/23/2026". So "updated as of 03/23/2026", "no longer effective

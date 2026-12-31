@@ -17,7 +17,9 @@ Publisher: `us-az/manual/des` (Cash and Nutrition Assistance Policy Manual).
    budget month of 10/2026 and ongoing".
 2. The same notice (`block-4`) says that the deduction "will increase from $145 to $160
    for the October 2026 budget month and ongoing". The benefit changes in the budget
-   month itself.
+   month itself. The sentence also names September 12, 2026: on that
+   day a mass change updated the active cases for October. It is not the start of the
+   amount.
 3. The manual counts the income of the budget month as received and as expected
    (`us-az/manual/des/faa4/income-eligibility-requirements/block-15`: "any earned
    income expected to be received for the budget month"). So the budget month is the
@@ -29,6 +31,14 @@ Publisher: `us-az/manual/des` (Cash and Nutrition Assistance Policy Manual).
    (`us-az/manual/des/faa4/income-eligibility-requirements/block-17`) "the month of
    payment" is the month in which an employer paid wages, and the income counts in that
    same month.
+5. The publisher does write "benefit month", for the same month: "the earned income being
+   budgeted in the benefit month"
+   (`us-az/manual/des/faa4/income-eligibility-requirements/block-9`), and the notice of
+   11/27/2023 has "the benefit month of 12/2023" beside "Beginning 12/01/2023". Income
+   and benefit belong to one month.
+
+The entry also covers the child care pages under this path. None of the stored ones has
+the words "budget month".
 
 ## What the notice supports
 
@@ -40,6 +50,8 @@ Publisher: `us-az/manual/des` (Cash and Nutrition Assistance Policy Manual).
 
 ## Another publisher
 
-An entry needs the same three facts from the publisher's own pages: a notice in this
+An entry needs the same facts from the publisher's own pages: a notice in this
 form, a page that shows that the benefit changes in the budget month, and a search for a
-later month. A reviewer who did not write the entry reads the pages.
+later month. The entry also says how the publisher's notices are stored:
+in which rows, and whether the rows above a cited one hold the whole notice. A reviewer
+who did not write the entry reads the pages.

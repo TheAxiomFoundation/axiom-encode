@@ -1069,6 +1069,15 @@ LATER_MONTHS = [
     "Use the income for the month of issuance.",
     "Use the income for the month of the payment.",
     "Use the income for the months of benefits.",
+    "The payment\u2011month is December.",
+    "The payments month is December.",
+    "The payment (issuance) month is December.",
+    "Use the income for the month of SNAP issuance.",
+    "Use the month in which the household is paid.",
+    "The budget month is the month 2 months before.",
+    "The amount changes two months after.",
+    "The amount changes two months later.",
+    "Use prior month budgeting.",
     "The agency uses retrospective budgeting.",
     "Benefits are determined retrospectively.",
 ]
@@ -1255,6 +1264,8 @@ def test_the_whole_notice_must_be_readable():
         page_text=None,
     )
     assert found == refusal
+    for piece in ("block-2", "page-1", "p-1", "part-4"):
+        assert budget_refused(path=f"{DES}/{piece}", pages={}) == refusal
     # A row inside a row: the notice stands above both.
     inner = f"{DES}/document-1/page-3"
     whole = f"The manual has changed.\n\n{BUDGET_NOTICE}"
@@ -1262,6 +1273,14 @@ def test_the_whole_notice_must_be_readable():
     assert budget_refused(path=inner, pages={DES: whole}) == []
     pages = {f"{DES}/document-1": whole, DES: late}
     assert budget_refused(path=inner, pages=pages) == refusal
+    pages = {f"{DES}/document-1": late, DES: whole}
+    assert budget_refused(path=inner, pages=pages) == refusal
+    pages = {f"{DES}/document-1": whole, DES: "Another text."}
+    assert budget_refused(path=inner, pages=pages) == refusal
+    named = f"{DES}/block-2/table"
+    assert budget_refused(path=named, pages={DES: whole}) == []
+    pages = {f"{DES}/block-2": BUDGET_NOTICE, DES: late}
+    assert budget_refused(path=named, pages=pages) == refusal
     # A notice in one row. A page above it is read when there is one.
     assert budget_refused(path=DES, pages={}) == []
     above = DES.rpartition("/")[0]

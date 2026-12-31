@@ -65,14 +65,17 @@ _STATEMENT_STARTS = re.compile(r"(?:^|[.;:\u2022\u25cf\u25aa])\s*$")
 # docs/review-evidence/budget-month-publishers/<jurisdiction>-<publisher>.md.
 BUDGET_MONTH_PUBLISHERS = frozenset({"us-az/manual/des"})
 # Words of that later month. A notice that has one of them can use both months.
+_BENEFIT = r"(?:payment|issuance|issue|allotment|benefit)s?"
 _LATER_MONTH = re.compile(
-    r"\b(?:payment|issuance|issue|allotment|benefit)[\s-]+months?\b"
-    r"|\bmonths?\s+of\s+(?:the\s+)?(?:payment|issuance|issue|allotment|benefit)s?\b"
-    r"|\bretrospective",
+    rf"\b{_BENEFIT}\W+months?\b"
+    rf"|\bmonths?\s+of\s+(?:\w+\s+){{0,3}}{_BENEFIT}\b"
+    r"|\bmonths?\s+(?:in\s+which|before|after|later)\b"
+    r"|\bretrospective|\bprior[\s-]+month\b",
     re.IGNORECASE,
 )
-# The last part of the path of a row that holds one piece of a document.
-_PIECE = re.compile(r"(?:block|document|page|paragraph|part|section)-\d+")
+# The last part of the path of a row that can hold one piece of a document
+# ("block-2", "page-1", "p-1").
+_PIECE = re.compile(r"[a-z]+-\d+")
 # The date line of a page: "last revised 03/23/2026; effective 03/01/2026".
 _REVISED_BEFORE = re.compile(
     r"\blast revised \d{1,2}/\d{1,2}/\d{4};?\s*$", re.IGNORECASE
@@ -178,13 +181,16 @@ class AmendmentStarts:
             return False
         if self.page_text is None:
             return False
-        pieces = 0
-        while _PIECE.fullmatch(parts[-1 - pieces]):
-            pieces += 1
-        whole = self.page_text("/".join(parts[: -max(pieces, 1)]))
-        if whole is None:
-            return not pieces
-        return _fold(page) in _fold(whole) and not _LATER_MONTH.search(whole)
+        rows_above = [
+            text
+            for depth in range(_PUBLISHER_DEPTH + 1, len(parts))
+            if (text := self.page_text("/".join(parts[:depth]))) is not None
+        ]
+        if not rows_above:
+            return _PIECE.fullmatch(parts[-1]) is None
+        return _fold(page) in _fold(rows_above[0]) and not any(
+            _LATER_MONTH.search(text) for text in rows_above
+        )
 
 
 def release_page_text(release: object, citation_path: str) -> str | None:
