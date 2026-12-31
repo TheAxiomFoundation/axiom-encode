@@ -246,6 +246,10 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
     english_article_spans,
     paragraph_run_labels,
 )
+from axiom_encode.harness.numeric_recall_maryland_regulations import (
+    MARYLAND_RULES,
+    maryland_regulation_spans,
+)
 from axiom_encode.harness.numeric_recall_page_references import (
     PAGE_REFERENCE_RULES,
     page_reference_spans,
@@ -359,6 +363,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     **CLOSED_FORM_RULES,
     **REFERENCE_NUMBER_RULES,
     **PAGE_REFERENCE_RULES,
+    **MARYLAND_RULES,
 }
 
 
@@ -2522,6 +2527,12 @@ def structural_label_discharges(
         *(
             StructuralLabelDischarge(rule, span, matched)
             for rule, span, matched in page_reference_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in maryland_regulation_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
         ),
