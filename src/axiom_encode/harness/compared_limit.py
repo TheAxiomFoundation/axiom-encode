@@ -16,13 +16,16 @@ deadline, and the rule that states it is a decision.
 * **The text has the number of each version in one of two phrases** that say when
   something happens: "within 10 days of" (or "after", "from", "following", "before"),
   not directly behind "to", "of", "than" or "from", and "issued at least 10 days
-  before" (or "no later than", "sent", "given", "mailed", "filed", "after" and so on).
+  before" or "issued no later than 10 days after" (also "sent", "given", "mailed",
+  "filed" and so on). "Provided at least 3 months after" can be a length of time, so
+  it is no such phrase.
+* **No other rule has the same name.**
 * **The number has no other place** in the texts of the parameter, but for a bare
   "within 10 days". It is read in digits, also in "5-10" and "20/10", and up to
   ninety-nine as a word.
 
 ``_ANOTHER_READING`` lists words that a text must not hold, because they can state
-another amount, a sum that the time measures ("increased by", "wages earned within"), a
+another amount, a sum that the time measures ("based on", "wages earned within"), a
 wording that is struck or replaced, or an example. The list can only keep a finding.
 Every other form stays with the check.
 """
@@ -57,14 +60,14 @@ _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 
 _TIME = r"(?:(?:calendar|working|business)[\s-]+)?(?:hour|day|week|month|year)s?"
 _BEFORE_WITHIN = r"(?<!\bto\s)(?<!\bof\s)(?<!\bthan\s)(?<!\bfrom\s)\bwithin\s+$"
-_ISSUED = (
-    r"\b(?:issued|sent|given|mailed|provided|filed|received|submitted)\s+"
-    r"(?:at\s+least|(?:no|not)\s+(?:later|less|fewer)\s+than)\s+$"
-)
+_ISSUED = r"\b(?:issued|sent|given|mailed|provided|filed|received|submitted)\s+"
+_AT_LEAST = _ISSUED + r"(?:at\s+least|(?:no|not)\s+(?:less|fewer)\s+than)\s+$"
+_NO_LATER = _ISSUED + r"(?:no|not)\s+later\s+than\s+$"
 # What stands before the number and what stands behind it.
 _PHRASES = (
     (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\s+(?:of|after|from|following|before)\s"),
-    (_ISSUED, rf"[\s-]+{_TIME}\s+(?:before|after|prior\s+to|from)\s"),
+    (_AT_LEAST, rf"[\s-]+{_TIME}\s+(?:before|prior\s+to)\s"),
+    (_NO_LATER, rf"[\s-]+{_TIME}\s+(?:before|after|prior\s+to|from)\s"),
 )
 _BARE = (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\b")
 _CHANGED = r"(?:increas|decreas|reduc|replac|extend|chang|rais|lower)"
@@ -72,14 +75,19 @@ _RULE = (
     r"(?:requirements?|rules?|provisions?|polic(?:y|ies)|deadlines?|periods?|limits?|"
     r"times?|timeframes?)"
 )
+# Verbs of a sum. "Paid within 10 days" is a deadline where the text says "is paid" or
+# "must be paid", but not in "wages paid within 10 days".
+_EARNED = r"(?:earned|incurred|lost|recovered|transferred|withheld)"
+_PAID = r"(?:paid|made|received|due|owed|spent)"
 _ANOTHER_READING = re.compile(
     # Another amount, or a sum that the number helps to measure.
     r"[$£€¢%]|\b(?:dollars?|cents?|usd|percent|per\s+cent(?:um)?|percentage|half|"
     r"third|quarter|twice|double|times|multipl[a-z]*|[a-z]+fold)\b|\d/\d"
     rf"|\b{_CHANGED}[a-z]*\s+(?:\w+\s+){{0,6}}by\b|\b(?:equal|averag|includ)[a-z]*\b"
-    r"|\b(?:tax|wage|earning|expense|cost|bill|contribution|gift|payment|overpayment|"
-    r"bonus|premium|amount|income|benefit)(?:e?s)?\s+(?:\w+\s+)?"
-    r"(?:paid|made|received|earned|incurred|lost|recovered)\s+within\b"
+    r"|\b(?:sum|total|value|cover|based\s+on|comput[a-z]*|calculat[a-z]*)\b"
+    rf"|\b{_EARNED}\b[^.;]{{0,80}}\bwithin\b"
+    rf"|(?<!\bis\s)(?<!\bare\s)(?<!\bbe\s)\b{_PAID}\b[^.;]{{0,80}}\bwithin\b"
+    rf"|\b{_PAID}\b[^.;]{{0,80}}\bwithin\b[^.;]{{0,40}}\bbefore\b"
     # A quotation, or a wording that is replaced or no longer in force.
     r"|[\"“”‘]|``|(?:^|\s)'(?=\w)|\bsubstitut[a-z]*\b"
     r"|\b(?:rather\s+than|instead\s+of|in\s+(?:lieu|place)\s+of)\b"
@@ -88,8 +96,10 @@ _ANOTHER_READING = re.compile(
     rf"|\b(?:{_CHANGED}|remov|eliminat|suspend)[a-z]*\s+(?:the|a|any)\s+{_RULE}\b"
     rf"|\b(?:prior|previous|old|former)\s+{_RULE}\b"
     rf"|\bwithin\b[^.;]{{0,120}}\b(?:is|are|was|were|been|be)\s+{_CHANGED}[a-z]*\b"
+    rf"|\bwithin\b[^.;]{{0,120}}\b{_CHANGED}[a-z]*\s+to\b|\b(?:waiv|end)ed\b"
+    r"|\b(?:old|new)\s*:"
     # An example.
-    r"|\bexamples?\b|\b(?:mr|mrs|ms)\b",
+    r"|\bexamples?\b|\bfor\s+instance\b|\be\.g\.|\b(?:mr|mrs|ms)\b",
     re.IGNORECASE,
 )
 
@@ -219,6 +229,7 @@ def deadlines(
         for rule in rules
         if _is_a(rule, "parameter")
     }
+    names = [str(rule.get("name") or "").strip() for rule in rules]
     limits = set()
     for name, parts in texts.items():
         # Two texts are never read as one phrase.
@@ -230,6 +241,7 @@ def deadlines(
             and not str(rule.get("unit") or "").strip()
             and numbers
             and re.fullmatch(_NAME, name)
+            and names.count(name) == 1
             and not _ANOTHER_READING.search(joined)
             and all(_is_a_deadline(number, joined) for number in numbers)
             and _is_only_compared(name, rules)

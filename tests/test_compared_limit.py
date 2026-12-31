@@ -91,7 +91,12 @@ def _is_found(*args, **kwargs):
         ("If aid decreases, notice is issued at least 10 days before it.", "10"),
         ("If aid decreases, notice is sent no later than 10 days after it.", "10"),
         ("If aid decreases, notice is given not less than 10 days prior to it.", "10"),
-        ("A decreased bill is mailed no fewer than 10 days from today.", "10"),
+        ("A decreased bill is mailed no fewer than 10 days before today.", "10"),
+        ("A decreased bill is mailed no later than 10 days before today.", "10"),
+        ("A decreased bill is mailed not later than 10 days from today.", "10"),
+        ("A decreased bill is mailed no later than 10 days prior to it.", "10"),
+        ("The increased aid must be paid within 10 days of the report.", "10"),
+        ("The increased bills are paid within 10 days of the report.", "10"),
         ("A decrease is known if provided at least 10 days before it.", "10"),
         ("A decrease is known if filed at least 10 days before it.", "10"),
         ("A decrease is known if received at least 10 days before it.", "10"),
@@ -204,10 +209,65 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "Increase it within 10 days of the report. The fee is 10.00 then.",
         "Increase it within 10 days of the report and within 10 miles of it.",
         "Increase the period. The notice lasts at least 10 days.",
+        # A length of time that a person gets.
+        "If pay increases, child care is provided at least 10 months after it.",
+        "If pay increases, aid is provided not less than 10 months from that date.",
+        "If pay increases, aid is given no fewer than 10 months after it.",
+        # A deadline that changes.
+        "The deadline within 10 days of the report increases to 30 days.",
+        "Old: report an increase within 10 days of it. Now it is a month.",
+        "New: report an increase within 10 days of it. It was a month.",
+        "The duty to report an increase within 10 days of it is waived.",
+        "The duty to report an increase within 10 days of it has ended.",
+        "The increase is twice what they report within 10 days of the change.",
+        "The increase is double what they report within 10 days of the change.",
+        "The increase equals what they report within 10 days of the change.",
+        "The increase is the average of what they report within 10 days of it.",
+        "Increase it to include what they report within 10 days of the change.",
+        "Under the previous rule an increase is reported within 10 days of it.",
+        "For instance, an increase is reported within 10 days of it.",
+        "Report changes, e.g. an increase, within 10 days of the change.",
     ],
 )
 def test_every_other_form_stays_refused(text):
     assert _is_found(text)
+
+
+# Known-bad: the time measures a sum of money.
+@pytest.mark.parametrize(
+    "verb",
+    ["earned", "incurred", "lost", "recovered", "transferred", "withheld"]
+    + ["paid", "made", "received", "due", "owed", "spent"],
+)
+def test_a_time_that_measures_a_sum_stays_refused(verb):
+    assert _is_found(f"The increase is the money {verb} within 10 months after it.")
+    assert _is_found(
+        f"The increase is money {verb} to the worker within 10 days of it."
+    )
+    text = f"The increase is money that was {verb} by them within 10 months before it."
+    assert _is_found(text)
+
+
+@pytest.mark.parametrize("verb", ["paid", "made", "received", "due", "owed", "spent"])
+@pytest.mark.parametrize("state", ["is", "are", "be"])
+def test_a_verb_of_a_sum_after_a_present_form_is_a_deadline(state, verb):
+    text = (
+        f"The increased aid can, or must, {state} {verb} within 10 days of the report."
+    )
+    assert not _is_found(text)
+    assert _is_found(text.replace("of the report", "or so before the report"))
+    assert _is_found(text.replace("of the report", "before the report"))
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["the sum of", "the total of", "the value of", "based on", "meant to cover"]
+    + ["computed from", "computing", "calculated from", "a calculation of"],
+)
+def test_words_of_a_sum_keep_the_check(words):
+    text = "The increased aid is {} what they report within 10 days of the change."
+    assert _is_found(text.format(words))
+    assert not _is_found(text.format("for"))
 
 
 @pytest.mark.parametrize(
@@ -229,7 +289,7 @@ def test_a_text_with_an_amount_stays_refused(amount):
     + ["extended", "changed", "raised", "lowered"],
 )
 def test_a_number_that_measures_the_change_stays_refused(verb):
-    text = "Increase it. The aid is {} the bills due within 10 days of the report."
+    text = "Increase it. The date is {} the day set within 10 days of the report."
     assert _is_found(text.format(f"{verb} by"))
     assert _is_found(text.format(f"{verb} each month by"))
     assert _is_found(text.format(f"{verb} for the whole of that month by"))
@@ -489,8 +549,11 @@ def test_a_parameter_with_an_odd_name_or_version_is_no_limit():
         assert deadlines({name: [DAYS]}, [rule, decision]) == expected
 
 
-def test_each_text_of_a_name_is_read():
-    module = yaml.safe_load(_module("Increase it by 10 days after the report."))
-    second = yaml.safe_load(_module())["rules"][0]
-    module["rules"].insert(1, second)
-    assert find_unused_modifier_parameter_issues(yaml.safe_dump(module))
+def test_a_name_of_two_rules_is_no_limit():
+    for text in (DAYS, "Increase it by 10 days after the report.", "It lasts 10 days."):
+        module = yaml.safe_load(_module(text))
+        second = yaml.safe_load(_module())["rules"][0]
+        for place in (0, 1):
+            both = {**module, "rules": [*module["rules"]]}
+            both["rules"].insert(place, second)
+            assert find_unused_modifier_parameter_issues(yaml.safe_dump(both))
