@@ -46,6 +46,7 @@ def refused(
     others=None,
     listed=True,
     text=TEXT,
+    quote=SENTENCE,
 ):
     """Whether the sentence still asks for its own pair of cases."""
 
@@ -73,7 +74,7 @@ def refused(
                                 "kind": "formula",
                                 "source": {
                                     "corpus_citation_path": CITE,
-                                    "excerpt": SENTENCE,
+                                    "excerpt": quote,
                                 },
                             }
                         ]
@@ -125,12 +126,26 @@ def refused(
 entry_row = entry()
 
 
+def test_the_pair_does_not_show_a_rule_for_this_sentence(monkeypatch):
+    """A known limit: the pair can belong to the rule for the actual amount."""
+    actual = {
+        "quote": TEXT[TEXT.index("When over $195") :].split(".")[0] + ".",
+        "condition": "{0} > 195",
+        "amounts": (f"{VERIFIED} - 35", 0),
+        "cases": ((0, 0), (300, 265)),
+    }
+    assert refused(monkeypatch, **actual, listed=False)
+    assert not refused(monkeypatch, **actual)
+    assert any("another sentence of the list" in p for p in entry()["not_examined"])
+
+
 def test_the_entry_and_its_evidence():
     row, start = entry(), TEXT.index(SENTENCE)
     assert PAGE["sha256"] == row["source_text_sha256"] == rr.text_sha256(TEXT)
     assert (row["text"], row["physical_start"]) == (SENTENCE, start)
     assert (row["reading"], row["pair"]["effect"]) == ("joint_condition", "raises")
-    assert row["pair"]["facts"] == row["operand_words"]
+    words = [["verified", "expenses"], ["verified", "costs"]]
+    assert row["pair"]["facts"] == row["operand_words"] == words
     assert row["review_evidence"] == EVIDENCE
     page = (rr.ROOT / EVIDENCE).read_text("utf8")
     assert f": characters {start}\N{EN DASH}{start + len(SENTENCE)}\n" in page
@@ -151,6 +166,9 @@ def test_the_entry_and_its_evidence():
 
 def test_the_table_of_cases_follows_the_page():
     table = (rr.ROOT / EVIDENCE).read_text("utf8").partition("**Cases, ")[2]
+    # Examples 4 and 5 of the section: no formula of the verified amount shows them.
+    assert "| $215.00 | $75.00 | $160 |" in table
+    assert "| $260.00 | $20.00 + $200.00 | $185 |" in table
     low, high, cent = Decimal("35.01"), Decimal("195"), Decimal("0.01")
     seen = set()
     for line in table.splitlines():
@@ -199,10 +217,6 @@ def test_the_name_of_the_amount_decides_whether_the_entry_is_needed(
 
 def test_a_name_outside_the_groups_gets_no_help(monkeypatch):
     assert refused(monkeypatch, names=("verified_medical_expense_amount",))
-
-
-def test_each_fact_of_the_entry_is_a_verified_one():
-    assert all("verified" in words for words in entry()["operand_words"])
 
 
 def test_the_pair_does_not_show_which_amount_the_upper_end_limits(monkeypatch):
