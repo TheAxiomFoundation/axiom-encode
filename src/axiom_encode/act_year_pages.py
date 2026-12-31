@@ -77,8 +77,14 @@ _ACT_NAME = re.compile(
 _NAME_GOES_BACK = re.compile(rf"(?:{_CAPITAL_WORD}\s+(?:{_JOINING_WORD}\s+)*)+\Z")
 #: No name is longer; a bound for the search backwards.
 _LONGEST_NAME = 300
-# A range ("Act of 1998-99") or a longer number behind the year.
-_YEAR_GOES_ON = re.compile(r"\d|\s?[-/\u2010-\u2015\u2212]\s?\d")
+# A range ("Act of 1998-99", "of 1998 to '99"), a list ("of 1977, 78 and 79") or a
+# longer number behind the year. "of 1959, 12 U.S.C. 1701" cites a title of the Code.
+_YEAR_GOES_ON = re.compile(
+    r"\d|\.\d|\s?[-/\u2010-\u2015\u2212]\s?\d|"
+    r"(?:\s*,)?\s*(?:\b(?:and|or|to|through|thru)\b|&|,)\s*"
+    r"(?:['\u2018\u2019]\d\d|\d\d(?!\s*(?:C\.?\s?F\.?\s?R|U\.?\s?S|Stat)))(?!\d)",
+    re.IGNORECASE,
+)
 # Words that can make the Act the start, the end or the change of a rule. "Through"
 # mostly names a way ("eligible through a program under the W I A of 1998"), "one
 # of the following" is a list, and "as amended" behind a name belongs to it.
@@ -88,7 +94,10 @@ _DATING_WORDS = re.compile(
     + "|".join(word for word in CAN_DATE_WORDS if word not in _NO_DATING_WORDS)
     + r"|(?<!\bas\s)amend\w*|amend\w*\s+(?:by|in|under|with)|(?<!\bthe\s)following|"
     r"formerly|old|eliminat\w*|remov\w*|"
-    r"reduc\w*|discontinu\w*|supersed\w*|lower(?:s|ed|ing)|modif\w*|abolish\w*|introduc\w*|result\s+of)\b",
+    r"reduc\w*|discontinu\w*|supersed\w*|lower(?:s|ed|ing)|modif\w*|abolish\w*|"
+    r"introduc\w*|result\s+of|pre|post|implement\w*|exten(?:d|s)\w*|expan[ds]\w*|"
+    r"suspen[ds]\w*|restor\w*|laps\w*|delet\w*|institut(?:ed|ing)|substitut\w*|"
+    r"cut(?:s|ting)?|drop(?:s|ped|ping)?|struck|away\s+with|first\s+year)\b",
     re.IGNORECASE,
 )
 
@@ -212,6 +221,17 @@ class ActYearPage:
         return text
 
 
+def _readings(part: str) -> tuple[str, ...]:
+    """``part``, and ``part`` with the words whole that a line or a mark breaks.
+
+    "Effec-" at the end of a line, a soft hyphen in a word and "_Effective_" hide
+    a word. Both are read, because "pre-" at the end of a line is a word itself.
+    """
+
+    whole = re.sub(r"\u00ad\s*|(?<=\w)[-\u2010]\s*\n\s*(?=\w)", "", part)
+    return part, whole.replace("_", " ")
+
+
 def year_problems(text: str, years: Iterable[ActYear]) -> list[str]:
     """Why the code refuses recorded years, whatever the readers said."""
 
@@ -242,7 +262,8 @@ def year_problems(text: str, years: Iterable[ActYear]) -> list[str]:
             text[year.end : year.end + DATING_WORD_REACH],
         )
         for part in near:
-            word = _DATING_WORDS.search(part)
+            words = (_DATING_WORDS.search(reading) for reading in _readings(part))
+            word = next((word for word in words if word is not None), None)
             if word is not None:
                 problems.append(
                     f"`{' '.join(word.group().split())}` stands next to `{year.act}`"

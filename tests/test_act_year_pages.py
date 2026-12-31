@@ -147,6 +147,19 @@ def test_the_code_refuses_a_dated_act_that_both_readers_approved():
         ("This deduction expired with the ", "."),
         ("It applies from the day the ", " was signed."),
         ("As a result of the ", ", aliens under 18 are eligible."),
+        ("The 130 percent limit was implemented by the ", "."),
+        ("Apply the pre-", " rules to these households."),
+        ("Apply the post-", " rules to these households."),
+        ("The ", " extended the limit."),
+        ("The ", " suspended the limit."),
+        ("The benefit was restored by the ", "."),
+        ("The limit was instituted by the ", "."),
+        ("The ", " did away with the limit."),
+        ("During the first year of the ", ", states count it."),
+        ("Effec-\ntive with the ", ", the limit is $50."),
+        ("Effec\u00adtive with the ", ", the limit is $50."),
+        ("_Effective_ with the ", ", the limit is $50."),
+        ("Apply the pre-\n", " rules to these households."),
     ],
 )
 def test_a_dating_word_next_to_the_act_refuses_the_record(before, after):
@@ -210,6 +223,7 @@ def test_a_common_name_is_accepted_and_still_guarded(act):
         "It is paid under the Food Stamp Act of 1977, as amended.",
         "It is paid through the Food Stamp Act of 1977.",
         "Lower income families are paid under the Food Stamp Act of 1977.",
+        "Institutions are defined in the Food Stamp Act of 1977.",
     ],
 )
 def test_a_phrase_that_dates_nothing_is_no_dating_word(text):
@@ -234,6 +248,32 @@ def test_one_of_the_following_is_no_dating_word():
 def test_a_range_behind_the_act_refuses_the_record(dash, behind):
     text = f"Paid under the Example Relief Act of 1998{dash}{behind}."
     assert ayp.year_problems(text, years_of(text, "Example Relief Act of 1998"))
+
+
+@pytest.mark.parametrize(
+    "behind",
+    [", 78 and 79", " and 79", " to '81", " or \u201981", ", '78", " & 79", ".10.01"],
+)
+def test_a_year_that_goes_on_in_a_list_refuses_the_record(behind):
+    text = f"Paid under the Food Stamp Act of 1977{behind}."
+    assert ayp.year_problems(text, years_of(text, "Food Stamp Act of 1977"))
+
+
+@pytest.mark.parametrize(
+    "behind",
+    [
+        ", 7 U.S.C. 2011",
+        ", 42 U.S.C. 1396",
+        ", 91 Stat. 958",
+        " and 24 CFR 891",
+        " and 45 C.F.R. 205",
+        ", and 120 days",
+        ". 10 days",
+    ],
+)
+def test_a_citation_behind_the_year_does_not_make_it_go_on(behind):
+    text = f"Paid under the Food Stamp Act of 1977{behind}."
+    assert ayp.year_problems(text, years_of(text, "Food Stamp Act of 1977")) == []
 
 
 def test_a_name_that_starts_inside_a_word_is_refused():
@@ -789,9 +829,10 @@ def test_a_packet_needs_a_planted_page_and_two_different_files():
 def test_one_reader_in_two_files_counts_once():
     _text, shown, key = packet()
     one = verdict(shown, key)
-    files = [("a", one), ("b", one + b"\n")]
-    with pytest.raises(ayp.ActYearRecordError, match="repeats every word"):
-        tool.make_records(key, {PAGE: TEXT}, files)
+    for copy_of_one in (one + b"\n", one.replace(b"A reason.", b" a  Reason")):
+        files = [("a", one), ("b", copy_of_one)]
+        with pytest.raises(ayp.ActYearRecordError, match="repeats every word"):
+            tool.make_records(key, {PAGE: TEXT}, files)
 
 
 @pytest.mark.parametrize("wrong", [{"id": ["x"]}, {"why": None}, {"why": " "}])

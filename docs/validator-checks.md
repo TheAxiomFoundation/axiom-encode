@@ -873,8 +873,8 @@ checkout says it for one page and one exact text (`axiom_encode.act_year_pages`)
   page on which a date is left.
 - The code reads the page again each time. The record opens nothing if the digest
   of the text differs, if a year does not end the name of an Act at the recorded
-  place, if the year goes on (`1998-99`), or if a word such as "passage",
-  "effective", "since", "eliminated" or "new" stands in the name or within 60
+  place, if the year goes on (`1998-99`, `1977, 78 and 79`), or if a word such as "passage",
+  "effective", "since", "eliminated", "implemented" or "new" stands in the name or within 60
   characters of it (`year_problems`; the words are those of
   `axiom_encode.dating_words` and some more, without "through", "as amended"
   behind a name, and the words of a few names such as "Deficit Reduction Act"). An
@@ -883,7 +883,8 @@ checkout says it for one page and one exact text (`axiom_encode.act_year_pages`)
   sentence further away that points back ("From that year on") is for the readers.
 - Only the years that the record names are left out. A month, a day, a fiscal year
   and every other year still bar the snapshot, and so does every other condition
-  above.
+  above. `unchanged_since` takes the place of the snapshot, so a record opens it
+  under the same conditions.
 - The checkout that is validated gives the record. The prompt of an encode reads
   the same file. A caller that names no checkout, such as EncodeBench, uses none.
 - The change guard admits a file of records only in this folder and form

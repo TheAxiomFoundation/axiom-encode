@@ -212,6 +212,15 @@ def _verdicts(raw: bytes, label: str) -> tuple[dict[str, Any], dict[str, Any]]:
     return payload, found
 
 
+def _reasons(found: dict[str, Any]) -> dict[str, str]:
+    """The words of a reader's reasons; spaces, case and marks are no words."""
+
+    return {
+        name: " ".join(re.findall(r"\w+", item["why"].lower()))
+        for name, item in found.items()
+    }
+
+
 def _page_problems(
     name: str, text: str, digest: str, readings: list[tuple[str, dict[str, Any]]]
 ) -> tuple[list[str], tuple[pages.ActYear, ...]]:
@@ -282,7 +291,8 @@ def make_records(
                 f"{label} calls planted pages {pages.NAME_ONLY} ({', '.join(missed)}): "
                 "no verdict of this reader counts"
             )
-        if any(found == other for _label, _payload, other, _digest in readers):
+        reasons = _reasons(found)
+        if any(reasons == _reasons(other) for _label, _payload, other, _ in readers):
             raise pages.ActYearRecordError(
                 f"{label} repeats every word of another verdict file; "
                 "two readers do not write the same reasons"
