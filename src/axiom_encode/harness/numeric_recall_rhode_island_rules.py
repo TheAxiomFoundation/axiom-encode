@@ -12,11 +12,13 @@ a part of the RICR (``218-ricr/20/00/1``). Each rule is one closed printed form:
     ``A.`` can also stand behind the title of its section, and a ``1.`` behind the title
     of its letter (``B. Social Security Numbers 1. The``). A list opens with a ``1.``
     behind a letter and goes up by one; the outline is read from the pages before. An
-    item follows each label: a clause, or a title with its ``a.``. The whole list keeps
-    its demand when its numbers can be keys: the words from the letter to the ``1.`` have
-    a word like ``number`` or ``size`` or a phrase like ``per violation``, or the items
-    count (``1. First violation``, ``1. Person ... 2. Persons``, or one sentence with
-    other amounts).
+    item follows each label: a clause, or a title with its ``a.``.
+
+    A list keeps its demand when it shows one of these signs, also on the next page: a
+    word like ``number`` or ``size`` or a phrase like ``per violation`` between the
+    letter and the ``1.``, a title that names a key of a schedule (``Prior Violations``),
+    or items that count (``1. First violation``, ``1. Person ... 2. Persons``) or that
+    repeat one sentence with other amounts.
 ``rhode-island-rule/section-heading``
     ``1.12 Quality Control Sanctions A.``: the number of the part, as the citation path
     names it, the number of the section, a title, and the first label of the section.
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from itertools import takewhile
 
 from .running_header_witness import bound_document_pages, page_document
 
@@ -97,7 +100,7 @@ _ALSO_TAKES_A_NUMBER = re.compile(
     re.IGNORECASE,
 )
 _SECTION_HEADING = re.compile(
-    r"(?<![:;]\s)(?P<section>(?P<part>[1-9][0-9]?)\.[1-9][0-9]?)\s(?P<title>[A-Z][^.:;?!]{2,120})\s"
+    r"(?P<section>(?P<part>[1-9][0-9]?)\.[1-9][0-9]?)\s(?P<title>[A-Z][^.:;?!]{2,120})\s"
     r"(?:A\.|(?P=section)\.1)\s[A-Z]"
 )
 # A mark ends the citation, and no digit goes on behind it.
@@ -163,18 +166,21 @@ def _opens_an_item(text: str, start: int) -> bool:
     return len(_WORD.findall(clause)) >= _ITEM_WORDS
 
 
-def _pages_before(corpus_citation_path: str) -> str:
-    """The text of the pages before this one, without a gap and within both limits."""
+def _pages_around(corpus_citation_path: str) -> tuple[str, str]:
+    """The pages before this one, without a gap and within both limits, and the next."""
 
     place = page_document(corpus_citation_path)
     pages = bound_document_pages(corpus_citation_path) if place else None
+    if not pages:
+        return "", ""
     before = ""
-    for back in range(1, _PAGES_BACK + 1) if pages else ():
+    for back in range(1, _PAGES_BACK + 1):
         text = pages.get(place[1] - back)
         if not text or len(before) + len(text) > _PAGES_LENGTH:
             break
         before = f"{text.strip()}{_PAGE_END}{before}"
-    return before
+    after = (pages.get(place[1] + 1) or "").strip()[:_PAGES_LENGTH]
+    return before, f"{_PAGE_END}{after}"
 
 
 def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
@@ -184,7 +190,6 @@ def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
         _LIST_FORMS,
         _NUMBER_OPENS_ITEM,
         _inline_label,
-        _inline_run_counts_its_items,
         _words_agree_in_number,
     )
 
@@ -192,11 +197,13 @@ def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
         _inline_label(text, _LIST_FORMS["dot"].match(text, label.start()), "stop")
         for label in run
     ]
+    # `Under Pub. Law 101-201`: the text up to `Pub.` is no sentence.
+    sentences = [i.template for i in items if not i.template.endswith("Pub.")]
     numbered = [bool(_NUMBER_OPENS_ITEM.match(text, item.label[1])) for item in items]
     return (
         numbered[0]
         or sum(numbered) > 1
-        or _inline_run_counts_its_items(items)
+        or len(set(sentences)) < len(sentences)
         # `a` and `as` are no forms of one word.
         or _words_agree_in_number([item.word for item in items if len(item.word) > 2])
     )
@@ -204,6 +211,8 @@ def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
 
 def _list_labels(text: str, labels: list[re.Match[str]]) -> Iterator[re.Match[str]]:
     """The labels of each list that goes up by one from a ``1.`` behind a letter."""
+
+    from .numeric_recall_structural_labels import _NAMES_A_SCHEDULE_KEY
 
     flat = re.sub(r"\s", " ", text)
     runs: list[list[re.Match[str]]] = []
@@ -213,20 +222,24 @@ def _list_labels(text: str, labels: list[re.Match[str]]) -> Iterator[re.Match[st
         number = int(label["number"] or 0)
         if number == 1 and front and front["letter"]:
             lead = flat[front.end() : label.start()]
-            fits = not _COUNTS.search(lead) and not _KEYED.search(lead)
-            run = []
+            title = re.split(r"[.:;?!]", lead)[0]
+            fits = not (
+                _COUNTS.search(lead)
+                or _KEYED.search(lead)
+                or (_is_a_heading(title) and _NAMES_A_SCHEDULE_KEY.search(title))
+            )
             runs.append(run)
         else:
             fits = number == len(run) + 1
         # A label that does not fit ends the list: the next one has no label before it.
-        if fits and _opens_an_item(text, label.end()):
+        if fits:
             run.append(label)
         else:
             run = []
         front = label
     for run in runs:
         if run and not _items_are_keyed(flat, run):
-            yield from run
+            yield from takewhile(lambda label: _opens_an_item(text, label.end()), run)
 
 
 def rhode_island_rule_spans(
@@ -237,15 +250,22 @@ def rhode_island_rule_spans(
     path = _PART.match(corpus_citation_path)
     if path is None:
         return
-    before = _pages_before(corpus_citation_path)
+    before, after = _pages_around(corpus_citation_path)
     outline, shift = before + text, len(before)
     labels = _labels(outline)
+    # The next page adds no label. It can show that the numbers of a list are keys.
+    longer = outline + after
+    proven = {label.start() for label in _list_labels(longer, _labels(longer))}
     found = [
         (RULE_LIST_LABEL, label.span("number"), label.span())
         for label in _list_labels(outline, labels)
+        if label.start() in proven
     ]
     for label in labels:
         match = _SECTION_HEADING.match(outline, label.start())
+        # `this factor: 1.5 Pay Periods A.`
+        if re.search(r"[:;]\s*\Z", outline[max(0, label.start() - 12) : label.start()]):
+            continue
         if match and match["part"] == path["part"] and _is_a_heading(match["title"]):
             found.append((RULE_SECTION_HEADING, label.span("section"), match.span()))
     for rule, number, matched in found:

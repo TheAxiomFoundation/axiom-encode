@@ -191,8 +191,17 @@ def test_the_outline_proves_a_list_label(source, listed):
         "get $546 a month.",
         "A. Allotments 1. The office reads the form. 2. Child in the home gets it. 3. "
         "Children in the home get it.",
-        "A. Penalties 1. First violation ends the benefits of the home.",
-        "A. Penalties 1. The office writes to the home. 2. Second violation ends the "
+        "A. Violations 1. The person is out for one (1) year. 2. The person is out for "
+        "two (2) years. 3. The case is closed for good.",
+        "A. Prior Violations 1. Loss of benefits for a month. 2. Loss of benefits for a "
+        "while. 3. The case is closed for good.",
+        "A. Prior Violations. It is so: 1. The home waits for a while.",
+        "A. Home Members 1. The limit is $1,696 a month. 2. The limit is $2,292 a month. "
+        "3. For each other member, the office adds $596.",
+        "A. Allotments 1. Person in the home gets it. 2. Persons get more. 3. Persons in "
+        "the home get the most.",
+        "A. Allotments 1. First violation ends the benefits of the home.",
+        "A. Notices 1. The office writes to the home. 2. Second violation ends the "
         "benefits. 3. Upon the third violation the case is closed.",
     ],
 )
@@ -206,7 +215,7 @@ def test_a_list_whose_numbers_are_keys_keeps_its_demand(source):
     "source",
     [
         "A. The office asks each home. 1. The home signs the form.",
-        "A. Penalties 1. The office writes to the home. 2. Second homes are left out.",
+        "A. Notices 1. The office writes to the home. 2. Second homes are left out.",
         "A. Notices 1. A home signs the form. 2. If told, the home asks for it. 3. "
         "As told, the home signs it.",
         "A. The office asks by letter. The home gets it. 1. The home signs the form.",
@@ -233,8 +242,25 @@ ABBREVIATIONS = (
 
 @pytest.mark.parametrize("word", TAKES_A_NUMBER)
 def test_a_heading_does_not_end_in_a_word_that_takes_the_number(word):
-    assert _listed(f"A. Homes {word} Pets 1. The home signs the form.") == ["1"]
     assert _listed(f"A. Homes {word} 1. The home signs the form.") == []
+    source = "The office reads it. 7.5 Homes {} A. The home signs the form."
+    assert SECTION in {rule for rule, _number in _found(source.format(f"{word} Pets"))}
+    assert SECTION not in {rule for rule, _number in _found(source.format(word))}
+
+
+@pytest.mark.parametrize("word", ["Violations", "Tier", "Points", "Categories"])
+def test_a_title_that_names_a_schedule_key_is_in_front_of_no_list(word):
+    item = "1. The home signs the form."
+    assert _listed(f"A. {word} of Homes {item}") == []
+    assert _listed(f"A. {word} of Homes: {item}") == []
+    assert _listed(f"A. {word} of Homes. The office asks. {item}") == []
+    # A sentence is no title.
+    assert _listed(f"A. The office reads the {word.lower()} it has. {item}") == ["1"]
+
+
+def test_a_stop_behind_pub_ends_no_repeated_sentence():
+    item = "Sums paid to homes under Pub. Law 103-322 are left out."
+    assert _listed(f"{ONE}2. {item} 3. {item}") == ["1", "2", "3"]
 
 
 @pytest.mark.parametrize("word", ABBREVIATIONS)
@@ -298,6 +324,40 @@ def test_the_outline_is_read_from_the_pages_before():
     # The pages before are too long.
     assert listed({**pages, 39: "H" * 100_000 + ". " + second}) == ["3", "4"]
     assert listed({**pages, 39: "H" * 200_000 + ". " + second}) == []
+
+
+def test_the_next_page_can_show_that_the_numbers_are_keys():
+    source = "A. Allotments 1. Person in the home gets $298 a month."
+    cut = (
+        "A. Notices 1. The office writes to the home. 2. Second violation ends it all."
+    )
+
+    def listed(source, after):
+        with document_pages_scope(lambda _path: {40: source, 41: after}):
+            return _listed(source)
+
+    assert listed(source, "B. The office reads the form.") == ["1"]
+    assert listed(source, "2. Persons in the home get $546 a month.") == []
+    assert listed(cut, "3. The office reads the form.") == ["1", "2"]
+    assert listed(cut, "3. Third violation closes the case.") == []
+    # The next page adds no label and completes no form.
+    assert listed("A. The office asks.", "1. The home signs the form.") == []
+    assert listed(ONE + "2. The home", "signs the form each day.") == ["1"]
+    assert listed(ONE + "2.", "The home signs the form.") == ["1"]
+    with document_pages_scope(lambda _path: {41: "Control A. The office reads it."}):
+        assert _found("7.12 Quality") == []
+
+
+@pytest.mark.parametrize("gap", ["\n", "\f", "  "])
+def test_a_gap_of_another_kind_is_read_as_a_space(gap):
+    source = (
+        f"A. Allotments 1.{gap}The home signs the form. 2.{gap}The office reads it."
+    )
+    assert _listed(source) == (["1", "2"] if len(gap) == 1 else [])
+    source = f"A. Allotments 1.{gap}Person in the home asks. 2.{gap}Persons ask for it."
+    assert _listed(source) == []
+    source = f"The factor is this:{gap}7.5 Pay Periods A. The office reads it."
+    assert SECTION not in {rule for rule, _number in _found(source)}
 
 
 def test_a_section_can_open_a_page():
