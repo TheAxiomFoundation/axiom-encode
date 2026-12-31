@@ -109,6 +109,22 @@ def _defines(text, start, end, structure):
     return re.search(r"\bmeans?\b", before, re.IGNORECASE) is not None
 
 
+def in_definitions(row, text):
+    """Whether the entry's words can stand for several results.
+
+    Outputs of several definitions share one path, so the words name no one output.
+    """
+    from . import reviewed_readings as readings
+    from . import source_completeness as sc
+
+    cite, start, end = row["citation_path"], *readings.span(row)
+    end -= len(row["text"]) - len(row["text"].rstrip())
+    structure = sc.recognize_source_structure(text, corpus_citation_path=cite)
+    return any(branch.kind == "definition" for branch in structure) or _defines(
+        text, start, end, structure
+    )
+
+
 def _value(node, given):
     if isinstance(node, ast.Name):
         return given[node.id]
@@ -163,15 +179,10 @@ def _answers(case, names, rules, taken, module):
 def shown(row, text, payload, cases):
     """Whether one rule holds the condition, and the cases show each output with a pair."""
     from . import reviewed_readings as readings
-    from . import source_completeness as sc
 
     cite, start, end = row["citation_path"], *readings.span(row)
     end -= len(row["text"]) - len(row["text"].rstrip())
-    # Outputs of several definitions share one path, so the words name no one output.
-    structure = sc.recognize_source_structure(text, corpus_citation_path=cite)
-    if any(branch.kind == "definition" for branch in structure) or _defines(
-        text, start, end, structure
-    ):
+    if in_definitions(row, text):
         return False
     rules = {rule["name"]: rule for rule in payload["rules"]}
     addresses = payload.get("imports") or ()
