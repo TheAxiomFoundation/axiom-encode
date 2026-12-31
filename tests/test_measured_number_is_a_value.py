@@ -98,8 +98,22 @@ def test_both_ends_of_a_measured_range_are_demanded():
     assert _demanded("See chapter 17 and 24 or 36 months.") == [24, 36]
     assert _demanded("CHILDREN AGED 6 TO 11 MONTHS.") == [6, 11]
     assert _demanded("The care for AGE 12-17 months.") == [12, 17]
-    assert 12 in _demanded("The care for AGE 12\u201317 months.")
+    assert _demanded("The care for AGE 12 \u2013 17 months.") == [12, 17]
     assert _demanded("The care for AGE 1.5 to 3 months.") == [1.5, 3]
+
+
+@pytest.mark.parametrize(
+    ("text", "last"),
+    [
+        ("The care for AGE 12\u201317 months.", 17),
+        ("The care for AGE 65\u2013100 years.", 100),
+        ("The TANF 24\u201360 MONTHS limit.", 60),
+        ("Care for an INFANT 0\u201312 MONTHS.", 12),
+    ],
+)
+def test_a_range_with_a_tight_dash_keeps_its_last_end(text, last):
+    assert _demanded(text) == [last]
+    assert last in _grounded(text)
 
 
 @pytest.mark.parametrize(
@@ -118,6 +132,8 @@ def test_both_ends_of_a_measured_range_are_demanded():
         # A label before a unit word.
         "MS 5610 MONTH OF APPLICATION",
         "See FY 2024 months.",
+        "The costs are in FY 2024 dollars.",
+        "The costs are in CPI 1999-dollar terms.",
         "See chapter 17 and 2024 months.",
         "CMS 506 Percentage of discharges",
         "See SB 399\n\nmonths",

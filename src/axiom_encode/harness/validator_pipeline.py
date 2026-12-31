@@ -2919,17 +2919,19 @@ _PERCENT_WORD_PATTERN = r"(?:per\s*cent(?:um)?\b|percent(?=age\b))"
 # year ("MS 5610 MONTH OF APPLICATION", "FY 2024 months"). "Percentage" is no unit, but
 # the start of a title ("CMS 506 Percentage of discharges"). The unit stands in the same
 # paragraph. The first end of a range has two digits at most, so that "NRS 422.5 or 30
-# days" is no range.
+# days" is no range. An en dash joins the two ends only with spaces around it. A year is
+# no amount ("FY 2024 dollars").
 _UNIT_SPACE_PATTERN = r"(?:(?![^\S\n]*\n[^\S\n]*\n)\s+|-)"
 _MEASURED_TIME_PATTERN = (
     r"(?:(?:calendar|business|working|work|consecutive|full)"
     rf"{_UNIT_SPACE_PATTERN})?(?:minute|hour|day|week|month|year)s?\b"
 )
 _MEASURED_NUMBER_PATTERN = (
-    r"(?i:(?:\d{1,2}(?:\.\d)?\s*(?:to|or|[-\u2013])\s*)?(?:"
+    r"(?i:(?:\d{1,2}(?:\.\d)?(?:\s*(?:to|or|-)\s*|\s+\u2013\s+))?(?:"
     r"\d{1,3}(?:,\d{3})*(?:\.\d+)?"
     rf"{_UNIT_SPACE_PATTERN}(?:{_MEASURED_TIME_PATTERN}|per\s*cent(?:um)?\b)|"
-    rf"\d[\d,]{{0,12}}(?:\.\d+)?{_UNIT_SPACE_PATTERN}(?:dollar|cent)s?\b))"
+    rf"(?!(?:19|20)\d\d{_UNIT_SPACE_PATTERN})\d[\d,]{{0,12}}(?:\.\d+)?"
+    rf"{_UNIT_SPACE_PATTERN}(?:dollar|cent)s?\b))"
 )
 
 _SOURCE_REFERENCE_TARGET_PATTERN = (
