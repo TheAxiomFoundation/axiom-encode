@@ -2082,7 +2082,10 @@ def test_a_failed_worktree_add_leaves_no_folder_and_no_branch(tmp_path: Path) ->
     assert kit.prepare_candidate_branch(checkout, candidate, "octocat")
 
 
-@pytest.mark.parametrize("left", ["all", "empty folder", "branch", "deleted folder"])
+@pytest.mark.parametrize(
+    "left",
+    ["all", "empty folder", "branch", "deleted folder", "locked", "older kit"],
+)
 def test_the_refusal_of_a_second_publish_says_how_to_clear_it(
     tmp_path: Path, left: str
 ) -> None:
@@ -2099,6 +2102,14 @@ def test_the_refusal_of_a_second_publish_says_how_to_clear_it(
         worktree.parent.rmdir()
     if left == "deleted folder":
         shutil.rmtree(worktree.parent)
+    if left == "locked":
+        # What a killed `git worktree add` leaves.
+        git(checkout, "worktree", "lock", "--reason", "initializing", str(worktree))
+    if left == "older kit":
+        # The worktree was the labelled folder itself.
+        git(checkout, "worktree", "remove", str(worktree))
+        worktree.parent.rmdir()
+        git(checkout, "worktree", "add", "-q", str(worktree.parent), first["branch"])
     if left != "empty folder":
         with pytest.raises(kit.KitError, match="exists from an earlier run") as error:
             kit.prepare_candidate_branch(checkout, candidate, "octocat")
@@ -2112,6 +2123,29 @@ def test_the_refusal_of_a_second_publish_says_how_to_clear_it(
             subprocess.run(command, shell=True, capture_output=True)
     again = kit.prepare_candidate_branch(checkout, candidate, "octocat")
     assert again["files"] == first["files"]
+
+
+def test_two_units_of_one_long_chapter_do_not_share_a_branch() -> None:
+    chapter = (
+        "us-al/manual/dhr/poe/"
+        "chapter-10-determining-household-eligibility-and-benefit-levels"
+    )
+    names = [kit.branch_name("Octocat", f"{chapter}/{n}") for n in (1000, 1001)]
+    assert len(set(names)) == 2
+    for name in names:
+        owner, unit = name.removeprefix("contrib/").split("/")
+        assert owner == "octocat" and len(unit) <= 80
+        assert unit.startswith("us-al-manual-dhr-poe-chapter-10-determining")
+    # A name that fits stays as it was.
+    fits = "us-al/manual/" + "a" * 67
+    assert kit.branch_name("o", fits) == f"contrib/o/us-al-manual-{'a' * 67}"
+    assert kit.branch_name("o", fits + "a") != kit.branch_name("o", fits + "b")
+
+
+def test_a_lock_file_that_cannot_be_written_is_a_refusal(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(kit.KitError, match="cannot open the lock file"):
+        kit.RunLock(tmp_path / "file" / "publish.lock")
 
 
 @pytest.mark.parametrize("passes", [True, False])
@@ -2889,6 +2923,28 @@ def test_record_reviews_in_a_checkout_that_the_reviewer_accepts(
             kit._record(cfg, _record_args(citation, out))  # noqa: SLF001
     assert seen == ["rulespec-us/us-ks"]
     assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()
+
+
+def test_a_failed_render_after_a_review_names_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    render = [sys.executable, "-c", "raise SystemExit('no block')"]
+
+    def commands(cfg, prepared, record, run_id) -> list[list[str]]:
+        code = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])"
+        body = json.dumps({"status": "passed"})
+        return [[sys.executable, "-c", code, str(record), body], render]
+
+    monkeypatch.setattr(kit, "review_record_commands", commands)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    out = tmp_path / "r.md"
+    with pytest.raises(kit.KitError, match="the review passed") as error:
+        kit._record(cfg, _record_args(citation, out))  # noqa: SLF001
+    assert "no block" in str(error.value) and shlex.join(render) in str(error.value)
+    assert not out.exists()
+    assert not list(tmp_path.glob("rulespec-record-*"))
 
 
 def _runner_module():

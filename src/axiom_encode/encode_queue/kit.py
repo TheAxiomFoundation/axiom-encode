@@ -1136,8 +1136,11 @@ class RunLock:
     def __init__(self, path: Path):
         import fcntl
 
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = open(path, "a+")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._handle = open(path, "a+")
+        except OSError as error:
+            raise KitError(f"cannot open the lock file {path}: {error}") from error
         try:
             fcntl.flock(self._handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -2456,7 +2459,16 @@ def reviewed_candidates(run_root: Path) -> list[Candidate]:
 
 
 def branch_name(person: str, citation: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", citation.lower()).strip("-")[:80]
+    """The candidate branch of one unit.
+
+    A name that is cut ends in a digest of the citation: units of one manual
+    chapter differ only at the end, and two of them must not share a branch.
+    """
+
+    slug = re.sub(r"[^a-z0-9]+", "-", citation.lower()).strip("-")
+    if len(slug) > 80:
+        digest = hashlib.sha256(citation.encode()).hexdigest()[:10]
+        slug = f"{slug[:69].rstrip('-')}-{digest}"
     return f"contrib/{person.lower()}/{slug}"
 
 
@@ -2493,7 +2505,9 @@ def _new_worktree_path(rulespec: Path, label: str, branch: str | None = None) ->
         folder.exists() and not (folder.is_dir() and not any(folder.iterdir()))
     ):
         left.append(str(folder))
-    remove = [[*git, "worktree", "remove", "--force", str(worktree)]]
+    # An older kit made the worktree in the outer folder itself.
+    old = folder if (folder / ".git").is_file() else worktree
+    remove = [[*git, "worktree", "remove", "--force", "--force", str(old)]]
     remove.append([*git, "worktree", "prune"])
     if branch is not None:
         remove.append([*git, "branch", "-D", branch])
@@ -2515,10 +2529,14 @@ def _new_worktree_path(rulespec: Path, label: str, branch: str | None = None) ->
 
 
 def _remove_worktree(rulespec: Path, worktree: Path, *, git: str = "git") -> None:
-    """Remove a worktree of the kit and its outer folder, if that is empty."""
+    """Remove a worktree of the kit and its outer folder, if that is empty.
+
+    A killed ``worktree add`` leaves the worktree locked: only a second
+    ``--force`` removes that.
+    """
 
     subprocess.run(
-        [git, "worktree", "remove", "--force", str(worktree)],
+        [git, "worktree", "remove", "--force", "--force", str(worktree)],
         cwd=rulespec,
         capture_output=True,
     )
@@ -3055,10 +3073,14 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         env = child_environment(os.environ)
         if subprocess.run(create, env=env).returncode != 0:
             raise KitError(_review_result(record))
-        rendered = subprocess.run(
-            render, env=env, capture_output=True, text=True, check=True
-        ).stdout
-        args.out.write_text(rendered)
+        rendered = subprocess.run(render, env=env, capture_output=True, text=True)
+        if rendered.returncode != 0:
+            raise KitError(
+                f"{_review_result(record)}. The block for the pull request was not "
+                f"made: {rendered.stderr.strip()[-300:]}. No new review is needed; "
+                f"this command prints the block:\n  {shlex.join(render)}"
+            )
+        args.out.write_text(rendered.stdout)
         print(f"kit: review record block written to {args.out}")
         return 0
     finally:
