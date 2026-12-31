@@ -1,3 +1,7 @@
+## 0.2.2591
+
+- Let a reviewed entry say that a place has its answer elsewhere (#3452)
+
 ## 0.2.2590
 
 - Put the kit's candidate worktrees in a folder that the reviewer accepts (#3497)
