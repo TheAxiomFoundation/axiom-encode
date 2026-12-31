@@ -1409,30 +1409,26 @@ def test_a_rule_that_computes_the_amount_takes_no_second_limit(second):
 
 
 ELDERLY = "For an elderly household, outlays over $200 give a deduction of $170."
-DISABLED = "Outlays between $40.01 and $200 of a disabled member give $150."
 
 
 @pytest.mark.parametrize(
     ("second", "page"),
     [
         (ELDERLY, ELDERLY),
-        (DISABLED, DISABLED),
-        # The status stands beside the quote: before it, behind it, or above its list.
-        (UPPER, f"A household can be elderly. {UPPER}"),
-        (UPPER, f"A household can\nbe elderly.\n{UPPER}"),
-        (UPPER[:-1], f"{UPPER[:-1]} to a veteran."),
-        (UPPER[:-1], f"{UPPER[:-1]}\nto a veteran."),
+        (UPPER[:-1], f"{UPPER[:-1]}; provided that a member is disabled."),
         (UPPER, f"With a disabled member:\n\n\u2022 {UPPER}\n\n\u2022 {RANGE}"),
-        (UPPER, f"{UPPER}\n\nWith a disabled member:\n\n\u2022 {UPPER}"),
+        (UPPER[:-1], f"{UPPER[:-1]} for a household with:\n\n(a) a student, or"),
+        (UPPER, f"Veterans\n\n{UPPER}"),
+        (UPPER, f"{UPPER}\n\n{RANGE}\n\nThis part is for blind persons."),
     ],
 )
-def test_a_second_limit_for_a_status_needs_the_status(second, page):
-    formula = UPPER_FIRST if "over" in second else IN_RANGE
-    assert PAIR in _limit_checks(formula, second=second, page=page)
-    status = "elderly_disabled_veteran_member_present"
-    read = formula.replace("if ", f"if {status} and ")
+def test_a_page_with_an_unread_status_gives_no_second_limit(second, page):
+    """The second limit can hold for that status only, wherever the page says so."""
+
+    assert PAIR in _limit_checks(UPPER_FIRST, second=second, page=page)
+    status = "elderly_disabled_student_veteran_blind_member_present"
     checks = _limit_checks(
-        read,
+        UPPER_FIRST.replace("if ", f"if {status} and "),
         second=second,
         page=page,
         shown=({status: True}, {status: True}),
@@ -1440,26 +1436,6 @@ def test_a_second_limit_for_a_status_needs_the_status(second, page):
         shown_dtype="Boolean",
     )
     assert PAIR not in checks
-
-
-def test_a_status_in_another_part_of_the_page_is_not_the_quotes():
-    for page in (
-        f"A household can be elderly.\n\n{UPPER}",
-        f"{UPPER} A household can be elderly.",
-        f"{UPPER}\n\nA household can be elderly.",
-        f"With a disabled member:\n\n\u2022 {RANGE}\n\nNote it.\n\n{UPPER}",
-    ):
-        assert PAIR not in _limit_checks(UPPER_FIRST, second=UPPER, page=page)
-    # A blank line ends a sentence that has no full stop.
-    page = f"{UPPER[:-1]}\n\nA household can be elderly."
-    assert PAIR not in _limit_checks(UPPER_FIRST, second=UPPER[:-1], page=page)
-    # A line can break in the quote or on the page.
-    broken = UPPER.replace(" over ", "\nover\n")
-    assert PAIR not in _limit_checks(UPPER_FIRST, second=UPPER, page=broken)
-    assert PAIR not in _limit_checks(UPPER_FIRST, second=broken, page=UPPER)
-    assert sc._excerpt_surroundings(UPPER, " ") == ()
-    # The page doesn't hold the quote.
-    assert PAIR in _limit_checks(UPPER_FIRST, second=UPPER, page=RANGE)
 
 
 def test_the_changing_comparison_needs_the_limit_of_the_clause():
