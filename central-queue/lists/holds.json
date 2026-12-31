@@ -1,7 +1,7 @@
 {
  "header": {
   "checked": {},
-  "published_at": "2026-12-30T20:17:37Z",
+  "published_at": "2026-12-31T18:02:31Z",
   "published_by": "PavelMakarchuk",
   "schema": "axiom-encode/central-queue/holds/v1",
   "scope": "all",
@@ -23,6 +23,10 @@
     "match": "tree"
    },
    "landed-uncited": {
+    "kind": "signing",
+    "match": "unit"
+   },
+   "signing-az-page-moved-1230": {
     "kind": "signing",
     "match": "unit"
    },
@@ -194,7 +198,23 @@
     "kind": "signing",
     "match": "unit"
    },
+   "signing-start-day-edition-only-1231": {
+    "kind": "signing",
+    "match": "unit"
+   },
+   "signing-start-day-own-copy-1231": {
+    "kind": "signing",
+    "match": "unit"
+   },
+   "signing-start-day-to-judge-1231": {
+    "kind": "signing",
+    "match": "unit"
+   },
    "signing-text-conflict": {
+    "kind": "signing",
+    "match": "unit"
+   },
+   "signing-text-incomplete-989": {
     "kind": "signing",
     "match": "unit"
    },
@@ -221,7 +241,7 @@
   }
  },
  "list": "holds",
- "rows": 57683,
+ "rows": 59520,
  "schema": "axiom-encode/central-queue/list-index/v1",
  "shards": [
   {
@@ -234,16 +254,16 @@
   {
    "jurisdiction": "us-ak",
    "part": 0,
-   "path": "lists/holds/us-ak.343ddde25c698b58.json",
-   "rows": 232,
-   "sha256": "343ddde25c698b586d8647a7c040dac0998e4a329a7fa4972dfec96378b4d428"
+   "path": "lists/holds/us-ak.4206245a02cbd063.json",
+   "rows": 261,
+   "sha256": "4206245a02cbd063f9cc11b3dd0dad198af333bf947359e7ce81fc6d8bbd5e08"
   },
   {
    "jurisdiction": "us-al",
    "part": 0,
-   "path": "lists/holds/us-al.27df9f28747d471c.json",
-   "rows": 1042,
-   "sha256": "27df9f28747d471c723dc6286a59cdea7f8098ee10ebe33f9aef753dffba7df9"
+   "path": "lists/holds/us-al.92506c5b56b94a0c.json",
+   "rows": 1098,
+   "sha256": "92506c5b56b94a0c98bf421b2c1a4295058c60aa1104f89c8c896d1c11883a2d"
   },
   {
    "jurisdiction": "us-ar",
@@ -255,37 +275,37 @@
   {
    "jurisdiction": "us-az",
    "part": 0,
-   "path": "lists/holds/us-az.d5d661bff52b1881.json",
-   "rows": 551,
-   "sha256": "d5d661bff52b1881fe3216a97c72de3ca135b44d17f0e5aa60457c4fea61891c"
+   "path": "lists/holds/us-az.6451e3e9d52c34d5.json",
+   "rows": 565,
+   "sha256": "6451e3e9d52c34d58c87c223a41df47f39d9491ac05daec5f509cf74833e6802"
   },
   {
    "jurisdiction": "us-ca",
    "part": 0,
-   "path": "lists/holds/us-ca.e51622a19cddce37.json",
-   "rows": 2515,
-   "sha256": "e51622a19cddce3779fb38fe445f12887d7d12d38ed5f30aaac35f9f9817ba12"
+   "path": "lists/holds/us-ca.61f933b5419c647f.json",
+   "rows": 2558,
+   "sha256": "61f933b5419c647f35d71096f60a6c09ef8ae20628532bbb429e3f18789eacd6"
   },
   {
    "jurisdiction": "us-co",
    "part": 0,
-   "path": "lists/holds/us-co.79d03bfbba372b37.json",
-   "rows": 553,
-   "sha256": "79d03bfbba372b3754dd831f439ac9c0c37690515b95761674e3cb6e038debfa"
+   "path": "lists/holds/us-co.d9e658748e686f58.json",
+   "rows": 836,
+   "sha256": "d9e658748e686f58988232628562460441111111b1cb095ebad14819ad596136"
   },
   {
    "jurisdiction": "us-ct",
    "part": 0,
-   "path": "lists/holds/us-ct.eedc7c07f0343d1b.json",
-   "rows": 485,
-   "sha256": "eedc7c07f0343d1b5ce61cdad6e855123c920c7df8ea945e5e9f83b2663dc568"
+   "path": "lists/holds/us-ct.b68f506199c58b41.json",
+   "rows": 488,
+   "sha256": "b68f506199c58b41ef3c441737612e9bb679c0c908eab13ca7fdd2e6fcfdf858"
   },
   {
    "jurisdiction": "us-dc",
    "part": 0,
-   "path": "lists/holds/us-dc.c76bbc23d5b3224a.json",
-   "rows": 649,
-   "sha256": "c76bbc23d5b3224af4367165debc7c731162f7cdc529d663734d3f019dcddf4e"
+   "path": "lists/holds/us-dc.5e4bab129f8a4b51.json",
+   "rows": 647,
+   "sha256": "5e4bab129f8a4b510ac21da1167cc14b499926c762462984cfe13f68135e17d2"
   },
   {
    "jurisdiction": "us-de",
@@ -297,9 +317,9 @@
   {
    "jurisdiction": "us-fl",
    "part": 0,
-   "path": "lists/holds/us-fl.39e4315345fd3cc9.json",
-   "rows": 909,
-   "sha256": "39e4315345fd3cc9fb7493f214c5b43d22e50fe0880d78e0c84559ffcd926976"
+   "path": "lists/holds/us-fl.51d0d533ecf6d625.json",
+   "rows": 1050,
+   "sha256": "51d0d533ecf6d625ac94763cfac58543defd1efa7d66d18c6535a1a07c365eb0"
   },
   {
    "jurisdiction": "us-ga",
@@ -311,86 +331,86 @@
   {
    "jurisdiction": "us-hi",
    "part": 0,
-   "path": "lists/holds/us-hi.e0a1bb0a325f9c54.json",
-   "rows": 160,
-   "sha256": "e0a1bb0a325f9c542b4af82bcb266e393a8f43969a4b734b001b098e3a9eaf1c"
+   "path": "lists/holds/us-hi.f38524cd4e6b1072.json",
+   "rows": 231,
+   "sha256": "f38524cd4e6b1072e54dace8cd44618eebeb7e49bec02ddd0c95be8fc40ce2b1"
   },
   {
    "jurisdiction": "us-ia",
    "part": 0,
-   "path": "lists/holds/us-ia.db901952302ca4df.json",
+   "path": "lists/holds/us-ia.475109be5fb48538.json",
    "rows": 1155,
-   "sha256": "db901952302ca4dfbd98ed8a73a4ac87d89307818bcff3bfb0675e3e32e74977"
+   "sha256": "475109be5fb485382d2f9dd48a6f5db08915174d42b60ba26798275509300286"
   },
   {
    "jurisdiction": "us-id",
    "part": 0,
-   "path": "lists/holds/us-id.dfffde3912ccdb3c.json",
-   "rows": 1012,
-   "sha256": "dfffde3912ccdb3c97d1a4629b0db1eda6203a4fbab6cd7e53bb9539472e8729"
+   "path": "lists/holds/us-id.aa040ca11bedc12d.json",
+   "rows": 1021,
+   "sha256": "aa040ca11bedc12da13fba6da26a92134a2c3086ee7c4e4bfeadd592669e5612"
   },
   {
    "jurisdiction": "us-il",
    "part": 0,
-   "path": "lists/holds/us-il.cd39b7ccb82ba544.json",
-   "rows": 3730,
-   "sha256": "cd39b7ccb82ba5443007dcbe487a26913c45406b30ca085c39546b178bcd1fe5"
+   "path": "lists/holds/us-il.bbdea4468b07b21f.json",
+   "rows": 3733,
+   "sha256": "bbdea4468b07b21f3ff372166816aa3c26bc447b093ce114e1830cce11828973"
   },
   {
    "jurisdiction": "us-in",
    "part": 0,
-   "path": "lists/holds/us-in.58f9dee2a411066d.json",
-   "rows": 1036,
-   "sha256": "58f9dee2a411066dabc0f79623bde6459aa716b7f689ee9336e069d91d19333a"
+   "path": "lists/holds/us-in.3bcc717795060a7c.json",
+   "rows": 1171,
+   "sha256": "3bcc717795060a7c074b2238d07bbe6b4fa0e216ce528ddcffc7a549806958a1"
   },
   {
    "jurisdiction": "us-ks",
    "part": 0,
-   "path": "lists/holds/us-ks.c6cbc36ea897f738.json",
-   "rows": 469,
-   "sha256": "c6cbc36ea897f738cab5e245659ecf0db633b4a6ad0700b198ebd8dceeb09d59"
+   "path": "lists/holds/us-ks.22da32cbf7a32d7a.json",
+   "rows": 470,
+   "sha256": "22da32cbf7a32d7a679b9890f0ec6b50a962e1893879d75e81c46573b4d87b6d"
   },
   {
    "jurisdiction": "us-ky",
    "part": 0,
-   "path": "lists/holds/us-ky.aa4aea539df95484.json",
-   "rows": 1271,
-   "sha256": "aa4aea539df95484be3743f87aa491f1870b49aca34bfe28a49c3a94acc2940e"
+   "path": "lists/holds/us-ky.037c3bf9be11bb28.json",
+   "rows": 1276,
+   "sha256": "037c3bf9be11bb28ac2d017db3d21d26f188daf92540d31891ab7703e87d5c84"
   },
   {
    "jurisdiction": "us-la",
    "part": 0,
-   "path": "lists/holds/us-la.70518fd53f284238.json",
-   "rows": 395,
-   "sha256": "70518fd53f284238ad29b98ebbbc9120a239de91c680f06a542c48ae28b0fc77"
+   "path": "lists/holds/us-la.90b3493f238b4e87.json",
+   "rows": 401,
+   "sha256": "90b3493f238b4e879af78630a71c479fd4d549ddd868caad45b81787ca37fbf8"
   },
   {
    "jurisdiction": "us-ma",
    "part": 0,
-   "path": "lists/holds/us-ma.6004fd2a53662e4d.json",
-   "rows": 964,
-   "sha256": "6004fd2a53662e4d6318bd6c00fe6fe1c099d5c4a519d7ec5374bb73f52206bb"
+   "path": "lists/holds/us-ma.7293499409b43d11.json",
+   "rows": 968,
+   "sha256": "7293499409b43d11fa2d929ad93b15a0ed9e6c6e735d4f6dab6d2a6c9d995471"
   },
   {
    "jurisdiction": "us-md",
    "part": 0,
-   "path": "lists/holds/us-md.d518656380496b7f.json",
-   "rows": 618,
-   "sha256": "d518656380496b7f1ebfc304e34c91790b41f5efd8cd173eefbd67aa688fe9ff"
+   "path": "lists/holds/us-md.72300a640ad0c260.json",
+   "rows": 643,
+   "sha256": "72300a640ad0c2606411f37d4a48a7b9a82f3a8f3709563bcb6bd6db7f081453"
   },
   {
    "jurisdiction": "us-me",
    "part": 0,
-   "path": "lists/holds/us-me.1b6ab23a3e84cc7f.json",
-   "rows": 1130,
-   "sha256": "1b6ab23a3e84cc7f2087325df4e62acafbf8826ce9c93c180eab29c2f9017a72"
+   "path": "lists/holds/us-me.a5a8da8e8a72f990.json",
+   "rows": 1132,
+   "sha256": "a5a8da8e8a72f9903b3507f64e508d265f1950d6d580d75fc47347a9e3ac7263"
   },
   {
    "jurisdiction": "us-mi",
    "part": 0,
-   "path": "lists/holds/us-mi.93285a27d3da138a.json",
-   "rows": 1095,
-   "sha256": "93285a27d3da138ac0fd8fdda1f6f191102adace8191379246c64c32cbd147d0"
+   "path": "lists/holds/us-mi.bd6b9d51dcfaf214.json",
+   "rows": 1126,
+   "sha256": "bd6b9d51dcfaf21499ba4f7b6abfe51d0761f5ddfec8249e3c120f342681a663"
   },
   {
    "jurisdiction": "us-mn",
@@ -416,9 +436,9 @@
   {
    "jurisdiction": "us-mt",
    "part": 0,
-   "path": "lists/holds/us-mt.86778cc5825dd93c.json",
-   "rows": 840,
-   "sha256": "86778cc5825dd93c5ab2351857a0dafd387819452f86a7e22ba4dc285bc9183b"
+   "path": "lists/holds/us-mt.c1056d3a8e4a380c.json",
+   "rows": 849,
+   "sha256": "c1056d3a8e4a380ceb7cec211ee4c2c6b9a476ea6e9c964b8d8b00d26f9a4aa7"
   },
   {
    "jurisdiction": "us-nc",
@@ -437,16 +457,16 @@
   {
    "jurisdiction": "us-ne",
    "part": 0,
-   "path": "lists/holds/us-ne.a516be7a86c993dd.json",
-   "rows": 1029,
-   "sha256": "a516be7a86c993ddcfea6068a60bad8390cbba47e2acfe4c5e8e2b78f38af167"
+   "path": "lists/holds/us-ne.aff91d1c95047157.json",
+   "rows": 1121,
+   "sha256": "aff91d1c95047157f9d1455a0dcae3d5c2bd48178628a3f68944aa77673acb62"
   },
   {
    "jurisdiction": "us-nh",
    "part": 0,
-   "path": "lists/holds/us-nh.ccbd6b20f222c946.json",
-   "rows": 1525,
-   "sha256": "ccbd6b20f222c946a6d714eeb30e622c1d68842a691e134bef812f35eec0f3ea"
+   "path": "lists/holds/us-nh.caac6446359d3e0a.json",
+   "rows": 1539,
+   "sha256": "caac6446359d3e0a41b31194be5cfc50f8b13aeaa56ea37ac0a6470e7be47f05"
   },
   {
    "jurisdiction": "us-nj",
@@ -465,16 +485,16 @@
   {
    "jurisdiction": "us-nv",
    "part": 0,
-   "path": "lists/holds/us-nv.b6c0aeb271101c1a.json",
-   "rows": 1032,
-   "sha256": "b6c0aeb271101c1a2a419faf5428f03c8b21c1253e6ad4e7be01d16e6d02ba65"
+   "path": "lists/holds/us-nv.a153290d6568e64e.json",
+   "rows": 1035,
+   "sha256": "a153290d6568e64ed06883d6b766858f7c5fb9b0af9593d67b40ba54bfdc38fb"
   },
   {
    "jurisdiction": "us-ny",
    "part": 0,
-   "path": "lists/holds/us-ny.322f2f58a53a0d70.json",
-   "rows": 932,
-   "sha256": "322f2f58a53a0d704846c5695ec8b5a4afd40c591cff3fee23222b08a62d1025"
+   "path": "lists/holds/us-ny.0c5884ca80508cc8.json",
+   "rows": 935,
+   "sha256": "0c5884ca80508cc8a6c94dbcde4addbc51c81e1bbeaa871e2e721c082c5ea8b3"
   },
   {
    "jurisdiction": "us-oh",
@@ -493,44 +513,44 @@
   {
    "jurisdiction": "us-or",
    "part": 0,
-   "path": "lists/holds/us-or.08481807f2e8db54.json",
-   "rows": 1399,
-   "sha256": "08481807f2e8db546d04643320404dbce6f754e3bd0d49e7fc3866be715e2241"
+   "path": "lists/holds/us-or.07140d09e2d38e8f.json",
+   "rows": 1408,
+   "sha256": "07140d09e2d38e8f8b824953dd3cf8b23f82db8cd835caa4ebe9f4611b506566"
   },
   {
    "jurisdiction": "us-pa",
    "part": 0,
-   "path": "lists/holds/us-pa.5722d47962abe4a9.json",
-   "rows": 1076,
-   "sha256": "5722d47962abe4a9d33195ef07074925d1c0b248a24f0ed5d34af05a9f55c79d"
+   "path": "lists/holds/us-pa.2981e210bac88ef2.json",
+   "rows": 1087,
+   "sha256": "2981e210bac88ef23c46096907ce4c332894f72e249d85f997ebb00121eac589"
   },
   {
    "jurisdiction": "us-ri",
    "part": 0,
-   "path": "lists/holds/us-ri.13ee0ff97db3df3b.json",
-   "rows": 702,
-   "sha256": "13ee0ff97db3df3b17bd10bd2318d3cfd4733ef2e9cae741ec553322688338ba"
+   "path": "lists/holds/us-ri.20d62b82f076ec2c.json",
+   "rows": 688,
+   "sha256": "20d62b82f076ec2cdf31b7860aec6470b8f335ddd6dfe4d288dd2aa033784450"
   },
   {
    "jurisdiction": "us-sc",
    "part": 0,
-   "path": "lists/holds/us-sc.d2ed854ad59e45ef.json",
-   "rows": 1478,
-   "sha256": "d2ed854ad59e45ef9f4590d6110cead3c94f790838fd5e746642d1c94acecec7"
+   "path": "lists/holds/us-sc.229f4a233c0ff5fc.json",
+   "rows": 1962,
+   "sha256": "229f4a233c0ff5fcda4945390edc0ecbc556a92a8d0c757b798fc747fc7e3b00"
   },
   {
    "jurisdiction": "us-sd",
    "part": 0,
-   "path": "lists/holds/us-sd.75a8cd22885a9691.json",
-   "rows": 426,
-   "sha256": "75a8cd22885a96919213a514660c100e42e89a6359d17ba3eff532cdabc0a3ee"
+   "path": "lists/holds/us-sd.00665894cfa98892.json",
+   "rows": 430,
+   "sha256": "00665894cfa9889220b4c4fffbb6beef491f152ce577b72b8a2e3e36114a6dd3"
   },
   {
    "jurisdiction": "us-tn",
    "part": 0,
-   "path": "lists/holds/us-tn.29698366e630e356.json",
-   "rows": 570,
-   "sha256": "29698366e630e356334017b5e4c47bc6585c97c8bdca39eccf9cadd41a1c08d0"
+   "path": "lists/holds/us-tn.3eaf712a02290a1d.json",
+   "rows": 763,
+   "sha256": "3eaf712a02290a1d19b5fb9a13f76a7632cdc7464a92f4751007f704674182de"
   },
   {
    "jurisdiction": "us-tx",
@@ -549,9 +569,9 @@
   {
    "jurisdiction": "us-va",
    "part": 0,
-   "path": "lists/holds/us-va.d30ee13af90515c4.json",
-   "rows": 940,
-   "sha256": "d30ee13af90515c42b58ed1c03395bf7bbef570373eeaf43b23cffd76d6db31c"
+   "path": "lists/holds/us-va.949b295b06fb5193.json",
+   "rows": 950,
+   "sha256": "949b295b06fb519396cb762f1633a00c27585f75c87b551b3a2bf919d2c56bee"
   },
   {
    "jurisdiction": "us-vt",
@@ -563,37 +583,37 @@
   {
    "jurisdiction": "us-wa",
    "part": 0,
-   "path": "lists/holds/us-wa.08f3cf276bfb72cf.json",
-   "rows": 1021,
-   "sha256": "08f3cf276bfb72cfd6a8dcb74fcacf8799dc952cebc82be86e46400e4a8190c4"
+   "path": "lists/holds/us-wa.6cb0ab60af131ab1.json",
+   "rows": 1029,
+   "sha256": "6cb0ab60af131ab1f57bdcca00ddc03f7cb28b521f4d6569f55fa8d5e71264f6"
   },
   {
    "jurisdiction": "us-wi",
    "part": 0,
-   "path": "lists/holds/us-wi.b2bebf6c2175a84d.json",
-   "rows": 2419,
-   "sha256": "b2bebf6c2175a84d1137f3f8dfe1ee90e4e353932977f6f85b9ad8b99bacfa54"
+   "path": "lists/holds/us-wi.70f459fa191d5e56.json",
+   "rows": 2420,
+   "sha256": "70f459fa191d5e56745ac18eb37f02d78513890e0b93b53a17856298a5127a96"
   },
   {
    "jurisdiction": "us-wv",
    "part": 0,
-   "path": "lists/holds/us-wv.3a8ebba377d6e7f4.json",
-   "rows": 574,
-   "sha256": "3a8ebba377d6e7f42477fb6899f9947486d2c1bcbf0a583fbb2ef2b129e82d54"
+   "path": "lists/holds/us-wv.a831b4889332bed1.json",
+   "rows": 575,
+   "sha256": "a831b4889332bed1301e3af5ed51ab0c102274d572bea2c2fd5fa0eb90a4fb02"
   },
   {
    "jurisdiction": "us-wy",
    "part": 0,
-   "path": "lists/holds/us-wy.9959a5c6ab679729.json",
-   "rows": 640,
-   "sha256": "9959a5c6ab6797294c5505aa7ee46ec495ab8f6dee14869bed93ba52919f614a"
+   "path": "lists/holds/us-wy.59b536a18e5b2594.json",
+   "rows": 718,
+   "sha256": "59b536a18e5b2594342e1230b2b8058c499bd12f01c1941855702e3ac82cbde7"
   },
   {
    "jurisdiction": "us",
    "part": 0,
-   "path": "lists/holds/us.7712e206b9015909.json",
-   "rows": 4306,
-   "sha256": "7712e206b9015909bb1e8da118b7125e829182840ed5dc7f63dee0ff815cc510"
+   "path": "lists/holds/us.a625c72a35f7888f.json",
+   "rows": 4378,
+   "sha256": "a625c72a35f7888f064676210d9d05eaf090e72990947e2c08c7d2d143898b3f"
   }
  ]
 }
