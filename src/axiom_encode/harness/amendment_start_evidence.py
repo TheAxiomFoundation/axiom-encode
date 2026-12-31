@@ -59,9 +59,20 @@ _CLAUSE_OPENS = re.compile(
     r"\b(?:is|are|was|were|becomes?|became|(?:shall|will) be)\s*$", re.IGNORECASE
 )
 _STATEMENT_STARTS = re.compile(r"(?:^|[.;:\u2022\u25cf\u25aa])\s*$")
-# Where benefits follow the income of an earlier month, the budget month is not the
-# month from which a benefit changes.
-_OTHER_MONTH = re.compile(r"\b(?:payment|issuance) months?\b", re.IGNORECASE)
+# Publishers whose budget month is the month from which a benefit changes. In other
+# States it is an earlier month: its income decides the benefit of a later one. An
+# entry needs a review of the publisher's own pages, kept in
+# docs/review-evidence/budget-month-publishers/<jurisdiction>-<publisher>.md.
+BUDGET_MONTH_PUBLISHERS = frozenset({"us-az/manual/des"})
+# Words of that later month. A notice that has one of them can use both months.
+_LATER_MONTH = re.compile(
+    r"\b(?:payment|issuance|issue|allotment|benefit)[\s-]+months?\b"
+    r"|\bmonths?\s+of\s+(?:the\s+)?(?:payment|issuance|issue|allotment|benefit)s?\b"
+    r"|\bretrospective",
+    re.IGNORECASE,
+)
+# The last part of the path of a row that holds one piece of a document.
+_PIECE = re.compile(r"(?:block|document|page|paragraph|part|section)-\d+")
 # The date line of a page: "last revised 03/23/2026; effective 03/01/2026".
 _REVISED_BEFORE = re.compile(
     r"\blast revised \d{1,2}/\d{1,2}/\d{4};?\s*$", re.IGNORECASE
@@ -154,6 +165,27 @@ class AmendmentStarts:
             return None
         return self.page_text(citation_path)
 
+    def budget_month_starts(self, citation_path: str, page: str) -> bool:
+        """Whether the budget month of this notice is the month of the benefit.
+
+        Only for a publisher of the reviewed list, and only when no other row of
+        the notice names a later month (:func:`prints_effective_date` reads the
+        cited one). A notice that can't be read whole does not count.
+        """
+
+        parts = citation_path.split("/")
+        if "/".join(parts[:_PUBLISHER_DEPTH]) not in BUDGET_MONTH_PUBLISHERS:
+            return False
+        if self.page_text is None:
+            return False
+        pieces = 0
+        while _PIECE.fullmatch(parts[-1 - pieces]):
+            pieces += 1
+        whole = self.page_text("/".join(parts[: -max(pieces, 1)]))
+        if whole is None:
+            return not pieces
+        return _fold(page) in _fold(whole) and not _LATER_MONTH.search(whole)
+
 
 def release_page_text(release: object, citation_path: str) -> str | None:
     """The text of one page of the bound corpus release, or ``None``."""
@@ -223,21 +255,26 @@ def amendment_starts(
     )
 
 
-def prints_effective_date(text: str, value: date) -> bool:
+def prints_effective_date(
+    text: str, value: date, *, budget_month: bool = False
+) -> bool:
     """Whether ``text`` prints ``value`` as the day something is effective.
 
     "Effective" directly before the full date (``effective_date_phrases``), or
     for the first day of a month ``effective 03/2026``, ``benefit month of
-    03/2026 and ongoing`` and ``effective for the budget month of 03/2026 and
-    ongoing``. The words must open their clause. A printed date without them
-    ("updated as of 03/23/2026") dates no start, and "budget month" alone dates
-    none: it can name the month whose income counts. For the
-    same reason that form is not read in a paragraph that names a payment or
-    issuance month.
+    03/2026 and ongoing`` and, with ``budget_month``, ``effective for the budget
+    month of 03/2026 and ongoing``. The words must open their clause. A printed
+    date without them ("updated as of 03/23/2026") dates no start.
+
+    A budget month can be the month whose income counts for a later benefit. So
+    the caller says whether this notice uses the word for the month of the benefit
+    (:meth:`AmendmentStarts.budget_month_starts`), and the form is not read in a
+    text that names a later month.
     """
 
     from axiom_encode.harness import start_date_evidence as dates
 
+    budget_month = budget_month and not _LATER_MONTH.search(text)
     for paragraph in re.split(r"\n\s*\n", text):
         folded = " ".join(paragraph.split())
         for match in dates._EFFECTIVE_FULL_DATE.finditer(folded):
@@ -248,7 +285,6 @@ def prints_effective_date(text: str, value: date) -> bool:
             ):
                 return True
         if value.day == 1:
-            other_month = _OTHER_MONTH.search(folded) is not None
             name = dates._month_alternatives(value.month)
             month = (
                 rf"(?:0?{value.month}/{value.year:04d}(?![\d/-])"
@@ -258,12 +294,12 @@ def prints_effective_date(text: str, value: date) -> bool:
                 rf"\b(?:effective(?: dates?)? ?:? ?(?:(?:in|with|for) )?"
                 rf"(?:the month of )?{month}"
                 rf"|(?:for (?:the )?)?benefit month (?:of )?{month} and ongoing\b"
-                rf"|effective for the (?:budget|benefit) month of {month} and ongoing"
-                r"(?=[.,;:]|$)(?P<of_a_month>))",
+                rf"|effective for the budget month of {month} and ongoing"
+                r"(?=[.,;:]|$)(?P<budget_month>))",
                 folded,
                 re.IGNORECASE,
             ):
-                if match["of_a_month"] is not None and other_month:
+                if match["budget_month"] is not None and not budget_month:
                     continue
                 if _opens(folded, match.start()):
                     return True
@@ -403,8 +439,10 @@ def amendment_start_supported(
             continue
         quotes = [text for _name, text in proof_source_evidence_texts(source)]
         # The page itself too: a quote can cut "no longer" or "if" away.
-        if prints_effective_date(page, value) and any(
-            prints_effective_date(quote, value) for quote in quotes
+        budget_month = starts.budget_month_starts(path, page)
+        if prints_effective_date(page, value, budget_month=budget_month) and any(
+            prints_effective_date(quote, value, budget_month=budget_month)
+            for quote in quotes
         ):
             return True
         if path in starts.sentence_paths and prints_commencement(

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import time
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from axiom_encode.harness.amendment_start_evidence import (
+    BUDGET_MONTH_PUBLISHERS,
     amendment_starts,
     prints_commencement,
     prints_effective_date,
@@ -876,7 +878,9 @@ def test_many_dates_in_one_text_stay_fast():
     )
     assert not prints_effective_date("repealed (Effective 03/01/2026) " * 5000, day)
     budget = "Effective for the budget month of 03/2026 and ongoing. " * 5000
-    assert not prints_effective_date(budget + "The payment month follows.", day)
+    late = budget + "The payment month follows."
+    assert not prints_effective_date(late, day, budget_month=True)
+    assert not prints_effective_date(budget, day)
     assert time.perf_counter() - began < 10
 
 
@@ -964,66 +968,7 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Effective on and after March 1, 2026", False),
         ("If this section is effective on and after March 1, 2026, act.", False),
         ("For benefit month 03/2026 and ongoing", True),
-        ("Effective for the budget month of 03/2026 and ongoing", True),
-        ("Effective for the budget month of 3/2026 and ongoing, use $195.", True),
-        ("Effective for the budget month of March 2026 and ongoing", True),
-        ("Effective for the budget month of 03/2026 and ongoing: use $195.", True),
-        ("Effective for the budget month of 03/2026 and ongoing; use $195.", True),
         ("Effective 03/2026. The payment month follows.", True),
-        (
-            "Effective for the budget month of 03/2026 and ongoing, affecting the "
-            "May and June Payment Months",
-            False,
-        ),
-        ("Effective for the budget month of 03/2026 and ongoing) use $195.", False),
-        ("Effective for the benefit month of 03/2026 and ongoing", True),
-        ("The limit is effective for the budget month of 03/2026 and ongoing.", True),
-        ("Old text. Effective for the budget month of 03/2026 and ongoing", True),
-        # The budget month alone can be the month whose income counts.
-        ("For the budget month of 03/2026 and ongoing", False),
-        ("Budget month of 03/2026 and ongoing", False),
-        ("Count income of the budget month of 03/2026 and ongoing income", False),
-        # Without its end the sentence can state one month only.
-        ("Effective for the budget month of 03/2026", False),
-        ("Effective for the budget month of 03/2026 only", False),
-        ("Effective for the budget month of 03/2026 through 09/2026", False),
-        ("Effective for the budget month of 03/2026 and prior months", False),
-        ("Effective for the budget month of 03/2026 and ongoingly", False),
-        ("Effective for the budget month of 03/2026 and ongoing until 9/2026", False),
-        ("Effective for the budget month of 03/2026 and ongoing-only", False),
-        ("Effective for the budget month 03/2026 and ongoing", False),
-        ("Effective for budget month of 03/2026 and ongoing", False),
-        ("Effective with the budget month of 03/2026 and ongoing", False),
-        ("Effective: for the budget month of 03/2026 and ongoing", False),
-        ("Effective for the budget month of 03/2026, and ongoing", False),
-        # Benefits follow the income of an earlier month.
-        (
-            "Effective for the budget month of 03/2026 and ongoing, which affects "
-            "the May payment month",
-            False,
-        ),
-        (
-            "The issuance month is two months later. Effective for the budget "
-            "month of 03/2026 and ongoing",
-            False,
-        ),
-        ("Effective for the budget month before 03/2026 and ongoing", False),
-        ("Effective for the budget month of 04/2026 and ongoing", False),
-        ("Effective for the budget month of 03/2025 and ongoing", False),
-        ("Effective for the budget month of 03/01/2026 and ongoing", False),
-        ("Effective for the application month of 03/2026 and ongoing", False),
-        ("Not effective for the budget month of 03/2026 and ongoing", False),
-        ("Repealed, effective for the budget month of 03/2026 and ongoing", False),
-        ("The rule ends effective for the budget month of 03/2026 and ongoing", False),
-        (
-            "Was in use until effective for the budget month of 03/2026 and ongoing",
-            False,
-        ),
-        ("Discontinued (Effective for the budget month of 03/2026 and ongoing)", False),
-        (
-            "History: 03/2026 Effective for the budget month of 09/2025 and ongoing",
-            False,
-        ),
         ("Revised 03/2026 and ongoing", False),
         ("until benefit month 03/2026 and ongoing", False),
         ("last revised 02/17/2026; effective 03/01/2026", True),
@@ -1055,6 +1000,87 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
 )
 def test_the_printed_forms(text, states):
     assert prints_effective_date(text, date(2026, 3, 1)) is states
+
+
+@pytest.mark.parametrize(
+    ("text", "states"),
+    [
+        ("Effective for the budget month of 03/2026 and ongoing", True),
+        ("Effective for the budget month of 3/2026 and ongoing, use $195.", True),
+        ("Effective for the budget month of March 2026 and ongoing", True),
+        ("Effective for the budget month of 03/2026 and ongoing: use $195.", True),
+        ("Effective for the budget month of 03/2026 and ongoing; use $195.", True),
+        ("Effective for the budget month of 03/2026 and ongoing) use $195.", False),
+        ("The limit is effective for the budget month of 03/2026 and ongoing.", True),
+        ("Old text. Effective for the budget month of 03/2026 and ongoing", True),
+        # The budget month alone can be the month whose income counts.
+        ("For the budget month of 03/2026 and ongoing", False),
+        ("Budget month of 03/2026 and ongoing", False),
+        ("Count income of the budget month of 03/2026 and ongoing income", False),
+        # Without its end the sentence can state one month only.
+        ("Effective for the budget month of 03/2026", False),
+        ("Effective for the budget month of 03/2026 only", False),
+        ("Effective for the budget month of 03/2026 through 09/2026", False),
+        ("Effective for the budget month of 03/2026 and prior months", False),
+        ("Effective for the budget month of 03/2026 and ongoingly", False),
+        ("Effective for the budget month of 03/2026 and ongoing until 9/2026", False),
+        ("Effective for the budget month of 03/2026 and ongoing-only", False),
+        ("Effective for the budget month 03/2026 and ongoing", False),
+        ("Effective for budget month of 03/2026 and ongoing", False),
+        ("Effective with the budget month of 03/2026 and ongoing", False),
+        ("Effective: for the budget month of 03/2026 and ongoing", False),
+        ("Effective for the budget month of 03/2026, and ongoing", False),
+        ("Effective for the benefit month of 03/2026 and ongoing", False),
+        ("Effective for the budget month before 03/2026 and ongoing", False),
+        ("Effective for the budget month of 04/2026 and ongoing", False),
+        ("Effective for the budget month of 03/2025 and ongoing", False),
+        ("Effective for the budget month of 03/01/2026 and ongoing", False),
+        ("Effective for the application month of 03/2026 and ongoing", False),
+        ("Not effective for the budget month of 03/2026 and ongoing", False),
+        ("Repealed, effective for the budget month of 03/2026 and ongoing", False),
+        ("The rule ends effective for the budget month of 03/2026 and ongoing", False),
+        (
+            "Was in use until effective for the budget month of 03/2026 and ongoing",
+            False,
+        ),
+        ("Discontinued (Effective for the budget month of 03/2026 and ongoing)", False),
+        (
+            "History: 03/2026 Effective for the budget month of 09/2025 and ongoing",
+            False,
+        ),
+    ],
+)
+def test_the_printed_forms_of_a_budget_month(text, states):
+    day = date(2026, 3, 1)
+    assert prints_effective_date(text, day, budget_month=True) is states
+    # Without the word of the caller the form is not read.
+    assert not prints_effective_date(text, day)
+
+
+LATER_MONTHS = [
+    "The payment month follows.",
+    "This affects the May and June Payment Months.",
+    "The issuance month is two months later.",
+    "The issue month is December.",
+    "The change starts with the December allotment month.",
+    "The benefit month is December.",
+    "Pay it in the payment-month.",
+    "Pay it in the payment\nmonth.",
+    "Use the income for the month of issuance.",
+    "Use the income for the month of the payment.",
+    "Use the income for the months of benefits.",
+    "The agency uses retrospective budgeting.",
+    "Benefits are determined retrospectively.",
+]
+
+
+@pytest.mark.parametrize("later", LATER_MONTHS)
+def test_a_text_that_names_a_later_month_gives_no_budget_month(later):
+    day = date(2026, 3, 1)
+    form = "Effective for the budget month of 03/2026 and ongoing"
+    for text in (f"{later}\n\n{form}", f"{form}.\n\n{later}", f"{form}. {later}"):
+        assert not prints_effective_date(text, day, budget_month=True)
+    assert prints_effective_date(f"{form}.\n\nPay it in May.", day, budget_month=True)
 
 
 def test_the_issue_names_what_the_documents_can_support():
@@ -1127,27 +1153,123 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
     assert evidence.amendment_starts is None
 
 
-def test_a_notice_for_a_budget_month_dates_a_rule():
-    body = (
-        "EFFECTIVE DATE: For determinations completed on or after 11/2026.\n\n"
-        "The deduction has increased.\n\nEffective for the budget month of 10/2026 "
-        "and ongoing, the following updates apply:\n\nThe deduction is now $160 "
-        "(up from $145)."
+DES = "us-az/manual/des/archived-policy/whats-changed"
+BUDGET_QUOTE = "Effective for the budget month of 10/2026 and ongoing"
+DETERMINED = "EFFECTIVE DATE: For determinations completed on or after 11/2026."
+BUDGET_NOTICE = (
+    f"{DETERMINED}\n\nThe deduction has increased.\n\n{BUDGET_QUOTE}, the following "
+    "updates apply:\n\nThe deduction is now $160 (up from $145)."
+)
+
+
+def budget_refused(
+    start="2026-10-01",
+    quote=BUDGET_QUOTE,
+    *,
+    body=BUDGET_NOTICE,
+    path=f"{DES}/block-2",
+    rest="The manual has changed.",
+    pages=None,
+):
+    """The refused starts with a notice of two rows, or with other ``pages``."""
+
+    if pages is None:
+        pages = {path.rpartition("/")[0]: f"{rest}\n\n{body}"}
+    return refused(
+        (start, path, quote),
+        documents=bound(path=path, body=body),
+        page_text=pages.get,
     )
-    quote = "Effective for the budget month of 10/2026 and ongoing"
-    notice = bound(body=body)
-    assert refused(("2026-10-01", NOTICE, quote), documents=notice) == []
+
+
+def test_a_notice_for_a_budget_month_dates_a_rule():
+    assert budget_refused() == []
     # The month of the other sentence is a day of decisions, not a start.
-    determined = "EFFECTIVE DATE: For determinations completed on or after 11/2026."
-    for text in (quote, determined, body):
-        found = refused(("2026-11-01", NOTICE, text), documents=notice)
-        assert found == ["2026-11-01"]
-    wrong_quotes = (determined, quote.removeprefix("Effective "), "(up from $145)")
+    for text in (BUDGET_QUOTE, DETERMINED, BUDGET_NOTICE):
+        assert budget_refused("2026-11-01", text) == ["2026-11-01"]
+    wrong_quotes = (
+        DETERMINED,
+        BUDGET_QUOTE.removeprefix("Effective "),
+        "(up from $145)",
+        f"{BUDGET_QUOTE}. The payment month follows.",
+    )
     for text in wrong_quotes:
-        found = refused(("2026-10-01", NOTICE, text), documents=notice)
-        assert found == ["2026-10-01"]
+        assert budget_refused(quote=text) == ["2026-10-01"]
     for start in ("2026-10-02", "2025-10-01"):
-        assert refused((start, NOTICE, quote), documents=notice) == [start]
+        assert budget_refused(start) == [start]
     # The notice itself must hold the form.
-    other = bound(body=body.replace("Effective for", "Income counts in"))
-    assert refused(("2026-10-01", NOTICE, quote), documents=other) == ["2026-10-01"]
+    other = BUDGET_NOTICE.replace("Effective for", "Income counts in")
+    assert budget_refused(body=other) == ["2026-10-01"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        NOTICE,
+        "us-mn/manual/dcyf/whats-changed/block-2",
+        "us-az/manual/ahcccs/whats-changed/block-2",
+        "us-az/manual/des-other/whats-changed/block-2",
+        "us-az/guidance/des/whats-changed/block-2",
+    ],
+)
+def test_a_budget_month_counts_only_for_a_reviewed_publisher(path):
+    assert budget_refused(path=path) == ["2026-10-01"]
+    plain = "Effective 10/2026"
+    assert budget_refused(quote=plain, body=plain, path=path) == []
+
+
+def test_a_notice_in_the_minnesota_form_dates_no_start(monkeypatch):
+    """There the budget month comes two months before the payment month."""
+
+    from axiom_encode.harness import amendment_start_evidence as reader
+
+    path = "us-mn/manual/dcyf/whats-changed/block-2"
+    body = (
+        f"{BUDGET_QUOTE}, use the new amounts.\n\nThe budget month of October "
+        "affects the December payment month."
+    )
+    assert budget_refused(path=path, body=body) == ["2026-10-01"]
+    # Also when the publisher is on the list.
+    listed = frozenset({"us-mn/manual/dcyf"})
+    monkeypatch.setattr(reader, "BUDGET_MONTH_PUBLISHERS", listed)
+    assert budget_refused(path=path, body=body) == ["2026-10-01"]
+    assert budget_refused(path=path) == []
+
+
+@pytest.mark.parametrize("later", LATER_MONTHS)
+def test_a_later_month_anywhere_in_the_notice_dates_no_start(later):
+    # In another paragraph of the row, and in another row of the notice.
+    assert budget_refused(body=f"{BUDGET_NOTICE}\n\n{later}") == ["2026-10-01"]
+    assert budget_refused(body=f"{later}\n\n{BUDGET_NOTICE}") == ["2026-10-01"]
+    assert budget_refused(rest=later) == ["2026-10-01"]
+
+
+def test_the_whole_notice_must_be_readable():
+    refusal = ["2026-10-01"]
+    # A row of a notice whose other rows are not known.
+    assert budget_refused(pages={}) == refusal
+    assert budget_refused(pages={DES: "Another text."}) == refusal
+    found = refused(
+        ("2026-10-01", f"{DES}/block-2", BUDGET_QUOTE),
+        documents=bound(path=f"{DES}/block-2", body=BUDGET_NOTICE),
+        page_text=None,
+    )
+    assert found == refusal
+    # A row inside a row: the notice stands above both.
+    inner = f"{DES}/document-1/page-3"
+    whole = f"The manual has changed.\n\n{BUDGET_NOTICE}"
+    late = f"{whole}\n\nThe payment month follows."
+    assert budget_refused(path=inner, pages={DES: whole}) == []
+    pages = {f"{DES}/document-1": whole, DES: late}
+    assert budget_refused(path=inner, pages=pages) == refusal
+    # A notice in one row. A page above it is read when there is one.
+    assert budget_refused(path=DES, pages={}) == []
+    above = DES.rpartition("/")[0]
+    assert budget_refused(path=DES, pages={above: whole}) == []
+    assert budget_refused(path=DES, pages={above: late}) == refusal
+
+
+def test_each_publisher_of_a_budget_month_has_its_evidence():
+    folder = Path(__file__).parents[1] / "docs/review-evidence/budget-month-publishers"
+    names = {f"{p.split('/')[0]}-{p.split('/')[2]}.md" for p in BUDGET_MONTH_PUBLISHERS}
+    assert {path.name for path in folder.iterdir()} == names

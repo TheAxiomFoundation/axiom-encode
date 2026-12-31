@@ -595,9 +595,12 @@ citation (or of the commencement section that this document names), or when an
 `effective_period` proof atom of the same version quotes a
 bound document, or another manual page of the same publisher, and both the quote
 and that page print "effective" directly before the date (or, for the first of a
-month, `effective 03/2026`, `benefit month 03/2026 and ongoing` or, in a paragraph
-that names no payment or issuance month, `effective for the budget month of 03/2026
-and ongoing`; `harness/amendment_start_evidence.py`). The word must open its statement: with a
+month, `effective 03/2026`, `benefit month 03/2026 and ongoing` or `effective for the
+budget month of 03/2026 and ongoing`; `harness/amendment_start_evidence.py`). The
+last form counts only for a publisher of the reviewed list
+`BUDGET_MONTH_PUBLISHERS`, because in some States the budget month comes before the
+month of the benefit, and only when the whole notice names no payment, issuance,
+allotment or benefit month. The word must open its statement: with a
 capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
 bullet, or after "is", "becomes" or "shall be", or in small letters after "last
 revised 03/23/2026". So "updated as of 03/23/2026", "no longer effective
