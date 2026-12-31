@@ -55050,8 +55050,8 @@ def _sentence_holds_clause(
     "Verify at least $35.01; verify all expenses when over $195." Semicolons set
     the parts apart. No other part has a word of the lists for a condition, a
     status or a negative effect, which could govern the clause too. No number
-    of the clause stands in another part, and no word points back to a number:
-    the rule could state that part.
+    of the clause stands in another part, and no word of a list of words that can
+    point back to a number: the rule could state that part.
     """
 
     if sentence == clause or sentence.count(clause) != 1:
