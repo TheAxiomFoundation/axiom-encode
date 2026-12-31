@@ -458,6 +458,32 @@ def test_an_earlier_version_of_a_carried_rule_ends(tmp_path):
     assert _checked(tmp_path, content, series=_series()) == []
 
 
+def test_a_carried_rule_may_change_within_the_year(tmp_path):
+    """The amount changed in April. Only the last version goes on."""
+
+    split = _pages((FIRST, "2027-03-31"), ("2027-04-01", None))
+    series = dated_rule_join.parse_series(_series())
+    dated_rule_join.join_dated_rules(series, list(split), split)
+    assert _checked(tmp_path, yaml.safe_dump(split[THIS]), series=_series()) == []
+
+
+def test_an_open_newest_version_gives_one_finding():
+    split = _module([(FIRST, "2027-03-31"), ("2027-04-01", None)])
+    assert _found(split) == [NONE]
+
+
+@pytest.mark.parametrize(
+    "late", [("2027-10-01", LAST), ("2027-11-01", "2027-10-15"), ("2027-11-01", None)]
+)
+def test_a_version_after_the_text_does_not_hide_an_earlier_end(late):
+    assert OTHER in _found(_module([(FIRST, "2027-03-31"), late]))
+    assert OTHER in _found(_module([late, (FIRST, "2027-03-31")]))
+
+
+def test_a_late_version_with_another_end_is_refused_beside_a_right_one():
+    assert _found(_module([YEAR, ("2027-11-01", "2027-08-01")])) == [OTHER]
+
+
 @pytest.mark.parametrize(
     "series",
     [
@@ -582,6 +608,7 @@ def _found_carried(content, last=LAST):
         [("2025-10-01", None), (FIRST, None)],
         [(FIRST, None), (FIRST, None)],
         [YEAR, (FIRST, None)],
+        [(FIRST, None), ("2025-10-01", None)],
         # It begins after the text.
         [("2027-10-01", None)],
         [("next year", None)],
@@ -602,6 +629,18 @@ def test_two_rules_of_the_listed_name_are_refused():
     for rule in page["rules"]:
         rule["name"] = "cost"
     assert _found_carried(yaml.safe_dump(page)) == [NONE]
+
+
+def test_a_listed_rule_may_begin_on_the_last_day():
+    split = [(FIRST, "2027-09-29"), (LAST, None)]
+    assert _found_carried(yaml.safe_dump(_pages(*split)[THIS])) == []
+
+
+def test_a_file_nested_too_deep_carries_nothing(tmp_path):
+    path = tmp_path / dated_rule_join.SERIES_PATH
+    path.parent.mkdir()
+    path.write_text("[" * 200_000)
+    assert carried_forward_rules(tmp_path, THIS, LAST) == frozenset()
 
 
 def test_a_listed_rule_may_also_end():

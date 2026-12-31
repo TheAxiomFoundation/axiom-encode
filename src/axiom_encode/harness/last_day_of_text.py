@@ -189,11 +189,15 @@ def last_day_issues(
             # that the page prints again.
             elif isinstance(first, date) and not first <= last < period.first:
                 current.append((first, last, where))
-        newest = max((first for first, _, _ in current), default=None)
+        # An open version may be the newest one, and an ended one before it is not
+        # held to the last day. A version that begins after the text comes too late.
+        starts = [first for _, _, first, _ in versions if isinstance(first, date)]
+        begun = [first for first in starts if first <= period.last]
+        newest = max(begun or starts, default=None)
         other += [
             (where, str(last))
             for first, last, where in current
-            if first == newest and last != period.last
+            if first >= newest and last != period.last
         ]
     text = (
         f"the corpus row states `{FIRST_DAY_FIELD}` `{period.first}` and "

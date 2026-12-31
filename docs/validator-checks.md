@@ -1746,7 +1746,8 @@ both days:
   stays.
 
 The text isn't read, so an age or a ratio on a page for one year gets the last day
-too. After it the rule has no answer until the next edition is encoded.
+too. After it the rule has no answer until the next edition is encoded. An amount
+that the page itself ends on an earlier day is refused, so such a page can't pass yet.
 
 A row with only one of the two days asks for nothing. That holds for plans and
 handbooks for one year: they state the end of the plan year, and no first day of

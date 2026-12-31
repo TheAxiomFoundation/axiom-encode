@@ -34570,14 +34570,18 @@ def _companion_test_issues(
             # A percent-of-poverty caption over a table the candidate encodes
             # as parameter values describes those amounts; no case can execute
             # the caption rate, because no formula may operate on it.
-            and not _formula_branch_is_bound_income_table_caption(
-                branch,
-                parameter_rules=parameter_rules,
-                principal_rules=principal_rules,
-                asserted_by_rule=asserted_by_rule,
-                input_declarations=input_declarations or {},
-                local_rules=local_rules,
-                text_last_day=text_last_day,
+            # The last day of the text only adds ends that the rules may state.
+            and not any(
+                _formula_branch_is_bound_income_table_caption(
+                    branch,
+                    parameter_rules=parameter_rules,
+                    principal_rules=principal_rules,
+                    asserted_by_rule=asserted_by_rule,
+                    input_declarations=input_declarations or {},
+                    local_rules=local_rules,
+                    text_last_day=day,
+                )
+                for day in dict.fromkeys((None, text_last_day))
             )
         ),
         missing_numbers=missing_numbers,

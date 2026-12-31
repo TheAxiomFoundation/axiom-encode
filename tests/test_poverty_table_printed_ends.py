@@ -409,3 +409,30 @@ def test_whole_analysis_of_a_page_whose_row_states_the_end(candidate):
     wrong = content.replace("2026-02-28", "2026-03-31")
     refused = {UNWITNESSED} | ({CHECK_OTHER_LAST_DAY.id} if candidate else set())
     assert gate(wrong, start_date_evidence=ev) == refused
+
+
+@pytest.mark.parametrize("period", ["2026-03", "2027-02"])
+@pytest.mark.parametrize("last", [None, date(2026, 9, 30)])
+def test_the_last_day_of_the_text_refuses_no_table_that_passes_without_it(last, period):
+    """An existing module with an ended older row, an open newest one, and cases that
+    may lie after the text."""
+    head = PAGE.split(" A ")[0]
+    rows = f" A 10/1/24 - 9/30/25 {AMOUNTS} B 10/1/25 - {AMOUNTS}"
+    content = _module().replace(_flat_table(), head.split("\n")[-1] + rows)
+    for key in ("values:", "formula: |-\n          400"):
+        version = re.search(
+            r"      - effective_from: '2025-10-01'\n        "
+            + re.escape(key)
+            + r"\n(?:          .*\n)*",
+            content,
+        ).group(0)
+        older = version.replace(
+            "2025-10-01'\n", "2024-10-01'\n        effective_to: '2025-09-30'\n"
+        )
+        content = content.replace(version, older + version, 1)
+    cases = [dict(case, period=period) for case in _cases()]
+    ev = evidence(
+        text_period=last and TextPeriod(date(2025, 10, 1), last), basis_rule=False
+    )
+    checks = _checks(content, cases, head + rows, start_date_evidence=ev)
+    assert UNWITNESSED not in checks
