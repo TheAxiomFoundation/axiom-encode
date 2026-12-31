@@ -1,402 +1,284 @@
-"""A fact named after the condition with its subject (#2968)."""
-
-from types import SimpleNamespace
+"""A fact's name that says more than the words of its condition (#2968)."""
 
 import pytest
 
-from axiom_encode.harness import predicate_name as names
+from axiom_encode.harness.predicate_name import plain_name
 from tests.pair_cases import pair_finding
 
-SPACE = "The officer can limit attendance at the hearing if space is scarce."
-LIMIT = "officer_can_limit_attendance"
-STATEMENT = "Accept the statement on the resource as proof unless questionable."
-ACCEPTED = "resource_statement_accepted"
-LAW = "Attendance at the hearing is allowed if space is limited."
-ALLOWED = "attendance_allowed"
-NAME = "hearing_space_is_limited"
+STATEMENT = "Accept the client's written statement unless questionable."
+NAME = "client_statement_questionable"
 
 
-def _finding(law, name, output, formula=None):
+def _finding(law, name, output):
     """The pair finding of a rule that reads ``name`` beside another fact."""
 
-    formula = formula or (f"not {name}" if " unless " in law else name)
+    formula = f"not {name}" if " unless " in law else name
     cases = [
         (
             "2021",
             {"applied": True, name: value},
-            {output: value != formula.startswith("not ")},
+            {output: value == formula.startswith(name)},
         )
         for value in (False, True)
     ]
     return pair_finding(law, {output: f"applied and {formula}"}, cases)
 
 
-def _reads(law, name=NAME, result=ALLOWED, *, on=None, **changes):
-    """The answer of the route for the one condition of ``law``."""
+def _plain(law, name=NAME, cue=None):
+    """``name`` in the plain form for the last condition of ``law``."""
 
-    cues = [f" {word} " for word in ("if", "when", "unless", "where")]
-    cue = min(law.index(word) for word in cues if word in law) + 1
-    on = " unless " not in law if on is None else on
-    witness = {
-        "rule_name": result,
-        "selector_name": name,
-        "active_value": True,
-        "blocks": not on,
-        "boolean_effect": True,
-        "numeric_transition": None,
-        **changes,
-    }
-    return names.states_the_condition(
-        SimpleNamespace(**witness),
-        SimpleNamespace(start=cue),
-        condition_text=law[cue:],
-        source_text=law,
-        rule={"name": result},
-    )
+    cue = cue or next(word for word in ("unless ", "when ", "if ") if word in law)
+    start = law.index(cue)
+    return plain_name(name, law[start:], law, start)
+
+
+def _read(law, name=NAME, **changes):
+    return _plain(law, name, **changes) == "questionable"
 
 
 @pytest.mark.parametrize(
     ("law", "name", "output"),
     [
-        (SPACE, "space_at_hearing_is_scarce", LIMIT),
-        (SPACE, "hearing_space_scarce", LIMIT),
-        (STATEMENT, "resource_statement_is_questionable", ACCEPTED),
-        (STATEMENT, "resource_statement_questionable", ACCEPTED),
+        (STATEMENT, NAME, "statement_accepted"),
         (
-            "Aid may be restored in the period if household circumstances change.",
+            "Client statements are considered acceptable proof unless questionable.",
+            "client_statement_is_questionable",
+            "statement_accepted",
+        ),
+        (
+            "Accept the statement declaring that their resources are below the limit, "
+            "unless questionable, when their income is low.",
+            "resource_statement_questionable",
+            "statement_accepted",
+        ),
+        (
+            "Aid may be restored if household circumstances change.",
             "household_circumstances_have_changed",
             "aid_restored",
         ),
-        (
-            "Accept the statement on the resource unless questionable, when the income "
-            "is low.",
-            "resource_statement_is_questionable",
-            ACCEPTED,
-        ),
     ],
 )
-def test_a_name_may_say_what_the_condition_is_about(law, name, output, monkeypatch):
+def test_the_present_rules_read_the_plain_name(law, name, output, monkeypatch):
     assert _finding(law, name, output) is None
-    monkeypatch.setattr(names, "_name_states", lambda *a: False)
+    monkeypatch.setattr(
+        "axiom_encode.harness.predicate_name.plain_name", lambda name, *_: name
+    )
     assert _finding(law, name, output) is not None
 
 
-def test_the_pair_shows_the_direction_of_the_sentence():
-    space, statement = "space_at_hearing_is_scarce", "resource_statement_questionable"
-    assert _finding(SPACE, space, LIMIT, f"not {space}") is not None
-    assert _finding(STATEMENT, statement, ACCEPTED, statement) is not None
-    assert _finding(SPACE, space, "officer_cannot_limit_attendance") is not None
-    law = SPACE.replace("can limit", "cannot limit")
-    assert _finding(law, space, LIMIT) is not None
+@pytest.mark.parametrize(
+    ("law", "name", "output"),
+    [
+        # Another subject than the statement.
+        (STATEMENT, "client_written_income_questionable", "statement_accepted"),
+        (
+            "The client's statement is accepted for food loss unless questionable.",
+            "client_food_loss_questionable",
+            "food_loss_accepted",
+        ),
+        # The condition names its own subject.
+        (
+            "The stepparent of a child may receive aid if rent is late.",
+            "child_parent_rent_is_late",
+            "stepparent_may_receive_aid",
+        ),
+    ],
+)
+def test_a_name_with_another_subject_is_refused(law, name, output):
+    assert _finding(law, name, output) is not None
+
+
+@pytest.mark.parametrize(
+    ("name", "plain"),
+    [
+        ("circumstances_have_changed", "circumstances_changed"),
+        ("circumstances_have_been_changed", "circumstances_changed"),
+        ("rules_were_met", "rules_met"),
+        ("rule_been_met", "rule_met"),
+        ("have_changed", "have_changed"),
+        ("clients_have_income", "clients_have_income"),
+        ("clients_have_needed_aid", "clients_needed_aid"),
+        ("clients_have_reduction", "clients_have_reduction"),
+        ("where_they_were", "where_they_were"),
+    ],
+)
+def test_a_helping_verb_leaves_the_name(name, plain):
+    assert plain_name(name, "if so many of them do", "", None) == plain
+    assert plain_name(name, "if so", "", None) == plain
 
 
 @pytest.mark.parametrize(
     "name",
     [
-        # A subject that the sentence doesn't name.
-        "parking_space_is_limited",
-        # Another end, another order, or a word of the condition is missing.
-        "limited_space_at_hearing",
-        "space_limited_hearing",
-        "space_limited_at_hearing",
-        "attendance_at_hearing_is_limited",
-        "is_limited",
-        "is_at",
-        # Another subject.
-        "space_hearing_is_limited",
-        "space_attendance_at_hearing_is_limited",
-        "attendance_at_space_is_limited",
-        "attendance_of_hearing_space_is_limited",
+        "statement_questionable",
+        "written_statement_is_questionable",
+        "client_written_statement_questionable",
+        "client_statements_are_questionable",
     ],
 )
-def test_a_name_with_another_subject_is_not_read(name):
-    assert _reads(LAW)
-    assert _reads(LAW, "space_at_hearing_is_limited")
-    assert _reads(LAW, "at_hearing_space_is_limited")
-    assert not _reads(LAW, name)
-
-
-def test_the_words_of_the_name_come_from_one_sentence():
-    assert not _reads(f"The parking is free. {LAW}", "parking_space_is_limited")
-    assert not _reads(LAW.replace("space", "public space"))
-
-
-@pytest.mark.parametrize("word", ["all", "each", "every"])
-def test_a_word_before_the_subject_can_stand_first(word):
-    law = LAW.replace("space is", f"{word} space is")
-    assert _reads(law, f"{word}_hearing_space_is_limited")
-    assert _reads(law, f"{word}_space_is_limited")
-    assert not _reads(law)
-
-
-def test_a_condition_without_a_subject_needs_it_in_the_result():
-    law = "A statement on income of a client is accepted unless questionable."
-    accepted = "statement_accepted"
-    assert _reads(law, "client_statement_is_questionable", accepted)
-    assert not _reads(law, "client_income_is_questionable", accepted)
-    assert not _reads(law, "questionable", accepted)
-    assert not _reads(law, "is_questionable", accepted)
+def test_the_name_holds_the_subject_and_the_condition(name):
+    assert _read(STATEMENT, name)
 
 
 @pytest.mark.parametrize(
-    ("act", "result"),
+    "name",
     [
-        ("may restore", "aid_restored"),
-        ("can restore", "restore_aid"),
-        ("must restore", "must_restore_aid"),
-        ("shall restore", "aid_restoration_required"),
-        ("will be restored", "aid_restored"),
-        ("has the right to restore", "right_to_restore_aid"),
-        ("has the authority to restore", "aid_restoration_authority_available"),
-        ("has discretion to restore", "discretion_to_restore_aid"),
-        ("may be eligible for restoration", "aid_restored"),
-        ("is permitted", "aid_permitted"),
-        ("is considered acceptable", "aid_accepted"),
-        ("are allowed", "aid_allowed"),
-        ("may end", "aid_end"),
+        "questionable",
+        "questionable_statement",
+        "client_questionable",
+        "statement_client_questionable",
+        "landlord_statement_questionable",
+        "client_statement_income_questionable",
+        "client_statement_of_income_questionable",
+        "client_statement_not_questionable",
+        "client_statement_questioned",
+        "clientss_statement_questionable",
     ],
 )
-def test_the_result_names_the_act_of_the_sentence(act, result):
-    law = f"The aid of a person {act} {{}} if space is limited."
-    assert _reads(law.format("then"), "person_space_is_limited", result)
-    for other in ("aid", "aid_available", f"{result}_later", f"{result}_waived"):
-        assert not _reads(law.format("then"), "person_space_is_limited", other)
-    # A second act, a second result, or no act.
-    for more in ("and may be paid", "and paid", "or paid", "but paid"):
-        assert not _reads(law.format(more), "person_space_is_limited", result)
-    assert not _reads(
-        law.format("then").replace(act, "restores"), "person_space_is_limited", result
-    )
-
-
-@pytest.mark.parametrize("word", ["Accept", "Allow", "Permit"])
-def test_an_order_opens_the_sentence(word):
-    law = f"{word} the aid of a person if space is limited."
-    result = f"aid_{word.lower()}ed"
-    assert _reads(law, "person_space_is_limited", result)
-    law = f"The staff {word.lower()} the aid of a person if space is limited."
-    assert not _reads(law, "person_space_is_limited", result)
-
-
-def test_a_result_word_is_in_the_sentence():
-    assert _reads(LAW, result="attendance_may_be_allowed")
-    assert _reads(LAW, result="hearing_attendance_allowed")
-    assert not _reads(LAW, result="allowed_attendance_cancelled")
-    assert not _reads(LAW, result="visitor_attendance_allowed")
-    # A short word needs its own form.
-    assert not _reads(LAW, result="att_allowed")
-    law = LAW.replace("is allowed", "may end")
-    assert _reads(law, result="attendance_may_end")
-    assert not _reads(law, result="attendance_ending")
-
-
-@pytest.mark.parametrize(
-    "result",
-    ["may_restore_aid", "can_restore_aid", "must_restore_aid", "aid_is_restored"]
-    + ["restored_aid_permitted", "restored_aid_allowed", "restored_aid_required"]
-    + ["restored_aid_available", "discretion_to_restore_aid", "right_to_restore_aid"]
-    + ["authority_to_restore_aid"],
-)
-def test_a_result_word_can_say_that_the_act_is_allowed_or_due(result):
-    law = "The staff of a hearing will restore aid if space is limited."
-    assert _reads(law, result=result)
-
-
-def test_another_act_with_the_same_start_is_not_the_act():
-    law = "The staff of a hearing may {} aid if space is limited."
-    assert _reads(law.format("restrict"), result="aid_restricted")
-    assert not _reads(law.format("restrict"), result="aid_restored")
-
-
-def test_two_acts_close_the_route():
-    law = "The aid that staff may restore at a hearing {} if space is limited."
-    assert _reads(law.format("then"), result="aid_restored")
-    assert not _reads(law.format("is allowed"), result="aid_restored")
-
-
-def test_a_further_word_needs_its_own_preposition():
-    law = LAW.replace("space", "public space")
-    assert _reads(law, "public_at_hearing_space_is_limited")
-    assert not _reads(law, "public_at_hearing_space_attendance_is_limited")
-
-
-DENIES = (
-    "no not neither none denies denied prohibited rejected barred void invalid "
-    "ineligible disqualified unavailable cannot never nor without hardly unable fails "
-    "failure instead rather isn't can\u2019t"
-).split()
-
-
-@pytest.mark.parametrize("word", DENIES)
-def test_a_word_that_denies_closes_the_route(word):
-    assert _reads(f"The full {LAW}")
-    assert not _reads(f"The {word} {LAW}")
-    law = LAW[:-1] + ", if {} so."
-    assert _reads(law.format("just"))
-    assert not _reads(law.format(word))
-    assert not _reads(LAW, result=f"{word}_{ALLOWED}")
-
-
-ASKS = (
-    "determine determining see sees ask asks check checks verify verifies decide "
-    "decides find finds know knows learn learns document documents record records "
-    "indicate indicates confirm confirms consider considers establish establishes tell "
-    "tells inquire inquires review reviews evaluate evaluates note notes explain "
-    "explains specify specifies state states discuss discusses assess assesses inform "
-    "informs report reports"
-).split()
-
-
-@pytest.mark.parametrize("word", ASKS)
-def test_a_verb_that_can_ask_the_condition_closes_the_route(word):
-    law = "Attendance at the hearing is allowed to {} if space is limited."
-    assert _reads(law.format("work"))
-    assert not _reads(law.format(word))
-
-
-TIED = (
-    "not no nor none never neither cannot without lack lacks lacking fails refuses and "
-    "or but that which who whom whose where when if unless except as than before after "
-    "until since while during within from with under over because due other otherwise "
-    "another any some only both either same so there more less fewer least most later "
-    "earlier first last next previously prior former may can could would should must "
-    "shall will might does do did"
-).split()
-SHIFTS = (
-    "request requested ask asks report reported claim claims claiming alleged state "
-    "states stated stating says said declare declares declared notified informed notice "
-    "apply applies applied verified determined decided decision finds finding found "
-    "expected appears seems required needed becomes became partly partially almost part "
-    "exceeds unpaid incomplete incorrect average gross net projected estimated new total "
-    "minimum maximum initial final potential possible proposed future half"
-).split()
-
-
-@pytest.mark.parametrize("word", TIED)
-def test_a_word_that_ties_the_condition_is_not_read(word):
-    law = LAW.replace("space is", "space {}room is")
-    name = "hearing_space_{}room_is_limited"
-    assert _reads(law.format(""), name.format(""))
-    law, name = law.format(f"{word} "), name.format(f"{word}_")
-    assert not _reads(law, name, on=True)
-    assert not _reads(law, name, on=False)
-
-
-@pytest.mark.parametrize("word", ["any", "former", "other", "same", *SHIFTS])
-def test_a_word_that_makes_another_statement_is_not_read(word):
-    law = f"The {{}} {LAW}"
-    assert _reads(law.format("full"), f"full_{NAME}")
-    assert not _reads(law.format(word), f"{word}_{NAME}")
+def test_another_name_stays_as_it_is(name):
+    assert _plain(STATEMENT, name) == name
 
 
 @pytest.mark.parametrize(
     "condition",
     [
-        "if space or time is limited",
-        "if space, time is limited",
-        "if space in 3 rooms is limited",
-        "if space is limited 9",
-        "if space is limited, it is said",
-        "if space is limited, and time",
-        "if space is limited: note it",
+        "unless questionable",
+        "unless questionable;",
+        "unless questionable, when the income is low.",
+        "unless questionable, if the income is low.",
+        "when questionable.",
+        "if questionable.",
+        "Unless\nquestionable.",
     ],
 )
-def test_only_one_plain_statement_is_read(condition):
-    law = f"Attendance at the hearing in time is allowed {condition}."
-    assert not _reads(law)
-    assert not _reads(law, "hearing_space_time_is_limited")
-
-
-def test_the_condition_is_short():
-    words = " one two three four five"
-    law, name = LAW.replace("space", "space{}"), "hearing_space{}_is_limited"
-    assert _reads(law.format(words), name.format(words.replace(" ", "_")))
-    words += " six"
-    assert not _reads(law.format(words), name.format(words.replace(" ", "_")))
-    assert _reads(LAW[:-1] + ", if so noted.")
-    assert _reads(LAW[:-1] + ", when so noted.")
-    assert _reads(LAW[:-1])
-    assert _reads(LAW[:-1] + ";")
-    assert _reads(LAW.replace("space", "work-space"), "hearing_work_space_is_limited")
+def test_the_condition_is_one_word(condition):
+    law = f"Accept the client's statement {condition}"
+    assert _read(law, cue=condition)
 
 
 @pytest.mark.parametrize(
-    "before",
-    ["even", "as", "regardless", "irrespective", "except", "whether", "till", "to"]
-    + ["of", "on", "from", "before", "after", "about", "for", "than", "until", "by"]
-    + ["since", "in a week", "in the year", "to a point", "at the moment"]
-    + ["in each instance", "in situations", "on the date", "for the days"]
-    + ["at the time", "in the month", "in the period", "in the case", "in cases"]
-    + ["in an event", "under the circumstances"],
+    "condition",
+    [
+        "unless it is questionable.",
+        "unless questionable or late.",
+        "unless questionable, and the income is low.",
+        "unless questionable: late.",
+        "where questionable.",
+        "unless late.",
+    ],
 )
-def test_a_cue_that_states_no_condition_is_not_read(before):
-    law = LAW.replace(" if ", " {} when ")
-    assert _reads(law.format("then"))
-    assert not _reads(law.format(before))
-
-
-def test_a_time_before_if_is_the_time_of_the_rule():
-    law = "Aid is allowed in the period {} household circumstances change."
-    name = "household_circumstances_changed"
-    assert _reads(law.format("if"), name, "aid_allowed")
-    assert not _reads(law.format("when"), name, "aid_allowed")
-
-
-def test_the_pair_is_a_yes_or_no_in_the_direction_of_the_sentence():
-    assert _reads(LAW.replace(" if ", " when "))
-    assert _reads(LAW.replace(" if ", " unless "))
-    assert not _reads(LAW.replace(" if ", " unless "), on=True)
-    assert not _reads(LAW.replace(" if ", " where "))
-    assert not _reads(LAW, on=False)
-    assert not _reads(LAW, active_value=False)
-    assert not _reads(LAW, boolean_effect=False)
-    assert not _reads(LAW, numeric_transition=(0.0, 1.0))
-    # The result stands for an exclusion.
-    excluded = LAW.replace("is allowed", "may be excluded")
-    assert not _reads(excluded, result="attendance_excluded")
-
-
-def test_two_forms_of_a_word():
-    for left, right in (
-        ("change", "changed"),
-        ("changed", "change"),
-        ("limit", "limited"),
-        ("cost", "costs"),
-        ("full", "full"),
-    ):
-        assert names._same_word(left, right)
-    for left, right in (
-        ("reported", "reporting"),
-        ("aid", "aids"),
-        ("change", "changeed"),
-        ("cost", "costd"),
-        ("limit", "limitation"),
-        ("limit", "limiting"),
-        ("paid", "unpaid"),
-        ("space", "claims"),
-        ("room", "stated"),
-    ):
-        assert not names._same_word(left, right)
-
-
-def test_the_sentence_of_a_clause():
-    law = "One is here. Two is at 7.5 there; so is\nthree. Four is last."
-    sentence = "Two is at 7.5 there; so is three."
-    start = law.index("so is")
-    assert names._sentence(law, start, "so is three") == sentence
-    assert names._sentence(law, start, "Four") == ""
-    assert names._sentence(law, None, "so") == ""
-    assert names._sentence(law, len(law), "last") == ""
+def test_a_longer_condition_is_not_read(condition):
+    law = f"Accept the client's statement {condition}"
+    assert not _read(law, cue=condition)
 
 
 @pytest.mark.parametrize(
-    "short",
-    ["U.S.", "i.e.", "Sec.", "secs.", "No.", "Nos.", "Art.", "Par.", "Para.", "Pt."]
-    + ["Ch.", "Reg.", "App.", "Ex.", "Fig.", "Dept.", "St.", "Inc.", "etc.", "vs."]
-    + ["approx.", "Mr.", "Mrs.", "Ms.", "Dr.", "Jr.", "Sr.", "Co.", "Corp.", "Stat."]
-    + ["Supp.", "Rev.", "Vol.", "p.", "pp."],
+    "clause",
+    [
+        "Accept client's statement",
+        "Accept a client's statement,",
+        "Accept an old client's statement",
+        "Accept any client\u2019s statement",
+        "accept each client's statement",
+        "Accept every client's statement",
+        "Accept all clients' statements",
+        "Accept client's two three four five statement",
+        "Accept client\u2019s statement",
+        "Accept the client's statement\nof the\nrent,",
+        "Accept the client's statement as proof",
+        "The client's statement is accepted",
+        "A client's statement is considered acceptable",
+        "The client statements are accepted as proof,",
+        "Client statements are accepted proof",
+        "It is so. Accept the client's statement",
+        "It is so; accept the client's statement",
+        "Is it so? Accept the client's statement",
+        "It is so! Accept the client's statement",
+        "Do so: accept the client's statement",
+        "Proof\n\nAccept the client's statement",
+        *(
+            f"Accept the client's statement {word} the rent,"
+            for word in ("that of", "of", "on", "about", "for", "from", "by", "in")
+        ),
+        *(
+            f"Accept the client's statement {word} the rent,"
+            for word in ("as proof of", "to", "with", "showing")
+        ),
+    ],
 )
-def test_a_full_stop_inside_a_sentence_closes_the_route(short):
-    assert _reads(f"It is here. {LAW}")
-    assert not _reads(f"It is not in {short} {LAW}")
-    assert not _reads(LAW[:-1] + f", if the {short} is there.")
+def test_the_subject_stands_in_a_closed_form(clause):
+    assert _read(f"{clause} unless questionable.")
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "Accept client's two three four five six statement",
+        "Accept the client's statement of the rent",
+        "Accept the client's statement next to the rent,",
+        "Accept the client's statement of rent. 5,",
+        "Accept the client's statement as proof of rent",
+        "Accept the client's statement of rent; note it,",
+        "Accept the client's statement of rent: note it,",
+        "Staff accept the client's statement",
+        "Reject the client's statement",
+        "Do not accept the client's statement",
+        "No client statement is accepted",
+        "The client's statement is not accepted",
+        "The client's statement is late",
+        "The client's statement is accepted for the rent",
+        "The client's statement is accepted as proof of rent",
+        "Accept the client's statement that is not late,",
+        *(
+            f"Accept the client's statement of rent {word} pay it,"
+            for word in ("and", "or", "but", "if", "when", "unless", "except")
+        ),
+        "Proof\nAccept the client's statement",
+    ],
+)
+def test_another_clause_gives_no_subject(clause):
+    assert not _read(f"{clause} unless questionable.", cue="unless questionable")
+
+
+@pytest.mark.parametrize(
+    "states",
+    [
+        "declaring that their",
+        "stating that the",
+        "that his",
+        "of",
+        "on her",
+        "about a",
+        "of an",
+    ],
+)
+def test_a_further_word_can_be_what_the_subject_states(states):
+    law = f"Accept the statement {states} income of a sponsor is low, unless questionable."
+    assert _read(law, "income_statement_questionable")
+    assert not _read(law, "sponsor_statement_questionable")
+    # What it states isn't the subject.
+    assert not _read(law, "statement_income_questionable")
+
+
+def test_the_owner_of_what_is_stated_is_no_further_word():
+    law = "Accept the statement of the {} income, unless questionable."
+    assert _read(law.format("new"), "new_statement_questionable")
+    for owner in ("sponsor's", "sponsor\u2019s", "sponsors'"):
+        assert not _read(law.format(owner), "sponsor_statement_questionable")
+    law = "Accept the statement in the income table, unless questionable."
+    assert not _read(law, "income_statement_questionable")
+
+
+def test_the_clause_holds_the_cue_once():
+    law = f"{STATEMENT} {STATEMENT}"
+    for start in (law.index("unless"), law.rindex("unless")):
+        assert plain_name(NAME, "unless questionable.", law, start) == "questionable"
+    for start in (None, -1, len(law)):
+        assert plain_name(NAME, "unless questionable.", law, start) == NAME
+    twice = "Accept the client's statement unless questionable, if questionable, unless questionable."
+    assert not _read(twice, cue="unless questionable.")
+    assert plain_name(NAME, "unless questionable.", STATEMENT, 0) == "questionable"
+    law = f"Do so. {STATEMENT}"
+    assert plain_name(NAME, "unless questionable.", law, 0) == NAME
+    start = law.index("Accept")
+    assert plain_name(NAME, "unless questionable.", law, start) == "questionable"

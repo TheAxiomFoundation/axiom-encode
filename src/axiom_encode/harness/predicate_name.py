@@ -1,250 +1,104 @@
-"""Take a fact's name that states a short condition with its subject (#2968).
+"""Take words out of a fact's name that have no partner in the condition (#2968).
 
-"The hearing officer can limit attendance if space is limited" has the fact
-``space_at_hearing_is_limited``, and "is accepted unless questionable" has the fact
-``resource_statement_is_questionable``. The pair check compares the words of a name
-with the condition alone. A name that also says what is limited or questionable has
-too many other words for it.
+The pair check compares each longer word of a fact's name with the words of the
+condition. Two kinds of words have no partner there although the fact is the condition:
 
-``states_the_condition`` accepts such a name only when all of these hold:
+* **A helping verb.** "If circumstances change" has the fact
+  ``circumstances_have_changed``. "Were" and "been", and "have" before a past form, add
+  a tense only.
+* **The subject that a condition of one word leaves out.** "Accept the client's
+  statement unless questionable" has the fact ``client_statement_questionable``. The
+  subject of the main clause is also the subject of "questionable".
 
-* **The condition is one plain statement**: "if", "when" or "unless" and at most eight
-  words. It has no number, no negation, no "and" or "or", and no word that ties it to
-  something else ("that", "before", "than", "other").
-* **The sentence has one act before the condition, and the result names it**: "may
-  limit", "the authority to approve", "is accepted", "Accept the statement". No word
-  denies it, no "and" or "or" stands behind it, and no verb there can ask the condition
-  as a question ("determine if"). Each word of the result's name is in the sentence or
-  only says that the act is allowed or due.
-* **The name holds every other word of the condition, in the same order, and ends with
-  its last word.** A word can differ only in a plural "s" or in a past "d" or "ed".
-* **Each further word of the name is in the same sentence and leaves the subject as it
-  is.** It stands before the first word of the condition, or behind a preposition
-  ("space at hearing is limited"). Where the condition names no subject ("unless
-  questionable"), the word before it is in the result's name too.
-* **The pair shows the direction of the sentence.** The result is a yes or no. The fact
-  turns it on after "if" or "when" and off after "unless".
+``plain_name`` returns the name without these words, and the present rules decide on the
+rest. So the check takes no pair that it would refuse under the shorter name.
+
+The subject is read in two closed forms, each from the start of its sentence:
+
+* an order, "Accept SUBJECT ...";
+* a statement, "SUBJECT is [considered] accepted [as proof]".
+
+The name must hold further words, the last word of SUBJECT, and the word of the
+condition, in this order. A further word stands in SUBJECT too, or it is the first noun
+of what the subject states: ``resource_statement`` for "statement declaring that their
+resources are ...".
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from typing import Any
 
-from . import source_completeness as sc
 from .exception_fact_orientation import _DENIAL
 
-_CONDITION = re.compile(
-    r"(?P<cue>if|when|unless)\s+(?P<words>[a-z]+(?:[\s-]+[a-z]+){0,7})\s*"
+_HELPING = re.compile(r"_(?:were|been)(?=_)|_have(?=_(?:been_)?[a-z]+ed(?:_|$))")
+_ONE_WORD = re.compile(
+    r"(?P<cue>(?:if|when|unless)\s+(?P<word>[a-z]+))\s*"
     r"(?:[.;]?\s*$|,\s*(?:if|when)\b)",
     re.IGNORECASE,
 )
-_ARTICLES = frozenset(
-    "a an the this these its their his her such it they he she".split()
+_SUBJECT = r"(?P<subject>[a-z]+(?:['\u2019]s?)?(?:\s+[a-z]+(?:['\u2019]s?)?){0,5}?)"
+_ORDER = re.compile(
+    rf"accept\s+{_SUBJECT}"
+    r"(?P<rest>\s+(?:that|of|on|about|for|from|by|in|as|to|with|[a-z]+ing)\b.*,"
+    r"|\s+as\s+[a-z]+|,)?\s*",
+    re.IGNORECASE | re.DOTALL,
 )
-_VERBS = frozenset("is are was were be been being has have had".split())
-_PREPOSITIONS = frozenset("by in of at to for on".split())
-# Words of a plain statement that a name can leave out.
-_LEFT_OUT = _ARTICLES | _VERBS | _PREPOSITIONS
-# They stand before the subject.
-_EACH = frozenset({"all", "each", "every"})
-# With one of these the condition isn't one plain statement.
-_TIED = re.compile(
-    r"\b(?:not|no|nor|none|never|neither|cannot|without|lacks?|lacking|fail\w*|"
-    r"refus\w*|and|or|but|that|which|who|whom|whose|where|when|if|unless|except|as|"
-    r"than|before|after|until|since|while|during|within|from|with|under|over|"
-    r"because|due|other|otherwise|another|any|some|only|both|either|same|so|there|"
-    r"more|less|fewer|least|most|later|earlier|first|last|next|previous\w*|prior|"
-    r"former\w*|may|can|could|would|should|must|shall|will|might|does|do|did)\b",
+_STATEMENT = re.compile(
+    rf"{_SUBJECT}\s+(?:is|are)\s+(?:considered\s+)?accept(?:ed|able)"
+    r"(?P<rest>(?:\s+as)?\s+[a-z]+)?,?\s*",
     re.IGNORECASE,
 )
-# A further word of the name that makes it another statement.
-_SHIFTS = re.compile(
-    r"\b(?:request\w*|ask\w*|report\w*|claims?|claiming|alleg\w*|state[ds]?|stating|"
-    r"say\w*|said|declares?|declared|notif\w*|inform\w*|notice|appl(?:y|ies|ied)|"
-    r"verif\w*|determin\w*|decid\w*|decision|find\w*|found|expect\w*|appear\w*|"
-    r"seem\w*|requir\w*|need\w*|becom\w*|became|partly|partial\w*|almost|part|"
-    r"exceed\w*|un\w+|in(?:complete|correct)|average|gross|net|projected|estimated|"
-    r"new|total|m(?:in|ax)imum|initial|final|potential\w*|possib\w*|proposed|future|"
-    r"half)\b",
+_STATES = re.compile(
+    r"\s+(?:(?:declaring|stating)\s+)?(?:that|of|on|about)\s+"
+    r"(?:(?:the|their|his|her|an?)\s+)?(?P<noun>[a-z]+)\b(?!['\u2019])",
     re.IGNORECASE,
 )
-# One act that a sentence allows, orders or states.
-_ACT = re.compile(
-    r"\b(?:may|can|must|shall|will|(?:right|authority|discretion)\s+to)\s+(?:be\s+)?"
-    r"(?:eligible\s+for\s+)?([a-z]+)|"
-    r"\b(?:is|are)\s+(?:considered\s+)?((?:accept|allow|permit)\w*)|"
-    r"^\W*(accept|allow|permit)\b",
-    re.IGNORECASE,
-)
-# The other words that the name of the result can hold.
-_ALLOWED_OR_DUE = frozenset(
-    "may can must permitted allowed required available discretion authority "
-    "right".split()
-)
-_DENIES = re.compile(
-    rf"{_DENIAL.pattern}|\b(?:cannot|never|nor|without|hardly|unable|fail\w*|"
-    r"instead|rather)\b|n['\u2019]t\b",
-    re.IGNORECASE,
-)
-# Behind the act: a second act, or a verb that can ask the condition as a question.
-_ASKS = re.compile(
-    r"\b(?:and|or|but|determin\w*|sees?|asks?|checks?|verif(?:y|ies)|decides?|finds?|"
-    r"knows?|learns?|documents?|records?|indicates?|confirms?|considers?|"
-    r"establish(?:es)?|tells?|inquires?|reviews?|evaluates?|notes?|explains?|"
-    r"specif(?:y|ies)|states?|discuss(?:es)?|assess(?:es)?|informs?|reports?)\b",
-    re.IGNORECASE,
-)
-# Before the cue: it states no condition of its own.
-_NO_CONDITION = re.compile(
-    r"\b(?:even|as|regardless|irrespective|whether|except|than|until|till|to|of|"
-    r"on|by|from|before|after|since|about|for)\s*$",
-    re.IGNORECASE,
-)
-# Before "when": it only names a time or a case.
-_A_TIME = re.compile(
-    r"\b(?:date|day|time|week|month|year|period|point|moment|case|instance|situation|"
-    r"circumstance|event)s?\s*$",
-    re.IGNORECASE,
-)
-_SENTENCE_END = re.compile(r"[.?!](?:\s|$)")
-# A full stop that can stand inside a sentence.
-_SHORT_FORM = re.compile(
-    r"(?:\b[a-z]|\b(?:secs?|nos?|arts?|pars?|paras?|pts?|chs?|regs?|apps?|exs?|figs?|"
-    r"dept|st|inc|etc|vs|approx|mrs?|ms|dr|jr|sr|co|corp|stat|supp|rev|vol|pp?))\.\s?$",
-    re.IGNORECASE,
-)
+# A second clause can have another subject.
+_SECOND = re.compile(r"\b(?:and|or|but|if|when|unless|except)\b", re.IGNORECASE)
+_CLAUSE_END = re.compile(r"[.?!:;]\s+|\n\s*\n\s*")
 
 
 def _same_word(left: str, right: str) -> bool:
-    """Whether two words are one, but for a plural "s" or a past "d" or "ed"."""
+    """Whether two words are one, but for a plural "s"."""
 
-    short, long = sorted((left, right), key=len)
-    if short == long:
-        return True
-    if len(short) < 4 or not long.startswith(short):
-        return False
-    return long[len(short) :] in ({"s", "d"} if short.endswith("e") else {"s", "ed"})
+    return right in {left, f"{left}s"} or left == f"{right}s"
 
 
-def _same_act(left: str, right: str) -> bool:
-    """Whether two words name one act ("approve", "approval")."""
-
-    return left[:5] == right[:5]
-
-
-def _sentence(source_text: str, start: int | None, clause: str) -> str:
-    """The sentence of the law in which the clause at ``start`` stands."""
+def _before(source_text: str, start: int | None, cue: str) -> str:
+    """The clause of the law at ``start`` up to its one ``cue``."""
 
     if start is None or not 0 <= start < len(source_text):
         return ""
-    ends = [match.end() for match in _SENTENCE_END.finditer(source_text)]
+    ends = [match.end() for match in _CLAUSE_END.finditer(source_text)]
     opens = max((end for end in ends if end <= start), default=0)
-    closes = next((end for end in ends if end > start), len(source_text))
-    if _SHORT_FORM.search(source_text[:opens]) or _SHORT_FORM.search(
-        source_text[opens:closes]
-    ):
-        return ""
-    sentence = sc._collapse_text(source_text[opens:closes])
-    return sentence if sc._collapse_text(clause) in sentence else ""
+    closes = min((end for end in ends if end > start), default=len(source_text))
+    before, found, behind = source_text[opens:closes].partition(cue)
+    return before if found and cue not in behind else ""
 
 
-def _names_the_act(result: list[str], before: str, sentence: list[str]) -> bool:
-    """Whether the words of ``result`` say that the one act of the sentence holds."""
+def plain_name(name: str, condition: str, source_text: str, start: int | None) -> str:
+    """``name`` without helping verbs and without a subject that the condition omits."""
 
-    acts = list(_ACT.finditer(before))
-    if len(acts) != 1 or _ASKS.search(before[acts[0].end() :]):
-        return False
-    act = acts[0][acts[0].lastindex].lower()
-    return any(_same_act(act, word) for word in result) and all(
-        word in _LEFT_OUT | _ALLOWED_OR_DUE
-        or any(_same_act(word, spoken) for spoken in sentence)
-        for word in result
-    )
-
-
-def _name_states(
-    name: str, words: list[str], sentence: list[str], result: list[str]
-) -> bool:
-    """Whether ``name`` is the statement of ``words`` with more of its sentence."""
-
-    rest = list(words)
-    before: list[str] = []
-    further: list[str] = []
-    named = behind_preposition = False
-    for token in name.split("_"):
-        if rest and _same_word(token, rest[0]):
-            named = rest.pop(0) not in _EACH
-            behind_preposition = False
-        elif token in _PREPOSITIONS:
-            if before and not named:
-                return False
-            behind_preposition = True
-        elif token not in _LEFT_OUT:
-            if not named:
-                before.append(token)
-            elif not behind_preposition:
-                return False
-            further.append(token)
-    return (
-        not rest
-        and _same_word(name.split("_")[-1], words[-1])
-        and (
-            len(words) > 1
-            or bool(before)
-            and any(_same_word(before[-1], word) for word in result)
-        )
-        and not _TIED.search(" ".join(further))
-        and not _SHIFTS.search(" ".join(further))
-        and all(any(_same_word(token, word) for word in sentence) for token in further)
-    )
-
-
-def states_the_condition(
-    witness: Any,
-    branch: Any,
-    *,
-    condition_text: str,
-    source_text: str,
-    rule: Mapping[str, Any],
-) -> bool:
-    """Whether the pair's fact is the short condition, named with its subject."""
-
-    condition = _CONDITION.match(sc._collapse_text(condition_text))
+    name = _HELPING.sub("", name)
+    match = _ONE_WORD.match(condition.strip())
+    if match is None:
+        return name
+    before = _before(source_text, start, match["cue"])
+    clause = _ORDER.fullmatch(before) or _STATEMENT.fullmatch(before)
+    *further, last = [word for word in name.split("_") if word not in {"is", "are"}]
     if (
-        condition is None
-        or witness.numeric_transition is not None
-        or not witness.active_value
-        or not witness.boolean_effect
-        or _TIED.search(condition["words"])
+        clause is None
+        or _DENIAL.search(before)
+        or _SECOND.search(before)
+        or last != match["word"].lower()
+        or not further
     ):
-        return False
-    words = [
-        word
-        for word in re.findall(r"[a-z]+", condition["words"].lower())
-        if word not in _LEFT_OUT
-    ]
-    sentence = _sentence(source_text, branch.start, condition[0])
-    result = sc._normalized_selector_name(witness.rule_name).split("_")
-    before, _cue, behind = sentence.partition(condition[0])
-    if (
-        not words
-        or not sentence
-        or _NO_CONDITION.search(before)
-        or (condition["cue"].lower() == "when" and _A_TIME.search(before))
-        or _DENIES.search(f"{before} {behind}")
+        return name
+    subject = re.findall(r"[a-z]+", clause["subject"].lower())
+    states = _STATES.match(clause["rest"] or "")
+    known = [*subject, states["noun"].lower()] if states else subject
+    if _same_word(further[-1], subject[-1]) and all(
+        any(_same_word(word, other) for other in known) for word in further
     ):
-        return False
-    spoken = re.findall(r"[a-z]+", sentence.lower())
-    turns_off = condition["cue"].lower() == "unless"
-    return (
-        witness.blocks == turns_off
-        and not sc._rule_has_negative_output_semantics(
-            rule, fallback_name=witness.rule_name
-        )
-        and _names_the_act(result, before, spoken)
-        and _name_states(
-            sc._normalized_selector_name(witness.selector_name), words, spoken, result
-        )
-    )
+        return last
+    return name
