@@ -15833,9 +15833,28 @@ companion test file required by the task and deterministic validation.
             "prose or patch syntax.\n"
         )
     )
+    show_short_tests_note = candidate.prompt_tests is not None
+    if not (tests_only or passing or repair_starts) and (
+        issue := _repair_overlay_base_issue(candidate)
+    ):
+        repair_instruction = (
+            f"- Return the complete RuleSpec because the earlier module cannot "
+            f"be used for repair: {issue}. "
+        )
+        if _can_keep_companion(candidate):
+            repair_instruction += (
+                "You may omit unchanged named companion cases. Return each changed "
+                "case in full. To remove a case, emit only `name: <existing name>` "
+                "and `repair_remove: true`.\n"
+            )
+        else:
+            show_short_tests_note = False
+            repair_instruction += (
+                "Return the complete companion test file. Omit nothing.\n"
+            )
     if repair_starts:
         repair_instruction += _REPAIR_START_INSTRUCTION
-    if candidate.prompt_tests is not None:
+    if show_short_tests_note:
         repair_instruction = (
             f"{repair_instruction.rstrip()}\n{_SHORT_COMPANION_TESTS_NOTE}"
         )
@@ -25436,6 +25455,10 @@ def _repair_overlay_candidate_base_issue(
                 )
             seen_outputs.add(output)
 
+    return _repair_companion_base_issue(candidate)
+
+
+def _repair_companion_base_issue(candidate: ValidationRetryCandidate) -> str | None:
     if candidate.tests is None:
         return None
     try:
@@ -26030,6 +26053,25 @@ def _recorded_retry_candidate_overlay(
     return overlay_repairs
 
 
+def _repair_overlay_base_issue(candidate: ValidationRetryCandidate) -> str | None:
+    try:
+        issues = find_interpretation_yaml_issues(candidate.rulespec)
+    except (yaml.YAMLError, RecursionError):
+        issues = []
+    if issues:
+        return (
+            "preserved repair overlay has invalid interpretation syntax: "
+            + "; ".join(issues)
+        )
+    return _repair_overlay_candidate_base_issue(candidate)
+
+
+def _can_keep_companion(candidate: ValidationRetryCandidate) -> bool:
+    return (
+        candidate.tests is not None and _repair_companion_base_issue(candidate) is None
+    )
+
+
 @timed_phase(PHASE_REPAIR_OVERLAY)
 def _overlay_validation_retry_candidate(
     rulespec_file: Path,
@@ -26048,19 +26090,20 @@ def _overlay_validation_retry_candidate(
     ``repair_starts`` gets each start that such an answer moved, now or before.
     """
 
-    try:
-        preserved_interpretation_issues = find_interpretation_yaml_issues(
-            candidate.rulespec
-        )
-    except (yaml.YAMLError, RecursionError):
-        preserved_interpretation_issues = []
-    if preserved_interpretation_issues:
-        raise _PreservedRepairOverlayError(
-            "preserved repair overlay has invalid interpretation syntax: "
-            + "; ".join(preserved_interpretation_issues)
-        )
-    base_issue = _repair_overlay_candidate_base_issue(candidate)
+    base_issue = _repair_overlay_base_issue(candidate)
     if base_issue is not None:
+        if not keep_omitted and _can_keep_companion(candidate):
+            test_file = _rulespec_test_path(rulespec_file)
+            payload, restored, _ = _overlay_companion_cases(
+                test_file, candidate, preserve_order=True
+            )
+            _write_eval_artifact_text(
+                test_file,
+                safe_dump_yaml(payload, sort_keys=False, allow_unicode=True),
+                artifact_root,
+            )
+            if restored:
+                print("  repair_candidate_companion_kept:" + ",".join(restored))
         raise _PreservedRepairOverlayError(base_issue)
     try:
         generated_content = rulespec_file.read_text(encoding="utf-8")
@@ -26343,39 +26386,8 @@ def _overlay_validation_retry_candidate(
     test_file = _rulespec_test_path(rulespec_file)
     merged_test_payload: object | None = None
     if candidate.tests is not None:
-        try:
-            generated_tests = (
-                yaml.safe_load(test_file.read_text(encoding="utf-8"))
-                if test_file.exists()
-                else []
-            )
-            preserved_tests = yaml.safe_load(candidate.tests)
-        except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
-            raise ValueError("repair overlay tests must be valid UTF-8 YAML") from exc
-        generated_wrapper = isinstance(generated_tests, dict)
-        preserved_wrapper = isinstance(preserved_tests, dict)
-        if generated_wrapper:
-            if set(generated_tests) != {"cases"}:
-                raise ValueError("generated companion test mapping must contain cases")
-            generated_cases = generated_tests["cases"]
-        else:
-            generated_cases = generated_tests
-        if preserved_wrapper:
-            if set(preserved_tests) != {"cases"}:
-                raise ValueError("preserved companion test mapping must contain cases")
-            preserved_cases = preserved_tests["cases"]
-        else:
-            preserved_cases = preserved_tests
-        if generated_wrapper != preserved_wrapper and test_file.exists():
-            raise ValueError("repair overlay cannot change companion test container")
-        merged_tests, restored_tests, removed_tests = _merge_named_yaml_items(
-            generated_cases,
-            preserved_cases,
-            label="companion tests",
-            allowed_missing_removals=candidate.allowed_missing_test_removals,
-        )
-        merged_test_payload = (
-            {"cases": merged_tests} if preserved_wrapper else merged_tests
+        merged_test_payload, restored_tests, removed_tests = _overlay_companion_cases(
+            test_file, candidate
         )
         repairs.extend(f"test:{name}" for name in restored_tests)
         repairs.extend(f"removed_test:{name}" for name in removed_tests)
@@ -26432,6 +26444,50 @@ def _overlay_validation_retry_candidate(
         artifact_root,
     )
     return tuple(repairs)
+
+
+def _overlay_companion_cases(
+    test_file: Path,
+    candidate: ValidationRetryCandidate,
+    *,
+    preserve_order: bool = False,
+) -> tuple[object, list[str], list[str]]:
+    assert candidate.tests is not None
+    try:
+        generated_tests = (
+            yaml.safe_load(test_file.read_text(encoding="utf-8"))
+            if test_file.exists()
+            else []
+        )
+        preserved_tests = yaml.safe_load(candidate.tests)
+    except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
+        raise ValueError("repair overlay tests must be valid UTF-8 YAML") from exc
+    generated_wrapper = isinstance(generated_tests, dict)
+    preserved_wrapper = isinstance(preserved_tests, dict)
+    if generated_wrapper:
+        if set(generated_tests) != {"cases"}:
+            raise ValueError("generated companion test mapping must contain cases")
+        generated_cases = generated_tests["cases"]
+    else:
+        generated_cases = generated_tests
+    if preserved_wrapper:
+        if set(preserved_tests) != {"cases"}:
+            raise ValueError("preserved companion test mapping must contain cases")
+        preserved_cases = preserved_tests["cases"]
+    else:
+        preserved_cases = preserved_tests
+    if generated_wrapper != preserved_wrapper and test_file.exists():
+        raise ValueError("repair overlay cannot change companion test container")
+    merged, restored, removed = _merge_named_yaml_items(
+        generated_cases,
+        preserved_cases,
+        label="companion tests",
+        allowed_missing_removals=candidate.allowed_missing_test_removals,
+    )
+    if preserve_order:
+        order = {case["name"]: i for i, case in enumerate(preserved_cases)}
+        merged.sort(key=lambda case: order.get(case["name"], len(order)))
+    return ({"cases": merged} if preserved_wrapper else merged), restored, removed
 
 
 def _preserves_companion_test_cases(
