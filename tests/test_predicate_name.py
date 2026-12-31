@@ -94,6 +94,11 @@ def test_a_negative_word_of_the_owner_does_not_turn_the_pair(owner):
             "Accept a statement from the client's employer unless questionable.",
             "client_employer_questionable",
         ),
+        # The name says more than the condition.
+        (
+            RESTORED.format("a penalty is imposed"),
+            "fraud_penalty_abroad_has_been_imposed",
+        ),
         # The condition names its own subject.
         (
             "The stepparent of a child may receive aid if rent is late.",
@@ -112,6 +117,22 @@ def test_a_negative_word_of_the_owner_does_not_turn_the_pair(owner):
             RESTORED.format("the parents of the child are married"),
             "child_parents_have_married_friend",
         ),
+        (
+            "Claimants are exempt if the claimants are permanently disabled.",
+            "claimants_have_disabled_household_member",
+        ),
+        (
+            "Aid is payable if the rent of the client is paid.",
+            "client_has_been_paid",
+        ),
+        (
+            "Aid is payable unless the landlord is notified by the tenant.",
+            "tenant_has_been_notified",
+        ),
+        (
+            "Accept a letter confirming the client's statement unless questionable.",
+            NAME,
+        ),
     ],
 )
 def test_another_fact_is_refused(law, name):
@@ -123,7 +144,25 @@ def test_another_fact_is_refused(law, name):
     [
         ("if rules change", "rules_have_changed", "rules_changed"),
         ("if rules changed", "rules_have_changed", "rules_changed"),
-        ("if they need aid", "clients_have_needed_aid", "clients_needed_aid"),
+        ("if clients need aid", "clients_have_needed_aid", "clients_needed_aid"),
+        ("if it is shown that any rules change", "shown_rules_have_changed", "+"),
+        ("if a an the such his her their rule change", "rule_have_changed", "+"),
+        # The name holds every word before the verb, and the word behind it.
+        ("if the clients of the state need aid", "clients_have_needed_aid", None),
+        ("if state clients need aid", "clients_have_needed_aid", None),
+        ("if they need aid", "clients_have_needed_aid", None),
+        ("if rents unneeded", "un_rents_have_needed", None),
+        ("if the rent basis paid", "rent_bas_were_paid", None),
+        ("if need be", "clients_have_needed", None),
+        ("if clients need aid", "clients_have_needed_rent", None),
+        ("if clients need aids", "clients_have_needed_aid", None),
+        ("if parents support a child", "parents_have_support", None),
+        ("if parents retire", "parents_have_retired_son", None),
+        ("if parents are legally married", "parents_have_married", None),
+        ("if parents are legally married", "parents_were_married", None),
+        ("if the client's rent is paid", "client_has_been_paid", None),
+        ("if the rent of a client is paid", "client_has_been_paid", None),
+        ("if rent is paid by the client", "client_has_been_paid", None),
         ("if the rent is paid", "rent_has_been_paid", "rent_has_paid"),
         ("if rents are paid", "rents_have_been_paid", "rents_paid"),
         ("if rents were paid", "rents_were_paid", "rents_paid"),
@@ -149,7 +188,8 @@ def test_another_fact_is_refused(law, name):
     ],
 )
 def test_a_helping_verb_leaves_the_name(condition, name, plain):
-    assert plain_name(name, condition, "", None) == (plain or name)
+    plain = name.replace("_have_", "_") if plain == "+" else plain or name
+    assert plain_name(name, condition, "", None) == plain
 
 
 @pytest.mark.parametrize(
@@ -222,8 +262,16 @@ def test_another_condition_is_not_read(condition):
         "Accept client's statement",
         "Accept client\u2019s statement,",
         "Accept clients' statements",
-        "accept a b c d client's e f g h statement",
-        "Accept a b c client statement",
+        *(
+            f"Accept {word} client's statement"
+            for word in ("an", "a", "any", "each", "every", "all", "his", "her")
+        ),
+        "Accept their client statement",
+        *(
+            f"accept the {word} client's {word} statement"
+            for word in ("current", "written", "signed", "own")
+        ),
+        "Accept current written client own signed statement",
         "Accept the client's statement as proof",
         "The client's statement is accepted",
         "A client's statement is considered acceptable",
@@ -249,8 +297,11 @@ def test_the_statement_stands_in_a_closed_form(clause):
 @pytest.mark.parametrize(
     "clause",
     [
-        "Accept a b c d e client's statement",
-        "Accept client's a b c d e statement",
+        "Accept other client's statement",
+        "Accept the client's bank statement",
+        "Accept evidence contradicting the client's statement",
+        "Accept documents before client statements",
+        "A letter confirming the client's statement is accepted",
         "Accept the client's employer's statement",
         "Accept the client's letter",
         "Accept the client's statement of the rent",
@@ -260,6 +311,7 @@ def test_the_statement_stands_in_a_closed_form(clause):
         "Accept the client's statement as proof of rent",
         "Staff accept the client's statement",
         "Reject the client's statement",
+        "Keep the client's statement",
         "Do not accept the client's statement",
         "No client statement is accepted",
         "The client's statement is not accepted",

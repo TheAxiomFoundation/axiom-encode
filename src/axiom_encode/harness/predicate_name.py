@@ -1,21 +1,25 @@
 """Take words out of a fact's name that have no partner in the condition (#2968).
 
 The pair check compares each longer word of a fact's name with the words of the
-condition. In two closed forms a word has no partner there although the fact is the
+condition. In two closed forms a word can lack a partner there although the fact is the
 condition. ``plain_name`` returns the name without it, and the present rules decide on
-the shorter name.
+the shorter name too.
 
 * **A helping verb.** "If circumstances change" has the fact
   ``circumstances_have_changed``, and "if a penalty is imposed" has
-  ``penalty_has_been_imposed``. "Have" goes when the condition holds the same verb
-  without a form of "be" before it. "Been" and "were" make a passive, so they go only
-  when the condition has a form of "be" directly before the same verb.
+  ``penalty_has_been_imposed``. "Have" goes only before a form on "-ed" that the
+  condition holds without a form of "be" before it, and the next word of the name, if
+  any, stands in the condition. "Been" and "were" make a passive, so they go only when
+  the condition has a form of "be" directly before the same verb. In both cases the
+  name holds every word that stands before the verb in the condition, but for articles
+  and the like.
 * **A statement that is questionable.** "Accept the client's statement unless
   questionable" has the fact ``client_statement_questionable``. The clause opens with
   "Accept ... statement", or it is "... statement is [considered] accepted". The name
-  must hold further words, "statement" and "questionable", in this order. A further word
-  stands before "statement" in the clause, or it is one of a few things that the
-  statement is about: ``resource_statement`` for "statement declaring that their
+  must hold a further word, "statement" and "questionable", in this order. The clause
+  has one word at most before "statement", beside an article and a few words such as
+  "current" and "written". The further word is that word, or one of a few things that
+  the statement is about: ``resource_statement`` for "statement declaring that their
   resources are ...".
 """
 
@@ -27,13 +31,16 @@ from .exception_fact_orientation import _DENIAL
 
 _BE = r"(?:is|are|was|were|be|been|being)"
 _HELPING = re.compile(r"(?:_(?P<be>(?:have_)?(?:been|were))|_have)_(?P<verb>[a-z]+)")
+# Words before the verb that name nothing: "if it is shown that the ...".
+_SMALL = {"a", "an", "the", "any", "such", "his", "her", "their", "it", "is", "that"}
 _QUESTIONABLE = re.compile(
     r"(?P<cue>unless\s+questionable)(?:[.;]?\s*$|,\s*(?:if|when)\b)", re.IGNORECASE
 )
-# At most one owner: "the client's employer's statement" isn't the client's.
+# "A letter confirming the client's statement" is a letter.
+_KIND = r"(?:(?:current|written|signed|own)\s+)*"
 _STATEMENT = (
-    r"(?P<owner>(?:[a-z]+\s+){0,4}(?:[a-z]+['\u2019]s?\s+)?(?:[a-z]+\s+){0,4}?)"
-    r"statements?"
+    r"(?P<owner>(?:(?:the|an?|any|each|every|all|his|her|their)\s+)?"
+    rf"{_KIND}(?:[a-z]+(?:['\u2019]s?)?\s+)?{_KIND})statements?"
 )
 _ORDER = re.compile(
     rf"accept\s+{_STATEMENT}"
@@ -48,10 +55,6 @@ _ACCEPTED = re.compile(
 _ABOUT = re.compile(
     r"\s+(?:(?:declaring|stating)\s+)?(?:that|of|on|about)\s+"
     r"(?:(?:the|their|his|her)\s+)?(?P<thing>resource|income|asset|expense)s?\b",
-    re.IGNORECASE,
-)
-_PREPOSITION = re.compile(
-    r"\b(?:from|by|of|on|about|for|in|at|to|with|without|against|under)\b",
     re.IGNORECASE,
 )
 # A second clause can have another subject.
@@ -74,13 +77,28 @@ def _without_helping_verb(name: str, condition: str) -> str:
     verb = helping["verb"]
     forms = {verb, verb.removesuffix("d"), verb.removesuffix("ed")}
     found = re.search(
-        rf"(?P<be>\b{_BE}\s+)?\b(?:{'|'.join(sorted(forms - {''}))})\b",
+        rf"(?P<be>\b{_BE}\s+)?\b(?:{'|'.join(sorted(forms))})\b",
         condition,
         re.IGNORECASE,
     )
     if found is None or bool(found["be"]) != bool(helping["be"]):
         return name
-    return f"{name[: helping.start()]}_{verb}{name[helping.end() :]}"
+    # The fact is about the subject: not "the rent of the client is paid" with
+    # ``client_has_been_paid``.
+    subject = re.findall(r"[a-z]+", condition[: found.start()].lower())[1:]
+    words = name.split("_")
+    if not set(subject) - _SMALL or any(
+        not any(_same_word(word, other) for other in words)
+        for word in subject
+        if word not in _SMALL
+    ):
+        return name
+    behind = name[helping.end() :]
+    if not helping["be"]:
+        word = behind[1:].split("_")[0]
+        if not verb.endswith("ed") or not re.search(rf"\b{word}\b", condition, re.I):
+            return name
+    return f"{name[: helping.start()]}_{verb}{behind}"
 
 
 def _before(source_text: str, start: int | None, cue: str) -> str:
@@ -105,7 +123,6 @@ def _names_the_statement(name: str, before: str) -> bool:
         or words is None
         or _DENIAL.search(before)
         or _SECOND.search(before)
-        or _PREPOSITION.search(clause["owner"])
     ):
         return False
     known = re.findall(r"[a-z]+", clause["owner"].lower())
