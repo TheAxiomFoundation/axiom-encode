@@ -103,6 +103,11 @@ def test_a_negative_word_of_the_owner_does_not_turn_the_pair():
                 "living_arrangements_abroad_have_changed",
             )
         ),
+        # The next word of the name fits, and the words behind it do not.
+        (
+            RESTORED.format("clients need aid"),
+            "clients_have_needed_aid_landlord_garage",
+        ),
         # The condition names its own subject.
         (
             "The stepparent of a child may receive aid if rent is late.",
@@ -182,6 +187,7 @@ def test_another_fact_is_refused(law, name):
         ("if the clients of the state need aid", "clients_have_needed_aid", False),
         ("if state clients need aid", "clients_have_needed_aid", False),
         ("if clients need aid", "aid_have_needed_clients", False),
+        ("if 2 clients need aid", "clients_have_needed_aid", False),
         # And no other word.
         ("if clients need aid", "state_clients_have_needed_aid", False),
         ("if clients need aid", "clients_now_have_needed_aid", False),
@@ -359,6 +365,10 @@ def test_the_statement_stands_in_a_closed_form(clause):
         *(
             f"Accept the client's statement of rent {word} pay it,"
             for word in ("and", "or", "but", "if", "when", "unless", "except")
+        ),
+        *(
+            f"Accept the client's statement of rent, {word} the receipts,"
+            for word in ("together with", "along with", "as well as", "plus", "while")
         ),
         *(
             f"Accept a letter {word} client statement"

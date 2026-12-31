@@ -58,7 +58,10 @@ _ABOUT = re.compile(
     re.IGNORECASE,
 )
 # A second clause can have another subject.
-_SECOND = re.compile(r"\b(?:and|or|but|if|when|unless|except)\b", re.IGNORECASE)
+_SECOND = re.compile(
+    r"\b(?:and|or|but|if|when|unless|except|together|along|well|plus|while)\b",
+    re.IGNORECASE,
+)
 _CLAUSE_END = re.compile(r"[.?!:;]\s+|\n\s*\n\s*")
 
 
@@ -85,7 +88,7 @@ def _without_have(name: str, condition: str) -> str:
     # The fact is about the subject: not "if they need aid" with
     # ``clients_have_needed_aid``.
     words = name[: helping.start()].split("_")
-    subject = set(re.findall(r"[a-z]+", condition[: found.start()].lower())[1:])
+    subject = set(re.findall(r"[a-z0-9]+", condition[: found.start()].lower())[1:])
     if not subject - _SMALL or any(
         not any(_same_word(word, other) for other in words) for word in subject - _SMALL
     ):
