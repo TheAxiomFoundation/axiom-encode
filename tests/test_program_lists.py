@@ -153,8 +153,9 @@ def test_two_entries_of_the_script_have_two_names(program: Program) -> None:
     ]
     write_facts(program.root, FACTS, lists)
     assert program.reasons() == [
-        "scope stated_in_people_1: is a name that two entries of the script's own would "
-        "get: a list needs another name"
+        f"scope stated_in_people_1{end}: is a name that two entries of the script's own "
+        "would get: a list needs another name"
+        for end in ("", "_by_person", "_once")
     ]
 
 

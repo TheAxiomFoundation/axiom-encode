@@ -52,6 +52,7 @@ _STOPS = re.compile(
     r"|state_who_is_in_\w+_or_that_\w+"
     r"|somebody_is_stated_in_\w+_although_\w+"
     r"|state_the_same_people_in_every_relation_of_\w+"
+    r"|this_program_answers_one_\w+_in_each_run_so_ask_the_other_one_in_\w+_by_itself_with_its_own_answers"
 )
 
 

@@ -575,6 +575,26 @@ def _anywhere(rule: dict, **change) -> None:
         ("answer_help", lambda rule: rule["versions"][0].pop("effective_to")),
         # It asks the check, and says nothing of the page's rule.
         ("answer_help", lambda rule: _anywhere(rule, expr=CHECK)),
+        # A list doesn't ask who is stated, or another relation stands behind it.
+        (
+            "stated_in_member_of_home",
+            lambda rule: rule["derivation"].update(predicate=_is(True)),
+        ),
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"].update(source_relation=rule["name"]),
+        ),
+        ("stated_in_member_of_home", lambda rule: rule.pop("derivation")),
+        # It's read from the other side, or a judgment is about somebody else.
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"].update(current_slot=1, related_slot=0),
+        ),
+        (
+            "stated_in_member_of_home_by_person",
+            lambda rule: rule["derivation"]["slot_entities"].reverse(),
+        ),
+        ("stated_in_member_of_home_once", lambda rule: rule.update(entity="Household")),
     ],
 )
 def test_no_tool_may_change_the_scripts_own_rules(
@@ -583,9 +603,8 @@ def test_no_tool_may_change_the_scripts_own_rules(
     assert program.check() == []
 
     def another(compiled: dict) -> Compiled:
-        [rule] = [
-            one for one in compiled["program"]["derived"] if one["name"].endswith(name)
-        ]
+        tables = compiled["program"]["derived"], compiled["program"]["relations"]
+        [rule] = [one for table in tables for one in table if one["name"] == name]
         change(rule)
         return Compiled(compiled)
 
