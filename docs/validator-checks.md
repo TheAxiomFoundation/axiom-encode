@@ -439,10 +439,14 @@ that holds $A has a wrong start or pays an amount that has ended.
 
 Numeric recall does not ask for $A in this sentence
 ([`harness/numeric_recall_old_amounts.py`](../src/axiom_encode/harness/numeric_recall_old_amounts.py)).
-It asks for $B. When the unit prints the number of $A at another place too, recall asks
-for it there and this check says nothing about it. A number beside `*` or `/` is a factor
-and is not read. A range ("from $A to $B a month"), a decrease, an increase by an amount
-and a sentence about one household are not this form: recall asks for their numbers.
+It asks for $B. When recall asks for the number of $A at another place of the unit, this
+check says nothing about it. A number beside `*` or `/` is a factor and is not read.
+
+The form is closed. The name of the amount comes from a short list (utility, shelter and
+minimum benefit amounts), $B is higher, and the sentence ends behind $B. A range ("from $A
+to $B a month"), a decrease and an increase by an amount are not this form. The unit must
+print no date and none of a list of words that say that an older amount is still in use
+(`before`, `until`, `claims`). The list only refuses, and it is not complete.
 
 ## A percentage as an amount of money
 

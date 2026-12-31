@@ -53,6 +53,9 @@ NEW = _rule("sua", "586")
         ([_rule("sua", "563")], [UNNAMED, OLD]),
         ([NEW, _rule("paid", "if eligible: 563 else: 0")], [OLD]),
         ([NEW, _rule("paid", "max(0, 563.00)")], [OLD]),
+        ([NEW, _rule("paid", "max(0,563)")], [OLD]),
+        ([NEW, _rule("paid", "min(563,sua)")], [OLD]),
+        ([NEW, _rule("paid", "sua # was 563")], []),
         ([NEW, _rule("paid", 563)], [OLD]),
         ([NEW, _rule("paid", None, values={"1": 563})], [OLD]),
         ([NEW, _rule("paid", None, values=[{"amount": "563"}])], [OLD]),
@@ -73,9 +76,15 @@ def test_the_old_amount_is_refused(rules, found):
 
 
 def test_an_old_amount_with_a_comma_or_cents():
-    text = "The maximum deduction will increase from $1,563.50 to $1,586."
+    text = "The maximum shelter deduction will increase from $1,563.50 to $1,586."
     assert _checks([_rule("limit", "1586"), _rule("old", "1563.50")], text) == [OLD]
     assert _checks([_rule("limit", "1586"), _rule("old", "1_563.5")], text) == [OLD]
+    assert _checks([_rule("limit", "1586"), _rule("old", "1,563.50")], text) == [OLD]
+
+
+def test_an_old_amount_with_a_comma_and_no_cents():
+    text = "The maximum shelter deduction will increase from $1,563 to $1,586."
+    assert _checks([_rule("limit", "1586"), _rule("old", "1,563")], text) == [OLD]
 
 
 def test_an_amount_that_the_unit_prints_at_another_place_may_be_stated():

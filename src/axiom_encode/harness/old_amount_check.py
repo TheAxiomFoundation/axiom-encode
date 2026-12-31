@@ -6,9 +6,9 @@ give it a start that the page does not print, or pay an amount that has ended. T
 check refuses both, whatever start the version has.
 
 The check reads the ``versions`` of each rule: every number of a ``formula`` and every
-number of ``values``. A number beside ``*`` or ``/`` is a factor and is not read. An old
-amount that the unit prints at another place too keeps its demand there, so a rule may
-state it: the check then says nothing about that value.
+number of ``values``. A number beside ``*`` or ``/`` is a factor and is not read. When
+recall asks for the number of an old amount at another place of the unit, a rule must
+state it: the check then says nothing about that number.
 """
 
 from __future__ import annotations
@@ -43,8 +43,13 @@ CHECK_OLD_AMOUNT_STATED = declare_check(
 )
 
 _FORMULA_NUMBER = re.compile(
-    r"(?<![\w.])(?<![*/])(?<![*/] )[0-9][0-9_,]*(?:\.[0-9]+)?(?![\w.])(?! ?[*/])"
+    r"(?<![\w.])(?<![*/])(?<![*/] )[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])(?! ?[*/])"
 )
+
+
+#: In a longer formula a comma parts two arguments.
+_WHOLE_AMOUNT = re.compile(r"\s*[0-9]+(?:,[0-9]+)+(?:\.[0-9]+)?\s*")
+_COMMENT = re.compile(r"#.*")
 
 
 def _numbers(node: Any) -> Iterator[float]:
@@ -53,8 +58,10 @@ def _numbers(node: Any) -> Iterator[float]:
     if isinstance(node, (int, float)):
         yield float(node)
     elif isinstance(node, str):
-        for match in _FORMULA_NUMBER.finditer(node):
-            yield float(match[0].replace(",", "").replace("_", ""))
+        if _WHOLE_AMOUNT.fullmatch(node):
+            node = node.replace(",", "")
+        for match in _FORMULA_NUMBER.finditer(_COMMENT.sub("", node)):
+            yield float(match[0].replace("_", ""))
     elif isinstance(node, dict):
         for value in node.values():
             yield from _numbers(value)
@@ -101,8 +108,8 @@ def old_amount_issues(
     return [
         ValidationIssue(
             f"[complete-source-unit:old-amount] Rule `{name}` states {value:g}, which "
-            "the source names only as the old amount of an increase. The source "
-            "prints no period for it. Remove it and state the new amount with its "
+            "the source names only as the old amount of an increase, without a "
+            "period for it. Remove it and state the new amount with its "
             "printed start.",
             check=CHECK_OLD_AMOUNT_STATED,
             subject=IssueSubject(citation=corpus_citation_path),

@@ -2,35 +2,30 @@
 
 A notice about a yearly adjustment prints the amount that ends beside the amount that
 starts: ``The SUA amount increased from $663 to $686.`` The rule of the notice is the
-new amount. The notice prints no period for the old one, so a module that names it can
+new amount. This form prints no period for the old one, so a module that names it can
 only give it a wrong start. The new amount keeps its demand, and the same old amount
-elsewhere in the unit keeps its demand too.
+keeps its demand wherever else recall reads it.
 
 One rule, two closed forms:
 
 ``announced-increase/old-amount``
-    ``The <label> [has|will] increase(d|s) from $A to $B``, and ``The <label> of $A
-    will increase to $B``.
+    ``The <amount> increased from $A to $B``, also ``will increase``, and ``The <amount>
+    of $A will increase to $B``.
 
 Each condition is part of the form:
 
-- ``The`` opens the sentence, and the label names an amount that one program sets for
-  all: it holds ``maximum``, ``minimum``, ``standard``, ``homeless shelter`` or the
-  short name of a utility allowance, and a word for an amount (``deduction``,
-  ``allowance``, ``allotment``, ``benefit``, ``limit`` or ``amount``).
-- No possessive, no digit and no word such as ``not``, ``never``, ``have`` or ``if``
-  stands in the label. ``Her rent increased from $500 to $600`` states facts of a
-  case.
-- Both numbers are dollar amounts, and the second one is higher.
-- The sentence ends behind the new amount, or an ``(Attachment ...)`` follows it. A
-  start, an end, a rate or a second pair behind it is not this form: the notice then
-  says more about the amounts than that one follows the other.
-- No worked example is announced in the unit before the sentence.
-- The unit says nowhere that an amount stays in use: ``until``, ``continue``,
-  ``remain`` (but ``remains at $C`` states another amount), or a ``previous``,
-  ``prior``, ``former``, ``old`` or ``current`` amount.
+- ``The`` opens the sentence, and the amount is one of a closed list that a food benefit
+  program sets for all households of one kind (``_AMOUNT_NAME``). Any other name, and any
+  word between the name and the verb, is another sentence.
+- $B is higher than $A, and the sentence ends behind $B. Only an ``(Attachment I)`` may
+  stand before or behind the full stop. A place, a date, a rate or a second pair behind
+  $B is not this form.
+- The unit holds none of the words of ``_OLD_IN_USE``, prints no month or date (but ``no
+  earlier than`` a date), and names one fiscal year at most. These are signs that some households, months or claims still get the old amount, or
+  that the unit prints its period. They only refuse, and no list of them is complete.
+- The unit announces no example or question.
 
-``old_amount_check`` refuses a module that names an amount discharged here.
+``old_amount_check`` refuses a module that states an amount discharged here.
 """
 
 from __future__ import annotations
@@ -49,30 +44,36 @@ _Span = tuple[int, int]
 _Found = tuple[str, _Span, _Span]
 
 _AMOUNT = r"\$(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)(?:\.[0-9]{2})?"
-_LABEL = r"(?P<label>[A-Za-z][A-Za-z() -]{0,120}?)"
-_END = r"(?=[ \t]*(?:\((?:Attachment|ATTACHMENT)[^)\n]{0,12}\)|\.(?![0-9])|\Z))"
-_OPENS = r"(?:\A|(?<=[.)\n•·])|(?<=[.)\n•·] ))The "
-_FROM_TO = re.compile(
-    rf"{_OPENS}{_LABEL} (?:has increased|will increase|increased|increases) from "
-    rf"(?P<old>{_AMOUNT}) to (?P<new>{_AMOUNT}){_END}"
+_WITHOUT = r"for households without an elderly or disabled member"
+_AMOUNT_NAME = (
+    r"(?:minimum benefit allotment amount|homeless shelter (?:deduction|allowance)"
+    rf"|maximum (?:excess )?shelter deduction(?: {_WITHOUT}| \({_WITHOUT}\))?"
+    r"|(?:SUA|LUA|TUA) amount"
+    r"|(?:Standard|Limited|Telephone) Utility Allowance \((?:SUA|LUA|TUA)\))"
 )
-_OF_TO = re.compile(
-    rf"{_OPENS}{_LABEL} of (?P<old>{_AMOUNT}) will increase to (?P<new>{_AMOUNT}){_END}"
+_OPENS = r"(?:\A|(?<=\n)|(?<=[.)•] ))The "
+_END = r"(?=(?: \((?:Attachment|ATTACHMENT) [IVX]+\))?(?:\.(?![0-9])|\s*\Z))"
+_INCREASE = re.compile(
+    rf"{_OPENS}{_AMOUNT_NAME} (?:(?:increased|will increase) from (?P<old>{_AMOUNT})"
+    rf"|of (?P<was>{_AMOUNT}) will increase) to (?P<new>{_AMOUNT}){_END}"
 )
-_PROGRAM_WIDE = re.compile(
-    r"\b(?:(?i:maximum|minimum|standard|homeless[ ]shelter)|SUA|LUA|TUA"
-    r"|(?:Limited|Telephone) Utility Allowance)\b"
+_OLD_IN_USE = re.compile(
+    r"\b(?i:before|prior|previous|former|old\b|lower|existing|(?<!no )earlier|ongoing|still"
+    r"|until|through|only|order|respective|longer|keep|kept|stay|remain(?!s? at \$)"
+    r"|continu|overissu|overpa|claim|retroactiv|restor|t(?:ake|ook|akes) effect"
+    r"|on or after|certified|recertif|unless|new (?:household|applica|case)"
+    r"|current (?:[a-z]+ ){0,3}(?:amount|allowance|deduction|allotment|limit|benefit"
+    r"|standard|figure"
+    r"|household|case)|temporar|in effect|ended"
+    r"|example|instance|e\.g\.|scenario|sample|illustrat|question|suppose|assum)"
 )
-_AMOUNT_WORD = re.compile(
-    r"\b(?i:deduction|allowance|allotment|benefit|limit|amount)s?\b"
+# A printed month or date. The unit then states a period, and the form does not read
+# which amount it is for. "no earlier than" a date states no period.
+_DATE = re.compile(
+    r"(?<!no earlier than )(?:January|February|March|April|May|June|July|August"
+    r"|September|October|November|December)|[0-9]/[0-9]+/[0-9]"
 )
-_EXAMPLE = re.compile(r"(?i:example|for instance|e\.g\.|scenario)")
-#: A label with one of these words does not say that the amount increased.
-_NOT_PLAIN = re.compile(r"\b(?i:not|never|ha[ds]|have|if|when)\b")
-_STAYS = re.compile(
-    r"\b(?i:until|remain(?!s?[ ]at[ ]\$)|continu|(?:previous|prior|former|old|current)[ ]"
-    r"(?:[a-z]+[ ]){0,3}(?:amount|allowance|deduction|allotment|limit|benefit))"
-)
+_FISCAL_YEAR = re.compile(r"(?:FY|[Ff]iscal [Yy]ear) (?P<year>[0-9]+)")
 
 
 def _dollars(text: str) -> float:
@@ -82,16 +83,17 @@ def _dollars(text: str) -> float:
 def old_amount_spans(text: str, *, corpus_citation_path: str) -> Iterator[_Found]:
     """The rule, the span of the old amount and the whole match of each form."""
 
-    if not corpus_citation_path.startswith(("us/", "us-")) or _STAYS.search(text):
+    if not corpus_citation_path.startswith(("us/", "us-")):
         return
-    for pattern in (_FROM_TO, _OF_TO):
-        for match in pattern.finditer(text):
-            label = match["label"]
-            if (
-                _PROGRAM_WIDE.search(label)
-                and _AMOUNT_WORD.search(label)
-                and not _NOT_PLAIN.search(label)
-                and _dollars(match["old"]) < _dollars(match["new"])
-                and not _EXAMPLE.search(text, 0, match.start())
-            ):
-                yield RULE_OLD_AMOUNT, match.span("old"), match.span()
+    found = list(_INCREASE.finditer(text))
+    if (
+        not found
+        or _OLD_IN_USE.search(text)
+        or _DATE.search(text)
+        or len({match["year"] for match in _FISCAL_YEAR.finditer(text)}) > 1
+    ):
+        return
+    for match in found:
+        old = "old" if match["old"] else "was"
+        if _dollars(match[old]) < _dollars(match["new"]):
+            yield RULE_OLD_AMOUNT, match.span(old), match.span()
