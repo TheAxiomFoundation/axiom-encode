@@ -16,10 +16,10 @@ subchapter or a section. This module names them. It reads only units under
     sign or an operator beside it is not read.
 ``hawaii-rule/subchapter``
     ``subchapter 5`` before a closing mark, ``subchapter 12 of chapter 17-663``, and the
-    heading ``SUBCHAPTER 4`` with its title in capitals on a later line.
+    heading ``SUBCHAPTER 4`` with its title on a later line. The whole title line is in capitals.
 ``hawaii-rule/reserved-range``
     ``§§17-648-8 to 17-648-11 (Reserved)``: two sections of one chapter, the second one
-    higher.
+    higher. The numbers of the first section leave recall by another rule.
 """
 
 from __future__ import annotations
@@ -54,18 +54,18 @@ _PAGE_HEAD = re.compile(
     r"\s*§17-(?P<own>[0-9.]+)-[0-9]+(?:\.[0-9]+)?\s{1,6}"
     r"(?P<chapter>[0-9.]+)-(?P<page>[0-9]+)(?=\s|\Z)"
 )
-_CHAPTER = r"17-\s{0,3}[1-9][0-9]{2,3}(?:\.[0-9]+)?(?![\w-])"
+_CHAPTER = r"17-[ ]?[1-9][0-9]{2,3}(?:\.[0-9]+)?(?![\w-])"
 _CHAPTERS = re.compile(
     rf"\b(?i:chapters?)\s{{1,3}}{_CHAPTER}(?:(?:,|,?\s{{1,3}}(?:and|or))\s{{1,3}}{_CHAPTER})*"
 )
-_ONE_CHAPTER = re.compile(r"(?P<title>17)-\s{0,3}(?P<chapter>[0-9]+(?:\.[0-9]+)?)")
+_ONE_CHAPTER = re.compile(r"(?P<title>17)-[ ]?(?P<chapter>[0-9]+(?:\.[0-9]+)?)")
 _SUBCHAPTER = re.compile(
-    r"\bsubchapter\s{1,3}(?P<number>[1-9][0-9]?)(?=[.,;)](?![0-9])|\s{1,3}of\s{1,3}chapter\s{1,3}17-)"
-    r"|\bSUBCHAPTER[ ](?P<heading>[1-9][0-9]?)(?=[ ]?\n\s{0,3}[A-Z]{3})"
+    r"\bsubchapter\s{1,3}(?P<number>[0-9][0-9]?)(?=[.,;)](?![0-9])|\s{1,3}of\s{1,3}chapter\s{1,3}17-)"
+    r"|\bSUBCHAPTER[ ](?P<heading>[0-9][0-9]?)(?=[ ]?\n\s{0,3}[A-Z]{3}[^a-z\n]*(?:\n|\Z))"
 )
 _RESERVED = re.compile(
-    r"§§\s?17-(?P<one>[0-9]+(?:\.[0-9])?)-(?P<first>[0-9]+)\s{1,3}to\s{1,3}"
-    r"(?P<title>17)-(?P<chapter>[0-9]+(?:\.[0-9])?)-(?P<last>[0-9]+)\s{1,3}\(Reserved\)"
+    r"§§\s?17-(?P<one>[0-9]+(?:\.[0-9])?)-(?P<first>[0-9]{1,4})\s{1,3}to\s{1,3}"
+    r"(?P<title>17)-(?P<chapter>[0-9]+(?:\.[0-9])?)-(?P<last>[0-9]{1,4})\s{1,3}\(Reserved\)"
 )
 
 
@@ -102,5 +102,5 @@ def hawaii_rule_spans(text: str, *, corpus_citation_path: str) -> Iterator[_Foun
         if match["one"] == match["chapter"] and int(match["first"]) < int(
             match["last"]
         ):
-            for group in ("one", "first", "title", "chapter", "last"):
+            for group in ("title", "chapter", "last"):
                 yield RULE_RESERVED_RANGE, match.span(group), match.span()

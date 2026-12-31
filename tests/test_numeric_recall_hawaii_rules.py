@@ -73,6 +73,7 @@ REFERENCES = [
     (forms.RULE_SUBCHAPTER, "See the rules of subchapter 12; ask.", BLOCK),
     (forms.RULE_SUBCHAPTER, "See subchapter 12 of chapter 17-963 and ask.", BLOCK),
     (forms.RULE_SUBCHAPTER, "It ends.\n\nSUBCHAPTER 4\n\nSPECIAL RULES", BLOCK),
+    (forms.RULE_SUBCHAPTER, "SUBCHAPTER 14 \nSPECIAL RULES\nThe home asks.", BLOCK),
     (forms.RULE_RESERVED_RANGE, "§§17-948-8 to 17-948-11 (Reserved).", BLOCK),
     (forms.RULE_RESERVED_RANGE, "§§ 17-984.1-8 to 17-984.1-11 (Reserved).", BLOCK),
 ]
@@ -95,6 +96,9 @@ def test_a_reference_leaves_recall(rule, source, citation, monkeypatch):
         ("§17-963-87 964-54 It asks.", PAGE, [54, 964]),
         ("§17-963-87 963-55 It asks.", PAGE, [55, 963]),
         (HEAD, BLOCK, [54, 963]),
+        (f"{HEAD} It asks.", PAGE + "/x", [54, 963]),
+        (f"{HEAD} It asks.", f"{RULES}/a/963/page-54", [54, 963]),
+        ("§18-963-87 963-54 It asks.", PAGE, [54, 963]),
         ("§17-984-39 984-26 It asks.", POINT, [26, 984]),
         # The pair of the head at another place.
         ("It asks for 963-54 of them.", PAGE, [54, 963]),
@@ -120,6 +124,11 @@ def test_a_reference_leaves_recall(rule, source, citation, monkeypatch):
         ("In chapter 17-947/12 it asks.", BLOCK, [12, 17, 947]),
         ("In the superchapter 17-947 it asks.", BLOCK, [17, 947]),
         ("In chapter 17-947 a month is paid.", BLOCK, [17, 947]),
+        ("It is in chapter 17-0947, it asks.", BLOCK, [17, 947]),
+        ("The limit is in chapter 17-\n947 of them ask.", BLOCK, [947]),
+        ("The limit is in chapter 17-  947 of them.", BLOCK, [947]),
+        ("It is in chapter\n\n\n\n17-947, it asks.", BLOCK, [17, 947]),
+        ("It is in chapter17-947, it asks.", BLOCK, [947]),
         # A value beside a reference.
         ("Under chapter 17-947 allow 30 days.", BLOCK, [30]),
         ("See subchapter 5, 10 days after the notice.", BLOCK, [10]),
@@ -135,6 +144,16 @@ def test_a_reference_leaves_recall(rule, source, citation, monkeypatch):
         ("SUBCHAPTER 4 members ask.", BLOCK, [4]),
         ("SUBCHAPTER 4\n\nmembers ask.", BLOCK, [4]),
         ("SUBCHAPTER 4\n\n30 days", BLOCK, [4, 30]),
+        ("SUBCHAPTER 4\nUP TO DATE", BLOCK, [4]),
+        ("SUBCHAPTER 4 DAYS AFTER THE NOTICE", BLOCK, [4]),
+        ("SUBCHAPTER 30\nDAYS after the notice", BLOCK, [30]),
+        ("SUBCHAPTER 4\n\n\n\n\nSPECIAL RULES", BLOCK, [4]),
+        ("SUBCHAPTER 150\nSPECIAL RULES", BLOCK, [150]),
+        ("SUBCHAPTER\n4\nSPECIAL RULES", BLOCK, [4]),
+        ("Subchapter 4\nSPECIAL RULES", BLOCK, [4]),
+        ("See subchapter 150, and ask.", BLOCK, [150]),
+        ("See Subchapter 5, and ask.", BLOCK, [5]),
+        ("See subchapter 5: ask.", BLOCK, [5]),
         ("SUBCHAPTER 4\n\nTHe members ask.", BLOCK, [4]),
         ("See subchapter 3,500 of them.", BLOCK, [3500]),
         ("See subchapter 3;5 of them.", BLOCK, [3]),
@@ -143,6 +162,9 @@ def test_a_reference_leaves_recall(rule, source, citation, monkeypatch):
         ("§§17-948-8 to 17-949-11 (Reserved).", BLOCK, [11, 17, 949]),
         ("§§17-948-8 to 17-948-8 (Reserved).", BLOCK, [8, 17, 948]),
         ("§§17-948-18 to 17-948-11 (Reserved).", BLOCK, [11, 17, 948]),
+        ("§17-948-8 to 17-948-11 (Reserved).", BLOCK, [11, 17, 948]),
+        ("§§17-948-8 to 18-948-11 (Reserved).", BLOCK, [11, 18, 948]),
+        ("§§17-948-8 and 17-948-11 (Reserved).", BLOCK, [11, 17, 948]),
         # The same digits as a reference and as a value.
         (f"{HEAD} It pays 963 dollars in 54 days.", PAGE, [54, 963]),
         ("See chapter 17-947. It pays $947 at 17 years.", BLOCK, [17, 947]),
@@ -151,6 +173,17 @@ def test_a_reference_leaves_recall(rule, source, citation, monkeypatch):
 )
 def test_a_value_keeps_its_demand(source, citation, kept):
     assert _demanded(source, citation) == kept
+
+
+def test_a_section_without_a_short_number_is_not_this_form():
+    long = "9" * 5000
+    for text in (
+        f"§§17-948-{long} to 17-948-11 (Reserved).",
+        f"§§17-948-8 to 17-948-{long} (Reserved).",
+        "§§17-948- to 17-948-11 (Reserved).",
+        "§§17-948-8 to 17-948- (Reserved).",
+    ):
+        assert not list(forms.hawaii_rule_spans(text, corpus_citation_path=BLOCK))
 
 
 def test_a_chapter_without_the_second_number_is_not_this_form():
