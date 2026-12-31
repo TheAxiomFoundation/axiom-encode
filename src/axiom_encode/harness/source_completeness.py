@@ -54423,26 +54423,29 @@ def _exception_witnesses_for_branch(
             )
             and (
                 witness.calendar_attainment_age is not None
-                or any(
-                    _source_exception_selector_is_relevant(
-                        condition_text,
-                        name,
-                        supporting_texts=tuple(
-                            excerpt
-                            for _citation_path, excerpt in _rule_source_excerpts(
-                                principal_rules[witness.rule_name]
-                            )
-                        ),
-                    )
-                    for name in (
-                        witness.selector_name,
-                        plain_name(
+                or _source_exception_selector_is_relevant(
+                    condition_text,
+                    witness.selector_name,
+                    supporting_texts=tuple(
+                        excerpt
+                        for _citation_path, excerpt in _rule_source_excerpts(
+                            principal_rules[witness.rule_name]
+                        )
+                    ),
+                )
+                or (
+                    (
+                        name := plain_name(
                             _normalized_selector_name(witness.selector_name),
                             condition_text,
                             source_text,
                             branch.start,
-                        ),
+                        )
                     )
+                    != _normalized_selector_name(witness.selector_name)
+                    and witness.active_value
+                    == _source_exception_selector_active_value(condition_text, name)
+                    and _source_exception_selector_is_relevant(condition_text, name)
                 )
                 or _source_qualified_cardinality_evidence(
                     branch,

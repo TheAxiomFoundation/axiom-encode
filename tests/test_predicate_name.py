@@ -9,10 +9,10 @@ STATEMENT = "Accept the client's written statement unless questionable."
 NAME = "client_statement_questionable"
 
 
-def _finding(law, name, output):
+def _finding(law, name, output, formula=None):
     """The pair finding of a rule that reads ``name`` beside another fact."""
 
-    formula = f"not {name}" if " unless " in law else name
+    formula = formula or (f"not {name}" if " unless " in law else name)
     cases = [
         (
             "2021",
@@ -24,16 +24,16 @@ def _finding(law, name, output):
     return pair_finding(law, {output: f"applied and {formula}"}, cases)
 
 
-def _plain(law, name=NAME, cue=None):
-    """``name`` in the plain form for the last condition of ``law``."""
+def _read(law, name=NAME, cue="unless questionable"):
+    """Whether the condition of ``law`` reads ``name`` as the questionable statement."""
 
-    cue = cue or next(word for word in ("unless ", "when ", "if ") if word in law)
     start = law.index(cue)
-    return plain_name(name, law[start:], law, start)
+    plain = plain_name(name, law[start:], law, start)
+    assert plain in {name, "questionable"}
+    return plain == "questionable"
 
 
-def _read(law, name=NAME, **changes):
-    return _plain(law, name, **changes) == "questionable"
+RESTORED = "Aid may be restored if {}."
 
 
 @pytest.mark.parametrize(
@@ -52,71 +52,116 @@ def _read(law, name=NAME, **changes):
             "statement_accepted",
         ),
         (
-            "Aid may be restored if household circumstances change.",
+            RESTORED.format("household circumstances change"),
             "household_circumstances_have_changed",
+            "aid_restored",
+        ),
+        (
+            RESTORED.format("a penalty is imposed"),
+            "penalty_has_been_imposed",
             "aid_restored",
         ),
     ],
 )
 def test_the_present_rules_read_the_plain_name(law, name, output, monkeypatch):
     assert _finding(law, name, output) is None
+    if " unless " in law:
+        assert _finding(law, name, output, name) is not None
     monkeypatch.setattr(
         "axiom_encode.harness.predicate_name.plain_name", lambda name, *_: name
     )
     assert _finding(law, name, output) is not None
 
 
+@pytest.mark.parametrize("owner", ["absent parent", "client with missing income"])
+def test_a_negative_word_of_the_owner_does_not_turn_the_pair(owner):
+    law = f"Accept the {owner}'s statement unless questionable."
+    name = f"{owner.replace(' ', '_')}_statement_questionable"
+    for formula in (name, f"not {name}"):
+        assert _finding(law, name, "statement_accepted", formula) is not None
+
+
 @pytest.mark.parametrize(
-    ("law", "name", "output"),
+    ("law", "name"),
     [
         # Another subject than the statement.
-        (STATEMENT, "client_written_income_questionable", "statement_accepted"),
+        (STATEMENT, "client_written_income_questionable"),
         (
             "The client's statement is accepted for food loss unless questionable.",
             "client_food_loss_questionable",
-            "food_loss_accepted",
+        ),
+        (
+            "Accept a statement from the client's employer unless questionable.",
+            "client_employer_questionable",
         ),
         # The condition names its own subject.
         (
             "The stepparent of a child may receive aid if rent is late.",
             "child_parent_rent_is_late",
-            "stepparent_may_receive_aid",
+        ),
+        # The fact turns the one who acts into the one who is acted on.
+        (
+            "Aid is payable if the client has paid the rent.",
+            "client_has_been_paid",
+        ),
+        (
+            RESTORED.format("the parents support the child"),
+            "parents_have_been_supported",
+        ),
+        (
+            RESTORED.format("the parents of the child are married"),
+            "child_parents_have_married_friend",
         ),
     ],
 )
-def test_a_name_with_another_subject_is_refused(law, name, output):
-    assert _finding(law, name, output) is not None
+def test_another_fact_is_refused(law, name):
+    assert _finding(law, name, "statement_accepted") is not None
 
 
 @pytest.mark.parametrize(
-    ("name", "plain"),
+    ("condition", "name", "plain"),
     [
-        ("circumstances_have_changed", "circumstances_changed"),
-        ("circumstances_have_been_changed", "circumstances_changed"),
-        ("rules_were_met", "rules_met"),
-        ("rule_been_met", "rule_met"),
-        ("have_changed", "have_changed"),
-        ("clients_have_income", "clients_have_income"),
-        ("clients_have_needed_aid", "clients_needed_aid"),
-        ("clients_have_reduction", "clients_have_reduction"),
-        ("where_they_were", "where_they_were"),
+        ("if rules change", "rules_have_changed", "rules_changed"),
+        ("if rules changed", "rules_have_changed", "rules_changed"),
+        ("if they need aid", "clients_have_needed_aid", "clients_needed_aid"),
+        ("if the rent is paid", "rent_has_been_paid", "rent_has_paid"),
+        ("if rents are paid", "rents_have_been_paid", "rents_paid"),
+        ("if rents were paid", "rents_were_paid", "rents_paid"),
+        *(
+            (f"if the rent {be} PAID late", "rent_been_paid_late", "rent_paid_late")
+            for be in ("is", "are", "was", "were", "be", "been", "being")
+        ),
+        # The verb of the condition has another voice, or is another verb.
+        ("if they paid rent", "rent_has_been_paid", None),
+        ("if they paid rent", "rents_have_been_paid", None),
+        ("if they paid rent", "rents_were_paid", None),
+        ("if the rent is late paid", "rents_were_paid", None),
+        ("if they are married", "they_have_married", None),
+        ("if the basis paid", "rents_were_paid", None),
+        ("if rules stay", "rules_have_changed", None),
+        ("if rules interchange", "rules_have_changed", None),
+        ("if rules changes", "rules_have_changed", None),
+        ("if rent is prepaid", "rents_were_paid", None),
+        ("if of", "rents_have_ed", None),
+        ("if rules change", "rules_changed", None),
+        ("if rules have", "rules_have", None),
+        ("if rules change", "have_changed", None),
     ],
 )
-def test_a_helping_verb_leaves_the_name(name, plain):
-    assert plain_name(name, "if so many of them do", "", None) == plain
-    assert plain_name(name, "if so", "", None) == plain
+def test_a_helping_verb_leaves_the_name(condition, name, plain):
+    assert plain_name(name, condition, "", None) == (plain or name)
 
 
 @pytest.mark.parametrize(
     "name",
     [
-        "statement_questionable",
         "written_statement_is_questionable",
         "client_written_statement_questionable",
         "client_statements_are_questionable",
+        "clients_statement_questionable",
     ],
 )
-def test_the_name_holds_the_subject_and_the_condition(name):
+def test_the_name_holds_the_statement_and_the_condition(name):
     assert _read(STATEMENT, name)
 
 
@@ -124,19 +169,22 @@ def test_the_name_holds_the_subject_and_the_condition(name):
     "name",
     [
         "questionable",
+        "statement_questionable",
         "questionable_statement",
         "client_questionable",
         "statement_client_questionable",
         "landlord_statement_questionable",
+        "client_landlord_statement_questionable",
         "client_statement_income_questionable",
         "client_statement_of_income_questionable",
         "client_statement_not_questionable",
+        "client_statement_questionable_late",
         "client_statement_questioned",
         "clientss_statement_questionable",
     ],
 )
 def test_another_name_stays_as_it_is(name):
-    assert _plain(STATEMENT, name) == name
+    assert plain_name(name, "unless questionable.", STATEMENT, 0) == name
 
 
 @pytest.mark.parametrize(
@@ -146,14 +194,11 @@ def test_another_name_stays_as_it_is(name):
         "unless questionable;",
         "unless questionable, when the income is low.",
         "unless questionable, if the income is low.",
-        "when questionable.",
-        "if questionable.",
         "Unless\nquestionable.",
     ],
 )
 def test_the_condition_is_one_word(condition):
-    law = f"Accept the client's statement {condition}"
-    assert _read(law, cue=condition)
+    assert _read(f"Accept the client's statement {condition}", cue=condition)
 
 
 @pytest.mark.parametrize(
@@ -163,28 +208,22 @@ def test_the_condition_is_one_word(condition):
         "unless questionable or late.",
         "unless questionable, and the income is low.",
         "unless questionable: late.",
-        "where questionable.",
+        "if questionable.",
         "unless late.",
     ],
 )
-def test_a_longer_condition_is_not_read(condition):
-    law = f"Accept the client's statement {condition}"
-    assert not _read(law, cue=condition)
+def test_another_condition_is_not_read(condition):
+    assert not _read(f"Accept the client's statement {condition}", cue=condition)
 
 
 @pytest.mark.parametrize(
     "clause",
     [
         "Accept client's statement",
-        "Accept a client's statement,",
-        "Accept an old client's statement",
-        "Accept any client\u2019s statement",
-        "accept each client's statement",
-        "Accept every client's statement",
-        "Accept all clients' statements",
-        "Accept client's two three four five statement",
-        "Accept client\u2019s statement",
-        "Accept the client's statement\nof the\nrent,",
+        "Accept client\u2019s statement,",
+        "Accept clients' statements",
+        "accept a b c d client's e f g h statement",
+        "Accept a b c client statement",
         "Accept the client's statement as proof",
         "The client's statement is accepted",
         "A client's statement is considered acceptable",
@@ -196,30 +235,29 @@ def test_a_longer_condition_is_not_read(condition):
         "It is so! Accept the client's statement",
         "Do so: accept the client's statement",
         "Proof\n\nAccept the client's statement",
+        "Accept the client's statement\nof the\nrent,",
         *(
             f"Accept the client's statement {word} the rent,"
-            for word in ("that of", "of", "on", "about", "for", "from", "by", "in")
-        ),
-        *(
-            f"Accept the client's statement {word} the rent,"
-            for word in ("as proof of", "to", "with", "showing")
+            for word in ("declaring", "stating", "that", "of", "on", "about")
         ),
     ],
 )
-def test_the_subject_stands_in_a_closed_form(clause):
+def test_the_statement_stands_in_a_closed_form(clause):
     assert _read(f"{clause} unless questionable.")
 
 
 @pytest.mark.parametrize(
     "clause",
     [
-        "Accept client's two three four five six statement",
+        "Accept a b c d e client's statement",
+        "Accept client's a b c d e statement",
+        "Accept the client's employer's statement",
+        "Accept the client's letter",
         "Accept the client's statement of the rent",
         "Accept the client's statement next to the rent,",
+        "Accept the client's statement in place of a receipt,",
         "Accept the client's statement of rent. 5,",
         "Accept the client's statement as proof of rent",
-        "Accept the client's statement of rent; note it,",
-        "Accept the client's statement of rent: note it,",
         "Staff accept the client's statement",
         "Reject the client's statement",
         "Do not accept the client's statement",
@@ -233,52 +271,62 @@ def test_the_subject_stands_in_a_closed_form(clause):
             f"Accept the client's statement of rent {word} pay it,"
             for word in ("and", "or", "but", "if", "when", "unless", "except")
         ),
+        *(
+            f"Accept a letter {word} client statement"
+            for word in ("from", "by", "of", "on", "about", "for", "in", "at", "to")
+        ),
+        *(
+            f"Accept a letter {word} client statement"
+            for word in ("with", "without", "against", "under")
+        ),
         "Proof\nAccept the client's statement",
     ],
 )
-def test_another_clause_gives_no_subject(clause):
-    assert not _read(f"{clause} unless questionable.", cue="unless questionable")
+def test_another_clause_gives_no_statement(clause):
+    assert not _read(f"{clause} unless questionable.")
 
 
 @pytest.mark.parametrize(
-    "states",
+    "about",
     [
-        "declaring that their",
-        "stating that the",
-        "that his",
-        "of",
-        "on her",
-        "about a",
-        "of an",
+        "declaring that their income",
+        "stating that the income",
+        "that his income",
+        "of income",
+        "on her income",
+        "about resources",
+        "of the assets",
+        "of expenses",
     ],
 )
-def test_a_further_word_can_be_what_the_subject_states(states):
-    law = f"Accept the statement {states} income of a sponsor is low, unless questionable."
-    assert _read(law, "income_statement_questionable")
+def test_a_further_word_can_be_what_the_statement_is_about(about):
+    law = f"Accept the statement {about} of a sponsor, unless questionable."
+    thing = about.split()[-1].removesuffix("s")
+    assert _read(law, f"{thing}_statement_questionable")
     assert not _read(law, "sponsor_statement_questionable")
-    # What it states isn't the subject.
-    assert not _read(law, "statement_income_questionable")
+    # What it is about isn't the statement.
+    assert not _read(law, f"statement_{thing}_questionable")
 
 
-def test_the_owner_of_what_is_stated_is_no_further_word():
-    law = "Accept the statement of the {} income, unless questionable."
-    assert _read(law.format("new"), "new_statement_questionable")
-    for owner in ("sponsor's", "sponsor\u2019s", "sponsors'"):
-        assert not _read(law.format(owner), "sponsor_statement_questionable")
-    law = "Accept the statement in the income table, unless questionable."
+def test_a_person_in_the_statement_is_no_further_word():
+    law = "Accept the client's statement that their employer pays, unless questionable."
+    assert not _read(law, "employer_statement_questionable")
+    law = "Accept the statement of incomes, unless questionable."
+    assert _read(law, "income_statement_questionable")
+    law = "Accept the statement of incomeless clients, unless questionable."
     assert not _read(law, "income_statement_questionable")
 
 
 def test_the_clause_holds_the_cue_once():
+    cue = "unless questionable"
     law = f"{STATEMENT} {STATEMENT}"
-    for start in (law.index("unless"), law.rindex("unless")):
-        assert plain_name(NAME, "unless questionable.", law, start) == "questionable"
+    for start in (law.index(cue), law.rindex(cue)):
+        assert plain_name(NAME, f"{cue}.", law, start) == "questionable"
     for start in (None, -1, len(law)):
-        assert plain_name(NAME, "unless questionable.", law, start) == NAME
-    twice = "Accept the client's statement unless questionable, if questionable, unless questionable."
-    assert not _read(twice, cue="unless questionable.")
-    assert plain_name(NAME, "unless questionable.", STATEMENT, 0) == "questionable"
+        assert plain_name(NAME, f"{cue}.", law, start) == NAME
+    twice = f"Accept the client's statement {cue}, or income {cue}."
+    assert plain_name(NAME, f"{cue}.", twice, 0) == NAME
+    assert plain_name(NAME, f"{cue}.", STATEMENT, 0) == "questionable"
     law = f"Do so. {STATEMENT}"
-    assert plain_name(NAME, "unless questionable.", law, 0) == NAME
-    start = law.index("Accept")
-    assert plain_name(NAME, "unless questionable.", law, start) == "questionable"
+    assert plain_name(NAME, f"{cue}.", law, 0) == NAME
+    assert plain_name(NAME, f"{cue}.", law, law.index("Accept")) == "questionable"
