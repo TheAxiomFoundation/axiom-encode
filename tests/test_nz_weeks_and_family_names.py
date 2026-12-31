@@ -572,6 +572,8 @@ NAMES = [
     "A person's Family Scheme Income is their income for the year.",
     "The family tax credit is worked out before the income test.",
     "Both family tax credits stop at that income.",
+    "The family scheme activity determines eligibility for the credit.",
+    "Family Scheme Activities count towards the income test.",
 ]
 PERSON = "The person is eligible for the credit."
 HOUSEHOLD = "The household is eligible for the credit."
@@ -603,10 +605,12 @@ def test_a_rule_about_a_unit_reads_the_name_as_before(text):
         "The family scheme pays each household a benefit.",
         "A family is eligible if the family scheme income is low.",
         "A household is eligible if the family tax credit was paid.",
+        "A family is eligible if the family scheme activity ends.",
         "The family income test applies.",
-        # Neither of the two names.
+        # None of the three names.
         "The family scheme entitlement determines eligibility for the credit.",
         "The family tax income is reduced by the credit.",
+        "The family activity determines eligibility for the credit.",
     ],
 )
 def test_a_real_unit_beside_or_without_the_name_still_counts(text):
