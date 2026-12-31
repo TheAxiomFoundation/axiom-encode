@@ -202,6 +202,12 @@ def test_a_result_word_can_say_that_the_act_is_allowed_or_due(result):
     assert _reads(law, result=result)
 
 
+def test_another_act_with_the_same_start_is_not_the_act():
+    law = "The staff of a hearing may {} aid if space is limited."
+    assert _reads(law.format("restrict"), result="aid_restricted")
+    assert not _reads(law.format("restrict"), result="aid_restored")
+
+
 def test_two_acts_close_the_route():
     law = "The aid that staff may restore at a hearing {} if space is limited."
     assert _reads(law.format("then"), result="aid_restored")
