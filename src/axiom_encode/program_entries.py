@@ -2,12 +2,11 @@
 
 ``axiom-encode programs amounts`` lists the numbers that a program's answers read, and
 says which of them began before the first day that is asked. Nothing in the files says
-whether such a number still holds. An entry says it, for one version of one rule and one
-program, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec checkout. One
-line is one entry::
+whether such a number still holds. An entry says it, for one version of one rule from one
+day to another, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec checkout.
+It serves every program that answers for exactly these days. One line is one entry::
 
-    {"program": "us/relief",
-     "period": "2027-01",
+    {"asked_from": "2027-01-01",
      "asked_until": "2027-12-31",
      "rule": "us:statutes/26/9#age_limit",
      "sha256": "...",
@@ -19,7 +18,7 @@ line is one entry::
                   "answers": {"Which words of the law ...?": "Subsection (a) ..."}},
                  {...}]}
 
-**The hash binds whole things:** the four fields above it, the bytes of the rule's file,
+**The hash binds whole things:** the three fields above it, the bytes of the rule's file,
 the path and the text of the stored section that the file's head names, and the rule and
 its version as they stand in the compiled program, with the definition of the unit. If
 any of them changes, the entry is void and the number is read again. So an update of the
@@ -43,7 +42,10 @@ companies. ``join`` makes an entry only where they agree, and prints for the per
 number and what both said.
 
 **What an entry can't say.** Whether the law was changed after its text was stored,
-whether the words fit the number, or whether the readers did what they say.
+whether the words fit the number, or whether the readers did what they say. An entry says
+that a number of a law holds from one day to another. What a State does differently,
+through a waiver or a rate of its own, isn't its subject. That belongs in the program's
+request.
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import date
@@ -76,7 +78,7 @@ from axiom_encode.program_amounts import (
     program_outputs,
     versions_missing,
 )
-from axiom_encode.program_assemble import _program_day
+from axiom_encode.program_assemble import _load_inputs, _program_day, load_slot_map
 from axiom_encode.program_compiled import (
     RELATION,
     Number,
@@ -85,7 +87,7 @@ from axiom_encode.program_compiled import (
     Version,
     compile_program,
 )
-from axiom_encode.program_year_join import _is_module_target
+from axiom_encode.program_year_join import _is_module_target, imported_files
 from axiom_encode.program_years import Years, load_years
 from axiom_encode.source_hash import RuleSpecScanError, _scan_rulespec_module_source
 
@@ -94,6 +96,8 @@ CODE = "code"
 UNTIL = "until"
 READINGS = ("fixed", UNTIL, CODE)
 NONE = "none"
+#: Why a rule can't have an entry that has the versions of another one.
+REPLACED = "another rule sets it, so its address doesn't say which law states it"
 #: What each reader answers, each question with a sentence of its own.
 QUESTIONS = (
     "Which words of the law print this amount, and in which unit?",
@@ -104,7 +108,7 @@ QUESTIONS = (
     "Until when does the law's own text let it apply?",
 )
 #: What an entry is bound to, and what the readers say.
-_BOUND = ("program", "period", "asked_until", "rule", "sha256")
+_BOUND = ("asked_from", "asked_until", "rule", "sha256")
 _ENTRY = (*_BOUND, "reading", "last_day", "readers")
 _READER = ("model", "read_at", "words", "adjusts", "answers")
 #: What a reader fills in, beside what the script says.
@@ -135,8 +139,7 @@ class NoEntryPossible(ValueError):
 
 @dataclass(frozen=True)
 class Entry:
-    program: str
-    period: str
+    asked_from: str
     asked_until: str
     rule: str
     sha256: str
@@ -324,11 +327,10 @@ def _written(program: Program, one: Reached) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Asked:
-    """A compiled program, its name and period in its file, and its last day."""
+    """A compiled program, and the first and the last day that it answers for."""
 
     program: Program
-    name: str
-    period: str
+    first: str
     until: str
 
 
@@ -344,8 +346,8 @@ def bound(asked: Asked, one: Reached, stored: Stored) -> dict[str, str]:
     """What an entry for this version is bound to. The hash has whole things in it."""
 
     program, item = asked.program, one.item
-    about = {"program": asked.name, "period": asked.period}
-    about |= {"asked_until": asked.until, "rule": str(one.rule)}
+    about = {"asked_from": asked.first, "asked_until": asked.until}
+    about |= {"rule": str(one.rule)}
     law = hashlib.sha256(stored.file).hexdigest(), stored.section, stored.text
     version = one.version.begins, _written(program, one)
     whole = [about, law, version, program.rule(item), _units(program, one)]
@@ -358,6 +360,8 @@ class Sources:
 
     root: Path
     law: Law
+    #: The rules that another rule ``sets``, if the program's files are known.
+    replaced: Collection[str] = ()
 
     @cached_property
     def years(self) -> Years:
@@ -366,6 +370,8 @@ class Sources:
     def stored(self, one: Reached) -> Stored:
         if one.rule is None:
             raise NoEntryPossible("it's a rule of the program file, without an address")
+        if one.rule in self.replaced:
+            raise NoEntryPossible(REPLACED)
         target, begins = one.rule.partition("#")[0], one.version.begins or ""
         for series in self.years.series:
             for year in (item for item in series.periods if target in item.modules):
@@ -495,14 +501,17 @@ def _parser() -> argparse.ArgumentParser:
             ("--engine", "the axiom-rules-engine program"),
         ):
             one.add_argument(name, type=Path, required=True, help=means)
-        one.add_argument(
+        which = one.add_mutually_exclusive_group(required=True)
+        which.add_argument(
             "--program",
             nargs=2,
             action="append",
-            required=True,
             metavar=("FILE", "LAST_DAY"),
             help="a program file, and the last day that the program answers for",
         )
+        if command != "check":
+            means = "the request of a program that is refused for older numbers alone"
+            which.add_argument("--slot-map", type=Path, help=means)
         one.add_argument(
             "--corpus-release-public-key",
             help="check the pinned release with this key instead of a signing broker",
@@ -545,10 +554,57 @@ def stored_law(options: argparse.Namespace) -> Law:
     return law
 
 
+class Read(NamedTuple):
+    """A program, the numbers that its answers read, and the versions that it lacks."""
+
+    asked: Asked
+    found: list[Reached]
+    lacks: list[tuple[str, str, str]]
+    sources: Sources
+
+
+def _requested(options: argparse.Namespace, sources: Sources) -> Read:
+    """What ``programs assemble`` makes of a request, and the numbers it refuses.
+
+    A refused program stays in memory, so nobody finds its file and takes it for a good
+    one.
+    """
+
+    # Both import this module.
+    from axiom_encode.program_build import Means, assembled
+    from axiom_encode.program_older_amounts import OLDER, Papers
+
+    slot_map = load_slot_map(options.slot_map)
+    tools = Tools(options.composer.absolute(), options.engine.absolute())
+    means = Means(tools, load_entries(options.root), sources.law)
+    inputs = _load_inputs(options.root, slot_map)
+    assembly, program = assembled(options.root, slot_map, inputs, means)
+    others = [one for one in assembly.refusals if one.op != OLDER]
+    if program is None or others:
+        said = "; ".join(f"{one.op} {one.slot}: {one.reason}" for one in others)
+        raise EntriesError(f"the request is refused for something else: {said}")
+    files = imported_files(assembly.report["scope"], options.root)
+    papers, outputs = Papers(files, sources.years), assembly.spec["outputs"]
+    days = assembly.report["from"], assembly.report["until"]
+    return Read(
+        Asked(program, *days),
+        [one for name in outputs for one in papers.in_question(program, name, days)],
+        versions_missing(program, outputs, *days),
+        replace(sources, replaced=papers.replaced),
+    )
+
+
+def _one_program(options: argparse.Namespace, sources: Sources) -> Read:
+    if options.slot_map is not None:
+        return _requested(options, sources)
+    _require(len(options.program) == 1, f"{options.command} takes one program")
+    return _compiled(options, *options.program[0], sources)
+
+
 def _compiled(
-    options: argparse.Namespace, file: str, until: str
-) -> tuple[Asked, list[Reached], list[tuple[str, str, str]]]:
-    """A program from the first day of its period: its numbers, and what it lacks."""
+    options: argparse.Namespace, file: str, until: str, sources: Sources
+) -> Read:
+    """A program from the first day of its period."""
 
     outputs = program_outputs(path := Path(file))
     spec = yaml.safe_load(path.read_bytes())
@@ -568,10 +624,11 @@ def _compiled(
         program_days(program, outputs) in (None, days),
         f"{path} has answers for other days than {first} to {until}",
     )
-    return (
-        Asked(program, name, period, until),
+    return Read(
+        Asked(program, *days),
         numbers_reached(program, outputs, *days),
         versions_missing(program, outputs, *days),
+        sources,
     )
 
 
@@ -606,7 +663,7 @@ def _still_open(
 
 
 def _propose(options: argparse.Namespace, sources: Sources) -> int:
-    asked, found, lacks = _compiled(options, *options.program[0])
+    asked, found, lacks, sources = _one_program(options, sources)
     needed, impossible = to_cover(asked, found, sources)
     to_read = _still_open(asked, needed, options)
     texts = {line["about"]["text"]: stored.text for line, _, stored in to_read}
@@ -661,7 +718,7 @@ def _show(entry: Entry, about: Mapping[str, Any]) -> None:
     """For the person who approves it. ``repr`` leaves no sign that isn't printed."""
 
     print(f"{entry.rule!r}, since {about['began_on']}")
-    print(f"  for {entry.program!r}, {entry.period} until {entry.asked_until}")
+    print(f"  for programs from {entry.asked_from} to {entry.asked_until}")
     print(f"  numbers: {about['numbers']!r}, unit: {about['unit']!r}")
     print(f"  both say: {entry.reading} {entry.last_day}")
     for reader in entry.readers:
@@ -674,7 +731,7 @@ def _show(entry: Entry, about: Mapping[str, Any]) -> None:
 def _join(options: argparse.Namespace, sources: Sources) -> int:
     """All but the readers' own words is worked out again."""
 
-    asked, found, _ = _compiled(options, *options.program[0])
+    asked, found, _, sources = _one_program(options, sources)
     read, entries, differ = [_readings(path) for path in options.readings], [], []
     needed, _ = to_cover(asked, found, sources)
     for line, one, stored in _still_open(asked, needed, options):
@@ -697,7 +754,7 @@ def _check(options: argparse.Namespace, sources: Sources) -> int:
     entries, void = load_entries(options.root), []
     needed: dict[tuple[str, ...], list[tuple[Reached, Stored]]] = {}
     for file, until in options.program if entries else ():
-        asked, found, _ = _compiled(options, file, until)
+        asked, found, *_ = _compiled(options, file, until, sources)
         for key, needs in to_cover(asked, found, sources)[0].items():
             needed.setdefault(key, []).append(needs)
     for key, entry in entries.items():
@@ -705,7 +762,7 @@ def _check(options: argparse.Namespace, sources: Sources) -> int:
         if not whys:
             whys = ["no named program needs it, as program, file and law are now"]
         if why := next(filter(None, whys), None):
-            what = f"{entry.rule!r} for {entry.program!r} until {entry.asked_until!r}"
+            what = f"{entry.rule!r} from {entry.asked_from} to {entry.asked_until}"
             void.append(f"void, line {entry.line}: {what}: {why}")
     print(f"entries {len(entries)}")
     for line in void:
@@ -725,7 +782,6 @@ def run_entries(argv: Iterable[str], law: Law | None = None) -> int:
         sources = Sources(options.root, stored_law(options) if law is None else law)
         if options.command == "check":
             return _check(options, sources)
-        _require(len(options.program) == 1, f"{options.command} takes one program")
         _require(not options.out.exists(), f"{options.out} is there already")
         run = _propose if options.command == "propose" else _join
         return run(options, sources)

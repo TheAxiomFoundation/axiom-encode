@@ -81,7 +81,7 @@ def ask(program, tmp_path: Path, real_program_tools, real_assembled_composer):
             timeout=HANG_TIMEOUT_SECONDS,
         )
 
-    def answer(output: str, facts: dict, lists: dict[str, tuple[str, ...]]) -> str:
+    def answer(output: str, facts: dict, lists: dict, next_door: dict | None = None):
         if not artifact.exists():
             assembly = _assemble(program, composer, engine)
             assert assembly.refusals == []
@@ -111,10 +111,11 @@ def ask(program, tmp_path: Path, real_program_tools, real_assembled_composer):
         relations = [
             {
                 "name": f"{MANUAL}/{file}#{LIST}",
-                "tuple": [who, "home"],
+                "tuple": [who, home],
                 "interval": MONTH,
             }
-            for file, people in lists.items()
+            for home, given in (("home", lists), ("next door", next_door or {}))
+            for file, people in given.items()
             for who in people
         ]
         query = {
@@ -169,7 +170,32 @@ def test_a_composer_that_drops_last_days_writes_no_program(
     )
 
 
-def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
+def test_last_years_amount_is_refused_by_its_page(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    """The real two build the program, and what they built says what an output reads."""
+
+    old = {"effective_from": "2025-01-01", "effective_to": "2026-12-31"}
+    old |= {"formula": "2200"}
+    part = _rule("part", None, "Money", "0", kind="parameter", unit="USD")
+    program.file(
+        "root",
+        _until_december(_yes("lives", "1 == 1")),
+        _until_december(_usd("help", "if 1 == 1: part else: asked")),
+        part | {"versions": [old]},
+    )
+    program.map(outputs=("lives", "help"))
+    engine = real_program_tools.program_engine
+    [refusal] = _assemble(program, real_assembled_composer, engine).refusals
+    assert (refusal.op, refusal.slot) == ("amount", "help")
+    assert refusal.reason == (
+        f"reads 2200 (the whole value) of {MANUAL}/root#part until 2026-12-31, a number "
+        "since 2025-01-01: no entry"
+    )
+
+
+@pytest.fixture
+def sizes(program: Program, ask):
     """One file says who takes part; the other adds up the pay on a list of its own."""
 
     part = _yes("takes_part", "not barred", entity="Person")
@@ -188,15 +214,42 @@ def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
         "part#input.barred": {"ann": False, "bo": True, "cy": False},
         "root#input.pay": {"ann": "100", "bo": "20", "cy": "3"},
     }
-    everybody = ("ann", "bo", "cy")
-    for order in (everybody, ("cy", "bo", "ann"), ("bo", "cy", "ann")):
-        assert ask("out", given, {"part": everybody, "root": order}) == "103"
-    for part_of_them in (everybody[:2], ()):
-        for lists in (
-            {"part": everybody, "root": part_of_them},
-            {"part": part_of_them, "root": everybody},
-        ):
-            assert ask("out", given, lists).startswith("stopped: ")
+
+    def answer(part: str, root: str, next_door: tuple[str, str] = ("", "")) -> str:
+        lists = {"part": tuple(part.split()), "root": tuple(root.split())}
+        others = dict(zip(lists, map(str.split, next_door), strict=True))
+        return ask("out", given, lists, others)
+
+    return answer
+
+
+def test_a_person_is_the_same_on_the_lists_of_two_files(sizes) -> None:
+    # Everybody but bo: 100 + 3.
+    for order in ("ann bo cy", "cy bo ann", "bo cy ann"):
+        assert sizes("ann bo cy", order) == "103"
+        # Dan and eve live next door, and their home has another run.
+        assert sizes("ann bo cy", order, ("dan eve", "eve dan")) == "103"
+
+
+def test_two_lists_have_to_hold_the_same_people(sizes) -> None:
+    same = "state_the_same_people_in_every_relation_of_member_of_home"
+    for part, root in (("ann bo", "ann bo cy"), ("ann bo", "ann cy"), ("ann", "bo")):
+        assert same in sizes(part, root)
+        assert same in sizes(root, part)
+        # What the lists of another home say doesn't count.
+        assert same in sizes(part, root, ("dan", "dan"))
+    assert sizes("ann bo", "").startswith("stopped: ")
+    assert sizes("", "ann bo").startswith("stopped: ")
+
+
+def test_a_person_of_two_homes_stops_the_run(sizes) -> None:
+    # Each of the two relations counts, also if the other one has nobody twice.
+    alone = (
+        "this_program_answers_one_household_in_each_run"
+        "_so_ask_the_other_one_in_member_of_home_by_itself_with_its_own_answers"
+    )
+    for next_door in (("bo", "bo"), ("bo dan", "dan"), ("", "cy")):
+        assert alone in sizes("ann bo cy", "ann bo cy", next_door)
 
 
 HOME = f"{MANUAL}/root#{LIST}"
@@ -314,16 +367,16 @@ def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
 
 @pytest.mark.usefixtures("with_filters")
 def test_what_a_table_is_indexed_by_can_be_answered(program: Program, ask) -> None:
-    """Only the filter reads the age. The engine takes an answer because of the table."""
+    """Only the filter reads the fact. The engine takes an answer because of the table."""
 
-    table = {"name": "limits", "kind": "parameter", "indexed_by": "age"}
+    table = {"name": "limits", "kind": "parameter", "indexed_by": "adult"}
     table["versions"] = [{"effective_from": "2026-01-01", "values": {1: 5, 2: 7}}]
     count = _until_december(_usd("out", "len(grown) * 10"))
-    program.file("root", RELATION, table, _filter("grown", "age >= 18"), count)
+    program.file("root", RELATION, table, _filter("grown", "adult"), count)
     program.map()
-    write_facts(program.root, {"age": ("Person", "number")}, program.lists())
-    ages = {"root#input.age": {"ann": "20", "bo": "7", "cy": "18"}}
-    assert ask("out", ages, {"root": ("ann", "bo", "cy")}) == "20"
+    write_facts(program.root, {"adult": ("Person", "yes or no")}, program.lists())
+    given = {"root#input.adult": {"ann": True, "bo": False, "cy": True}}
+    assert ask("out", given, {"root": ("ann", "bo", "cy")}) == "20"
 
 
 class _Plain(yaml.SafeDumper):
@@ -345,7 +398,8 @@ rules:
 - {name: again, kind: parameter, dtype: *money, unit: *usd,
    versions: [{effective_from: *day, formula: *five}]}
 - {name: out, kind: derived, entity: Household, dtype: *money, period: Month,
-   unit: *usd, versions: [{effective_from: *day, formula: "again + more[2]"}]}
+   unit: *usd, versions: [{effective_from: *day, effective_to: '2026-12-31',
+   formula: "again + more[2]"}]}
 """
 
 
@@ -389,7 +443,7 @@ rules:
   dtype: Rate
   source: CRA BC428 2025 Part A column 1 line 5 gives the rate as 5.06%
   versions:
-  - effective_from: '2025-01-01'
+  - effective_from: '2026-01-01'
     formula: 0.0506
 - {name: five, kind: parameter, dtype: Rate,
    versions: [{effective_from: '2026-01-01', formula: 5.0}]}
@@ -421,7 +475,7 @@ def test_an_open_version_is_read_alike(
 ) -> None:
     """This engine drops the first day of each of these, but not that of ``cap``."""
 
-    double = _rule("double", None, "Money", "cap * 2", kind="parameter", unit="USD")
+    double = _rule("double", None, "Money", "cap + cap", kind="parameter", unit="USD")
     grown = _yes("grown", "adult", entity="Person")
     pay = _usd("pay", "sum(member_of_home.counted_pay)")
     out = _usd("out", "if count_where(member_of_home, grown) > 0: double else: pay")

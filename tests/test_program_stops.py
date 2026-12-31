@@ -15,6 +15,8 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from axiom_encode import program_entries as entries
+from axiom_encode.program_amounts import numbers_reached, versions_missing
 from axiom_encode.program_stops import Answer, People, program_entries
 from tests import program_stand_in
 from tests.process_limits import HANG_TIMEOUT_SECONDS
@@ -85,14 +87,20 @@ def test_every_answer_that_counts_people_has_a_stop(program: Program) -> None:
         [
             "person_is_stated",
             "stated_in_member_of_home",
+            "stated_in_member_of_home_by_person",
+            "stated_in_member_of_home_once",
             STOP,
             "member_of_home_is_stated",
+            "this_program_answers_one_household_in_each_run"
+            "_so_ask_the_other_one_in_member_of_home_by_itself_with_its_own_answers",
+            "member_of_home_is_of_one_run",
             *spec["outputs"],
         ]
     )
     for name, rule in FORMS.items():
         formula = entries[f"answer_{name}"]["formula"]
         assert "member_of_home_is_stated == 1" in formula
+        assert "member_of_home_is_of_one_run == 1" in formula
         for key in ("entity", "dtype", "period"):
             assert entries[f"answer_{name}"][key] == rule[key]
     assert entries["answer_help"]["unit"] == "USD"
@@ -492,6 +500,39 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
     ]
 
 
+def _everyones_lists(program: Program) -> None:
+    """An output behind a list of everybody in two relations, and one of some people."""
+
+    strikers = _of("striker_of_home", "Person", "Household")
+    pay = (
+        "sum(striker_of_home.counted_pay) if kin and len(member_of_home) > 1 else asked"
+    )
+    out = _usd("out", pay)
+    program.file("kin", RELATION, _yes("kin", "len(member_of_home) > 1"))
+    program.file("root", RELATION, strikers, out, imports=("kin",))
+    program.map()
+
+
+def test_the_scripts_own_rules_need_no_entry(program: Program) -> None:
+    _everyones_lists(program)
+    assert program.check() == []
+    file = program.root / PROGRAM_FILE
+    spec, built = (
+        yaml.safe_load(file.read_bytes()),
+        program_stand_in.stand_in(program.root, file),
+    )
+    names = {entry["name"] for entry in spec["transformations"]}
+    assert len([name for name in names if name.endswith("_is_stated")]) == 3
+    assert any(name.endswith("_is_one_list") for name in names)
+    days = "2026-01-01", "2026-12-31"
+    found = numbers_reached(built, spec["outputs"], *days)
+    assert names & {one.item[1] for one in found if one.version.numbers}
+    asked = entries.Asked(built, *days)
+    sources = entries.Sources(program.root, {}.__getitem__)
+    assert entries.to_cover(asked, found, sources) == ({}, [])
+    assert versions_missing(built, spec["outputs"], *days) == []
+
+
 def test_the_checks_of_a_list_that_may_be_empty_have_the_programs_days() -> None:
     strikers = People("strikers", "Household", ("x:one#relation.a",), "nobody_strikes")
     about = ("out", "x:one#out", "Household", "Judgment", "Month", None, "yes")
@@ -507,6 +548,8 @@ def test_the_checks_of_a_list_that_may_be_empty_have_the_programs_days() -> None
         "strikers_has_somebody": program,
         "strikers_has_nobody": program,
         "strikers_is_stated": program,
+        "stated_in_strikers_once": program,
+        "strikers_is_of_one_run": program,
         "answer_out": ("2026-01-01", "2026-09-01"),
     }
 
@@ -518,12 +561,31 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
     entries = {entry["name"]: entry for entry in program_entries([answer])}
     assert entries["stated_in_people_1"]["source_relation"] == "x:one#relation.a"
     assert entries["stated_in_people_2"]["source_relation"] == "x:two#relation.b"
+    # Whoever is in the first relation is asked whether the second one has them too.
+    both = entries["stated_in_people_1_and_2"]
+    assert both["source_relation"] == "x:one#relation.a"
+    assert both["predicate"] == "stated_in_people_2"
+    # And everybody is asked, for each relation, on how many lists they are.
+    theirs = entries["stated_in_people_2_by_person"]
+    assert (theirs["entity"], theirs["current_slot"], theirs["related_slot"]) == (
+        *("Person", 0, 1),
+    )
+    assert entries["stated_in_people_2_once"]["entity"] == "Person"
+    assert entries["people_is_of_one_run"]["formula"] == (
+        "if count_where(stated_in_people_1, stated_in_people_1_once) "
+        "== len(stated_in_people_1) "
+        "and count_where(stated_in_people_2, stated_in_people_2_once) "
+        "== len(stated_in_people_2): 1 else: this_program_answers_one_tax_unit_in_each_run"
+        "_so_ask_the_other_one_in_people_by_itself_with_its_own_answers"
+    )
     assert entries["people_is_one_list"]["formula"] == (
-        "if len(stated_in_people_1) == len(stated_in_people_2): 1 "
+        "if len(stated_in_people_1) == len(stated_in_people_2) "
+        "and len(stated_in_people_1) == len(stated_in_people_1_and_2): 1 "
         "else: state_the_same_people_in_every_relation_of_people"
     )
     assert entries["answer_out"]["formula"] == (
-        "people_is_stated == 1 and people_is_one_list == 1 and out"
+        "people_is_stated == 1 and people_is_of_one_run == 1 "
+        "and people_is_one_list == 1 and out"
     )
     stop = "state_the_people_of_this_tax_unit_also_if_there_are_no_children"
     days = {
@@ -533,15 +595,21 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
     }
     # A list has no days in the engine. The question who is on it has the program's.
     lists = [one for one in entries.values() if one["pattern"] == "derived_relation"]
-    assert [one["predicate"] for one in lists] == ["person_is_stated"] * 2
+    asked = [one["predicate"] for one in lists]
+    assert asked == ["person_is_stated"] * 4 + ["stated_in_people_2"]
     assert not any("effective_to" in one for one in lists)
     # Each rule has two days, so that no engine reads it at any time.
     year, never = ("2026-01-01", "2026-12-31"), ("9999-12-31", "9999-12-31")
     assert days == {
         "person_is_stated": year,
         "people_is_stated": year,
+        "stated_in_people_1_once": year,
+        "stated_in_people_2_once": year,
+        "people_is_of_one_run": year,
         "people_is_one_list": year,
         "answer_out": ("2026-01-01", "2026-01-01"),
         stop: never,
+        "this_program_answers_one_tax_unit_in_each_run"
+        "_so_ask_the_other_one_in_people_by_itself_with_its_own_answers": never,
         "state_the_same_people_in_every_relation_of_people": never,
     }
