@@ -1411,6 +1411,12 @@ def test_the_other_end_must_be_the_one_of_the_page(change, options):
     assert PAIR in _window_checks(formula, cases=cases, **options)
 
 
+def test_an_end_that_is_also_the_amount_is_refused():
+    clause = WINDOW_CLAUSE.replace("$200", "$150")
+    cases = (*WINDOW_CASES[:2], (150, 150), (150.01, 0))
+    assert PAIR in _window_checks(clause=clause, cases=cases, upper=150)
+
+
 def test_a_computed_amount_takes_no_second_end():
     """Above the range the page can pay more, and this rule pays nothing."""
 
