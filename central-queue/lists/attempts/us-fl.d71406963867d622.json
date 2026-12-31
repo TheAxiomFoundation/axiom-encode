@@ -1,0 +1,2476 @@
+{
+ "jurisdiction": "us-fl",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-06-16T02:33:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-cic-rap/page-42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-18",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-26",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-28",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-33",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-34",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-35",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-36",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-37",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-38",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-39",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-41",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-42",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-43",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-44",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-45",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-46",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-47",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-48",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-49",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-50",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-51",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-52",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-53",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-54",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-55",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-56",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-57",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-58",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-59",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-60",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-61",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-62",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-63",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-64",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:33:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-65",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-66",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-68",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-69",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-70",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-71",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-76",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-77",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-78",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1400-technical-requirements-fs-tca/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:33:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-cic-rap/page-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:07:34Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-cic-rap/page-22",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:07:00Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-cic-rap/page-5",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:48:55Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-cic-rap/page-6",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:33:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-cic-rap/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-18",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-23",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-24",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:33:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-25",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-26",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-27",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-28",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-29",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:33:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-30",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-31",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-32",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-34",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-35",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-37",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-38",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-39",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-40",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T02:26:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-fs-tca/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:52:08Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-13",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:53:12Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-16",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:16:38Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-21",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:56:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-26",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:28:26Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-31",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:57:03Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-54",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:57:23Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-57",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:52:30Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-6",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:27:45Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-61",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:27:27Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1600-assets-mfam-mssi/page-7",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:00:19Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1800-income-cic-rap/page-23",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:59:01Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1800-income-cic-rap/page-9",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:01:53Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1800-income-fs-tca/page-28",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:48:36Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1800-income-fs-tca/page-41",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:48:47Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1800-income-fs-tca/page-49",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:46:38Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1800-income-fs-tca/page-51",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:34:10Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/1800-income-fs-tca/page-8",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-06-27T09:09:04Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/200-general-program-information/page-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-15T02:46:34Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/200-general-program-information/page-19",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q204-t1-ssi-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T14:44:57Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/200-general-program-information/page-19",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q248-t1-ssi-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-24T18:00:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/200-general-program-information/page-19",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q661-t1-medicaid-us-fl-page1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T19:13:11Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-10",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q763-num-snap-r1227-b03-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-30T08:33:21Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-14",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q844-snap-us-fl-m1224-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T08:31:53Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-15",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q844-snap-us-fl-m1224-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T08:36:03Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-16",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q844-snap-us-fl-m1224-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:33:49Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-18",
+   "encoder_version": "0.2.2579",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q763-num-snap-r1227-b03-r2579",
+    "bulk.q764-num-snap-r1227-b03-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-30T08:43:31Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-19",
+   "encoder_version": "0.2.2584",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q844-snap-us-fl-m1224-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:38:03Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-20",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:34:47Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-22",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q763-num-snap-r1227-b03-r2579",
+    "bulk.q764-num-snap-r1227-b03-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:51:22Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-24",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:33:51Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-35",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:59:58Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-36",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:12:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-37",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:31:42Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-38",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:31:22Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-39",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:09:11Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-42",
+   "encoder_version": "0.2.2584",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:03:47Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-43",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:15:30Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-44",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:53:08Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-49",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:19:03Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-51",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:31:45Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-52",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:54:20Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-56",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:56:30Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-57",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:34:16Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-59",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-30T14:46:07Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2200-standard-filing-unit/page-59",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q864-medicaid-us-mixed-s1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-11T19:29:36Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-25",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q182-t1-tanf-st-man-b06-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T08:15:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-25",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q561-t1-tanf-st-man-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-06-26T10:56:25Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-27",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-26T10:56:25Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-28",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-26T21:38:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-29",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-26T21:38:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-30",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T17:41:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-34",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q180-t1-tanf-st-man-b04-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:39:42Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-34",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q559-t1-tanf-st-man-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:00:45Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-40",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:02:09Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2400-budgeting-income/page-49",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-06-16T03:19:37Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T04:46:26Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T04:57:39Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-16T05:23:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-24T17:55:44Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-19",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q660-mixed-start-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-30T07:24:45Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-19",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q840-mixed-start-n1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-06-26T21:38:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-26T21:38:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:05:27Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-24",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:08:26Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-33",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-11T00:46:09Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-36",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q169-t1-tanf-st-man-b03-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-22T07:25:21Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-36",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q558-t1-tanf-st-man-b03-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-24T17:57:34Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-37",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q660-mixed-start-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:15:50Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-41",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:21:37Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-42",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:13:10Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-46",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-11T18:20:36Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-47",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q181-t1-tanf-st-man-b05-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:22:20Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-48",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T17:58:09Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-49",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q660-mixed-start-n1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:14:08Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-50",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:17:00Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-51",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:17:07Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-56",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-06-27T09:09:04Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-58",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:20:25Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-61",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:21:34Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-62",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:20:52Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-68",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:22:57Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-69",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:25:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-70",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:27:54Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-74",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q860-num-mc-r1227-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:03:19Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-78",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q573-t1s-tanf-st-man-r0-t1-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-06-16T04:15:43Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:30:55Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-87",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:34:51Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-89",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-06-16T05:13:47Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-24T12:09:55Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-90",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q639-t1-tanf-st-man-b16-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:27:04Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-92",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:37:03Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3000-data-exchange/page-10",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q764-num-snap-r1227-b03-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:36:06Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3000-data-exchange/page-6",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q764-num-snap-r1227-b03-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:38:24Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-10",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q764-num-snap-r1227-b03-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:41:15Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-12",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:41:47Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-15",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:42:39Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-16",
+   "encoder_version": "0.2.2579",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q765-num-snap-r1227-b04-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:45:47Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-17",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:03:02Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-18",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T18:03:15Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-21",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:29:42Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-31",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:33:40Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-32",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:29:54Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-38",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:26:03Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-40",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q860-num-mc-r1227-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:28:14Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-42",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q860-num-mc-r1227-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:06:34Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:46:42Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3200-benefit-issuance/page-9",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:51:05Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3400-notices-and-forms/page-4",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:48:12Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3400-notices-and-forms/page-5",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:48:51Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3400-notices-and-forms/page-6",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q765-num-snap-r1227-b04-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:31:22Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3600-benefit-recovery-access-integrity/page-41",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:35:35Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3600-benefit-recovery-access-integrity/page-45",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:31:29Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/3600-benefit-recovery-access-integrity/page-52",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T01:54:01Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-13",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q803-free-snap-2583-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T17:56:50Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-19",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T18:00:09Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-20",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T18:00:07Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-22",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q963-cash-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:37:19Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-28",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:01:43Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-30",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:36:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-36",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:03:04Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-38",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:26:09Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-41",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:37:29Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-44",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:38:54Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/400-administrative-policy/page-51",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:13:06Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-11",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:21:44Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-12",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T20:45:40Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-14",
+   "encoder_version": "0.2.2579",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q765-num-snap-r1227-b04-r2579"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:14:53Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-15",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:15:57Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-16",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:16:57Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-17",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:18:37Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-18",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T08:02:19Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-19",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:20:59Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-20",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:35:00Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-21",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:23:57Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-22",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:38:45Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-23",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T06:57:36Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-25",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q909-snap-more2-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:22:31Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-26",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:08:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-3",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:09:24Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-4",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:10:49Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-5",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:10:39Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-7",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-28T07:52:03Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-8",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q757-w8b-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-25T06:12:29Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-9",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q696-snap-us-fl-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:48:05Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-16",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:43:39Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-17",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:41:33Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-21",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:42:23Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-23",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:46:31Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-24",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T12:47:43Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-29",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q935-medicaid-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-30T12:03:46Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-30",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q859-num-mc-r1227-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-29T01:25:17Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-4",
+   "encoder_version": "0.2.2583",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q774-free-snap-1228-b01-r2583"
+   ]
+  },
+  {
+   "at": "2026-12-30T08:27:28Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/800-ongoing-case-processing/page-5",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q843-snap-us-fl-m1224-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-07-10T16:35:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/appendix-a-1-food-assistance-income-eligibility-standards-and-deductions/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-27T09:09:04Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/appendix-a-12-state-funded-programs-eligibility-standards/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-25T07:38:29Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/appendix-a-22-1-guidelines-for-reviewing-income-trusts/page-2",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q706-medicaid-us-mixed-s1224-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-06-26T21:38:13Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/appendix-a-5-temporary-cash-assistance-income-standards/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T04:22:01Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/appendix-a-7-family-related-medicaid-income-limit-chart/page-1",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q02-medicaid-us-fl-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-22T04:01:18Z",
+   "citation": "us-fl/manual/dcf/ess-program-policy-manual/appendix-a-7-family-related-medicaid-income-limit-chart/page-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q549-t1z-mc-man3000-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-fl/regulation/fac/65a-1/205/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-fl/regulation/fac/65a-1/400/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-fl/regulation/fac/65a-1/703/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:34:50Z",
+   "citation": "us-fl/regulation/fac/65a-1/703/block-2",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q626-t1r-mc-refill-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-03T17:11:52Z",
+   "citation": "us-fl/regulation/fac/65a-1/706/block-1",
+   "encoder_version": "0.2.2409",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q54-r1-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-fl/regulation/fac/65a-1/711/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-fl/regulation/fac/65a-1/7141/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-fl/regulation/fac/65a-1/803/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-fl/regulation/fac/65a-1/900/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-07-24T15:54:21Z",
+   "citation": "us-fl/statute/constitution/article-vii/section-5/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T15:54:21Z",
+   "citation": "us-fl/statute/session-laws/2026/chapter-137/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T15:54:21Z",
+   "citation": "us-fl/statute/title-xiv/chapter-220/section-220-02/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T15:54:21Z",
+   "citation": "us-fl/statute/title-xiv/chapter-220/section-220-03/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

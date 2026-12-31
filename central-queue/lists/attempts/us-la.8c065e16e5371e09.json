@@ -1,0 +1,368 @@
+{
+ "jurisdiction": "us-la",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/form/individual-income-tax/2026/it-540es-instructions/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T09:29:39Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1020-snap-whose-resources-are-considered-398825--edition-2026-10/b-1021-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q921-inlami-snap-2584-b05-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T09:38:26Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1020-snap-whose-resources-are-considered-398825--edition-2026-10/b-1021-pr",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q923-inlami-snap-2584-b06-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T09:37:30Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-1060-snap-verification-of-resources-398817--edition-2026-10/document-1",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q923-inlami-snap-2584-b06-r2584"
+   ]
+  },
+  {
+   "at": "2026-06-27T07:00:58Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-640-fitap-income-limits-398921",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:43:36Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-640-snap-income-limits-399187--edition-2026-10/procedures",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q907-inlami-snap-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:48:40Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-640-snap-income-limits-399187--edition-2026-10/separate-household-status",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q907-inlami-snap-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:42:11Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-651-1-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q907-inlami-snap-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:47:25Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-651-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q907-inlami-snap-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:49:27Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-652-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q907-inlami-snap-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:55:44Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-653-3-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q907-inlami-snap-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:59:15Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-653-3-pr",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q908-inlami-snap-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T05:03:02Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-1-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q908-inlami-snap-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T05:05:30Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-2-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q908-inlami-snap-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T05:07:25Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-3-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q908-inlami-snap-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T05:11:33Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-4-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q908-inlami-snap-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T05:14:14Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-654-5-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q908-inlami-snap-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T08:39:23Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-655-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q917-inlami-snap-2584-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T08:42:01Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-655-pr",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q917-inlami-snap-2584-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T08:43:56Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-656-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q917-inlami-snap-2584-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T08:44:16Z",
+   "citation": "us-la/manual/dcfs/economic-independence/b-650-snap-deductions-398997--edition-2026-10/b-657-po",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q917-inlami-snap-2584-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:1675",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:293",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:294",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:295",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.23",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.26",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:297.8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:32",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:44.1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T23:49:53Z",
+   "citation": "us-la/statute/47:44.2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

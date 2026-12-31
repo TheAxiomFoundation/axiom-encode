@@ -1,0 +1,5180 @@
+{
+ "jurisdiction": "us-az",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/form/individual-income-tax/2026/140es-booklet/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-24T15:25:33Z",
+   "citation": "us-az/manual/des/archived-policy/2026-03-23-whats-changed/document-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q654-t1-snap-az-r1215-man-nodate-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-15T05:18:03Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-12",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q214-t1-ccdf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T15:49:10Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-12",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q256-t1-ccdf-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-15T05:20:51Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-13",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q214-t1-ccdf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T15:50:45Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-13",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q256-t1-ccdf-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-15T05:18:47Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-3",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q214-t1-ccdf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T15:49:57Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q256-t1-ccdf-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-15T05:22:57Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-8",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q214-t1-ccdf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T15:52:41Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q256-t1-ccdf-st-man-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-15T05:20:01Z",
+   "citation": "us-az/manual/des/ccap/how-to-apply/block-9",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q214-t1-ccdf-st-man-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-06-25T16:27:16Z",
+   "citation": "us-az/manual/des/ccap/income-chart-ffy2026/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T17:23:20Z",
+   "citation": "us-az/manual/des/ccap/reimbursement-rates/page-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:15:49Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:35:51Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:23:55Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q359-t1-snap-az-r1215-b02-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:14:05Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q375-t1-snap-az-r1215-b02-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:18:04Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q435-t1-snap-az-r1215-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:41:22Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q450-t1-snap-az-r1215-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:37:43Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q491-t1-snap-az-r1215-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T15:23:36Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q582-t1-snap-az-r1215-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:36:20Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:17:03Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:24:49Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-4",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:40:42Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-5",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:25:31Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:20:18Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:39:01Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-6",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:27:04Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-6",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q359-t1-snap-az-r1215-b02-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:17:26Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-6",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q375-t1-snap-az-r1215-b02-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:37:18Z",
+   "citation": "us-az/manual/des/faa3/arizona-residency/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:14:40Z",
+   "citation": "us-az/manual/des/faa3/na-qualified-noncitizens/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:17:03Z",
+   "citation": "us-az/manual/des/faa3/na-qualified-noncitizens/block-3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:33:41Z",
+   "citation": "us-az/manual/des/faa3/na-qualified-noncitizens/block-3",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:22:37Z",
+   "citation": "us-az/manual/des/faa3/na-qualified-noncitizens/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:38:09Z",
+   "citation": "us-az/manual/des/faa3/na-qualified-noncitizens/block-4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:29:26Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-10",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:54:44Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-15",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:21:22Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:40:41Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:56:30Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-20",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:43:06Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-4",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:49:49Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-5",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:50:56Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-6",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:52:39Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-7",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q431-t1-snap-az-r1215-faa3-n2472-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:23:30Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-8",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:42:55Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-8",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:27:44Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-9",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:47:18Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-9",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:26:26Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-9",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q359-t1-snap-az-r1215-b02-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:16:01Z",
+   "citation": "us-az/manual/des/faa3/residents-of-institutions-for-na/block-9",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q375-t1-snap-az-r1215-b02-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:11:56Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:30:18Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:10:47Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-3",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:25:31Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-3",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:13:18Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:31:55Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:21:36Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q359-t1-snap-az-r1215-b02-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:11:40Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q375-t1-snap-az-r1215-b02-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:35:47Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:14:42Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:33:36Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-6",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:37:19Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:16:32Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:35:20Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:23:20Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q359-t1-snap-az-r1215-b02-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:13:27Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q375-t1-snap-az-r1215-b02-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:16:11Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q435-t1-snap-az-r1215-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:36:53Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q450-t1-snap-az-r1215-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:35:25Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q491-t1-snap-az-r1215-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T15:22:11Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q582-t1-snap-az-r1215-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:39:02Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-7",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:17:55Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:36:41Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-8",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:24:42Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-8",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q359-t1-snap-az-r1215-b02-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:39:06Z",
+   "citation": "us-az/manual/des/faa4/income-eligibility-requirements/block-8",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:12:34Z",
+   "citation": "us-az/manual/des/faa4/na-resources/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:32:28Z",
+   "citation": "us-az/manual/des/faa4/na-resources/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:39:43Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-10",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:41:54Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-12",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:46:22Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-13",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:51:54Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-14",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:53:27Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-15",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:57:00Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-16",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:58:17Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-17",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:25:05Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-2",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:28:43Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-3",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:30:32Z",
+   "citation": "us-az/manual/des/faa5/ca-benefit-determination/block-9",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-exempt-age-18-not-referred/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-exempt-age/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-exempt-ca-gd/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-exempt-cuban-or-haitian-entrants/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-exempt-tribal-new/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-exempt-working-in-unsubsidized-emp/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-mandatory-referrals",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:16Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-program-preliminary-orientation-jppo/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:17Z",
+   "citation": "us-az/manual/des/faa5/ca-jobs-work-program-requirements/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-az/manual/des/faa5/ca-payment-standard-a1-2fa2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:19:34Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-3",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:45:26Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-3",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q400-t1-snap-az-r1215-outputs-incl-cited-b12-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:21:57Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-4",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T18:47:47Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-4",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-19T15:56:09Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-4",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T04:03:07Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-5",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-cash-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:44:55Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-5",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:11:05Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-6",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:49:20Z",
+   "citation": "us-az/manual/des/faa5/dependent-care-expense/block-6",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:42:34Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:15:28Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-1",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q238-snap-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:10:01Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q278-snap-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T12:32:15Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-1",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q420-snap-st-man-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:25:48Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-2",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:47:47Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q332-t1-snap-az-incl-cited-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:48:31Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q337-t1-snap-az-incl-cited-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:31:11Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-2",
+   "encoder_version": "0.2.2478",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q429-t1-snap-az-r1215-outputs-incl-cited-b07-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-19T01:00:32Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-3",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:56:23Z",
+   "citation": "us-az/manual/des/faa5/disqualified-na-participant-s-effect-on-the-na/block-3",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:27:40Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-2",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T18:49:05Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-2",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:48:55Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-2",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:58:17Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:51:25Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:38:46Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-retry-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:33:38Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-3",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q398-t1-snap-az-r1215-outputs-incl-cited-b10-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:38:46Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-retry-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:17:48Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-4",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q395-t1-snap-az-r1215-outputs-incl-cited-b07-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:38:46Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-retry-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:08:58Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-5",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q393-t1-snap-az-r1215-outputs-incl-cited-b05-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:30:28Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-6",
+   "encoder_version": "0.2.2384",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:54:27Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-6",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:50:50Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-6",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q333-t1-snap-az-reviewno-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main-empty"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:12:11Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-7",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:48:42Z",
+   "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-7",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:32:44Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-2",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:38:42Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-2",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q399-t1-snap-az-r1215-outputs-incl-cited-b11-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:32:07Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-2",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q429-t1-snap-az-r1215-outputs-incl-cited-b07-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:07:03Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-2",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q442-t1-snap-az-r1215-outputs-incl-cited-b07-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:22:40Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q487-t1-snap-az-r1215-outputs-incl-cited-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:56:44Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-2",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q576-t1-snap-az-r1215-outputs-incl-cited-b07-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:43:31Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-3",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:44:56Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-3",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T01:01:32Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:55:18Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:10:15Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q357-t1-snap-az-need-r2446-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:08:20Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q373-t1-snap-az-need-r2446-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:07:00Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q433-t1-snap-az-need-r2446-b01-r2478"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:28:54Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q447-t1-snap-az-need-r2446-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:29:26Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q489-t1-snap-az-need-r2446-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T15:18:04Z",
+   "citation": "us-az/manual/des/faa5/na-child-support-expense/block-4",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q580-t1-snap-az-need-r2446-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:48:20Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-10",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T18:56:57Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-10",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:45:03Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-10",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:13:26Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-11",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:48:54Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-11",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T01:01:54Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-11",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:55:48Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-11",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:44:07Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-2",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:16:27Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-2",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q238-snap-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:10:23Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q278-snap-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T12:33:09Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-2",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q420-snap-st-man-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:34:41Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-3",
+   "encoder_version": "0.2.2384",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:37:04Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-4",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T18:51:00Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-4",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:52:24Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-4",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:38:46Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-retry-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:25:18Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-5",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q446-t1-snap-az-r1215-outputs-defects-incl-cited-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:39:06Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-6",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:43:46Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-7",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T18:55:05Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-7",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-19T16:14:54Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-7",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:53:17Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-7",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T01:00:50Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-7",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:53:47Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-7",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:11:13Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-7",
+   "encoder_version": "0.2.2469",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q357-t1-snap-az-need-r2446-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:46:22Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-8",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:04:01Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-8",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q372-t1-snap-az-r1215-outputs-incl-cited-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T15:27:22Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-8",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q428-t1-snap-az-r1215-outputs-incl-cited-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:38:46Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-retry-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:28:35Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-9",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q397-t1-snap-az-r1215-outputs-incl-cited-b09-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T16:14:11Z",
+   "citation": "us-az/manual/des/faa5/na-eligibility-and-benefit-determination/block-9",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q506-t1-snap-az-r1215-outputs-azin-incl-cited-b02-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-27T20:59:18Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q732-edition-az-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-27T20:59:40Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-2",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q732-edition-az-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-29T03:28:03Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-2",
+   "encoder_version": "0.2.2583",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q783-edition-az-snap-b01-r2583"
+   ]
+  },
+  {
+   "at": "2026-12-29T02:45:08Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-3",
+   "encoder_version": "0.2.2583",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q780-free-fed-2583-b01-r2583"
+   ]
+  },
+  {
+   "at": "2026-12-29T02:46:52Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-4",
+   "encoder_version": "0.2.2583",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q780-free-fed-2583-b01-r2583"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:00:08Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-5",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q732-edition-az-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-29T02:49:05Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-6",
+   "encoder_version": "0.2.2583",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q780-free-fed-2583-b01-r2583"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:01:18Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction--edition-2026-10/block-8",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q732-edition-az-snap-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:59:43Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-10",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:51:15Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-10",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-15T07:53:47Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-15T07:53:47Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:02:42Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q161-t1-snap-az-st-man-b01-r2426",
+    "bulk.q172-t1-snap-az-st-man-r1-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:50:58Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q333-t1-snap-az-reviewno-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:05:49Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q618-az13-note-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T14:46:09Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-13",
+   "encoder_version": "0.2.2523",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q644-az13-note-b01-r2523",
+    "bulk.q649-az13-note3-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:23:17Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-14",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T04:02:05Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-14",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:55:08Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-14",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q333-t1-snap-az-reviewno-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:52:59Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-15",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:28:05Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-15",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q471-t1r-snap-refill-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:52:56Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:04:13Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q392-t1-snap-az-r1215-outputs-incl-cited-b04-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T16:08:18Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q505-t1-snap-az-r1215-outputs-azin-incl-cited-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:49:31Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-3",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:48:43Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-3",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:12:31Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-4",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T01:57:43Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-4",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q159-t1-snap-az-st-man-b01-r2426",
+    "bulk.q172-t1-snap-az-st-man-r1-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:12:31Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T01:55:21Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-5",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q158-t1-snap-az-st-man-b01-r2426",
+    "bulk.q172-t1-snap-az-st-man-r1-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:54:18Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:54:31Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-14T15:14:29Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:57:13Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:58:10Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q343-t1-snap-az-st-man-r2445-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-27T20:03:59Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q728-rep-snap-r1227-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-15T07:53:47Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T19:56:59Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-8",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:12:31Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T01:59:54Z",
+   "citation": "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-9",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q160-t1-snap-az-st-man-b01-r2426",
+    "bulk.q172-t1-snap-az-st-man-r1-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-az/manual/des/faa5/na-transitional-benefit-assistance-tba",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T03:45:13Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-1",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q893-parity-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-09T18:49:47Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-14T23:12:31Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T01:55:07Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-12",
+   "encoder_version": "0.2.2426",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q158-t1-snap-az-st-man-b01-r2426",
+    "bulk.q172-t1-snap-az-st-man-r1-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-11-13T01:41:54Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T20:19:18Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-14",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:26:51Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-17",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:48:02Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-17",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:35:19Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-18",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T04:01:21Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-18",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:54:36Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-18",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:37:29Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-19",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:56:19Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-2",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-12-20T05:58:40Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-2",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q391-t1-snap-az-r1215-outputs-incl-cited-b02-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T16:08:32Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q505-t1-snap-az-r1215-outputs-azin-incl-cited-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-30T06:02:10Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-2",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q826-t1-snap-az-r1215-outputs-man-nodate-incl-cited-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-11-17T17:57:33Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:55:37Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-14T15:13:15Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:56:42Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-20",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:55:33Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-14T15:22:10Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:06:18Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:04:48Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-21",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q343-t1-snap-az-st-man-r2445-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T20:02:34Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-3",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-19T20:08:19Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:57:14Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-14T15:16:44Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:59:42Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:58:21Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q343-t1-snap-az-st-man-r2445-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:33:31Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q361-t1-snap-az-st-man-r2445-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-11-30T15:53:17Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-5",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-a01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-14T15:14:17Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-5",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:57:35Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-09T15:26:54Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T20:16:32Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-9",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:58:56Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-9",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-14T15:19:44Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-9",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q191-t1-snap-az-st-man-r2445-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T13:03:32Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-9",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q239-t1-snap-az-st-man-r2445-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T10:02:22Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-9",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q343-t1-snap-az-st-man-r2445-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:36:42Z",
+   "citation": "us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-9",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q361-t1-snap-az-st-man-r2445-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:45:32Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-1",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:17:23Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-1",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q238-snap-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:11:12Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q278-snap-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T12:33:17Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-1",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q420-snap-st-man-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T22:50:54Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q527-t1-snap-az-r1215-azsh-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:52:01Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-1",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q575-t1-snap-az-r1215-azsh-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-10",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:18:22Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-10",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T19:01:15Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-10",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:58:56Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-10",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390",
+    "bulk.az-faa5-shelter-serial-check-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-11",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:19:39Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-11",
+   "encoder_version": "0.2.2384",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-12",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:22:09Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-12",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T19:03:45Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-12",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-19T16:04:52Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-12",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-24T02:02:22Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-12",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-13",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:23:34Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-13",
+   "encoder_version": "0.2.2384",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-14",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:07:04Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-14",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T20:01:25Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-14",
+   "encoder_version": "0.2.2386",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-19T16:10:30Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-14",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:58:25Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-14",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-15",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:26:28Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-15",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T20:02:56Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-15",
+   "encoder_version": "0.2.2386",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-19T16:08:10Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-15",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-16",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:41:00Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-16",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-24T02:04:23Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-16",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-17",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:42:32Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-17",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-18",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:44:00Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-18",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-19",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:45:24Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-19",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T04:00:28Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-19",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:02:33Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-25T03:59:58Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:59:15Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:55:00Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-21T22:50:56Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q527-t1-snap-az-r1215-azsh-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-22T14:52:10Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-2",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q575-t1-snap-az-r1215-azsh-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-20",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:46:57Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-20",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-21",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:48:17Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-21",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-22",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T18:49:41Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-22",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier2-r2387"
+   ]
+  },
+  {
+   "at": "2026-12-19T01:01:56Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-23",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:56:58Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-23",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:04:42Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-tier1",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:06:18Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-3",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:23:03Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-3",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q396-t1-snap-az-r1215-outputs-incl-cited-b08-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-19T20:23:21Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4",
+   "encoder_version": "0.2.2387",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-25T04:01:54Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4",
+   "encoder_version": "0.2.2390",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:57:54Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q327-t1-snap-az-need-r2446-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T07:51:03Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q338-t1-snap-az-need-r2446-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:08:38Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-4",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q357-t1-snap-az-need-r2446-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-19T20:25:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-5",
+   "encoder_version": "0.2.2387",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry-r2387"
+   ]
+  },
+  {
+   "at": "2026-11-26T03:28:40Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-6",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:09:09Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2384",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-25T04:03:42Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-6",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-retry18-parallel-r2390"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-7",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T19:05:50Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-7",
+   "encoder_version": "0.2.2384",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-8",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:11:57Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-8",
+   "encoder_version": "0.2.2384",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-25T00:37:55Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-9",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-17T18:14:17Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-9",
+   "encoder_version": "0.2.2384",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1"
+   ]
+  },
+  {
+   "at": "2026-11-18T18:59:03Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-9",
+   "encoder_version": "0.2.2386",
+   "outcome": "refused",
+   "sources": [
+    "bulk.az-faa5-tier1-r2386"
+   ]
+  },
+  {
+   "at": "2026-11-25T01:55:47Z",
+   "citation": "us-az/manual/des/faa5/shelter-expenses-and-deduction/block-9",
+   "encoder_version": "0.2.2390",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.az-faa5-gates-r2390",
+    "bulk.az-faa5-parallel-canary-r2390",
+    "bulk.az-faa5-shelter-serial-check-r2390"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-az/manual/des/faa5/supplemental-payments-and-restored-benefits",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-12T08:34:31Z",
+   "citation": "us-az/manual/des/faa5/transitional-child-care-tcc",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-23T03:20:17Z",
+   "citation": "us-az/manual/des/faa5/two-parent-employment-program-tpep-jobs/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "bulk.az-faa5-cash-r2387",
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-08T13:46:47Z",
+   "citation": "us-az/manual/des/faa5/work-registration-worw",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q111-snap-st-man-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T12:17:23Z",
+   "citation": "us-az/manual/des/faa5/work-registration-worw",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q238-snap-st-man-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:11:32Z",
+   "citation": "us-az/manual/des/faa5/work-registration-worw",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q278-snap-st-man-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T12:33:56Z",
+   "citation": "us-az/manual/des/faa5/work-registration-worw",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q420-snap-st-man-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:09:34Z",
+   "citation": "us-az/manual/des/faa6/maximum-na-resource-limit/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:29:42Z",
+   "citation": "us-az/manual/des/faa6/maximum-na-resource-limit/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-31T04:07:50Z",
+   "citation": "us-az/manual/des/faa6/maximum-na-resource-limit/block-1",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.faa6-block-1-r3-r2584",
+    "bulk.faa6-block-1-r4-r2584",
+    "bulk.faa6-block-1-r5-r2584",
+    "bulk.q799-faa6-winnings-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:05:10Z",
+   "citation": "us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:25:16Z",
+   "citation": "us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-24T15:57:45Z",
+   "citation": "us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1",
+   "encoder_version": "0.2.2523",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q655-t1-snap-az-r1215-man-nodate-b01-r2523"
+   ]
+  },
+  {
+   "at": "2026-12-27T15:27:11Z",
+   "citation": "us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q712-t1-snap-az-r1215-sbasis-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:08:47Z",
+   "citation": "us-az/manual/des/faa6/na-elderly-disability-standard/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:29:03Z",
+   "citation": "us-az/manual/des/faa6/na-elderly-disability-standard/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:05:12Z",
+   "citation": "us-az/manual/des/faa6/na-expanded-categorical-eligibility-standard/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:26:48Z",
+   "citation": "us-az/manual/des/faa6/na-expanded-categorical-eligibility-standard/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:06:37Z",
+   "citation": "us-az/manual/des/faa6/na-gross-monthly-income-standard/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:27:31Z",
+   "citation": "us-az/manual/des/faa6/na-gross-monthly-income-standard/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:36:51Z",
+   "citation": "us-az/manual/des/faa6/na-gross-monthly-income-standard/block-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q450-t1-snap-az-r1215-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:07:07Z",
+   "citation": "us-az/manual/des/faa6/na-net-monthly-income-standard/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:28:55Z",
+   "citation": "us-az/manual/des/faa6/na-net-monthly-income-standard/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-20T22:37:12Z",
+   "citation": "us-az/manual/des/faa6/na-net-monthly-income-standard/block-1",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q450-t1-snap-az-r1215-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:10:03Z",
+   "citation": "us-az/manual/des/faa6/self-employment-expense-deduction-current/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-27T17:26:38Z",
+   "citation": "us-az/manual/des/faa6/self-employment-expense-deduction-current/block-1",
+   "encoder_version": "0.2.2531",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q714-t1-snap-az-r1215-sbasis-b02-r2531"
+   ]
+  },
+  {
+   "at": "2026-12-26T15:08:40Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:11:15Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:31:20Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:22:49Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1",
+   "encoder_version": "0.2.2469",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q359-t1-snap-az-r1215-b02-r2469"
+   ]
+  },
+  {
+   "at": "2026-12-19T23:12:40Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q375-t1-snap-az-r1215-b02-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-20T16:16:51Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount-ffy-2027/block-1",
+   "encoder_version": "0.2.2478",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q435-t1-snap-az-r1215-b02-r2478"
+   ]
+  },
+  {
+   "at": "2026-07-12T23:32:02Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-20T06:12:39Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount/block-1",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q394-t1-snap-az-r1215-outputs-incl-cited-b06-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T16:05:44Z",
+   "citation": "us-az/manual/des/faa6/utility-allowance-current-amount/block-1",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q505-t1-snap-az-r1215-outputs-azin-incl-cited-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-19T02:22:27Z",
+   "citation": "us-az/policy/des/faa2/2026-abawd-geographic-waiver-bulletin/page-1",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q330-t1-snap-az-r1215-b02-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T09:40:20Z",
+   "citation": "us-az/policy/des/faa2/2026-abawd-geographic-waiver-bulletin/page-1",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q341-t1-snap-az-r1215-b02-r2461"
+   ]
+  },
+  {
+   "at": "2026-06-25T17:23:20Z",
+   "citation": "us-az/regulation/aac/title-6/chapter-5/article-49/R6-5-4911",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T17:23:20Z",
+   "citation": "us-az/regulation/aac/title-6/chapter-5/article-49/R6-5-4912",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T17:23:20Z",
+   "citation": "us-az/regulation/aac/title-6/chapter-5/article-49/R6-5-4914",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-06-25T17:23:20Z",
+   "citation": "us-az/regulation/aac/title-6/chapter-5/article-49/R6-5-4915",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:49:33Z",
+   "citation": "us-az/statute/23-603",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:45:17Z",
+   "citation": "us-az/statute/23-603.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:46:24Z",
+   "citation": "us-az/statute/23-604",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:22:40Z",
+   "citation": "us-az/statute/23-605",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:56:59Z",
+   "citation": "us-az/statute/23-605",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:24:30Z",
+   "citation": "us-az/statute/23-606",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:56:23Z",
+   "citation": "us-az/statute/23-606",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:24:39Z",
+   "citation": "us-az/statute/23-607",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:51:54Z",
+   "citation": "us-az/statute/23-607",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:25:30Z",
+   "citation": "us-az/statute/23-608",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:51:12Z",
+   "citation": "us-az/statute/23-608",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:26:16Z",
+   "citation": "us-az/statute/23-609",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:26:55Z",
+   "citation": "us-az/statute/23-610",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:46:45Z",
+   "citation": "us-az/statute/23-612",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:51:40Z",
+   "citation": "us-az/statute/23-612",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:48:38Z",
+   "citation": "us-az/statute/23-612.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:55:16Z",
+   "citation": "us-az/statute/23-613",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:54:41Z",
+   "citation": "us-az/statute/23-613.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:52:44Z",
+   "citation": "us-az/statute/23-614",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:03:58Z",
+   "citation": "us-az/statute/23-615",
+   "encoder_version": "0.2.2495",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:56:26Z",
+   "citation": "us-az/statute/23-615.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:39:38Z",
+   "citation": "us-az/statute/23-616",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:52:29Z",
+   "citation": "us-az/statute/23-616",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:56:29Z",
+   "citation": "us-az/statute/23-617",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:57:41Z",
+   "citation": "us-az/statute/23-618.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:52:25Z",
+   "citation": "us-az/statute/23-618.01",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:59:05Z",
+   "citation": "us-az/statute/23-618.02",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:53:20Z",
+   "citation": "us-az/statute/23-618.02",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T09:58:54Z",
+   "citation": "us-az/statute/23-619",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:53:20Z",
+   "citation": "us-az/statute/23-619",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:43:03Z",
+   "citation": "us-az/statute/23-619.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:00:40Z",
+   "citation": "us-az/statute/23-620",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:53:34Z",
+   "citation": "us-az/statute/23-620",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:29:45Z",
+   "citation": "us-az/statute/23-621",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:00:28Z",
+   "citation": "us-az/statute/23-621.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:54:08Z",
+   "citation": "us-az/statute/23-621.01",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:36:09Z",
+   "citation": "us-az/statute/23-622",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:28:11Z",
+   "citation": "us-az/statute/23-623",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:54:08Z",
+   "citation": "us-az/statute/23-623",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:41:12Z",
+   "citation": "us-az/statute/23-624",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:54:19Z",
+   "citation": "us-az/statute/23-624",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:01:27Z",
+   "citation": "us-az/statute/23-625",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:01:32Z",
+   "citation": "us-az/statute/23-625.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:02:17Z",
+   "citation": "us-az/statute/23-625.02",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:41:39Z",
+   "citation": "us-az/statute/23-626",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:55:25Z",
+   "citation": "us-az/statute/23-626",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:44:34Z",
+   "citation": "us-az/statute/23-627",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:44:57Z",
+   "citation": "us-az/statute/23-628",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:58:12Z",
+   "citation": "us-az/statute/23-628",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:45:19Z",
+   "citation": "us-az/statute/23-629",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:05:17Z",
+   "citation": "us-az/statute/23-629",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q939-reopen-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:07:33Z",
+   "citation": "us-az/statute/23-630",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:05:48Z",
+   "citation": "us-az/statute/23-631",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:57:54Z",
+   "citation": "us-az/statute/23-631",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:05:28Z",
+   "citation": "us-az/statute/23-632",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:55:21Z",
+   "citation": "us-az/statute/23-632",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:07:56Z",
+   "citation": "us-az/statute/23-633",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:55:13Z",
+   "citation": "us-az/statute/23-633",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:09:18Z",
+   "citation": "us-az/statute/23-634",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:11:03Z",
+   "citation": "us-az/statute/23-634.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:10:07Z",
+   "citation": "us-az/statute/23-635",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:56:13Z",
+   "citation": "us-az/statute/23-635",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:13:58Z",
+   "citation": "us-az/statute/23-636",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:03:18Z",
+   "citation": "us-az/statute/23-638",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:03:43Z",
+   "citation": "us-az/statute/23-642",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:04:39Z",
+   "citation": "us-az/statute/23-643",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:07:38Z",
+   "citation": "us-az/statute/23-644",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q631-t1-ui-az-employer-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:12:48Z",
+   "citation": "us-az/statute/23-671",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:10:52Z",
+   "citation": "us-az/statute/23-674",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:10:11Z",
+   "citation": "us-az/statute/23-679",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:59:07Z",
+   "citation": "us-az/statute/23-679",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q937-sbasis-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:09:51Z",
+   "citation": "us-az/statute/23-682",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:00:45Z",
+   "citation": "us-az/statute/23-682",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:12:34Z",
+   "citation": "us-az/statute/23-683",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:13:24Z",
+   "citation": "us-az/statute/23-722.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:12:52Z",
+   "citation": "us-az/statute/23-722.02",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:14:45Z",
+   "citation": "us-az/statute/23-723",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:17:30Z",
+   "citation": "us-az/statute/23-724",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:20:49Z",
+   "citation": "us-az/statute/23-725",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:17:13Z",
+   "citation": "us-az/statute/23-726",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:21:52Z",
+   "citation": "us-az/statute/23-727",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:18:32Z",
+   "citation": "us-az/statute/23-728",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:19:57Z",
+   "citation": "us-az/statute/23-729",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:27:58Z",
+   "citation": "us-az/statute/23-730",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:23:03Z",
+   "citation": "us-az/statute/23-731",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:24:35Z",
+   "citation": "us-az/statute/23-732",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:29:05Z",
+   "citation": "us-az/statute/23-733",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:28:24Z",
+   "citation": "us-az/statute/23-733.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:29:18Z",
+   "citation": "us-az/statute/23-734",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:00:06Z",
+   "citation": "us-az/statute/23-734",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:30:03Z",
+   "citation": "us-az/statute/23-735",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:30:48Z",
+   "citation": "us-az/statute/23-736",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:31:01Z",
+   "citation": "us-az/statute/23-737",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:31:39Z",
+   "citation": "us-az/statute/23-737.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q632-t1-ui-az-employer-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:36:41Z",
+   "citation": "us-az/statute/23-737.02",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:38:00Z",
+   "citation": "us-az/statute/23-738",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:37:28Z",
+   "citation": "us-az/statute/23-738.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:39:32Z",
+   "citation": "us-az/statute/23-739",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:39:40Z",
+   "citation": "us-az/statute/23-740",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:00:49Z",
+   "citation": "us-az/statute/23-740",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:39:42Z",
+   "citation": "us-az/statute/23-741",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:41:55Z",
+   "citation": "us-az/statute/23-742",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:43:26Z",
+   "citation": "us-az/statute/23-743",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:42:17Z",
+   "citation": "us-az/statute/23-744",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:43:57Z",
+   "citation": "us-az/statute/23-745",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:01:56Z",
+   "citation": "us-az/statute/23-745",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:45:23Z",
+   "citation": "us-az/statute/23-746",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:46:08Z",
+   "citation": "us-az/statute/23-746.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:46:12Z",
+   "citation": "us-az/statute/23-747",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:47:19Z",
+   "citation": "us-az/statute/23-748",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:02:57Z",
+   "citation": "us-az/statute/23-748",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:54:53Z",
+   "citation": "us-az/statute/23-750",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:48:52Z",
+   "citation": "us-az/statute/23-751",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:49:42Z",
+   "citation": "us-az/statute/23-751.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:52:14Z",
+   "citation": "us-az/statute/23-752",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:54:19Z",
+   "citation": "us-az/statute/23-753",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:56:47Z",
+   "citation": "us-az/statute/23-755",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:57:01Z",
+   "citation": "us-az/statute/23-757",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:03:54Z",
+   "citation": "us-az/statute/23-757",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:13:54Z",
+   "citation": "us-az/statute/23-761",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:16:35Z",
+   "citation": "us-az/statute/23-762",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:17:33Z",
+   "citation": "us-az/statute/23-763",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:16:11Z",
+   "citation": "us-az/statute/23-764",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:20:23Z",
+   "citation": "us-az/statute/23-771",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:18:04Z",
+   "citation": "us-az/statute/23-771.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:18:56Z",
+   "citation": "us-az/statute/23-771.02",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:18:52Z",
+   "citation": "us-az/statute/23-772",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:24:03Z",
+   "citation": "us-az/statute/23-773",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:21:23Z",
+   "citation": "us-az/statute/23-774",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:22:40Z",
+   "citation": "us-az/statute/23-775",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:32:34Z",
+   "citation": "us-az/statute/23-776",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:34:19Z",
+   "citation": "us-az/statute/23-777",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:35:12Z",
+   "citation": "us-az/statute/23-778",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:06:00Z",
+   "citation": "us-az/statute/23-778",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q939-reopen-ui-1231-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:18:35Z",
+   "citation": "us-az/statute/23-779",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:17:37Z",
+   "citation": "us-az/statute/23-780",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:37:20Z",
+   "citation": "us-az/statute/23-781",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:57:28Z",
+   "citation": "us-az/statute/23-783",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T10:58:28Z",
+   "citation": "us-az/statute/23-784",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q634-t1-ui-az-employer-b03-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:01:22Z",
+   "citation": "us-az/statute/23-784",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:23:23Z",
+   "citation": "us-az/statute/23-787",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:20:34Z",
+   "citation": "us-az/statute/23-788",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:24:24Z",
+   "citation": "us-az/statute/23-789",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:23:22Z",
+   "citation": "us-az/statute/23-789.01",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:25:39Z",
+   "citation": "us-az/statute/23-790",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-31T14:03:58Z",
+   "citation": "us-az/statute/23-790",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q938-sbasis-ui-1231-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:38:50Z",
+   "citation": "us-az/statute/23-791",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:26:09Z",
+   "citation": "us-az/statute/23-792",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T06:39:45Z",
+   "citation": "us-az/statute/23-793",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q620-t1-ui-az-benefit-b01-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:26:19Z",
+   "citation": "us-az/statute/23-794",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:28:34Z",
+   "citation": "us-az/statute/23-795",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-24T07:28:32Z",
+   "citation": "us-az/statute/23-796",
+   "encoder_version": "0.2.2495",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q623-t1-ui-az-benefit-b02-r2495"
+   ]
+  },
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/statute/43-1011",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/statute/43-1023",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/statute/43-1041",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/statute/43-1072",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/statute/43-1072.01",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/statute/43-1073",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T11:25:57Z",
+   "citation": "us-az/statute/43-1073.01",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

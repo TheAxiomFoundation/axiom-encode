@@ -1,0 +1,3437 @@
+{
+ "jurisdiction": "us-me",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-07-24T14:37:35Z",
+   "citation": "us-me/guidance/revenue/individual-income-tax/2026/rate-schedules/document-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:59:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-10",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:02:11Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-10",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T13:02:58Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-10",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:11:47Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-101",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:34:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-101",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T16:53:50Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-101",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:28:59Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-101",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:26:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-101",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q466-snap-st-reg-t1-r0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:50:06Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-103",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:06:01Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-103",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:14:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-103",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:05:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-104",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:01:25Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-104",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:24:31Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-105",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:04:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-105",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-17T18:21:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-106",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:09:54Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-106",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:36:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-106",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:11:35Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-107",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:40:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-108",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:05:59Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-108",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:43:42Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-109",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:09:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-109",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:54:34Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-11",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:54:16Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-11",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:57:27Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-11",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:26:17Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-110",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:56:39Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-110",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:05:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-110",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:44:58Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-111",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:09:31Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-111",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:46:25Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-113",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:11:21Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-113",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:16:31Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-114",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:45:45Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-114",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:55:57Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-114",
+   "encoder_version": "0.2.2461",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-19T16:50:28Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-114",
+   "encoder_version": "0.2.2469",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q364-t1g-snap-me-st-reg-b01-r2469"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:47:35Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-115",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:13:03Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-115",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:07:24Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-116",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:13:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-116",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:13:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-121",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:40:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-121",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:51:58Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-121",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:13:59Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-123",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-125",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:14:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-125",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:23:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-126",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T18:15:35Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-126",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:06:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-127",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:31:32Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-127",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:48:33Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-127",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:26:21Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-129",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:29:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-129",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:57:39Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-13",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:58:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-13",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T13:00:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-13",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-17T18:21:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-130",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:08:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-130",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:33:28Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-130",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:05:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-132",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:25:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-135",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:28:50Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-135",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:51:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-136",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-29T23:17:01Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-137",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q25-mix-probe-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:39:14Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-138",
+   "encoder_version": "0.2.2426",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:37:57Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-138",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:42:55Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-138",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:53:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-14",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:16:16Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-140",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:36:24Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-140",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T16:55:40Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-140",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:31:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-140",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:26:27Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-140",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q466-snap-st-reg-t1-r0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:58:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-140",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q495-snap-st-reg-t1-r0-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:11:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-141",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:38:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-141",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:50:03Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-141",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:27:24Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-142",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:35:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-142",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:39:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-142",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:56:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-143",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:26:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-145",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:31:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-145",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:27:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-146",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:32:46Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-146",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:29:25Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-147",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:59:33Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-148",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:27:57Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-149",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:35:42Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-149",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:19:14Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-15",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:24:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-15",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q471-t1r-snap-refill-b02-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:29:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-150",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:37:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-150",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-28T09:16:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-151",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:28:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-151",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:04:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-152",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:38:58Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-152",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:27:58Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-153",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:29:52Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-154",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:18:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-155",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:38:43Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-155",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T16:57:52Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-155",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:33:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-155",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:48:57Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-157",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:47:16Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-157",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:51:33Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-157",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:21:07Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-158",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:40:33Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-158",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T16:59:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-158",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:34:59Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-158",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:22:34Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-159",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:29:48Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-159",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:33:34Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-159",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:23:06Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-160",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:36:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-160",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:01:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-162",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:39:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-162",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:25:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-164",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:38:24Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-164",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:26:31Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-164",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q466-snap-st-reg-t1-r0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:58:17Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-164",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q495-snap-st-reg-t1-r0-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:29:42Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-165",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:41:24Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-165",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:25:32Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-167",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:28:43Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-168",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:42:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-168",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:01:39Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-168",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:40:24Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-168",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:03:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-169",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:44:34Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-169",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:31:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-170",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:43:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-170",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-28T09:16:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-171",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:30:52Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-171",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:34:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-172",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:46:28Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-172",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:30:25Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-176",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:43:39Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-176",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:02:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-176",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:41:10Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-176",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:33:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-177",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:45:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-177",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:04:56Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-177",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:43:16Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-177",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:35:10Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-178",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:47:05Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-178",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:06:27Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-178",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:44:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-178",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:30:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-179",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:47:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-179",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:32:50Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-179",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q601-t1r-snap-refill-b07-r2495"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:31:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-181",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:49:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-181",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-23T17:33:48Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-181",
+   "encoder_version": "0.2.2495",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q601-t1r-snap-refill-b07-r2495"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-182",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:37:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-182",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:05:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-183",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:51:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-183",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:05:47Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-185",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:50:39Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-185",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:04:46Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-186",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:11:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-186",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:18:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-186",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:19:09Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-187",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:48:46Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-187",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:58:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-187",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:12:43Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-188",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:19:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-188",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:24:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-188",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:30:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-189",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:52:53Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-189",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:31:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-19",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:32:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-19",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-28T09:16:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-190",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:32:11Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-190",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:33:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-191",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:34:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-192",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-193",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:39:11Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-193",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-28T09:16:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-194",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:34:03Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-194",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:09:50Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-195",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:15:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-195",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:21:59Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-195",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:32:46Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-196",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:23:42Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-197",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:54:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-197",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:03:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-197",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-198",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:41:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-198",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:33:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-199",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:54:09Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-199",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:21:27Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-20",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:51:47Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-20",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:01:06Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-20",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:34:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-200",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:56:29Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-200",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:08:21Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-201",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-202",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:42:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-202",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-205",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:44:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-205",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:37:50Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-206",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:57:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-206",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-207",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:47:25Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-207",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:35:21Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-208",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T19:58:46Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-208",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q519-t1r-snap-refill-b07-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-02T14:55:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-209",
+   "encoder_version": "0.2.2409",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q43-zr2409-b01-r2409"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:49:29Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-210",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:09:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-211",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:53:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-213",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:52:52Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-213",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:56:26Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-213",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:51:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-215",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:50:07Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-215",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:53:53Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-215",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:02:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-216",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:07:29Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-216",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T13:06:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-216",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:43:14Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-217",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:41:45Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-217",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:46:26Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-217",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:11:09Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-22",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:40:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-22",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:12:52Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-23",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:44:06Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-23",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:26:47Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-24",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:51:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-24",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:36:10Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-25",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:36:11Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-30",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T09:57:06Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-30",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T19:39:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-31",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.t1-d02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T10:03:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-31",
+   "encoder_version": "0.2.2480",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q472-t1r-snap-refill-b03-r2480"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:14:03Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-32",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:06:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-32",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:24:48Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-35",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:33:04Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-35",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:36:57Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-35",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:36:26Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-37",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:10:21Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-37",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:35:26Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-38",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:11:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-38",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:49:53Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-39",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:03:39Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-4",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:09:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-4",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T13:07:50Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-4",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-28T09:16:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-40",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:36:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-40",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:30:29Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-41",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:59:56Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-41",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:08:49Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-41",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:26:01Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-42",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:40:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-43",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:13:35Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-43",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:51:49Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-45",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:15:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-45",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:37:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-46",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:17:35Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-46",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:15:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-47",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:17:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-48",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:19:48Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-48",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:07:02Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-49",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:22:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-49",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q513-t1r-snap-refill-b04-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:00:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-5",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:04:01Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-5",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T13:03:57Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-5",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:36:16Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-50",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:27:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-50",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:19:10Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-51",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:29:42Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-51",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:22:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-53",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:33:01Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-53",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:40:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-54",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:33:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-54",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-07T21:49:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-55",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:52:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-55",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:24:08Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-57",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:25:17Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-58",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:34:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-58",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:30:01Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-59",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:53:53Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-60",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:47:54Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-60",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:07:27Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-60",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:45:26Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-60",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:55:48Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-61",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:46:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-61",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-12-21T07:28:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-61",
+   "encoder_version": "0.2.2480",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q466-snap-st-reg-t1-r0-b01-r2480"
+   ]
+  },
+  {
+   "at": "2026-12-21T14:57:22Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-61",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q495-snap-st-reg-t1-r0-b01-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:30:49Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-62",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:35:28Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-62",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-27T21:19:06Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-62",
+   "encoder_version": "0.2.2531",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q734-enc-snap-r1227-b01-r2531"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:33:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-64",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:35:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-65",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:36:49Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-67",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:38:52Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-67",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:40:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-68",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:40:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-68",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:37:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-69",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:03:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-69",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:11:46Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-69",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T15:04:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-7",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:10:31Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-7",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T13:08:55Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-7",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:24:05Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-70",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:42:29Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-70",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q514-t1r-snap-refill-b05-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:06:55Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-71",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:12:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-71",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:19:27Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-71",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:37:32Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-72",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:47:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-72",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T22:57:59Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-73",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:48:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-73",
+   "encoder_version": "0.2.2472",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:42:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-75",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:49:48Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-75",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-04T23:01:54Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-76",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:51:31Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-76",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:10:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-76",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:51:34Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-76",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-25T16:08:39Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-77",
+   "encoder_version": "0.2.2399",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q10-probe2-r2399"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:52:47Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-77",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:47:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-78",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:45:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-78",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:49:47Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-78",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:55:00Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-79",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:52:01Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-79",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:58:28Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-8",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T17:00:26Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-8",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T13:01:49Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-8",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:44:05Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-80",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:54:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-80",
+   "encoder_version": "0.2.2490",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:17:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-81",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:23:33Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-81",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:28:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-81",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T23:05:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-82",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:54:07Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-82",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:13:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-82",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:54:51Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-82",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:56:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-83",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:14:34Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-84",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T15:43:30Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-84",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T11:53:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-84",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-11-27T15:25:11Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-85",
+   "encoder_version": "0.2.2402",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q15-me-b01-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-04T23:07:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-86",
+   "encoder_version": "0.2.2416",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-04T23:09:43Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-88",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:56:32Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-88",
+   "encoder_version": "0.2.2445",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:56:46Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-88",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-30T03:45:53Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-89",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:56:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-89",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T14:55:23Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-9",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:55:44Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-9",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:58:25Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-9",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T03:20:12Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-90",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:27:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-90",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:31:10Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-90",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:34:03Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-91",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:01:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-91",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:10:21Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-91",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-12-04T23:11:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-94",
+   "encoder_version": "0.2.2416",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q56-snap-st-reg-t1-r0-b01-r2416"
+   ]
+  },
+  {
+   "at": "2026-12-15T07:57:25Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-94",
+   "encoder_version": "0.2.2445",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q222-snap-st-reg-t1-r0-b01-r2445"
+   ]
+  },
+  {
+   "at": "2026-12-15T17:14:03Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-94",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q261-snap-st-reg-t1-r0-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-20T09:57:42Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-94",
+   "encoder_version": "0.2.2472",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q414-snap-st-reg-t1-r0-b01-r2472"
+   ]
+  },
+  {
+   "at": "2026-11-30T02:39:10Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-97",
+   "encoder_version": "0.2.2402",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q40-me-b02-r2402"
+   ]
+  },
+  {
+   "at": "2026-12-21T17:58:36Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-97",
+   "encoder_version": "0.2.2490",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q515-t1r-snap-refill-b06-r2490"
+   ]
+  },
+  {
+   "at": "2026-12-11T02:57:20Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-98",
+   "encoder_version": "0.2.2426",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q175-t1g-snap-me-st-reg-b01-r2426"
+   ]
+  },
+  {
+   "at": "2026-12-16T16:08:38Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-98",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q281-t1g-snap-me-st-reg-b01-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T12:16:18Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-301/block-98",
+   "encoder_version": "0.2.2461",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q348-t1g-snap-me-st-reg-b01-r2461"
+   ]
+  },
+  {
+   "at": "2026-07-03T19:13:15Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-331/tanf-rule-125a/maximum-benefit-and-standard-of-need",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:39:19Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-332/part-12/section-1",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:39:41Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-332/part-12/section-2",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:43:13Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-332/part-16/section-1",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T13:40:37Z",
+   "citation": "us-me/regulation/dhhs/ofi/chapter-332/part-16/section-2",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q936-medicaid-pages-2584-b01-r2584"
+   ]
+  },
+  {
+   "at": "2026-07-24T14:37:35Z",
+   "citation": "us-me/statute/36/5111",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-23T18:11:22Z",
+   "citation": "us-me/statute/36/5111/block-2",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T14:37:35Z",
+   "citation": "us-me/statute/36/5124-C",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T14:37:35Z",
+   "citation": "us-me/statute/36/5126-A",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T14:37:35Z",
+   "citation": "us-me/statute/36/5213-A",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T14:37:35Z",
+   "citation": "us-me/statute/36/5219-S",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T14:37:35Z",
+   "citation": "us-me/statute/36/5219-SS",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

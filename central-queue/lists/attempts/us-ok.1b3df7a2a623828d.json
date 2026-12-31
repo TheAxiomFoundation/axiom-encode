@@ -1,0 +1,350 @@
+{
+ "jurisdiction": "us-ok",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-12-18T23:38:41Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-100",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:43:12Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-101",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:46:00Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-111",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:48:09Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-113",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:51:02Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-116",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:53:59Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-117",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:56:55Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-118",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-18T23:59:20Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-119",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:05:01Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-120",
+   "encoder_version": "0.2.2446",
+   "outcome": "unknown",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:08:12Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-122",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:09:08Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-41",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:11:54Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-42",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:12:57Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-43",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:15:11Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-45",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:16:24Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-50",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:18:53Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-64",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:21:05Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-68",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:24:05Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-71",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:28:13Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-72",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:30:14Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-75",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:32:33Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-79",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:37:28Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-91",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:38:59Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-93",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:40:52Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-94",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:41:59Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-96",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:43:58Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-97",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:46:12Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-98",
+   "encoder_version": "0.2.2446",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-19T00:48:51Z",
+   "citation": "us-ok/policy/oac/340/2/snap-dependencies/340-2-5-99",
+   "encoder_version": "0.2.2446",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q325-snap-st-man-r0-n0-b16-r2446"
+   ]
+  },
+  {
+   "at": "2026-12-31T11:33:14Z",
+   "citation": "us-ok/policy/okdhs/snap/appendix-c-3-a--edition-2026-10/page-1",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q930-snap-more-2584-b06-r2584"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2353",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2355",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2357",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2357-43",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2358",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2358-5",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2358-5-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2358v3",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-07-24T00:27:43Z",
+   "citation": "us-ok/statute/68-2361",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}

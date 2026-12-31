@@ -1,0 +1,206 @@
+{
+ "jurisdiction": "us-wy",
+ "list": "attempts",
+ "part": 0,
+ "rows": [
+  {
+   "at": "2026-06-26T07:07:39Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/1100-extended-menu/block-1",
+   "encoder_version": "",
+   "outcome": "blocked",
+   "sources": [
+    "rulespec-main"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:05:37Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/1100-snap-income-eligibility-tests-computations/a",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:06:42Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/1100-snap-income-eligibility-tests-computations/b",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:07:17Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/1100-snap-income-eligibility-tests-computations/d",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:06:07Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/a",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:06:53Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/b",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:07:32Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/c",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:07:50Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/d",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:11:10Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/e",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:09:41Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/f",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:10:58Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/h",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:13:23Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/i",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:11:49Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/j",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:12:52Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/k",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:13:02Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/l",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:15:05Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/m",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:19:19Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/o",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:18:15Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/p",
+   "encoder_version": "0.2.2584",
+   "outcome": "candidate",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:23:22Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/q",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q927-snap-more-2584-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:19:25Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/r",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q926-snap-more-2584-b02-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:22:20Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/907-allowable-expenses-deductions-for-snap/s",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q927-snap-more-2584-b03-r2584"
+   ]
+  },
+  {
+   "at": "2026-12-31T10:23:55Z",
+   "citation": "us-wy/manual/dfs/snap-power-policy-manual/table-i-snap-income-limits--edition-2026-10/fy-2027",
+   "encoder_version": "0.2.2584",
+   "outcome": "refused",
+   "sources": [
+    "bulk.q927-snap-more-2584-b03-r2584"
+   ]
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
