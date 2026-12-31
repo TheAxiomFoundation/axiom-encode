@@ -140,6 +140,7 @@ from .checks import (
     IssueSubject,
     ValidationIssue,
     advisory_review_context,
+    issue_is_advisory,
     issues_from_document,
     registry_document,
     retype,
@@ -335,6 +336,10 @@ from .harness.evals import (
     run_source_eval,
     summarize_readiness,
     summarize_validation_failures,
+)
+from .harness.input_descriptions import (
+    checked_for_descriptions,
+    find_input_description_issues,
 )
 from .harness.non_computational import (
     DEFERRED_ONLY,
@@ -49442,6 +49447,49 @@ def _encode_apply_unread_input_record(
     )
 
 
+def _encode_apply_new_file_plan(
+    result,
+    apply_plan: tuple[dict[Path, bytes], bool] | None,
+    *,
+    output_file: Path,
+    relative_output: Path,
+    supplemental_files: Mapping[Path, str],
+    policy_repo_path: Path,
+    compiled: Mapping[str, Any],
+) -> tuple[tuple[dict[Path, bytes], bool] | None, list[ValidationIssue]]:
+    """The plan of a new file's bytes, and what keeps them from being signed.
+
+    The repairs of the overlay can rewrite a draft that has its descriptions. So the
+    check reads the plan that is then signed and written; the writer compares it with
+    the validation snapshot. Reports are the draft's.
+    """
+
+    module_path = relative_output.as_posix()
+    if (policy_repo_path / relative_output).exists():
+        return apply_plan, []
+    try:
+        if apply_plan is None:
+            apply_plan = _planned_apply_file_bytes(
+                output_file,
+                relative_output=relative_output,
+                supplemental_files=supplemental_files,
+                synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(
+                    result
+                ),
+            )
+        issues = find_input_description_issues(
+            apply_plan[0][relative_output].decode("utf-8"),
+            module=_relative_output_to_anchor(
+                relative_output, policy_repo_path=policy_repo_path
+            ),
+            compiled=compiled,
+            module_path=module_path,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        return None, [apply_plan_capture_issue(exc, module_path=module_path)]
+    return apply_plan, [issue for issue in issues if not issue_is_advisory(issue)]
+
+
 def _replacement_comparison_pair(
     target: _EncodeReplacementTarget,
 ) -> tuple[bytes, bytes | None] | None:
@@ -49716,6 +49764,8 @@ def _run_encode_attempt(
     amendment_source_texts: dict[str, str] | None = None
     visible_amendment_documents: tuple[object, ...] = ()
     unread_input_record: tuple[list[str] | None, ValidationIssue | None] | None = None
+    # The compile step's `details` of the last overlay that passed.
+    final_compile_details: Mapping[str, Any] = {}
     companion_actuals: RuleSpecCompanionActuals | None = None
 
     @timed_phase(PHASE_OVERLAY_VALIDATION)
@@ -49739,13 +49789,15 @@ def _run_encode_attempt(
             validations: Sequence[tuple[Path, object]],
             overlay_pipeline: ValidatorPipeline | None = None,
         ) -> None:
-            nonlocal unread_input_record, companion_actuals
+            nonlocal unread_input_record, companion_actuals, final_compile_details
             if validations and all(
                 validation.all_passed for _, validation in validations
             ):
                 target_validation = validations[0][1]
                 ci = getattr(target_validation, "results", {}).get("ci")
                 companion_actuals = getattr(ci, "companion_actuals", None)
+                compiled = getattr(target_validation, "results", {}).get("compile")
+                final_compile_details = getattr(compiled, "details", None) or {}
                 unread_input_record = _encode_apply_unread_input_record(
                     validations,
                     relative_output=_relative_generated_output_path(
@@ -49863,7 +49915,7 @@ def _run_encode_attempt(
     generate_from_repair_candidate = (
         getattr(args, "generate_from_repair_candidate", False) is True
     )
-    results = run_model_eval(
+    results = checked_for_descriptions(run_model_eval)(
         citations=[args.citation],
         runner_specs=[runner],
         codex_reasoning_effort=getattr(
@@ -52754,6 +52806,15 @@ def _run_encode_attempt(
                                 companion_actuals=companion_actuals,
                             )
                             outcome["review_finding_noop"] = record
+                    apply_plan, new_file_issues = _encode_apply_new_file_plan(
+                        result,
+                        apply_plan,
+                        output_file=output_file,
+                        relative_output=relative_output,
+                        supplemental_files=supplemental_files,
+                        policy_repo_path=policy_repo_path,
+                        compiled=final_compile_details,
+                    )
                     unread_issue = None
                     if unread_input_record is not None:
                         names, unread_issue = unread_input_record
@@ -52781,6 +52842,7 @@ def _run_encode_attempt(
                             for issue in (review_issue, unread_issue)
                             if issue is not None
                         ),
+                        *new_file_issues,
                     ]
                     if final_issues:
                         can_apply = False
