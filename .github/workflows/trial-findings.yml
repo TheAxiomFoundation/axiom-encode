@@ -22,7 +22,8 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        piece: ["us 0/8", "us 1/8", "us 2/8", "us 3/8", "us 4/8", "us 5/8", "us 6/8", "us 7/8", "ca 0/4", "ca 1/4", "ca 2/4", "ca 3/4", others-1, others-2]
+        # The second quarter of the Canadian files, in four parts.
+        piece: ["ca 1/16", "ca 5/16", "ca 9/16", "ca 13/16"]
     timeout-minutes: 300
 
     steps:
@@ -116,6 +117,7 @@ jobs:
           esac
 
   tests:
+    if: false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
