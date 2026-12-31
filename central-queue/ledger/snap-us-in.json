@@ -6,8 +6,8 @@
    "attempts": 0,
    "claimed_at": "2026-12-31T18:23:56Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-31T18:23:56Z",
-   "lease_expires_at": "2026-12-31T18:53:56Z",
+   "heartbeat_at": "2026-12-31T18:24:15Z",
+   "lease_expires_at": "2026-12-31T18:54:15Z",
    "lease_id": "snap-us-in:e9eeb6ba0cd14f3cbf8602e2cf629534",
    "lease_seconds": 1800,
    "owner": {
@@ -15,15 +15,15 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261231T182353Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-31T18:23:56Z"
+   "state": "encoding",
+   "updated_at": "2026-12-31T18:24:15Z"
   },
   "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3025.10.00": {
    "attempts": 0,
    "claimed_at": "2026-12-31T18:23:56Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-31T18:23:56Z",
-   "lease_expires_at": "2026-12-31T18:53:56Z",
+   "heartbeat_at": "2026-12-31T18:24:15Z",
+   "lease_expires_at": "2026-12-31T18:54:15Z",
    "lease_id": "snap-us-in:b77869f216824fb59aa655ea53b7b611",
    "lease_seconds": 1800,
    "owner": {
@@ -31,15 +31,15 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261231T182353Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-31T18:23:56Z"
+   "state": "encoding",
+   "updated_at": "2026-12-31T18:24:15Z"
   },
   "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3025.15.00": {
    "attempts": 0,
    "claimed_at": "2026-12-31T18:23:56Z",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-31T18:23:56Z",
-   "lease_expires_at": "2026-12-31T18:53:56Z",
+   "heartbeat_at": "2026-12-31T18:24:15Z",
+   "lease_expires_at": "2026-12-31T18:54:15Z",
    "lease_id": "snap-us-in:cd7ac8cf6d8440b283ffb7cd4dbcc894",
    "lease_seconds": 1800,
    "owner": {
@@ -47,8 +47,8 @@
     "person": "hua7450"
    },
    "request_id": "tax-mac-20261231T182353Z-b001-00",
-   "state": "reserved",
-   "updated_at": "2026-12-31T18:23:56Z"
+   "state": "encoding",
+   "updated_at": "2026-12-31T18:24:15Z"
   }
  }
 }
