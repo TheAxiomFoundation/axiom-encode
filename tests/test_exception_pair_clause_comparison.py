@@ -17,6 +17,7 @@ Each must-pass case has a must-fail twin.
 
 from __future__ import annotations
 
+import ast
 import functools
 import re
 
@@ -1374,6 +1375,13 @@ def test_a_second_limit_on_the_wrong_side_is_refused():
             assert PAIR in _limit_checks(wrong, second=second)
 
 
+def test_an_amount_that_the_rule_pays_is_no_second_limit():
+    """ "Up to $150" bounds the deduction, not the outlays."""
+
+    amount = "The deduction is up to $150."
+    assert PAIR in _limit_checks(IN_RANGE, second=amount, upper=150)
+
+
 def test_the_changing_comparison_needs_the_limit_of_the_clause():
     """The pair changes the second limit and leaves the clause's one alone."""
 
@@ -1387,6 +1395,7 @@ def test_a_far_pair_with_a_second_limit_is_refused():
     assert PAIR not in _limit_checks(formula, second=UPPER)
     for pair in (((20, 0), (40.01, 150)), ((40, 0), (100, 150))):
         assert PAIR in _limit_checks(formula, second=UPPER, pair=pair)
+        assert PAIR in _limit_checks(UPPER_FIRST, second=UPPER, pair=pair)
 
 
 def test_a_second_number_that_stays_the_same_decides_no_pair():
@@ -1444,6 +1453,7 @@ def test_a_second_number_that_could_decide_the_pair_is_refused(formula, options)
         ("between $35.01 or $195", ()),
         ("between $35 and 195 people", ()),
         ("between the $35 and $195", ()),
+        ("between the 35 and 195 people", ()),
         ("the gap between A and $195 and $200", ()),
         ("not between $35 and $195", ()),
         ("neither between $35 and $195", ()),
@@ -1456,3 +1466,45 @@ def test_a_range_states_two_bounds(text, bounds):
         extract_numeric_occurrences=extract_typed_numeric_inventory_occurrences_from_text,
     )
     assert (len(found) if isinstance(bounds, int) else found) == bounds
+
+
+@pytest.mark.parametrize(
+    ("expression", "first", "second", "found"),
+    [
+        ("bills <= shown", {"bills": 40, "shown": 50}, {"bills": 41, "shown": 50}, 1),
+        ("shown > bills", {"bills": 40, "shown": 50}, {"bills": 41, "shown": 50}, 1),
+        ("bills >= shown", {"bills": 40, "shown": 41}, {"bills": 41, "shown": 41}, 0),
+        ("shown <= bills", {"bills": 40, "shown": 41}, {"bills": 41, "shown": 41}, 0),
+        ("bills <= shown", {"bills": 40, "shown": 50}, {"bills": 41, "shown": 60}, 0),
+        ("bills <= shown <= rent", {"bills": 40, "shown": 50, "rent": 60}, None, 0),
+        ("bills != shown", {"bills": 40, "shown": 50}, None, 0),
+        ("shown <= rent", {"bills": 40, "shown": 50, "rent": 60}, None, 0),
+        ("bills <= bills", {"bills": 40}, None, 0),
+        ("bills <= shown + 1", {"bills": 40, "shown": 50}, None, 0),
+        ("bills <= 50", {"bills": 40}, None, 0),
+        ("bills <= unknown", {"bills": 40, "unknown": 50}, None, 0),
+        ("bills >= shown", {"bills": 40, "shown": True}, None, 0),
+        ("bills >= shown", {"bills": 40, "shown": "a"}, None, 0),
+        ("bills >= shown", {"bills": 40}, None, 0),
+        ("bills >= shown", None, None, 0),
+    ],
+)
+def test_which_comparison_with_another_input_decides_nothing(
+    expression, first, second, found
+):
+    comparisons = sc._selector_input_comparisons(
+        ast.parse(expression, mode="eval"),
+        "bills",
+        input_declarations={"bills": {}, "shown": {}, "rent": {}},
+        case_inputs=[first, first if second is None else second],
+    )
+    assert len(comparisons) == found
+
+
+def test_a_range_is_read_in_the_order_of_the_text():
+    def backwards(text):
+        return extract_typed_numeric_inventory_occurrences_from_text(text)[::-1]
+
+    assert sc._stated_range_bounds(
+        "between $35 and $195", extract_numeric_occurrences=backwards
+    ) == ((35, ">=", True), (195, "<=", True))

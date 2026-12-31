@@ -1,0 +1,1 @@
+The exception-pair check now accepts a pair one cent or one step apart when the formula also holds a second limit that the page states, or compares the amount with another number that is the same in both cases.

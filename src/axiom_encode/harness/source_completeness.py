@@ -54601,9 +54601,7 @@ def _selector_input_comparisons(
             continue
         values = [
             [
-                None
-                if inputs is None or isinstance(inputs.get(name), bool)
-                else _rulespec_runtime_decimal(inputs.get(name))
+                None if inputs is None else _rulespec_runtime_decimal(inputs.get(name))
                 for name in names
             ]
             for inputs in case_inputs
@@ -54776,6 +54774,22 @@ def _stated_range_bounds(
         bounds.append((float(low.value), ">=", is_dollar_amount))
         bounds.append((float(high.value), "<=", is_dollar_amount))
     return tuple(bounds)
+
+
+def _bounds_outside_values(
+    bounds: Iterable[_StatedBound], values: Iterable[float]
+) -> tuple[_StatedBound, ...]:
+    """Leave out each bound whose number is one of ``values``."""
+
+    numbers = tuple(values)
+    return tuple(
+        bound
+        for bound in bounds
+        if not any(
+            math.isclose(bound[0], number, rel_tol=0.0, abs_tol=1e-9)
+            for number in numbers
+        )
+    )
 
 
 _NON_MONEY_NUMERIC_DTYPES = frozenset(
@@ -55380,14 +55394,7 @@ def _clause_comparison_witness(
         for node in _nodes_outside_comparisons(expression)
         for number in _constant_node_values(node, formula_environment=case_environment)
     }
-    bounds = tuple(
-        bound
-        for bound in bounds
-        if not any(
-            math.isclose(bound[0], number, rel_tol=0.0, abs_tol=1e-9)
-            for number in returned_values
-        )
-    )
+    bounds = _bounds_outside_values(bounds, returned_values)
     if not _effect_numbers_are_owned(
         clause_prefix,
         edges=interval_bounds | returned_values,
@@ -55499,31 +55506,31 @@ def _clause_comparison_witness(
     if not (near_pair or read_only_in_comparisons):
         return False
     # One formula can hold two limits of the page ("if x <= 35: 0 elif x <= 195:
-    # ..."). In a near pair a comparison that does not change may keep a bound
-    # that another proof excerpt of this formula or a range of the page states.
-    other_bounds = (
-        tuple(
-            bound
-            for excerpt in _rule_owned_clause_excerpts(
-                rule, formula, corpus_citation_path=corpus_citation_path
-            )
-            for read in (_stated_bounds, _stated_range_bounds)
-            for bound in read(
-                _collapse_text(excerpt),
-                extract_numeric_occurrences=extract_numeric_occurrences,
-            )
+    # ..."). In a near pair a comparison may also keep a bound that another proof
+    # excerpt of this formula or a range of the page states. The comparison that
+    # changes still has to keep the bound of the clause below.
+    stated_bounds = bounds
+    if near_pair:
+        stated_bounds += _bounds_outside_values(
+            [
+                bound
+                for excerpt in _rule_owned_clause_excerpts(
+                    rule, formula, corpus_citation_path=corpus_citation_path
+                )
+                for read in (_stated_bounds, _stated_range_bounds)
+                for bound in read(
+                    _collapse_text(excerpt),
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                )
+            ],
+            returned_values,
         )
-        if near_pair
-        else ()
-    )
     if witness.selector_name not in input_declarations or not all(
         any(
             _comparison_keeps_a_stated_bound(
                 predicate,
                 constant,
-                bounds
-                if predicate(ordinary_value) != predicate(exception_value)
-                else (*bounds, *other_bounds),
+                stated_bounds,
                 is_money=selector_is_money,
                 negated=negated,
             )
