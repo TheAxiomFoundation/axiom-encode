@@ -62126,20 +62126,27 @@ def _resolved_imported_input_reads(
             continue
         with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
             provider = yaml.load(binding.content, Loader=_ImportedEvidenceLoader)
-            provider_reads = _closed_provider_input_reads(provider, name)
+            provider_reads = _closed_provider_input_reads(
+                provider, name, undeclared_inputs=True
+            )
             if provider_reads is not None:
                 reads.update(dict.fromkeys(identities, provider_reads))
     return reads
 
 
 def _closed_provider_input_reads(
-    provider: Any, export_name: str
+    provider: Any, export_name: str, *, undeclared_inputs: bool = False
 ) -> frozenset[str] | None:
     """Collect explicit input reads through all versions of a scalar export.
 
     Imported, relational and other opaque calculations have no proved read
     set. Inspect every formula arm because the intervention can change which
     arm the provider selects.
+
+    Most modules have no ``inputs:`` list. With ``undeclared_inputs``, a name that a
+    formula reads and that the module does not define is an input too, as for the
+    engine. This needs a module of derived rules and parameters alone: a relation can
+    give a name another meaning.
     """
 
     if (
@@ -62171,10 +62178,13 @@ def _closed_provider_input_reads(
             else:
                 rules[name] = item
 
+    undeclared_inputs = undeclared_inputs and all(
+        rule.get("kind") in {"derived", "parameter"} for rule in rules.values()
+    )
     resolved: dict[str, frozenset[str]] = {}
 
     def collect(name: str, visiting: set[str]) -> frozenset[str] | None:
-        if name in inputs:
+        if name in inputs or (undeclared_inputs and name not in rules):
             return frozenset({name})
         if name in resolved:
             return resolved[name]

@@ -1,0 +1,1 @@
+Test pairs may now keep the result of an imported module that has no `inputs:` list. Its inputs are the names that its formulas read and that it does not define. A pair that changes one of them still proves nothing.
