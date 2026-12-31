@@ -40,6 +40,7 @@ RESTORED = "Aid may be restored if {}."
     ("law", "name", "output"),
     [
         (STATEMENT, NAME, "statement_accepted"),
+        (f"Aid is monthly. {STATEMENT}", NAME, "statement_accepted"),
         (
             "Client statements are considered acceptable proof unless questionable.",
             "client_statement_is_questionable",
@@ -56,11 +57,6 @@ RESTORED = "Aid may be restored if {}."
             "household_circumstances_have_changed",
             "aid_restored",
         ),
-        (
-            RESTORED.format("a penalty is imposed"),
-            "penalty_has_been_imposed",
-            "aid_restored",
-        ),
     ],
 )
 def test_the_present_rules_read_the_plain_name(law, name, output, monkeypatch):
@@ -73,10 +69,10 @@ def test_the_present_rules_read_the_plain_name(law, name, output, monkeypatch):
     assert _finding(law, name, output) is not None
 
 
-@pytest.mark.parametrize("owner", ["absent parent", "client with missing income"])
-def test_a_negative_word_of_the_owner_does_not_turn_the_pair(owner):
-    law = f"Accept the {owner}'s statement unless questionable."
-    name = f"{owner.replace(' ', '_')}_statement_questionable"
+def test_a_negative_word_of_the_owner_does_not_turn_the_pair():
+    law = "Accept a missing statement unless questionable."
+    name = "missing_statement_questionable"
+    assert _read(law, name)
     for formula in (name, f"not {name}"):
         assert _finding(law, name, "statement_accepted", formula) is not None
 
@@ -96,8 +92,8 @@ def test_a_negative_word_of_the_owner_does_not_turn_the_pair(owner):
         ),
         # The name says more than the condition.
         (
-            RESTORED.format("a penalty is imposed"),
-            "fraud_penalty_abroad_has_been_imposed",
+            RESTORED.format("household circumstances change"),
+            "household_circumstances_abroad_have_changed",
         ),
         # The condition names its own subject.
         (
@@ -130,6 +126,14 @@ def test_a_negative_word_of_the_owner_does_not_turn_the_pair(owner):
             "tenant_has_been_notified",
         ),
         (
+            "Aid is payable if the rent is paid by the applicant.",
+            "applicant_has_been_paid_rent",
+        ),
+        (
+            RESTORED.format("the parents retire and their son works"),
+            "parents_have_retired_son",
+        ),
+        (
             "Accept a letter confirming the client's statement unless questionable.",
             NAME,
         ),
@@ -140,55 +144,60 @@ def test_another_fact_is_refused(law, name):
 
 
 @pytest.mark.parametrize(
-    ("condition", "name", "plain"),
+    ("condition", "name", "goes"),
     [
-        ("if rules change", "rules_have_changed", "rules_changed"),
-        ("if rules changed", "rules_have_changed", "rules_changed"),
-        ("if clients need aid", "clients_have_needed_aid", "clients_needed_aid"),
-        ("if it is shown that any rules change", "shown_rules_have_changed", "+"),
-        ("if a an the such his her their rule change", "rule_have_changed", "+"),
-        # The name holds every word before the verb, and the word behind it.
-        ("if the clients of the state need aid", "clients_have_needed_aid", None),
-        ("if state clients need aid", "clients_have_needed_aid", None),
-        ("if they need aid", "clients_have_needed_aid", None),
-        ("if rents unneeded", "un_rents_have_needed", None),
-        ("if the rent basis paid", "rent_bas_were_paid", None),
-        ("if need be", "clients_have_needed", None),
-        ("if clients need aid", "clients_have_needed_rent", None),
-        ("if clients need aids", "clients_have_needed_aid", None),
-        ("if parents support a child", "parents_have_support", None),
-        ("if parents retire", "parents_have_retired_son", None),
-        ("if parents are legally married", "parents_have_married", None),
-        ("if parents are legally married", "parents_were_married", None),
-        ("if the client's rent is paid", "client_has_been_paid", None),
-        ("if the rent of a client is paid", "client_has_been_paid", None),
-        ("if rent is paid by the client", "client_has_been_paid", None),
-        ("if the rent is paid", "rent_has_been_paid", "rent_has_paid"),
-        ("if rents are paid", "rents_have_been_paid", "rents_paid"),
-        ("if rents were paid", "rents_were_paid", "rents_paid"),
+        ("if rules change", "rules_have_changed", True),
+        ("if rules changed", "rules_have_changed", True),
+        ("if RULES ADD late", "rules_have_added", True),
+        ("if the basis changed", "basis_have_changed", True),
+        ("if a rule changed", "rules_have_changed", True),
+        ("if rules change", "rule_have_changed", True),
+        ("if clients need aid", "clients_have_needed_aid", True),
+        ("if clients need a Aid", "clients_have_needed_aid_now", True),
+        ("if clients need an Aid", "clients_have_needed_aid_now", True),
+        ("if clients need the Aid", "clients_have_needed_aid_now", True),
+        ("if clients need his Aid", "clients_have_needed_aid_now", True),
+        ("if clients need her Aid", "clients_have_needed_aid_now", True),
+        ("if clients need their Aid", "clients_have_needed_aid_now", True),
+        ("if it is shown that any rules change", "shown_rules_have_changed", True),
+        ("if a an the such his her their rule change", "rule_have_changed", True),
+        # The name holds every word before the verb, in front of "have".
+        ("if the clients of the state need aid", "clients_have_needed_aid", False),
+        ("if state clients need aid", "clients_have_needed_aid", False),
+        ("if clients need aid", "aid_have_needed_clients", False),
+        ("if clients need aid", "sons_have_needed_aid_clients", False),
+        ("if they need aid", "clients_have_needed_aid", False),
+        ("if it change", "it_have_changed", False),
+        ("if need be", "clients_have_needed", False),
+        # The next word of the name stands directly behind the verb.
+        ("if clients need aid", "clients_have_needed_rent", False),
+        ("if clients need aids", "clients_have_needed_aid", False),
+        ("if clients need more aid", "clients_have_needed_aid", False),
+        ("if clients need the the aid", "clients_have_needed_aid", False),
+        ("if parents retire", "parents_have_retired_son", False),
+        # Another verb, or another voice.
+        ("if parents support a child", "parents_have_support", False),
+        ("if parents hous a child", "parents_have_housing", False),
+        ("if parents are legally married", "parents_have_married", False),
+        ("if clients need aid", "clients_have_neededfor", False),
+        ("if rules stay", "rules_have_changed", False),
+        ("if rules interchange", "rules_have_changed", False),
+        ("if rules changes", "rules_have_changed", False),
+        ("if rents unneeded", "un_rents_have_needed", False),
+        ("if rent is paid", "rent_has_been_paid", False),
+        ("if rents are paid", "rents_have_been_paid", False),
+        ("if rents are paid", "rents_were_paid", False),
+        ("if rules change", "rules_changed", False),
+        ("if rules have", "rules_have", False),
+        ("if rules change", "have_changed", False),
         *(
-            (f"if the rent {be} PAID late", "rent_been_paid_late", "rent_paid_late")
+            (f"if rents {be} NEEDED", f"rents_{be}_have_needed", False)
             for be in ("is", "are", "was", "were", "be", "been", "being")
         ),
-        # The verb of the condition has another voice, or is another verb.
-        ("if they paid rent", "rent_has_been_paid", None),
-        ("if they paid rent", "rents_have_been_paid", None),
-        ("if they paid rent", "rents_were_paid", None),
-        ("if the rent is late paid", "rents_were_paid", None),
-        ("if they are married", "they_have_married", None),
-        ("if the basis paid", "rents_were_paid", None),
-        ("if rules stay", "rules_have_changed", None),
-        ("if rules interchange", "rules_have_changed", None),
-        ("if rules changes", "rules_have_changed", None),
-        ("if rent is prepaid", "rents_were_paid", None),
-        ("if of", "rents_have_ed", None),
-        ("if rules change", "rules_changed", None),
-        ("if rules have", "rules_have", None),
-        ("if rules change", "have_changed", None),
     ],
 )
-def test_a_helping_verb_leaves_the_name(condition, name, plain):
-    plain = name.replace("_have_", "_") if plain == "+" else plain or name
+def test_have_leaves_the_name(condition, name, goes):
+    plain = name.replace("_have_", "_") if goes else name
     assert plain_name(name, condition, "", None) == plain
 
 
@@ -284,6 +293,7 @@ def test_another_condition_is_not_read(condition):
         "Do so: accept the client's statement",
         "Proof\n\nAccept the client's statement",
         "Accept the client's statement\nof the\nrent,",
+        "Accept the client's statement of form a.b,",
         *(
             f"Accept the client's statement {word} the rent,"
             for word in ("declaring", "stating", "that", "of", "on", "about")
@@ -363,7 +373,7 @@ def test_a_further_word_can_be_what_the_statement_is_about(about):
 def test_a_person_in_the_statement_is_no_further_word():
     law = "Accept the client's statement that their employer pays, unless questionable."
     assert not _read(law, "employer_statement_questionable")
-    law = "Accept the statement of incomes, unless questionable."
+    law = "Accept the statement of Incomes, unless questionable."
     assert _read(law, "income_statement_questionable")
     law = "Accept the statement of incomeless clients, unless questionable."
     assert not _read(law, "income_statement_questionable")
@@ -379,6 +389,7 @@ def test_the_clause_holds_the_cue_once():
     twice = f"Accept the client's statement {cue}, or income {cue}."
     assert plain_name(NAME, f"{cue}.", twice, 0) == NAME
     assert plain_name(NAME, f"{cue}.", STATEMENT, 0) == "questionable"
+    assert plain_name(NAME, f" {cue}.", STATEMENT, 0) == "questionable"
     law = f"Do so. {STATEMENT}"
     assert plain_name(NAME, f"{cue}.", law, 0) == NAME
     assert plain_name(NAME, f"{cue}.", law, law.index("Accept")) == "questionable"

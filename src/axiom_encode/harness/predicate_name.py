@@ -5,14 +5,13 @@ condition. In two closed forms a word can lack a partner there although the fact
 condition. ``plain_name`` returns the name without it, and the present rules decide on
 the shorter name too.
 
-* **A helping verb.** "If circumstances change" has the fact
-  ``circumstances_have_changed``, and "if a penalty is imposed" has
-  ``penalty_has_been_imposed``. "Have" goes only before a form on "-ed" that the
-  condition holds without a form of "be" before it, and the next word of the name, if
-  any, stands in the condition. "Been" and "were" make a passive, so they go only when
-  the condition has a form of "be" directly before the same verb. In both cases the
-  name holds every word that stands before the verb in the condition, but for articles
-  and the like.
+* **The helping verb "have".** "If circumstances change" has the fact
+  ``circumstances_have_changed``. "Have" goes only before a form on "-ed" that the
+  condition holds without a form of "be" before it. The name holds every word that
+  stands before the verb in the condition, but for articles and the like. The next word
+  of the name, if any, stands directly behind the verb, after an article at most.
+  "Been" and "were" stay: "the rent is paid by the client" is not
+  ``client_has_been_paid``.
 * **A statement that is questionable.** "Accept the client's statement unless
   questionable" has the fact ``client_statement_questionable``. The clause opens with
   "Accept ... statement", or it is "... statement is [considered] accepted". The name
@@ -30,7 +29,7 @@ import re
 from .exception_fact_orientation import _DENIAL
 
 _BE = r"(?:is|are|was|were|be|been|being)"
-_HELPING = re.compile(r"(?:_(?P<be>(?:have_)?(?:been|were))|_have)_(?P<verb>[a-z]+)")
+_HAVE = re.compile(r"_have_(?P<verb>[a-z]+ed)(?:_(?P<next>[a-z]+)|$)")
 # Words before the verb that name nothing: "if it is shown that the ...".
 _SMALL = {"a", "an", "the", "any", "such", "his", "her", "their", "it", "is", "that"}
 _QUESTIONABLE = re.compile(
@@ -68,37 +67,35 @@ def _same_word(left: str, right: str) -> bool:
     return right in {left, f"{left}s"} or left == f"{right}s"
 
 
-def _without_helping_verb(name: str, condition: str) -> str:
-    """``name`` without the helping verb of a verb that the condition holds."""
+def _without_have(name: str, condition: str) -> str:
+    """``name`` without the "have" of a verb that the condition holds."""
 
-    helping = _HELPING.search(name)
+    helping = _HAVE.search(name)
     if helping is None:
         return name
     verb = helping["verb"]
-    forms = {verb, verb.removesuffix("d"), verb.removesuffix("ed")}
     found = re.search(
-        rf"(?P<be>\b{_BE}\s+)?\b(?:{'|'.join(sorted(forms))})\b",
+        rf"(?P<be>\b{_BE}\s+)?\b(?:{verb}|{verb[:-1]}|{verb[:-2]})\b",
         condition,
         re.IGNORECASE,
     )
-    if found is None or bool(found["be"]) != bool(helping["be"]):
+    if found is None or found["be"]:
         return name
-    # The fact is about the subject: not "the rent of the client is paid" with
-    # ``client_has_been_paid``.
-    subject = re.findall(r"[a-z]+", condition[: found.start()].lower())[1:]
-    words = name.split("_")
-    if not set(subject) - _SMALL or any(
-        not any(_same_word(word, other) for other in words)
-        for word in subject
-        if word not in _SMALL
+    # The fact is about the subject: not "if they need aid" with
+    # ``clients_have_needed_aid``.
+    words = name[: helping.start()].split("_")
+    subject = set(re.findall(r"[a-z]+", condition[: found.start()].lower())[1:])
+    if not subject - _SMALL or any(
+        not any(_same_word(word, other) for other in words) for word in subject - _SMALL
     ):
         return name
-    behind = name[helping.end() :]
-    if not helping["be"]:
-        word = behind[1:].split("_")[0]
-        if not verb.endswith("ed") or not re.search(rf"\b{word}\b", condition, re.I):
-            return name
-    return f"{name[: helping.start()]}_{verb}{behind}"
+    if helping["next"] and not re.match(
+        rf"\s+(?:(?:an?|the|his|her|their)\s+)?{helping['next']}\b",
+        condition[found.end() :],
+        re.IGNORECASE,
+    ):
+        return name
+    return f"{name[: helping.start()]}_{name[helping.start('verb') :]}"
 
 
 def _before(source_text: str, start: int | None, cue: str) -> str:
@@ -139,4 +136,4 @@ def plain_name(name: str, condition: str, source_text: str, start: int | None) -
     match = _QUESTIONABLE.match(condition.strip())
     if match and _names_the_statement(name, _before(source_text, start, match["cue"])):
         return "questionable"
-    return _without_helping_verb(name, condition)
+    return _without_have(name, condition)
