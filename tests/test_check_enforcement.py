@@ -40,6 +40,7 @@ from axiom_encode.harness.source_completeness import (
     CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED,
     analyze_complete_source_unit,
 )
+from axiom_encode.harness.surrounding_context import SurroundingContext
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
 from axiom_encode.run_log import Severity, StageStatus
 from scripts import replay_us_failure_bundles as replay
@@ -51,9 +52,11 @@ PROGRAM_READS = "program:entity/cross-entity-read"
 MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
 # Places in U.S. units that the outline leaves out (axiom-encode#3216).
 LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
-ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS)
+# Words about a fact that need a look (harness/input_descriptions.py).
+FACT_WORDS = "rulespec:input-description/look-again"
+ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS, FACT_WORDS)
 # Their findings go to no model prompt.
-PEOPLE_ONLY_IDS = (LEFT_OUT,)
+PEOPLE_ONLY_IDS = (LEFT_OUT, FACT_WORDS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."
@@ -1000,6 +1003,10 @@ def _evaluate(tmp_path, monkeypatch, ci_result, *, prompts=None, **kwargs):
     )
     monkeypatch.setattr(evals, "ValidatorPipeline", lambda **_kwargs: pipeline)
     monkeypatch.setattr(evals, "encoder_shown_heading", lambda *_args: None)
+    # No release here, so no text around the unit.
+    monkeypatch.setattr(
+        evals, "review_surrounding_context", lambda *_args: SurroundingContext()
+    )
     monkeypatch.setattr(
         evals,
         "_rulespec_validation_target",

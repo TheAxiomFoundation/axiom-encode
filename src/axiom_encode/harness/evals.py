@@ -231,6 +231,7 @@ from .eval_evidence import (
 )
 from .eval_prompt_surface import (
     render_date_silent_scaffold_guidance,
+    render_page_line_with_amendment_guidance,
     render_publisher_history_notes_section,
     render_single_amount_row_guidance,
     render_start_basis_guidance,
@@ -251,6 +252,11 @@ from .importer_interface import (
 )
 from .importer_interface import (
     RemovalRecord as ImporterInterfaceRemovalRecord,
+)
+from .input_descriptions import (
+    add_to_ci_result,
+    check_is_on,
+    find_input_description_issues,
 )
 from .non_computational import (
     NON_COMPUTATIONAL,
@@ -7951,6 +7957,14 @@ def prepare_eval_workspace(
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
+        limiting_only = _select_limiting_context_files(
+            citation,
+            surrounding_context,
+            context_corpus_root,
+            base_selected=[*selected, *cited_cfr_modules, *own_section_modules],
+            target_rel=target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
         selected.extend(cited_cfr_modules)
         selected.extend(own_section_modules)
         cited_paths.extend(cited_cfr_modules)
@@ -7973,6 +7987,10 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
+        expanded_context.extend(limiting_only)
+        selector_priorities |= {
+            path.resolve(): ContextPriority.LIMITING for path, _kind in limiting_only
+        }
         # The ancestor exclusion always runs: it is decided by corpus
         # containment alone, and the compile gate refuses every import of an
         # ancestor module. The load probe runs only while its arm is on.
@@ -8149,12 +8167,17 @@ def prepare_eval_workspace(
         if role == "required"
     ]
     withheld_context_root = workspace_root.parent / "withheld-context"
-    context_files, withheld_context_files, context_budget_record = (
-        _enforce_eval_context_budget(
+
+    def enforce_budget(
+        files: list[EvalContextFile],
+        priorities: list[tuple[ContextPriority, int | None]],
+        plan_only: bool = False,
+    ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
+        return _enforce_eval_context_budget(
             workspace_root=workspace_root,
             withheld_root=withheld_context_root,
-            context_files=context_files,
-            context_priorities=context_priorities,
+            context_files=files,
+            context_priorities=priorities,
             citation=citation,
             source_text=source_text,
             # Review findings and producer guidance are required inputs: the
@@ -8163,7 +8186,36 @@ def prepare_eval_workspace(
             required_input_files=len(required_inputs),
             required_inputs=required_inputs,
             manifest_size=lambda visible, record: len(manifest_text(visible, record)),
+            plan_only=plan_only,
         )
+
+    # The modules of the shown text also make the manifest longer. When any other
+    # file would change for them, they all stay out. They stand last in the list,
+    # so the indexes in the priorities of the other files stay right.
+    others = [
+        index
+        for index, (priority, _module) in enumerate(context_priorities)
+        if priority != ContextPriority.LIMITING
+    ]
+    if len(others) < len(context_files):
+        other_files = [context_files[index] for index in others]
+        other_priorities = [context_priorities[index] for index in others]
+        added = {item.source_path for item in context_files} - {
+            item.source_path for item in other_files
+        }
+        with_added, _withheld, _record = enforce_budget(
+            context_files, context_priorities, plan_only=True
+        )
+        without, _withheld, _record = enforce_budget(
+            other_files, other_priorities, plan_only=True
+        )
+        if [item for item in with_added if item.source_path not in added] != without:
+            for item in context_files:
+                if item.source_path in added:
+                    (workspace_root / item.workspace_path).unlink()
+            context_files, context_priorities = other_files, other_priorities
+    context_files, withheld_context_files, context_budget_record = enforce_budget(
+        context_files, context_priorities
     )
 
     if required_paths:
@@ -9189,8 +9241,11 @@ def _enforce_eval_context_budget(
     manifest_size: (
         Callable[[list[EvalContextFile], dict[str, object] | None], int] | None
     ) = None,
+    plan_only: bool = False,
 ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
     """Own the final context set: enforce the total context budget.
+
+    With ``plan_only`` it returns the same three values and moves no file.
 
     ``manifest_size(visible_context, budget_record)`` returns the size of the
     `context-manifest.json` a plan would write; when given, the manifest's
@@ -9537,6 +9592,8 @@ def _enforce_eval_context_budget(
                 decisions, visible, withheld, record_payload = outcome(manifest_chars)
     if record_payload is None:
         return context_files, [], None
+    if plan_only:
+        return visible, withheld, record_payload
 
     # Only the final plan accounts for the manifest and any interface records.
     consumers = list(required_inputs)
@@ -10446,6 +10503,114 @@ def _select_own_cfr_section_context_files(
     )
 
 
+# Modules of the text that is shown beside a unit (`surrounding_context`), so that
+# the encoder can import the outcome of a limit. At most 5 of them, and with all
+# files that only they bring in at most 30,000 characters.
+_MAX_LIMITING_CONTEXT_MODULES = 5
+_MAX_LIMITING_CONTEXT_ADDED_CHARS = 30_000
+
+
+def _limiting_modules(
+    path: str, unit_path: str, policy_root: Path, target: Path | None
+) -> list[Path]:
+    """The live modules of one shown part, else of the nearest unit that contains it.
+
+    Modules below the shown part encode a piece of it. Modules below a unit that
+    contains it can encode other text, so of that unit only its own module counts.
+    A unit that also contains the unit to encode is not looked at: its module
+    already encodes this unit.
+    """
+
+    shown = path
+    while path and not f"{unit_path}/".startswith(f"{path}/"):
+        try:
+            relative = _source_identifier_to_relative_rulespec_path(path)
+        except ValueError:
+            return []
+        live, _provision = _cfr_provision_context_modules(policy_root, relative)
+        live = [
+            module
+            for module in live
+            if module.resolve() != target
+            and (path == shown or module == policy_root / relative)
+        ]
+        if live:
+            return live
+        path = path.rpartition("/")[0]
+    return []
+
+
+def _select_limiting_context_files(
+    citation: str,
+    surrounding_context: _surrounding_context.SurroundingContext | None,
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None = None,
+) -> list[tuple[Path, str]]:
+    """The context files that only the text shown beside the unit brings in.
+
+    The shown parts are taken in their order: the other blocks of the page, then
+    the limiting text. A module whose imports reach the unit's own module, or a
+    module that contains it, is left out: an import of it would close a circle.
+    Companion tests are not given.
+    """
+
+    if not surrounding_context or not _looks_like_corpus_citation_path(citation):
+        return []
+    target = (policy_root / target_rel).resolve() if target_rel is not None else None
+
+    def expanded(paths: list[Path]) -> list[tuple[Path, str]]:
+        return _expand_context_files(
+            paths,
+            policy_root,
+            target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
+
+    def reaches_target(module: Path) -> bool:
+        pending, seen = [module], set()
+        while pending:
+            path = pending.pop().resolve()
+            if target is not None and target.with_suffix("").is_relative_to(
+                path.with_suffix("")
+            ):
+                return True
+            if path not in seen:
+                seen.add(path)
+                pending += _resolve_context_imports(path, policy_root)
+        return False
+
+    base = {path.resolve() for path, _kind in expanded(base_selected)}
+    accepted: list[Path] = []
+    given: list[tuple[Path, str]] = []
+    shown = [item.citation_path for item in surrounding_context.page_blocks]
+    shown += [item.citation_path for item in surrounding_context.limiting]
+    candidates = dict.fromkeys(
+        module
+        for path in shown
+        for module in _limiting_modules(path, citation, policy_root, target)
+        if module.resolve() not in base
+    )
+    for module in candidates:
+        if len(accepted) == _MAX_LIMITING_CONTEXT_MODULES:
+            break
+        if reaches_target(module):
+            continue
+        added = [
+            (file, kind)
+            for file, kind in expanded([*base_selected, *accepted, module])
+            if file.resolve() not in base
+            and not file.name.endswith(RULESPEC_TEST_FILE_SUFFIX)
+        ]
+        size = sum(len(file.read_text()) for file, _kind in added)
+        if size <= _MAX_LIMITING_CONTEXT_ADDED_CHARS:
+            accepted.append(module)
+            given = added
+    return given
+
+
 def _cited_cfr_context_added_tests(
     policy_root: Path,
     *,
@@ -10882,6 +11047,7 @@ def evaluate_artifact(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    target_relative_output: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate an artifact inside one exact named corpus release."""
 
@@ -10918,6 +11084,11 @@ def evaluate_artifact(
             **(
                 {"axiom_rules_engine_ref": axiom_rules_engine_ref}
                 if axiom_rules_engine_ref is not None
+                else {}
+            ),
+            **(
+                {"target_relative_output": target_relative_output}
+                if target_relative_output is not None
                 else {}
             ),
             axiom_compose_path=axiom_compose_path,
@@ -11554,6 +11725,37 @@ def _eval_import_guard_issues(
     return issues
 
 
+def _apply_input_description_issues(
+    ci_result: ValidationResult,
+    compile_result: ValidationResult,
+    *,
+    target: Path,
+    policy_repo_root: Path,
+    validation_file: Path,
+    pipeline: ValidatorPipeline,
+) -> None:
+    """Add the findings on the facts of a draft for ``target``.
+
+    They refuse a new file and are reports for one that the checkout has already.
+    """
+
+    root = pipeline.policy_repo_path
+    if not validation_file.is_relative_to(root):
+        return
+    module = validation_file.relative_to(root).with_suffix("").as_posix()
+    add_to_ci_result(
+        ci_result,
+        find_input_description_issues(
+            validation_file.read_text(),
+            module=f"{jurisdiction_prefix(root)}:{module}",
+            compiled=compile_result.details,
+            module_path=pipeline._compile_issue_module(validation_file),
+            new_file=not (Path(policy_repo_root) / target).exists(),
+        ),
+        unit=pipeline.source_citation_path,
+    )
+
+
 def _evaluate_artifact_in_scope(
     rulespec_file: Path,
     policy_repo_root: Path,
@@ -11575,6 +11777,7 @@ def _evaluate_artifact_in_scope(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    target_relative_output: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
@@ -11657,6 +11860,15 @@ def _evaluate_artifact_in_scope(
             amendment_documents,
         )
         ci_result = pipeline._run_ci(validation_file)
+        if target_relative_output is not None:
+            _apply_input_description_issues(
+                ci_result,
+                compile_result,
+                target=target_relative_output,
+                policy_repo_root=policy_repo_root,
+                validation_file=validation_file,
+                pipeline=pipeline,
+            )
 
         policyengine_result = None
         if oracle == "policyengine":
@@ -12438,6 +12650,7 @@ def _evaluate_generated_artifact_with_repairs(
     axiom_rules_engine_ref: str | None = None,
     repair_log: list[str] | None = None,
     bind_source: Callable[[], Exception | None] | None = None,
+    target_relative_output: Path | None = None,
 ) -> EvalArtifactMetrics | None:
     evaluated_states: set[tuple[bytes | None, bytes | None]] = set()
     reviews = 0
@@ -12459,6 +12672,11 @@ def _evaluate_generated_artifact_with_repairs(
             **(
                 {"axiom_rules_engine_ref": axiom_rules_engine_ref}
                 if axiom_rules_engine_ref is not None
+                else {}
+            ),
+            **(
+                {"target_relative_output": target_relative_output}
+                if target_relative_output is not None
                 else {}
             ),
             axiom_compose_path=axiom_compose_path,
@@ -13689,6 +13907,10 @@ def _run_single_eval_once(
             fallback=citation_to_relative_rulespec_path,
         )
     )
+    # Only `encode` asks for descriptions.
+    description_target = (
+        {"target_relative_output": relative_output} if check_is_on() else {}
+    )
     review_contract = _eval_review_contract_manifest_payload(
         citation=citation,
         rulespec_path=(Path(policy_path.name) / relative_output).as_posix(),
@@ -13825,6 +14047,7 @@ def _run_single_eval_once(
         mark_encode_phase(PHASE_CANDIDATE_VALIDATION)
         retained_candidate_metrics = _evaluate_generated_artifact_with_repairs(
             rulespec_file=output_file,
+            **description_target,
             policy_repo_root=policy_path,
             axiom_rules_path=runtime_axiom_rules_path,
             **(
@@ -13870,6 +14093,7 @@ def _run_single_eval_once(
             mark_encode_phase(PHASE_CANDIDATE_VALIDATION)
             retained_candidate_metrics = _evaluate_generated_artifact_with_repairs(
                 rulespec_file=output_file,
+                **description_target,
                 policy_repo_root=policy_path,
                 axiom_rules_path=runtime_axiom_rules_path,
                 **(
@@ -14073,6 +14297,7 @@ def _run_single_eval_once(
         mark_encode_phase(PHASE_CANDIDATE_VALIDATION)
         metrics = _evaluate_generated_artifact_with_repairs(
             rulespec_file=output_file,
+            **description_target,
             policy_repo_root=policy_path,
             axiom_rules_path=runtime_axiom_rules_path,
             **(
@@ -15596,6 +15821,8 @@ companion test file required by the task and deterministic validation.
             "re-emit each such entry, complete and with its own id, or remove it by "
             "its id; otherwise the repair is refused. A marker for a shared id "
             "removes every entry that has it. "
+            "Every input of the result needs its `description`, also when no "
+            "finding names it: write such an entry complete. "
             "To remove an obsolete deferred output, emit an exact YAML item "
             "containing only `output: <existing output>` and "
             "`repair_remove: true`. Other deferred-output records may contain "
@@ -15623,6 +15850,9 @@ Repair candidate that passes the checks:
   the findings do not name stays word for word: leave it out and the encoder
   restores it exactly, or repeat it exactly. That holds for named items and for
   other keys, such as `module.summary`.
+- One exception: an input that `inputs` leaves out gets an entry, and one without a
+  `description` gets that, also when no finding names it. Nothing else in an entry
+  changes. Do this besides what the findings name, not in its place.
 - Leaving something out never removes it. A named item goes only with its
   `repair_remove: true` marker, also a deferred output for which you add a rule
   of the same name. Another key, such as `module.status`, goes only when you
@@ -15711,6 +15941,16 @@ def _build_rulespec_eval_prompt(
         and citation_document_class(corpus_citation_path) is not None
         and not workspace.amendment_documents
         and not workspace.publisher_history_notes_text
+    )
+    # The start that the last line of the unit's Arizona manual page gives.
+    page_line = (
+        None
+        if workspace.publisher_history_notes_text
+        else _page_line_guidance(workspace.start_date_evidence, source_text)
+    )
+    surrounding_context_section = _surrounding_context.encoder_guidance(
+        workspace.surrounding_context,
+        page_line=page_line[1:] if page_line else None,
     )
     # A unit whose row carries the publisher's amendment notes takes its start
     # from them; every other corpus unit gets the start-basis text (#2212).
@@ -16165,7 +16405,7 @@ Test file rules:
 - Put `#relation.<name>` test inputs under the test case's top-level `input:`, not inside `tables.<Entity>` rows. If a table-row entity output depends on a relation, write separate scalar cases with the row's scalar facts and relation list under `input:` instead of a row-ordered `tables` case.
 - Each `.test.yaml` case may assert derived outputs for only one entity type. If a module defines outputs on multiple entities, create separate cases for each entity pair, such as `Person`/`TaxUnit`, `Person`/`Employer`, or `Employer`/`Payment`. For example: `Person` cases set person facts at the top level and assert person outputs; `TaxUnit` cases use relation rows to supply person facts and assert only tax-unit outputs. Do not assert relation-child outputs in the parent entity's case.
 - Use `holds` and `not_holds` for actual `dtype: Judgment` rule keys in test inputs and outputs; do not use YAML booleans for Judgment rule values.
-- Use YAML booleans `true` and `false` for local factual `#input.<fact>` keys referenced directly by formulas.
+- Use YAML booleans `true` and `false` for local factual `#input.<fact>` keys referenced directly by formulas where the fact is true or false. A fact with `choices` gets one of its words.
 - Compute each expected `output:` value by evaluating the emitted RuleSpec
   formula against the case inputs step by step. Do not guess expected outputs
   from nearby statutory thresholds or caps. For formulas that combine a flat
@@ -16437,6 +16677,7 @@ Preferred principal output:
                     )
                 ),
                 carried_starts=carried_starts,
+                page_line=page_line,
             )
         )
     elif (
@@ -16452,6 +16693,8 @@ Preferred principal output:
             "- Never write the `0001-01-01` scaffold as a start date: it has "
             "no basis in this unit's evidence, and the validator refuses it."
         )
+        if page_line is not None:
+            guidance_parts.append(render_page_line_with_amendment_guidance(page_line))
     elif (
         not re.search(r"\b\d{4}-\d{2}-\d{2}\b", source_text)
         and not workspace.amendment_documents
@@ -16705,7 +16948,7 @@ Primary legal authority:
 - `./source.txt` contains the complete source text for this target source unit.
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
-{inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
+{inline_source}{surrounding_context_section}
 {source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{_format_split_section_guidance(workspace.split_section_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
@@ -17015,7 +17258,9 @@ Primary legal authority:
   amounts described by that upstream source.
 - If an upstream output is already executable, do not replace it with a local
   placeholder fact or compatibility alias.
-- Do not encode simple unary factual inputs as `kind: data_relation` rules. If a formula needs a local true/false fact, reference a descriptive bare fact name in the formula, declare that fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`) with its `entity`, `dtype`, and `period`, and put that fact in tests as `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}`.
+- Do not encode simple unary factual inputs as `kind: data_relation` rules. If a formula needs a local true/false fact, reference a descriptive bare fact name in the formula, declare that fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`) with its `entity`, `dtype`, `period`, and `description`, and put that fact in tests as `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}`.
+- Every input has a `description`, whatever its `dtype`. It says what counts, whose fact it is, and for which day or month where that matters. Whoever enters the fact doesn't see the page. Descriptions and labels rest on the page's own words and add no condition that it doesn't state.
+- An input that a formula compares with a word also has `choices` in its entry: a list of `value` and `label` with every word that a formula or a test uses, and no other. The `label` says what belongs under the word.
 - Use `kind: data_relation` only for structural runtime predicates with explicit `data_relation.predicate`, `data_relation.arity`, and `data_relation.arguments`. The arguments list must declare one entity kind per tuple slot in tuple order; for person-to-household membership, use `arguments: [Person, Household]`. The engine rejects an executed relation that declares only `arity`.
 - If the requested source text includes a limitation, cap, exception, or
   cross-referenced subparagraph that changes the final exported amount, the
@@ -17503,6 +17748,12 @@ module:
     corpus_citation_path: <corpus citation path from this prompt>
   summary: |-
     <concise exact audit excerpt from the source text>
+inputs:
+  - name: example_condition
+    entity: Household
+    dtype: Judgment
+    period: Month
+    description: <what counts, whose fact it is, and for which day or month>
 rules:
   - name: example_amount
     kind: parameter
@@ -17535,6 +17786,17 @@ rules:
 
 Derived membership shape:
 ```yaml
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived
@@ -17673,6 +17935,17 @@ def _workspace_start_date_evidence(
         amendment_context=amendment_context,
         replaced_module=_REPLACED_MODULE.get(),
     )
+
+
+def _page_line_guidance(
+    evidence: StartDateEvidence | None, source_text: str
+) -> tuple[date, str, str] | None:
+    """``(start, last block's path, line)`` when the page's line gives the start."""
+
+    start = None if evidence is None else evidence.page_line_start(source_text)
+    if start is None:
+        return None
+    return start, evidence.page_line.citation_path, evidence.page_line.text
 
 
 def _workspace_corpus_citation_path(workspace: EvalWorkspace) -> str | None:

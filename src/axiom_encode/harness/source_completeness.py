@@ -115,6 +115,9 @@ from axiom_encode.harness.non_computational import (
     is_delegates_record,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_document_labels import (
+    document_label_discharges,
+)
 from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
@@ -204,6 +207,7 @@ from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .us_code_source_labels import read_unit_source_label
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
 if TYPE_CHECKING:
@@ -4013,10 +4017,18 @@ def complete_source_numeric_recall_occurrences(
         source_text, corpus_citation_path=corpus_citation_path
     ) + reviewed_readings.number_discharges(corpus_citation_path, source_text)
     if rulespec_content is not None:
-        label_discharges = label_discharges + requirement_reference_discharges(
-            source_text,
-            rulespec_content,
-            corpus_citation_path=corpus_citation_path,
+        label_discharges = (
+            label_discharges
+            + requirement_reference_discharges(
+                source_text,
+                rulespec_content,
+                corpus_citation_path=corpus_citation_path,
+            )
+            + document_label_discharges(
+                source_text,
+                rulespec_content,
+                corpus_citation_path=corpus_citation_path,
+            )
         )
     exempt.update(
         reviewed_readings.inventory_positions(corpus_citation_path, source_text)
@@ -6135,7 +6147,8 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 
 
 # Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
-# 2026-12-26-usc-119-162-sections-24-32-152-title-26. Each reads its outline with the
+# 2026-12-26-usc-119-162-sections-24-32-152-title-26 and of 26 U.S.C. 642 in version
+# 2026-12-26-usc-119-162-sections-151-642-title-26. Each reads its outline with the
 # U.S. Code levels below a clause, and only in exactly these characters: another
 # spelling of its line ends or a blank at its edge is another text. Each entry holds the
 # citation path, the SHA-256 and the length of the text. The fourth field is for a
@@ -6218,6 +6231,18 @@ _US_CODE_EXACT_RECORDS: tuple[
         "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
         1145,
         (1036, ()),
+    ),
+    (
+        "us/statute/26/642/b",
+        "9b9b5b1eb0eafc5ca23402a9953264de322d3eadf9bd38f40f4eb8636b9603b4",
+        2171,
+        (1284, ("2", "c", "ii")),
+    ),
+    (
+        "us/statute/26/642/b/2",
+        "03c7672b79926a29cdbf8524173b4e47f6976be509d279e6d6b266cf882a66f8",
+        1904,
+        (1214, ("c", "ii")),
     ),
 )
 
@@ -6641,6 +6666,7 @@ def _us_code_outline_preserves_markers(
     # A conventional Roman clause may resume after its subclauses where the
     # legacy read had nested it under a misfiled subclause. Require the same
     # preceding sibling in both readings and an actual exit from its subtree.
+    # The preceding sibling may itself have resumed under this rule.
     # An ordinary marker may also sit directly under a proven new level.
     # Evidence for an ancestor does not establish any intervening levels.
     resumptions: dict[int, tuple[str, ...]] = {}
@@ -6659,7 +6685,10 @@ def _us_code_outline_preserves_markers(
             sibling, sibling_start = siblings.get(parent, (None, -1))
             if (
                 sibling is not None
-                and legacy_by_offset.get(sibling_start) == sibling
+                and (
+                    legacy_by_offset.get(sibling_start) == sibling
+                    or sibling_start in resumptions
+                )
                 and previous is not None
                 and previous.path in us_code_level_paths
                 and previous.path[: len(sibling.path)] == sibling.path
@@ -12331,6 +12360,9 @@ def _analyze_rulespec_payload(
         + requirement_reference_discharges(
             source_text, content, corpus_citation_path=corpus_citation_path
         )
+        + document_label_discharges(
+            source_text, content, corpus_citation_path=corpus_citation_path
+        )
     )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:
@@ -14042,6 +14074,12 @@ def _paths_from_source_reference(
                 )
     if not paths:
         paths.add(())
+    if us_source:
+        # `26 USC 170(p), including paragraphs (1) and (2)` cites the unit itself
+        # and then names parts of it.
+        label = read_unit_source_label(value, corpus_citation_path)
+        if label is not None and not label.remarks:
+            paths.update(path for path in label.paths if path)
     return paths
 
 
