@@ -9484,6 +9484,7 @@ def _formula_branch_is_bound_income_table_caption(
     asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
     input_declarations: Mapping[str, Mapping[str, Any]],
     local_rules: Mapping[str, Mapping[str, Any]] | None,
+    text_last_day: date | None = None,
 ) -> bool:
     """Whether the branch's only computation is a caption the candidate encodes.
 
@@ -9505,6 +9506,10 @@ def _formula_branch_is_bound_income_table_caption(
        the lookup rule's name. A version may state an `effective_to` only if
        it is a last day that the table prints (`_stated_ends_are_printed`).
        Rules that state no end are read without the printed ends.
+       `text_last_day` is the last day that the corpus row states for the whole
+       text. With it, a row that prints no end runs to the day before the next
+       row, and the newest one to that last day. A rule that is no T, E or
+       lookup may end on that last day too.
     3. T and E are exactly the published rows: for each row, a T version that
        starts on the row's date with the row's size amounts, and an E version
        that starts on that date with the row's additional amount; no other T or
@@ -9647,9 +9652,41 @@ def _formula_branch_is_bound_income_table_caption(
         for rule in rules.values()
         for version in _rule_version_mappings(rule)
     )
+    printed_rows, held_rules = tables[0].rows, rules
+    if text_last_day is not None:
+        # A row that prints no end runs to the day before the next row, and the
+        # newest one to the last day of the text. The rules beside the table and
+        # the lookups may end on that last day.
+        starts = [row.start for row in rows]
+        ends = {
+            start: following - date.resolution
+            for start, following in itertools.pairwise(starts)
+        }
+        ends[starts[-1]] = text_last_day
+        printed_rows, rows = (
+            [replace(row, end=row.end or ends[row.start]) for row in some]
+            for some in (printed_rows, rows)
+        )
+        held_rules = {
+            name: rule
+            if name in {table_name, extra_name, *principal_rules}
+            else {
+                **rule,
+                "versions": [
+                    {
+                        key: value
+                        for key, value in version.items()
+                        if key != "effective_to"
+                        or str(value) != text_last_day.isoformat()
+                    }
+                    for version in _rule_version_mappings(rule)
+                ],
+            }
+            for name, rule in rules.items()
+        }
     if states_end and not _stated_ends_are_printed(
-        tables[0].rows,
-        rules,
+        printed_rows,
+        held_rules,
         principal_rules=principal_rules,
         table_name=table_name,
         extra_name=extra_name,
@@ -10993,6 +11030,8 @@ def analyze_complete_source_unit(
     accepted as an agency or staff duty.
     """
 
+    text_period = start_date_evidence and start_date_evidence.text_period
+
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
         source_text = authoritative_source_text.strip()
         if not source_text:
@@ -11038,6 +11077,7 @@ def analyze_complete_source_unit(
                     referral_context=referral_context,
                     source_text=source_text,
                     raw_source_text=authoritative_source_text,
+                    text_last_day=text_period.last if text_period else None,
                     publisher_spans=(
                         publisher_spans
                         if publisher_spans is not None
@@ -11142,12 +11182,9 @@ def analyze_complete_source_unit(
                     notes=history_notes,
                 )
                 analysis = replace(analysis, issues=(*analysis.issues, *as_at_issues))
-            if start_date_evidence is not None:
-                # Only the evidence of a new candidate has a period.
+            if start_date_evidence is not None and start_date_evidence.basis_rule:
                 last_days = last_day_issues(
-                    content,
-                    start_date_evidence.text_period,
-                    corpus_citation_path=corpus_citation_path,
+                    content, text_period, corpus_citation_path=corpus_citation_path
                 )
                 analysis = replace(analysis, issues=(*analysis.issues, *last_days))
             if start_date_evidence is None or (
@@ -11322,6 +11359,7 @@ def _analyze_rulespec_payload(
     imported_export_bindings: Sequence[ResolvedImportedExport] = (),
     imported_proof_source_context: Mapping[str, str | None] | None = None,
     source_context: Mapping[str, str | None] | None = None,
+    text_last_day: date | None = None,
     raw_source_text: str | None = None,
     publisher_spans: PublisherSpans | None = None,
     execution_evidence: SameCaseEvidence | None = None,
@@ -12024,6 +12062,7 @@ def _analyze_rulespec_payload(
                 partnership_content=content,
                 certified_composition=certified_composition,
                 certified_replacement=certified_replacement,
+                text_last_day=text_last_day,
                 represented_annual_spans=represented_annual_spans,
                 measurement_roles=measurement_roles,
                 represented_measurement_spans=represented_measurement_spans,
@@ -34243,6 +34282,7 @@ def _companion_test_issues(
     certified_operations: Any = None,
     certified_replacement: BoundWorksheetReplacement | None = None,
     certified_composition: BoundWorksheetComposition | None = None,
+    text_last_day: date | None = None,
     raw_source_text: str | None = None,
     formula_output_reported_branches: frozenset[SourceStructureBranch] = frozenset(),
     formula_output_binding_details: dict[SourceStructureBranch, str] | None = None,
@@ -34468,6 +34508,7 @@ def _companion_test_issues(
                 asserted_by_rule=asserted_by_rule,
                 input_declarations=input_declarations or {},
                 local_rules=local_rules,
+                text_last_day=text_last_day,
             )
         ),
         missing_numbers=missing_numbers,

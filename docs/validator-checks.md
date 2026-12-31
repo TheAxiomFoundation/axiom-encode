@@ -1643,8 +1643,9 @@ both days:
 
 - each version of each rule has an `effective_to`;
 - no version ends after `effective_end`;
-- the newest version of a rule ends on `effective_end`. A version that ended
-  before `effective_start` is an amount that the page prints again, and it stays.
+- the newest version of a rule ends on `effective_end`. A version that ran and
+  ended before `effective_start` is an amount that the page prints again, and it
+  stays.
 
 The text isn't read, so an age or a ratio on a page for one year gets the last day
 too. After it the rule has no answer until the next edition is encoded.
@@ -1653,10 +1654,12 @@ A row with only one of the two days asks for nothing. That holds for plans and
 handbooks for one year: they state the end of the plan year, and no first day of
 their text.
 
-No proof atom is asked for a last day that only the row states. A module of a dated
-series (`.axiom/dated-rule-series.json`) that has a rule under `carried_forward`
-can't pass: the series asks for an open version of that rule, and this check for a
-last day.
+No proof atom is asked for a last day that only the row states, and the check of
+[poverty tables](#printed-last-days-in-poverty-tables) takes it as an end.
+
+A dated series (`.axiom/dated-rule-series.json`) keeps a rule that the next year
+doesn't define open and lists it under `carried_forward`. Such a rule can't pass
+this check.
 
 ## Start on an as-at date
 
@@ -2729,8 +2732,13 @@ that a row prints. For a row marked `1/1/25 - 12/31/25`:
 - a test case on the last day counts. A case after it doesn't, if the rules
   state an end.
 
-Refused: any other end, an end on the largest size or the rate, and an end for a
-row that prints none. If the rules state an end, the check also refuses a table
+If the corpus row states the first and the last day of the whole text (see
+[Last day of the text](#last-day-of-the-text)), a table row that prints no end runs
+to the day before the next row, and the newest one to that last day. The largest
+size and the rate may end on that last day too.
+
+Refused: any other end, any other end on the largest size or the rate, and, without
+those two days, an end for a row that prints none. If the rules state an end, the check also refuses a table
 with overlapping or repeated rows, or with a printed end that isn't one
 readable date, such as `12/31/26*` or `9/31/26`.
 

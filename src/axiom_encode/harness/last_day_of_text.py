@@ -115,19 +115,23 @@ def last_day_issues(
     open_places: list[str] = []
     other: list[tuple[str, str]] = []
     for versions in rules.values():
-        ended = []
+        current = []
         for name, place, first, last in versions:
             where = f"`{name}` at `{place}`"
             if last is None:
                 open_places.append(where)
             elif not isinstance(last, date) or last > period.last:
                 other.append((where, str(last)))
-            elif isinstance(first, date) and last >= period.first:
-                ended.append((first, last, where))
-        if ended:
-            _, last, where = max(ended)
-            if last != period.last:
-                other.append((where, str(last)))
+            # A version that ran and ended before the text began is an amount
+            # that the page prints again.
+            elif isinstance(first, date) and not first <= last < period.first:
+                current.append((first, last, where))
+        newest = max((first for first, _, _ in current), default=None)
+        other += [
+            (where, str(last))
+            for first, last, where in current
+            if first == newest and last != period.last
+        ]
     text = (
         f"the corpus row states `{FIRST_DAY_FIELD}` `{period.first}` and "
         f"`{LAST_DAY_FIELD}` `{period.last}` for the whole text of this unit"

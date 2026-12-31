@@ -4,12 +4,20 @@ The page, the amounts and the rules are made up for these tests. The fixture's
 rule states each printed end; `_without_ends` turns it into one that states none.
 """
 
+import re
 from dataclasses import replace
+from datetime import date
 
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.last_day_of_text import (
+    CHECK_NO_LAST_DAY,
+    CHECK_OTHER_LAST_DAY,
+    TextPeriod,
+)
 from tests.test_source_completeness_poverty_caption_table import (
+    UNREAD_RATE,
     UNWITNESSED,
     _cases,
     _checks,
@@ -18,6 +26,7 @@ from tests.test_source_completeness_poverty_caption_table import (
     _released_call,
     _source,
 )
+from tests.test_start_date_basis import evidence
 
 TABLE = "income_standard_table"
 EXTRA = "additional_participant_amount"
@@ -265,3 +274,118 @@ def test_whole_analysis_of_a_module_with_an_end(end, refused):
             f"        {key}", f"        effective_to: '{end}'\n        {key}"
         )
     assert (UNWITNESSED in _checks(content, _cases(), head + rows)) is refused
+
+
+# --------------------------------------------------------------------------
+# The last day that the corpus row states for the whole text
+# --------------------------------------------------------------------------
+
+OPEN_PAGE = PAGE.replace("12/31/26", "")
+
+
+@pytest.fixture
+def text_ends(schedule):
+    """`accepts(page, day)` with a rate parameter, and every rule ends on `LAST`."""
+    rules, kwargs, accepts = schedule
+    rate = {
+        "kind": "parameter",
+        "dtype": "Rate",
+        "versions": [{"effective_from": "2025-01-01", "formula": "1"}],
+    }
+    rules["rate"] = kwargs["parameter_rules"]["rate"] = rate
+    for rule in (rate, rules[N]):
+        rule["versions"][0]["effective_to"] = LAST
+
+    def with_day(page=OPEN_PAGE, day=LAST):
+        kwargs["text_last_day"] = day and date.fromisoformat(day)
+        return accepts(page)
+
+    return rules, kwargs, with_day
+
+
+def test_every_rule_may_end_with_the_text(text_ends):
+    rules, _, accepts = text_ends
+    assert accepts()
+    assert not accepts(day=None)
+    # The row prints the same day, and the size and the rate still may end.
+    assert accepts(PAGE)
+    _without_ends(rules)
+    assert accepts()
+
+
+@pytest.mark.parametrize("name", [TABLE, EXTRA, LOOKUP, N, "rate"])
+def test_another_day_than_the_last_day_of_the_text(text_ends, name):
+    rules, _, accepts = text_ends
+    rules[name]["versions"][-1]["effective_to"] = "2026-11-30"
+    assert not accepts()
+
+
+def test_a_printed_end_stands_before_the_last_day_of_the_text(text_ends):
+    _, _, accepts = text_ends
+    page = PAGE.replace("1/1/26 - 12/31/26", "1/1/26 - 11/30/26")
+    assert not accepts(page)
+    assert not accepts(PAGE.replace("12/31/26", "12/31/26*"))
+
+
+def test_a_lookup_does_not_outlive_its_table(text_ends):
+    rules, _, accepts = text_ends
+    page = PAGE.replace("12/31/26", "11/30/26")
+    for name in (TABLE, EXTRA):
+        rules[name]["versions"][1]["effective_to"] = "2026-11-30"
+    assert not accepts(page)
+    rules[LOOKUP]["versions"][0]["effective_to"] = "2026-11-30"
+    assert accepts(page)
+
+
+def test_an_older_row_without_an_end_stops_before_the_next_one(text_ends):
+    rules, _, accepts = text_ends
+    page = OPEN_PAGE.replace("12/31/25", "")
+    assert accepts(page)
+    assert not accepts(page, day=None)
+    for name in (TABLE, EXTRA):
+        rules[name]["versions"][0]["effective_to"] = "2025-11-30"
+    assert not accepts(page)
+    for name in (TABLE, EXTRA):
+        rules[name]["versions"][0]["effective_to"] = LAST
+    assert not accepts(page)
+
+
+def test_a_text_that_ends_before_its_newest_row(text_ends):
+    rules, _, accepts = text_ends
+    for rule in rules.values():
+        rule["versions"][-1]["effective_to"] = "2025-06-30"
+    assert not accepts(day="2025-06-30")
+
+
+def test_cases_after_the_last_day_of_the_text(text_ends):
+    _, kwargs, accepts = text_ends
+    cases = [
+        dict(case, period="2027-01") for case in kwargs["asserted_by_rule"][LOOKUP]
+    ]
+    kwargs["asserted_by_rule"] = {LOOKUP: cases}
+    assert not accepts()
+
+
+@pytest.mark.parametrize("candidate", [True, False])
+def test_whole_analysis_of_a_page_whose_row_states_the_end(candidate):
+    """Each rule ends on the last day of the row, and the page prints none."""
+    content = re.sub(
+        r"( +)- (effective_from: .*\n)",
+        r"\1- \2\1  effective_to: '2026-02-28'\n",
+        _module(extra_rules=UNREAD_RATE),
+    )
+    assert content.count("effective_to") == 5
+    ev = evidence(
+        text_period=TextPeriod(date(2025, 10, 1), date(2026, 2, 28)),
+        basis_rule=candidate,
+    )
+    days = {CHECK_NO_LAST_DAY.id, CHECK_OTHER_LAST_DAY.id, UNWITNESSED}
+
+    def gate(rules, **more):
+        return _checks(rules, _cases(), _source(), **more) & days
+
+    assert gate(content, start_date_evidence=ev) == set()
+    assert gate(content) == {UNWITNESSED}
+    wrong = content.replace("2026-02-28", "2026-03-31")
+    refused = {UNWITNESSED} | ({CHECK_OTHER_LAST_DAY.id} if candidate else set())
+    assert gate(wrong, start_date_evidence=ev) == refused

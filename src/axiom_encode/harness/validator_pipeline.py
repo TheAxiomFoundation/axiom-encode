@@ -178,6 +178,7 @@ from axiom_encode.harness.coverage_exemptions import (
 )
 from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.last_day_of_text import text_period
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
     document_pages_scope,
@@ -41131,9 +41132,10 @@ class ValidatorPipeline:
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
         try:
-            attestation = resolve_local_corpus_source(
+            resolved = resolve_local_corpus_source(
                 corpus_citation_path, self.local_corpus_release
-            ).to_attestation()
+            )
+            attestation = resolved.to_attestation()
         except (CorpusResolutionError, OSError, TypeError, ValueError):
             return StartDateEvidence(
                 None,
@@ -41142,9 +41144,12 @@ class ValidatorPipeline:
                 amendment_context,
             )
         return self._with_publisher_heading(
-            start_date_evidence_from_metadata(
-                {"source_attestation": attestation},
-                amendment_context=amendment_context,
+            dataclass_replace(
+                start_date_evidence_from_metadata(
+                    {"source_attestation": attestation},
+                    amendment_context=amendment_context,
+                ),
+                text_period=text_period(resolved.selected_record.metadata),
             ),
             corpus_citation_path,
             attestation,

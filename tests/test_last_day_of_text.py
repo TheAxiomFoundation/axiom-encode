@@ -154,6 +154,24 @@ def test_an_older_version_that_the_page_prints_again():
     assert _found(_module([("2025-10-01", FIRST)])) == [OTHER]
 
 
+def test_a_version_that_ends_before_it_starts_is_no_older_amount():
+    # A slip in the year: 2026-09-30 for 2027-09-30.
+    assert _found(_module([(FIRST, "2026-09-30")])) == [OTHER]
+    assert _found(_module([YEAR, ("2027-04-01", "2026-09-30")])) == [OTHER]
+
+
+def test_every_version_of_the_newest_start_is_read():
+    assert _found(_module([YEAR, (FIRST, "2026-12-31")])) == [OTHER]
+    assert _found(_module([(FIRST, "2026-12-31"), YEAR])) == [OTHER]
+
+
+def test_two_rules_of_one_name_are_read_alone():
+    payload = yaml.safe_load(_module([(FIRST, "2027-03-31")], [("2027-04-01", LAST)]))
+    for rule in payload["rules"]:
+        rule["name"] = "allowance"
+    assert _found(yaml.safe_dump(payload)) == [OTHER]
+
+
 def test_the_engine_names_of_the_days_are_read():
     assert _found(_module([YEAR], start="from", end="to")) == []
     assert _found(_module([(FIRST, None)], start="from")) == [NONE]
@@ -244,16 +262,25 @@ def test_a_unit_whose_start_comes_from_history_notes_is_read_too(tmp_path, monke
     assert NONE in [issue.check for issue in issues]
 
 
-def test_validate_of_an_existing_module_reads_no_period(tmp_path):
+def test_a_unit_made_of_its_children_takes_the_days_of_its_own_row(tmp_path):
+    rows = [
+        {**_row(PARENT, body=None, metadata=DAYS), "body": None},
+        _row(PARENT + "/1", body=PARENT_BODY, metadata=DAYS),
+    ]
+    _release, _attestation, _body, evidence = _candidate(tmp_path, rows, PARENT)
+    assert evidence.text_period == TextPeriod(*YEAR)
+
+
+def test_an_existing_module_is_not_held_to_the_days(tmp_path):
     from pathlib import Path
     from types import SimpleNamespace
 
     from axiom_encode.harness import validator_pipeline as vp
 
     row = _row(UNIT, body=TEXT, metadata=DAYS)
-    release, attestation, _body, _evidence = _candidate(tmp_path, [row], UNIT)
+    release, attestation, body, _evidence = _candidate(tmp_path, [row], UNIT)
     unit = SimpleNamespace(source_attestation=attestation, requested=UNIT)
-    assert _validator_evidence(release, unit).text_period == TextPeriod(*YEAR)
+    candidate = _validator_evidence(release, unit)
     existing = vp.ValidatorPipeline(
         Path("/tmp/rulespec-us/us-zz"),
         Path("/tmp/unused"),
@@ -261,8 +288,11 @@ def test_validate_of_an_existing_module_reads_no_period(tmp_path):
         local_corpus_release=release,
         require_complete_source_unit=True,
     )._complete_source_start_date_evidence(UNIT)
-    assert existing is not None
-    assert existing.text_period is None
+    # Both know the days: an end that the row states is right in both.
+    assert candidate.text_period == existing.text_period == TextPeriod(*YEAR)
+    still_open = _module([(FIRST, None)])
+    assert _gate(still_open, candidate, text=body) == [NONE]
+    assert _gate(still_open, existing, text=body) == []
 
 
 # --------------------------------------------------------------------------
