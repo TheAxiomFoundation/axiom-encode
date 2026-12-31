@@ -34,12 +34,7 @@ The first four lines are the table of the page: the total verified monthly expen
 
 **Why the reading is right.** The sentence allows one deduction, $160. The range is measured on the total of the **verified** expenses of all members who are elderly or have a disability: the table heads the column “Total Verified Monthly Expenses”, $90 reported and $60 verified gives $160 (Example 1 of the section), and $215 reported and $75 verified gives $160 (Example 5). "At least $35.01 of expenses are verified" is the lower end of that range once more. So one amount decides, the verified total, and more of it raises the result from zero to $160.
 
-**Why an entry is needed.** A pair that changes only the verified total shows the sentence. Whether the check for a single input accepts it depends on the name of the amount. `verified_expenses` and some longer names need no entry. With many other names, such as `verified_medical_expenses`, the check refuses a right module. The comparison with the two ends doesn't help there, for one of two reasons:
-
-- The name, or another fact that the rule reads, says that the members are elderly or have a disability. Then the check stops at $195: the module compares the total with it, and the sentence states it only as an end of a range.
-- Neither the name nor another fact says so. Then the check stops before that, at the words above the list about an elderly person or a person with a disability.
-
-The reading `joint_condition` accepts the pair if the verified total is zero in one case and above zero in the other, and every other input is the same.
+**Why an entry is needed.** A pair that changes only the verified total shows the sentence. With many names for this amount, such as `verified_medical_expenses`, the check for a single input still refuses a right module: the sentence states $195 only as an end of a range, and the words above the list name a status. `verified_expenses` and some longer names need no entry. The reading `joint_condition` accepts the pair if the verified total is zero in one case and above zero in the other, and every other input is the same.
 
 **What the pair does not show.** The pair is $0 of verified expenses against a positive amount, with a higher result for the second. That result can be the one of another rule for this sentence, not the deduction. **It doesn't show the two ends, $35.01 and $195.** A module with another end, or with none, can have such a pair. The two ends are therefore the first points under "The reviewer must verify". The complete-source check keeps its other demands, for the printed numbers and for cases at a limit. They don't replace the reading of the two ends: the page prints $195 in two sentences, so a module can hold the number for the fourth sentence and still end this deduction somewhere else.
 
@@ -49,7 +44,7 @@ The reading `joint_condition` accepts the pair if the verified total is zero in 
 
 - The pair shows $0 of verified expenses against some, not the two ends: it doesn't show that the deduction begins at $35.01 or that it ends at $195.
 - The pair doesn't show which amount $195 limits: a module that compares all reported expenses with the two ends, and the verified part only with $35.01, can have such a pair.
-- The amount is for the module to establish: the pair shows only that the verified expenses raise the result of one rule for this sentence, not that this result is the deduction or that it is $160. A module whose deduction reads only the reported expenses can have such a pair in another rule, such as a yes or no that enough is verified.
+- The amount is for the module to establish: the pair shows only that the verified expenses raise the result of one rule for this sentence, not that this result is the deduction, that it is $160, or that no other condition limits it. A module whose deduction reads only the reported expenses can have such a pair in another rule, such as a yes or no that enough is verified.
 - What is allowed at $35 or less and over $195 is for the module to establish: this entry speaks for one of the three items of the list.
 - Who is an elderly person or a person with a disability, and which expenses count, is for the module to establish.
 - Which expenses are paid out of pocket in the month, and how an expense for several months is divided, is for the module to establish.
@@ -80,4 +75,4 @@ The reading `joint_condition` accepts the pair if the verified total is zero in 
 | $215.00 | $75.00 | $160 | Example 5: $195 limits the verified part |
 | $260.00 | $20.00 + $200.00 | $185 | Example 4: the two members with a disability are added up, and the $40 of the daughter, who is not elderly and has no disability, is left out |
 
-The case in which the verified part is over $195 and more expenses are reported but not verified belongs to the fourth sentence, not to this one. That sentence allows actual expenses minus $35 “for all verified expenses over $195”, and the table asks for verification of all reported expenses. Blocks 6 and 7 of the section also say that all expenses are verified when they are over $195. Example 5 shows what follows if only a part is verified: the $160.
+The case in which the verified part is over $195 and more expenses are reported but not verified belongs to the fourth sentence, not to this one. That sentence allows actual expenses minus $35 “for all verified expenses over $195”, and the table asks for verification of all reported expenses. Blocks 6 and 7 of the section also say that all expenses are verified when they are over $195. Example 5 has a verified part inside the range, $75, and gives the $160. The section has no example with a verified part over $195 and more that is not verified.

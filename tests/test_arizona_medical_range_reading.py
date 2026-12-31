@@ -151,17 +151,17 @@ def test_the_entry_and_its_evidence():
 
 def test_the_table_of_cases_follows_the_page():
     table = (rr.ROOT / EVIDENCE).read_text("utf8").partition("**Cases, ")[2]
-    results = {}
+    low, high, cent = Decimal("35.01"), Decimal("195"), Decimal("0.01")
+    seen = set()
     for line in table.splitlines():
         if line.startswith("| $"):
             _, _, verified, result, *_ = line.split("|")
-            amounts = [Decimal(a) for a in re.findall(r"\$([\d.]+)", verified)]
-            results[sum(amounts)] = Decimal(result.strip(" $"))
-    low, high = Decimal("35.01"), Decimal("195")
-    assert results.keys() >= {low, high, low - Decimal("0.01"), high + Decimal("0.01")}
-    for verified, result in results.items():
-        above = verified - 35 if verified > high else 160
-        assert result == (0 if verified < low else above)
+            amount = sum(Decimal(a) for a in re.findall(r"\$([\d.]+)", verified))
+            seen.add(amount)
+            above = amount - 35 if amount > high else 160
+            expected = 0 if amount < low else above
+            assert Decimal(result.strip(" $")) == expected, line
+    assert seen >= {0, low - cent, low, high - cent, high, high + cent}
 
 
 def test_the_entry_belongs_to_one_text():
@@ -184,10 +184,8 @@ def test_the_pair_of_the_entry_counts(monkeypatch):
     [
         # The name has the words of the sentence and no others.
         ("verified_expenses", False),
-        # The check stops at the status in the words above the list.
         ("verified_medical_expenses", True),
         ("total_verified_out_of_pocket_costs", True),
-        # The name has the status, and the check stops at $195.
         (VERIFIED, True),
         ("verified_medical_costs_of_elderly_or_disabled_members", True),
     ],
