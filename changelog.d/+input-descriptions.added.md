@@ -1,0 +1,1 @@
+`encode` asks for a description of each fact that a new file takes in: what counts, whose fact it is, and for which day or month. It refuses a draft in which one is missing. A new encode of an existing file gets a report instead. The instruction also asks for `choices`, each word with what belongs under it, where a formula compares a fact with a word; no check demands them.

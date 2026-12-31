@@ -166,7 +166,13 @@ from axiom_encode.program_facts import (
     load_facts,
     load_lists,
 )
-from axiom_encode.program_forms import FORM, NOT_FOLLOWED, is_a_day, load_law_file
+from axiom_encode.program_forms import (
+    FORM,
+    NOT_FOLLOWED,
+    NotRead,
+    is_a_day,
+    load_law_file,
+)
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -442,8 +448,10 @@ def load_slot_map(path: Path) -> SlotMap:
         program_file=_string(raw.get("program_file"), "program_file"),
         outputs=outputs,
         roots=tuple(_normalize_target(item) for item in roots),
+        # What the request names as its roots is in the pool too.
         pool=tuple(
-            _normalize_target(item) for item in _strings(raw.get("pool"), "pool")
+            _normalize_target(item)
+            for item in (*_strings(raw.get("pool"), "pool"), *roots)
         ),
         report_unread=tuple(
             _normalize_target(item)
@@ -649,6 +657,8 @@ def _read_module(
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
         data, other_forms = load_law_file(data_bytes)
+    except NotRead as exc:
+        raise AssembleError(f"{path}: {exc}") from exc
     except (AttributeError, LookupError, ValueError, yaml.YAMLError) as exc:
         # PyYAML has no error of its own for a value like ``!!bool maybe``.
         raise AssembleError(f"{path}: not YAML: {exc}") from exc
@@ -702,11 +712,6 @@ def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
 
 
-def _table_index(rule: Mapping[str, Any]) -> str | None:
-    a_table = any(version.get("values") for version in _versions(rule))
-    return _as_text(rule.get("indexed_by")) if a_table else None
-
-
 def _module_rules(
     data: Mapping[str, Any],
     target: str,
@@ -737,7 +742,7 @@ def _module_rules(
                 members=_relation_members(raw),
                 source=_source_relation(raw),
                 counts=_counted_relations(raw),
-                index=_table_index(raw),
+                index=_as_text(raw.get("indexed_by")),
                 line=(lines or {}).get(raw["name"], 0),
             )
         )
@@ -1139,9 +1144,12 @@ def walk(
     pool_index: dict[str, list[Rule]] = {}
     # A file that nobody can follow stays in doubt, also if a later one has the name.
     untold: dict[str, list[str]] = {}
+    refused: dict[str, list[str]] = {}
     if discover:
         for target in sorted(files):
             if _target_matches(target, pool):
+                for rule in files[target].rules if files[target].other_forms else ():
+                    refused.setdefault(rule.name, []).append(target)
                 for rule in files[target].value_rules():
                     pool_index.setdefault(rule.name, []).append(rule)
     while True:
@@ -1248,8 +1256,8 @@ def walk(
                 and not need.unclear
                 and all(_tie(reader, rule, files, brought) for reader in readers)
             ]
-            if odd := [r for r in named if files[r.module].other_forms]:
-                untold[name] = sorted({r.module for r in (*odd, *fitting)})
+            if odd := set(refused.get(name, ())) - set(scoped):
+                untold[name] = sorted({*odd, *(r.module for r in fitting)})
             elif len(fitting) > 1 and not years.one_rule(r.module for r in fitting):
                 ambiguous[name] = sorted(r.module for r in fitting)
             elif tied:
@@ -2254,12 +2262,19 @@ def assemble(
     )
     every = sorted(_import_closure(scope_targets, modules))
     closure = [target for target in every if target in modules]
-    outside = [target for target in every if target not in modules]
-    why = "a file imports it, and it isn't among the files that the request names"
-    refusals.extend(
-        Refusal(target, FORM, f"{why}: nobody has read it, so no program loads it")
-        for target in outside
+    # Not everything that was read is in the request's pool: a declared year isn't.
+    outside = sorted(
+        {
+            item
+            for target in closure
+            for item in modules[target].imports
+            if item not in modules or not _target_matches(item, slot_map.pool)
+        }
     )
+    why = (
+        "a file imports it, and it isn't in the request's pool, so no program loads it"
+    )
+    refusals.extend(Refusal(target, FORM, why) for target in outside)
     refusals.extend(
         Refusal(
             target,
@@ -3167,7 +3182,7 @@ def _load_inputs(
     """The modules, the facts and lists, who else works out a fact, and the years."""
 
     years = load_years(root)
-    named = sorted({*slot_map.pool, *slot_map.roots, *slot_map.report_unread})
+    named = sorted({*slot_map.pool, *slot_map.report_unread})
     modules = index_modules(root, sorted({*named, *years.modules()}))
     facts = load_facts(root)
     # A declared year is read for the join. That puts it into nobody's pool.

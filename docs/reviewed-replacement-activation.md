@@ -120,7 +120,9 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
     the review publisher (a reviewed change of `TRUSTED_REVIEW_PUBLISHERS`,
     empty as shipped, so every replacement run refuses until then); run the
     publisher with its ledger on the review machine
-    (`scripts/publish_candidate_review.py --replacement-binding`).
+    (`scripts/publish_candidate_review.py --replacement-binding`), or, for an
+    enrolled GitHub App, the same command with `--through-app`
+    (docs/automatic-promotion-signing.md, "The review status App").
     Reason: until then no reviewer attests anything. A person who can edit
     the PR body and dispatch the signing run can forge the review record and
     the binding without a model call (the same gap as in the new-module
