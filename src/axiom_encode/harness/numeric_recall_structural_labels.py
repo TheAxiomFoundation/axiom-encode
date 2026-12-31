@@ -254,6 +254,10 @@ from axiom_encode.harness.numeric_recall_reference_numbers import (
     REFERENCE_NUMBER_RULES,
     reference_number_spans,
 )
+from axiom_encode.harness.numeric_recall_rhode_island_rules import (
+    RHODE_ISLAND_RULES,
+    rhode_island_rule_spans,
+)
 from axiom_encode.harness.running_header_witness import (
     EDGE_BOTTOM,
     EDGE_TOP,
@@ -359,6 +363,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     **CLOSED_FORM_RULES,
     **REFERENCE_NUMBER_RULES,
     **PAGE_REFERENCE_RULES,
+    **RHODE_ISLAND_RULES,
 }
 
 
@@ -2522,6 +2527,12 @@ def structural_label_discharges(
         *(
             StructuralLabelDischarge(rule, span, matched)
             for rule, span, matched in page_reference_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in rhode_island_rule_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
         ),

@@ -15,6 +15,7 @@ import yaml
 from axiom_encode.harness import numeric_recall_closed_forms as closed_forms
 from axiom_encode.harness import numeric_recall_page_references as page_references
 from axiom_encode.harness import numeric_recall_reference_numbers as reference_numbers
+from axiom_encode.harness import numeric_recall_rhode_island_rules as rhode_rules
 from axiom_encode.harness import numeric_recall_structural_labels as labels
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
@@ -200,6 +201,7 @@ def test_every_rule_is_registered():
         *closed_forms.CLOSED_FORM_RULES,
         *reference_numbers.REFERENCE_NUMBER_RULES,
         *page_references.PAGE_REFERENCE_RULES,
+        *rhode_rules.RHODE_ISLAND_RULES,
     }
     assert set(closed_forms.CLOSED_FORM_RULES) == {
         "unit-reading/english-article-an",

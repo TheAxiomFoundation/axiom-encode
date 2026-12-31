@@ -1,0 +1,356 @@
+"""Labels and citations of the Rhode Island Code of Regulations leave numeric recall.
+
+All source text is synthetic. Each form is one whole printed shape. Every look-alike
+that states a value keeps its demand.
+"""
+
+from __future__ import annotations
+
+import functools
+import time
+
+import pytest
+
+from axiom_encode.harness import numeric_recall_rhode_island_rules as forms
+from axiom_encode.harness import numeric_recall_structural_labels as labels
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.running_header_witness import document_pages_scope
+from axiom_encode.harness.validator_pipeline import (
+    extract_typed_numeric_inventory_occurrences_from_text,
+)
+from tests.test_numeric_recall_structural_labels import _typed, _view
+
+PART = "us-ri/regulation/918-ricr/20/00/7"
+UNIT = f"{PART}/page-40"
+INVENTORY = functools.partial(
+    extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+)
+LIST = forms.RULE_LIST_LABEL
+SECTION = forms.RULE_SECTION_HEADING
+LAW = forms.RULE_PUBLIC_LAW
+CODE = forms.RULE_CODE_CITATION
+
+
+def _demanded(source: str, citation: str = UNIT) -> list[float]:
+    """The numbers that recall asks for without a module, in the legacy profile.
+
+    With a module, older rules release more list labels, and never fewer numbers.
+    """
+
+    for profile in ("legacy", "en-US"):
+        assert _typed(source, citation, profile) <= set(
+            _view(source, citation, profile)
+        )
+    return sorted(
+        float(item.value)
+        for item in sc.complete_source_numeric_recall_occurrences(
+            source, corpus_citation_path=citation, extract_numeric_occurrences=INVENTORY
+        )
+    )
+
+
+def _found(source: str, citation: str = UNIT) -> list[tuple[str, str]]:
+    return [
+        (rule, source[slice(*number)])
+        for rule, number, _matched in forms.rhode_island_rule_spans(
+            source, corpus_citation_path=citation
+        )
+    ]
+
+
+def _listed(source: str) -> list[str]:
+    return [number for rule, number in _found(source) if rule == LIST]
+
+
+def test_every_rule_is_registered():
+    assert set(forms.RHODE_ISLAND_RULES) <= set(labels.STRUCTURAL_LABEL_RULES)
+
+
+ONE = "A. Homes With Boarders 1. The office reads the form. "
+FORMS = [
+    (LIST, ONE + "2. The home signs the form."),
+    (LIST, "A. The office asks each home. 1. The home signs the form."),
+    (LIST, "A. The office must ask these: 1. The home signs the form."),
+    (LIST, "A. The Form (Short) 1. The home signs the form."),
+    (LIST, ONE + "2. Indian Lands a. The office skips these."),
+    (SECTION, "The office reads it. 7.12 Quality Control A. The office reads it."),
+    (SECTION, "The office reads it. 7.3 Fair Hearings 7.3.1 Notice A. It reads."),
+    (SECTION, "7.12 Quality Control A. The office reads it."),
+    (LAW, "The money under Pub. Law 103-322 is left out."),
+    (LAW, "The money under Pub. Law 110- 246, as told, is left out."),
+    (LAW, "The money under Pub. Law 118-05 is left out."),
+    (LAW, "The money (Pub. Law 101-201, 103 Stat. 1795) is left out."),
+    (CODE, "It follows 7 C.F.R. Parts 271 through 282. The office reads it."),
+    (CODE, "The plan (7 C.F.R. Parts 250, 253, and 254) is read."),
+    (CODE, "The plan (7 C.F.R. Parts 250 and 254) is read."),
+    (CODE, "The plan (7 C.F.R. Part 251) is read."),
+    (CODE, "The help under 42 U.S.C. §§ 8621 through 8630, is left out."),
+    (CODE, "The help under 42 U.S.C. §§8621 through 8630; it is left out."),
+    (CODE, "It follows R.I. Gen. Laws Chapter 40-6. The office reads it."),
+]
+
+
+@pytest.mark.parametrize(("rule", "source"), FORMS)
+def test_a_form_leaves_recall(rule, source, monkeypatch):
+    assert _demanded(source) == []
+    assert {found for found, _number in _found(source)} == {rule}
+    monkeypatch.setattr(labels, "rhode_island_rule_spans", lambda *a, **k: ())
+    assert _demanded(source) != []
+
+
+@pytest.mark.parametrize(
+    ("source", "listed"),
+    [
+        (ONE + "2. The home signs it. 3. The home sends it.", ["1", "2", "3"]),
+        (ONE + "2. The home signs it; and 3. The home sends it.", ["1", "2", "3"]),
+        (ONE + "2. The home signs it; or, 3. The home sends it.", ["1", "2", "3"]),
+        (ONE + "2. The home signs it, and 3. The home sends it.", ["1", "2", "3"]),
+        (ONE + "2. The home signs it (or not.) 3. The home sends it.", list("123")),
+        (ONE + "2. Does the home sign it? 3. The home sends it.", list("123")),
+        # A new letter opens a new list.
+        (ONE + "B. Homes With Pets 1. The office reads it.", ["1", "1"]),
+        (ONE + "B. The office asks. 1. The home signs the form.", ["1", "1"]),
+        # The title of a section, and then the first letter.
+        ("7.3 Fair Hearings A. The home asks. 1. The home signs it.", ["1"]),
+        ("7.3.2 Hearings A. The Right to It 1. The home signs it.", ["1"]),
+        # The label before it is not there.
+        ("A. The office asks. 2. The home signs the form.", []),
+        (ONE + "3. The home signs the form.", ["1"]),
+        (ONE + "3. The home signs it. 4. The home sends it.", ["1"]),
+        (ONE + "1. The home signs the form.", ["1"]),
+        (ONE + "B. The office asks. 2. The home signs the form.", ["1"]),
+        (ONE + "7.3 Fair Hearings A. The office asks. 2. The home signs it.", ["1"]),
+        ("The office asks the home. 1. The home signs the form.", []),
+        ("7.3 Fair Hearings 1. The home signs the form.", []),
+        # A title joins a letter to its section only, and a `1.` to its letter only.
+        ("B. It asks. 1. Homes With Pets A. The office. 1. The home signs it.", ["1"]),
+        ("7.3 Fair Hearings C. The office asks. 1. The home signs the form.", []),
+        (
+            "A. It asks. 1. Homes With Many Pets 1. The home signs it. 2. The home asks "
+            "for it.",
+            ["1", "2"],
+        ),
+        # The number ends a sentence, or a word takes it.
+        (ONE + "The limit is 2. The home signs the form.", ["1"]),
+        (ONE + "The home has 2. The home signs the form.", ["1"]),
+        (ONE + "See Form No. 2. The home signs the form.", ["1"]),
+        (ONE + "It ends on Nov. 2. The home signs the form.", ["1"]),
+        (ONE + "It goes to J. 2. The home signs the form.", ["1"]),
+        (ONE + "The office reads it.2. The home signs the form.", ["1"]),
+        (ONE + "At St. Ives. 2. The home signs the form.", ["1", "2"]),
+        (ONE + "The casino. 2. The home signs the form.", ["1", "2"]),
+        ("A. Marriage 1. The home signs the form.", ["1"]),
+        (ONE + "It pays $2. The home signs the form.", ["1"]),
+        (ONE + "The office reads it 2. The home signs it.", ["1"]),
+        (ONE + "2 homes sign the form.", ["1"]),
+        (ONE + "2. homes sign the form each day.", ["1"]),
+        ("A. Homes With Less Than 1. The home signs the form.", []),
+        ("A. Benefit Level 1. The home signs the form.", []),
+        ("A. The home gets 1. The home signs the form.", []),
+        ("A. Homes - Tier 1. The home signs the form.", []),
+        ("A. Homes: Pets 1. The home signs the form.", []),
+        ("A. " + "Home " * 15 + "1. The home signs the form.", []),
+        ("A. " + "H" * 160 + " 1. The home signs the form.", []),
+        ("A. 1. The home signs the form.", []),
+        ("A. ( ) 1. The home signs the form.", []),
+        # The words in front count or measure.
+        ("A. Household Size 1. The home gets the first sum.", []),
+        ("A. Number of Homes 1. The home gets the first sum.", []),
+        ("A. It pays by the number of homes. 1. The home gets the sum.", []),
+        ("A. It pays by the size: 1. The home gets the sum. 2. The home asks it.", []),
+        ("A. It has a number. It asks. 1. The home gets the sum.", ["1"]),
+        # No clause and no title follows.
+        (ONE + "2. Two homes. 3. The home sends the form.", ["1"]),
+        (ONE + "2. Pets: 3. The home sends the form.", ["1"]),
+        (ONE + "2. Indian lands (a) The office skips.", ["1", "2"]),
+    ],
+)
+def test_the_outline_proves_a_list_label(source, listed):
+    assert _listed(source) == listed
+
+
+TAKES_A_NUMBER = (
+    "Level Tier Step Class Category Phase Part Section Chapter Table Form Group Type "
+    "Code Schedule Page Appendix Title Item Line Unit Zone Region Stage Option Round "
+    "Grade Violation Offense Occurrence Age Day Month Year Week Than Least Most Exceed "
+    "Exceeds Equal Equals Is Are A An The And Or Of To By For From In At On With Over "
+    "Under Above Below Per Until"
+).split()
+ABBREVIATIONS = (
+    "No Nos Sec Secs Pub Stat Art Arts Ch Chs Vol Vols Rev Fig Figs Pt Pts Par Pars "
+    "Subsec Subsecs Cf vs approx Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec St Dr "
+    "Mr Mrs Ms Jr Sr Inc Co Corp J"
+).split()
+
+
+@pytest.mark.parametrize("word", TAKES_A_NUMBER)
+def test_a_heading_does_not_end_in_a_word_that_takes_the_number(word):
+    assert _listed(f"A. Homes {word} Pets 1. The home signs the form.") == ["1"]
+    assert _listed(f"A. Homes {word} 1. The home signs the form.") == []
+
+
+@pytest.mark.parametrize("word", ABBREVIATIONS)
+def test_a_stop_behind_an_abbreviation_ends_no_sentence(word):
+    assert _listed(ONE + f"See {word}. 2. The home signs the form.") == ["1"]
+    assert _listed(ONE + f"See {word}x. 2. The home signs the form.") == ["1", "2"]
+
+
+@pytest.mark.parametrize("word", ["Number", "Size", "Count", "How Many", "Times"])
+def test_words_that_count_are_in_front_of_no_list(word):
+    assert _listed(f"A. {word} Homes Have 1. The home signs the form.") == []
+    assert _listed(f"A. The {word} it has. 1. The home signs the form.") == []
+    assert _listed(f"A. The {word}xy it has. 1. The home signs the form.") == ["1"]
+    assert _listed(f"A. The xy{word} it has. 1. The home signs the form.") == ["1"]
+    source = f"The office reads it. 7.5 {word} the Sum Due A. The office reads it."
+    assert _demanded(source) == [7.5]
+
+
+def test_the_outline_is_read_from_the_pages_before():
+    source = "3. The home sends the form. 4. The office reads it."
+    first = "A. Homes With Pets 1. The home asks. It signs it at the office."
+    second = "2. The home signs the form."
+    pages = {38: first + " ", 39: second, 40: source}
+
+    def listed(found):
+        with document_pages_scope(lambda _path: found):
+            return _listed(source)
+
+    # `1. The home asks.` has three words: it is no item, so the list has no start.
+    assert listed(pages) == []
+    pages[38] = "A. Homes With Pets 1. The home asks for it."
+    assert listed(pages) == ["3", "4"]
+    with document_pages_scope(lambda _path: pages):
+        assert _demanded(source) == []
+    assert _listed(source) == []
+    # A page is missing, or another label stands between.
+    assert listed({38: pages[38], 40: source}) == []
+    assert listed({**pages, 39: ""}) == []
+    assert listed({**pages, 39: second + " B. The home asks for it."}) == []
+    # The page before ends inside a sentence: the number can be the end of it.
+    assert listed({**pages, 39: second + " The limit is"}) == []
+    # The first page is too far away.
+    far = {n: "The office reads the form." for n in range(20, 40)}
+    assert listed({**far, 28: pages[38], 39: second}) == ["3", "4"]
+    assert listed({**far, 27: pages[38], 39: second}) == []
+    # The pages before are too long.
+    assert listed({**pages, 39: "H" * 100_000 + ". " + second}) == ["3", "4"]
+    assert listed({**pages, 39: "H" * 200_000 + ". " + second}) == []
+
+
+def test_a_section_can_open_a_page():
+    source = "7.12 Quality Control A. The office reads it. 1. The home signs the form."
+    with document_pages_scope(lambda _path: {39: "The table ends", 40: source}):
+        assert _found(source) == [(LIST, "1"), (SECTION, "7.12")]
+    source = "3. The home signs the form."
+    page = "A. The office asks. 1. The home reads it all. 2. The home may ask it"
+    with document_pages_scope(lambda _path: {39: page, 40: source}):
+        assert _found(source) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # A number of the shape of a section is a value.
+        ("The office reads it. 1.12 Quality Control A. The office.", [1.12]),
+        ("The factor is 7.5 Quality Control A. The office reads.", [7.5]),
+        ("The office reads it. 7.5 Times the Level A. The office reads it.", [7.5]),
+        ("The office reads it. 7.5 times the level A. The office reads it.", [7.5]),
+        ("The office reads it. 7.5 The home reads it. A. The office.", [7.5]),
+        ("The office reads it. 7.5 The home gets A. The office.", [7.5]),
+        ("The office reads it. 7.5 Quality Control B. The office.", [7.5]),
+        ("The office reads it. 7.5 Quality Control 7.6.1 Notice A. It.", [7.5]),
+        ("The office reads it. 7.5 Quality Control A. the office.", [7.5]),
+        ("The office reads it. 7.125 Quality Control A. The office.", [7.125]),
+        ("The office reads it. $7.12 Quality Control A. The office.", [7.12]),
+        ("The office reads it. 7.5 Bs A. The office reads it.", [7.5]),
+        ("A. Homes 7.3 Fair Hearings A. The office reads it.", [7.3]),
+        # Another shape of law or code number.
+        ("The money under Law 103-322 is left out.", [103, 322]),
+        ("The money under Pub. Laws 103-322 is left out.", [103, 322]),
+        ("The money under Pub. Law 103 is left out.", [103]),
+        ("The money under Pub. Law 9-322 is left out.", [9, 322]),
+        ("The money under Pub. Law 103- is left out.", [103]),
+        ("The money under SPub. Law 103-322 is left out.", [103, 322]),
+        ("The money (Pub. Law 101-201, 3 Stat. 1795) is left out.", [3, 1795]),
+        ("The money under Pub. Law 1030-322 is left out.", [322, 1030]),
+        ("The money under Pub. Law 103-3220 is left out.", [103, 3220]),
+        ("The money under Pub. Law 103-32.5 is left out.", [32.5, 103]),
+        ("The money under Pub. Law 103-32% is left out.", [0.32, 103]),
+        ("The money (Pub. Law 101-201, 103 homes) is left out.", [103]),
+        ("The money (Pub. Law 101-201, 103 Stat. 1795.5) is left out.", [103, 1795.5]),
+        ("The money of 103 Stat. 1795) is left out.", [103, 1795]),
+        # A value behind the citation.
+        ("In 42 U.S.C. §§ 8621 through 8630 homes it is read.", [8630]),
+        ("In 42 U.S.C. §§ 8621 and 300 homes it is read.", [300]),
+        ("It follows R.I. Gen. Laws Chapter 40-6.3. The office.", [6.3, 40]),
+        ("The money under Pub. Law 103-322 is $322.", [322]),
+        ("The money under Pub. Law 103-322, 30 days late, is left out.", [30]),
+        ("The plan (7 C.F.R. Part 251) gives 251 homes the sum.", [251]),
+        # The same digits as a label and as a value.
+        (ONE + "2. The home gets $2 each day.", [2]),
+        (ONE + "2. The home waits 30 days.", [30]),
+    ],
+)
+def test_a_value_keeps_its_demand(source, kept):
+    demanded = _demanded(source)
+    assert demanded == kept
+
+
+def test_another_shape_of_code_number_is_no_citation():
+    assert _found("The plan (142 C.F.R. Part 251) is read.") == []
+    assert _found("The plan (7 C.F.R. Part 25) is read.") == []
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "us-zz/regulation/918-ricr/20/00/7/page-40",
+        "us/us-ri/regulation/918-ricr/20/00/7/page-40",
+        "us-ri/manual/918-ricr/20/00/7/page-40",
+        "us-ri/regulation/zzz/reg-7/page-40",
+        "us-ri/regulation/918-ricr/20/7/page-40",
+        "us-ri/regulation/91-ricr/20/00/7/page-40",
+        "us-ri/regulation/918-ricr/20/00/7/block-40",
+        "us-ri/regulation/918-ricr/20/00/7/page-40/x",
+        "us-ri/regulation/918-ricr/20/00/0/page-40",
+    ],
+)
+def test_other_paths_have_no_rule(citation):
+    for _rule, source in FORMS:
+        assert not _found(source, citation)
+
+
+def test_a_part_without_pages_is_read():
+    for rule, source in FORMS:
+        with document_pages_scope(lambda _path: {39: "The home", 40: "The home"}):
+            assert {found for found, _number in _found(source, PART)} == {rule}
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "1. The ",
+        "A. Home 1. The ",
+        "A. ",
+        "Home ",
+        "7.12 Home ",
+        "7.12 Home A. The ",
+        "Pub. Law 101-201, 103 Stat. ",
+        "7 C.F.R. Parts 250",
+        ", 253",
+        ", and 253",
+        " through 253",
+        "H",
+        " ",
+        ". ",
+        "2. The home signs it all. 3. The home sends it all. ",
+    ],
+)
+def test_a_long_text_is_read_in_time(part):
+    for lead in ("", "A. ", "7 C.F.R. Parts 250", "7.12 "):
+        text = lead + part * (200_000 // len(part))
+        pages = {page: text[: 200_000 // 13] for page in range(28, 40)}
+        with document_pages_scope(lambda _path, pages=pages: pages):
+            start = time.perf_counter()
+            list(forms.rhode_island_rule_spans(text, corpus_citation_path=UNIT))
+            assert time.perf_counter() - start < 3
