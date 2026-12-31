@@ -4,9 +4,11 @@ The rules engine makes a request name from each name that a formula reads and th
 no derived rule or parameter. A request is built from the declarations, so a name that
 is declared in another spelling is a name that the compiled module does not have.
 
-The compiled input catalog decides what is read, not a second reading of the
-formulas. It also holds the index of each table (`indexed_by`). If a derived
-rule computes that index, it is no input and needs no declaration.
+The compiled file decides, not a second reading of the formulas. Its input catalog
+holds each input that a formula reads and also the label of each table
+(`indexed_by`). So a declared label has a slot, but only a name that a formula reads
+needs a declaration: a label can be the name of a parameter or of a computed rule, or
+a mere name.
 """
 
 from __future__ import annotations
@@ -26,10 +28,10 @@ UNREAD_INPUT_FIX = (
 )
 _UNDECLARED_FIX = (
     "Give the input one name, spelled the same in the `inputs` list, in each "
-    "formula, in each `indexed_by` and in each companion case. Remove an entry "
+    "formula and in each companion case. Remove an entry "
     "in another spelling with an item containing only name: <old spelling> and "
     "repair_remove: true. Add an entry for an input that has none. If the name "
-    "is no input, correct the formula or the `indexed_by` that has it."
+    "is no input, correct the formula that reads it."
 )
 
 UNREAD_INPUT = declare_check(
@@ -47,7 +49,7 @@ UNDECLARED_INPUT = declare_check(
     title="Compiled input is not declared",
     requires=(
         "A module with an `inputs` list declares each input that its own "
-        "formulas and table indexes read, under the name that they read."
+        "formulas read, under the name that they read."
     ),
     why=(
         "The compiler makes an input from any name that it does not know, so a "
@@ -87,7 +89,7 @@ def _undeclared_input_issue(
 ) -> ValidationIssue:
     other = "".join(f" It declares `{spelling}`." for spelling in declared_as)
     return ValidationIssue(
-        f"[{UNDECLARED_INPUT.category}] A formula or an `indexed_by` reads "
+        f"[{UNDECLARED_INPUT.category}] A formula reads "
         f"`{name}`, which the `inputs` list of the module does not declare.{other} {_UNDECLARED_FIX}",
         check=UNDECLARED_INPUT,
         subject=IssueSubject(module=module_path, field="inputs"),
@@ -101,22 +103,6 @@ def _names(entries: Any) -> set[str]:
         entry["name"]
         for entry in (entries if isinstance(entries, list) else [])
         if isinstance(entry, dict) and isinstance(entry.get("name"), str)
-    }
-
-
-def _computed_indexes(payload: dict[str, Any], program: Any) -> set[str]:
-    """Return the indexes of the module's tables that a derived rule computes.
-
-    A parameter does not count: `sum(relation.name)` reads an input also if a
-    parameter has the name.
-    """
-
-    rules = payload.get("rules")
-    derived = _names(program.get("derived") if isinstance(program, dict) else None)
-    return derived & {
-        str(rule.get("indexed_by"))
-        for rule in (rules if isinstance(rules, list) else [])
-        if isinstance(rule, dict)
     }
 
 
@@ -138,23 +124,30 @@ def find_declared_input_issues(
     finding: it has nothing to compare.
     """
 
+    from .validator_pipeline import _compiled_input_reads
+
     payload = yaml.safe_load(content)
     if not isinstance(payload, dict) or payload.get("inputs") is None:
         return []
     declared = _names(payload["inputs"])
     metadata = compiled_payload.get("metadata")
     catalog = metadata.get("input_catalog") if isinstance(metadata, dict) else None
-    if not isinstance(catalog, list):
+    reads = _compiled_input_reads(compiled_payload)
+    if not isinstance(catalog, list) or reads is None:
         return [unread_input_issue(None, module_path=module_path)]
     slots = {
         entry["slot"]
         for entry in catalog
         if f"{input_prefix}{entry['slot']}" in entry["request_names"]
     }
+    read = {
+        name.removeprefix(input_prefix)
+        for name in reads
+        if name.startswith(input_prefix)
+    }
     unread = declared - slots
     found = []
-    computed = _computed_indexes(payload, compiled_payload.get("program"))
-    for name in sorted(slots - declared - computed):
+    for name in sorted(read - declared):
         same = sorted(other for other in unread if _letters(other) == _letters(name))
         found.append(_undeclared_input_issue(name, same, module_path=module_path))
         unread -= set(same)

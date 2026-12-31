@@ -3414,13 +3414,15 @@ the complete source unit is required:
 
 - `rulespec:unread-input`: a declared input has no slot, so no rule reads it. Unlike
   `encode --apply`, this comparison doesn't look at the files that import the module.
-- `rulespec:undeclared-input`: a formula or a table index of the module reads an input
-  that the list doesn't have. If the list has the same letters in another spelling, the
-  issue names both spellings and stands for both findings.
+- `rulespec:undeclared-input`: a formula of the module reads an input that the list
+  doesn't have. If the list has the same letters in another spelling, the issue names
+  both spellings and stands for both findings.
 
-An index that a derived rule computes needs no declaration, and an input of an imported
-module belongs to that module. A module without an `inputs` list gets no finding. The
-validation of landed modules doesn't run the comparison.
+The label of a table (`indexed_by`) may be declared, but it only has to be if a formula
+reads it as an input. An input of an imported module belongs to that module. A module
+without `inputs` gets no finding, and in `inputs` that are no list nothing counts as
+declared. The validation of landed modules doesn't run the comparison, but
+`apply-reviewed-repair` does.
 
 ## Publish the registry
 

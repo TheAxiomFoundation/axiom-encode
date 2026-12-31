@@ -38,17 +38,30 @@ def _module(*declared: object, rules: tuple[str, ...] = ("eligible",)) -> str:
     )
 
 
-def _compiled(*slots: str, prefix: str = PREFIX, **imported: str) -> dict:
+def _compiled(
+    *slots: str, labels: tuple[str, ...] = (), prefix: str = PREFIX, **imported: str
+) -> dict:
+    """A compiled file whose formulas read the slots. No formula reads the labels."""
+    module = prefix.partition("#")[0]
+    reads = [(module, slot) for slot in slots]
+    reads += [(other, slot) for slot, other in imported.items()]
     return {
+        "program": {
+            "derived": [
+                {"id": f"{file}#rule_{slot}", "expr": {"kind": "input", "name": slot}}
+                for file, slot in reads
+            ]
+        },
         "metadata": {
             "input_catalog": [
-                {"slot": slot, "request_names": [f"{prefix}{slot}"]} for slot in slots
+                {"slot": slot, "request_names": [f"{prefix}{slot}"]}
+                for slot in (*slots, *labels)
             ]
             + [
                 {"slot": slot, "request_names": [f"{module}#input.{slot}"]}
                 for slot, module in imported.items()
             ]
-        }
+        },
     }
 
 
@@ -78,9 +91,7 @@ def test_a_module_that_declares_what_it_reads_has_no_finding():
 def test_one_input_in_two_spellings_gives_one_finding_with_both(declared):
     (issue,) = _found(_module("age", declared), _compiled("age", READ))
 
-    assert issue.startswith(
-        f"[rulespec:undeclared-input] A formula or an `indexed_by` reads `{READ}`, "
-    )
+    assert issue.startswith(f"[rulespec:undeclared-input] A formula reads `{READ}`, ")
     assert f" It declares `{declared}`. Give the input one name" in issue
 
 
@@ -104,17 +115,12 @@ def test_unread_and_undeclared_names_are_told_apart():
     assert unread.startswith(f"{UNREAD}`a`, `b`. ")
 
 
-def test_a_table_index_that_a_rule_computes_needs_no_declaration():
-    content = _module("age", "size", rules=("age_band", "cap"))
-    table = yaml.safe_load(content)
-    table["rules"][1]["indexed_by"] = "age_band"
-    compiled = _compiled("age", "size", "age_band")
-    computed = {**compiled, "program": {"derived": [{"name": "age_band"}]}}
+def test_a_table_label_that_no_formula_reads_may_be_declared_or_not():
+    compiled = _compiled("age", labels=("age_band",))
 
-    assert _found(yaml.safe_dump(table), computed) == []
-    # No derived rule has the name, or no table has the index.
-    assert len(_found(yaml.safe_dump(table), compiled)) == 1
-    assert len(_found(content, computed)) == 1
+    assert _found(_module("age"), compiled) == []
+    assert _found(_module("age", "age_band"), compiled) == []
+    assert len(_found(_module("age"), _compiled("age", "age_band"))) == 1
 
 
 def test_inputs_of_an_imported_module_are_not_inputs_of_this_module():
@@ -135,12 +141,12 @@ def test_the_findings_are_in_the_order_of_the_names():
     declared, slots = [f"b_a_{n}" for n in "hdgbface"], list("hdgbface")
 
     found = _found(_module(*declared), _compiled(*slots))
-    assert [issue.split("`")[3] for issue in found[:-1]] == sorted(slots)
+    assert [issue.split("`")[1] for issue in found[:-1]] == sorted(slots)
     assert found[-1].startswith(f"{UNREAD}`b_a_a`, `b_a_b`, `b_a_c`, ")
 
     spellings = ["a__g_e", "a_g_e", "A_ge", "ag e", "ag_e", "a ge", "Age", "AGE"]
     (issue,) = _found(_module(*spellings), _compiled("age"))
-    assert re.findall(r"`([^`]*)`", issue.split(". Give")[0])[3:] == sorted(spellings)
+    assert re.findall(r"`([^`]*)`", issue.split(". Give")[0])[2:] == sorted(spellings)
 
 
 @pytest.mark.parametrize("value", ["age", "5"])
@@ -165,6 +171,7 @@ def test_an_entry_without_a_name_declares_nothing():
         {"metadata": ["input_catalog"]},
         {"metadata": {}},
         {"metadata": {"input_catalog": "none"}},
+        {"metadata": {"input_catalog": []}},
     ],
 )
 def test_a_compiled_module_without_a_catalog_is_refused(compiled):
@@ -295,6 +302,8 @@ RATE = {
     "versions": [{"effective_from": "2024-01-01", "formula": "1"}],
 }
 BAND = _source(["age"], _rule("band", "age", "Integer"))
+CAP_AT_RATE = _rule("amount", "cap[rate]", "Integer")
+CAP_OF_MEMBERS = _rule("amount", "cap[len(member_of_household)]", "Integer")
 CAP = [_table("cap", "band"), _rule("amount", "cap[band]", "Integer")]
 
 
@@ -308,7 +317,10 @@ CAP = [_table("cap", "band"), _rule("amount", "cap[band]", "Integer")]
         (_source([], *CAP, imports=("us:statutes/7/2014/a#band",)), None, []),
         (_source(["age"], _rule("band", "age", "Integer"), *CAP), None, []),
         (_source([], *CAP), "band", []),
-        # A parameter computes no index: the sum reads an input of each member.
+        # The label is a parameter, or a mere name. No formula reads it as an input.
+        (_source([], RATE, _table("cap", "rate"), CAP_AT_RATE), None, []),
+        (_source([], MEMBERS, _table("cap", "size"), CAP_OF_MEMBERS), None, []),
+        # A parameter has the name, but the sum reads an input of each member.
         (
             _source(
                 [],
@@ -334,7 +346,9 @@ CAP = [_table("cap", "band"), _rule("amount", "cap[band]", "Integer")]
         "index from an import",
         "index of a local rule",
         "index that nothing computes",
-        "index with the name of a parameter",
+        "label is a parameter",
+        "label is a mere name",
+        "sum over the name of a parameter",
         "name of a relation",
     ],
 )
