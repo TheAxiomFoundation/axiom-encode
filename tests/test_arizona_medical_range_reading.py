@@ -138,6 +138,8 @@ def test_the_entry_and_its_evidence():
     lower, upper, *_ = row["reviewer_must_verify"]
     assert "$35.01" in lower and "$35.00" in lower
     assert all(amount in upper for amount in ("$194.99", "$195.00", "$195.01"))
+    assert "| $195.01 | $195.01 | $160.01 |" in page
+    assert "| $260.00 | $20.00 + $200.00 | $185 |" in page
 
 
 def test_the_entry_belongs_to_one_text():
@@ -146,16 +148,25 @@ def test_the_entry_belongs_to_one_text():
     assert entry() not in rr.lookup(CITE[: -len("3")] + "2", TEXT)
 
 
-@pytest.mark.parametrize("names", [(VERIFIED,), (REPORTED,), (VERIFIED, REPORTED)])
-def test_the_pair_of_the_entry_counts(monkeypatch, names):
-    assert refused(monkeypatch, names=names, listed=False)
-    assert not refused(monkeypatch, names=names)
+def test_the_pair_of_the_entry_counts(monkeypatch):
+    assert refused(monkeypatch, listed=False)
+    assert not refused(monkeypatch)
+    # Beside the same reported expenses in both cases.
+    same = {REPORTED: (100, 100)}
+    assert refused(monkeypatch, others=same, listed=False)
+    assert not refused(monkeypatch, others=same)
 
 
-def test_the_pair_does_not_show_the_verified_part(monkeypatch):
+def test_each_fact_of_the_entry_is_a_verified_one():
+    assert all("verified" in words for words in entry()["operand_words"])
+
+
+def test_the_pair_does_not_show_which_amount_the_upper_end_limits(monkeypatch):
     """A known limit: `not_examined` and the reviewer's points say so."""
-    assert not refused(monkeypatch, names=(REPORTED,), others={VERIFIED: (0, 0)})
-    assert any("verified part matters" in point for point in entry()["not_examined"])
+    condition = f"{VERIFIED} >= 35.01 and {REPORTED} <= 195"
+    same = {REPORTED: (100, 100)}
+    assert not refused(monkeypatch, condition=condition, others=same)
+    assert any("which amount $195 limits" in p for p in entry()["not_examined"])
 
 
 @pytest.mark.parametrize(
@@ -167,9 +178,12 @@ def test_the_pair_does_not_show_the_verified_part(monkeypatch):
         {"cases": ((0, 0), (20, 0))},
         # The expenses take the deduction away.
         {"cases": ((0, 160), (100, 0)), "amounts": (0, 160)},
-        # Another amount decides.
+        # Another amount decides: the reported expenses, or the rent.
+        {"names": (REPORTED,)},
+        {"names": (REPORTED,), "others": {VERIFIED: (0, 0)}},
         {"names": (RENT,)},
         # Another input changes with the expenses.
+        {"others": {REPORTED: (0, 100)}},
         {"others": {RENT: (0, 500)}},
         {"text": TEXT.replace("$160 SMD", "$165 SMD")},
     ],
