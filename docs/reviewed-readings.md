@@ -496,7 +496,7 @@ A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
 case pair. Copy the entire formula clause, including punctuation and literal
 square brackets. List each occurrence in order and in its printed case, omitting
 a line break after the slash. Only `heating/cooling`, `elderly/disabled`,
-`emergency/proposed` and `works/temporary` qualify. Leave out `and/or`.
+`emergency/proposed`, `works/temporary` and `cable/internet` qualify. Leave out `and/or`.
 An item below a heading that ends in “computed as follows:” gets no entry.
 
 The parser rejects percentages and digits except for parenthesized labels,

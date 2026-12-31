@@ -76,12 +76,34 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   that quotes the schedule needs a case. A rule that carries two schedules has
   to choose each one by a true or false input that is named for all the
   taxpayers in its title. Another rule that is named as a tax and quotes the
-  schedule has to follow it too, on `taxable_income` or on another amount it
-  reads. Each row then needs an asserted case inside it. The finding says which
-  of these a quoting rule missed. A schedule whose last row runs on into more
-  words, such as `, but not more than $5,000`, keeps the ordinary reading. That
-  reading runs first on every page, and a module that it accepts stays accepted,
-  also with an advisory finding.
+  schedule is compared with it at the same incomes, on `taxable_income` or on
+  another amount it reads, and has to give the printed tax there too. If it reads
+  more than one amount, this is done for each setting of the others that a case
+  gives, in any order of the cases. So a rule that adds
+  something to the table's tax takes that tax from the table's own rule, by an
+  import if it's in another file, and quotes its own sentence, not a row of the
+  table. Each row then needs an asserted case inside it. The finding says which of
+  these a quoting rule missed. A schedule whose last row runs on into more
+  words, such as `, but not more than $5,000`, keeps the ordinary reading. Two
+  printed forms are read: that of the yearly IRS papers, and that of the U.S.
+  Code. In both, a table has at least three rows, and its rates are whole
+  percentages. The second form has the column heads `If taxable income is:` and
+  `The tax is:`, bars between the cells, and below the heads only whole rows, one
+  a line, from `Not over` to a last `Over` without an upper bound:
+
+  ```
+  | If taxable income is: | The tax is: |
+  | ---------- | ---------- |
+  | Not over $1,000 | 10% of taxable income. |
+  | Over $1,000 but not over $4,000 | $100, plus 20% of the excess over $1,000. |
+  | Over $4,000 | $700, plus 30% of the excess over $4,000. |
+  ```
+
+  The line of dashes below the heads is needed, and so are the full stop and the bar
+  that end each row. The page has to end with this table. With any other line in it,
+  or with any text after it, a new paragraph such as `(b)` included, the ordinary
+  reading stays. That reading runs first on every page, and a module that it accepts
+  stays accepted, also with an advisory finding.
 - A schedule boundary needs a case at that exact income for that same schedule.
   At a shared endpoint the row that ends there gives the result. When a
   schedule starts on an earlier page, its first printed bound needs a case with
@@ -170,16 +192,18 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
 - Only an advisory check can be in `PEOPLE_ONLY_CHECKS`. The committed registry says
-  `"people_only": true` for each of them. There are two. The list of
-  `complete-source-unit:structure/paragraph-after-reference` proves nothing, and a reviewer
-  that takes a wrong place for a defect fails the review.
+  `"people_only": true` for each of them. There are three. The list of
+  `complete-source-unit:structure/paragraph-after-reference` proves nothing, and
+  `rulespec:input-description/look-again` asks a person to look; a reviewer that takes such
+  a finding for a defect fails the review.
   `complete-source-unit:tests/answered-elsewhere` names a reviewed entry that the file used,
   and the module's reviewer gets that entry itself.
-- Five checks are advisory:
+- Six checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
   `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
-  `complete-source-unit:tests/answered-elsewhere` (issue #3307)
+  `complete-source-unit:tests/answered-elsewhere` (issue #3307),
+  `rulespec:input-description/look-again`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -644,8 +668,8 @@ versions), in this order (`start_basis`):
   read alone, without a month with a year or a day-first date at its very
   start, which may have lost its day number (`excerpt_prints_date`). An atom
   that cites another unit, the stored parent of a slice, or no unit, is no
-  support. Month names are read with their capital (capitalized or in
-  capitals; May only as `May`, because "may" is a verb), and a day-first
+  support (`page_line` below is the one exception). Month names are read with
+  their capital (capitalized or in capitals; May only as `May`, because "may" is a verb), and a day-first
   date reads with `of` and a four-digit year (`the 15th day of March, 2026`
   prints the 15th, not the first of March). A month with a year (`March 2026`,
   `03/2026`) prints the first of that month only directly after an explicit
@@ -698,6 +722,8 @@ versions), in this order (`start_basis`):
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
+- `page_line`: the last line of the unit's Arizona manual page states it (see
+  "The last line of an Arizona manual page" below).
 - `revision`: it is the row's `manual_revision_date`, a printed line proves that
   day, and no other field
   of the lists above, heading label or "effective" text states the same date. This is read
@@ -863,6 +889,66 @@ the snapshot.
 The validator, the encoder prompt and the promotion manifest writer build the
 evidence with the same function (`candidate_start_date_evidence`).
 
+**The last line of an Arizona manual page** (owner decision 2026-12-24). The last
+block of a page of the Arizona DES manual can print `last revised MM/DD/YYYY
+effective MM/DD/YYYY`, with or without `;` before `effective`. That date is a
+start for a rule of another block of the page (`corpus_page_line`,
+`StartDateEvidence.page_line_refusal`, `_cites_page_line`) when all of these
+hold:
+
+- The unit is one whole block `us-az/manual/des/faa<number>/<page>/block-<N>`. No
+  other State, manual or document class has this basis.
+- The page is read from the bound release, as the unit's metadata is: the unit is
+  the attested row, every block of the page stands in the unit's provisions file
+  (same file and digest), and the blocks are numbered 1 to N without a gap, with
+  N as the `block_count` of each row.
+- `last revised` stands once on the page, and the last nonblank line of block N is
+  exactly the line above, with two real dates.
+- No other text of the page (each block, the unit too, and the headings of the
+  blocks and of the page) prints a start word with a date: `effective`, `begin`,
+  `start`, `commence`, `as of`, `on and after`, or `On or after` with a capital,
+  before a full date, a month and day without a year, a year, a month name,
+  a fiscal year or the COLA; `effective` also after the date. The reader stops at a
+  semicolon, at a period before a capitalized word, and after 80 characters (40 when
+  the date stands first). Such a text can state another start, so no block of
+  the page gets a start from the line. A date without a start word (the year of an
+  Act, a tax that is due each October) refuses nothing in the other blocks.
+- The effective date is not after `source_as_of`. The rule uses no clock: a later
+  date is a future start for the captured text.
+- The date is not `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`.
+- The unit's own text prints no date and no words that date a start (the wide
+  reader `carry_date_spans`), and no heading on its row dates it. A date of the
+  block goes first. The last block prints the line itself, so there the date is
+  `printed`.
+- An `effective_period` proof atom of the same rule cites block N and quotes the
+  whole line. The quote is compared as proof validation compares it (equal up to
+  whitespace). A text that stands in block N gives no start when an atom quotes it
+  under the unit's own path. An invented or altered quote there can still name a
+  `printed` start: this check does not compare an own-path quote with the unit
+  text, and proof validation refuses that quote.
+
+The line is also a barrier. While a page prints it, the snapshot, an
+`unchanged_since` date, the `expression_date` (there the revision date) and a `manual_revision_date` of the row
+are no basis, and a replacement carries no start. This is also so when the line gives no start: two lines, a
+second start date, another form, a line in another place, a future date, or a page
+that is not whole. Another form is any block that prints `revised`, `revision`,
+`rev.` or `updated` with a date and `effective` (also `eff.`, `effect`) with a date, in any order. The
+words without a date (`was last revised to be effective`) are no barrier. A page
+with only `last revised <date>` stays as it was. In the pinned corpus 7 pages with
+89 blocks print the line; 81 blocks get a start from it, the 7 last blocks print it
+themselves, and one block names the year of an Act, so the line gives it no start.
+
+Only the prompt of a unit on such a page changes: it names the date, the path of
+block N and the exact quote. A unit with amendment documents gets the same
+sentence, after the commencement date that those documents give; a start there
+passes with the line or with the documents. For a unit that the line does not date,
+the prompt and the issue say that the line is no basis, and why, without its date
+(the last block prints the line itself, so there they quote it). `validate` of a landed module never reads the line. The shape
+check of a promotion manifest reads no citation, so it admits `page_line` for any
+module; only the candidate check above ties it to an Arizona page. The kind of
+the date is always `unclear`: the line dates a version of the page and does not
+show when a rule began.
+
 Anything else has no basis: the `0001-01-01` scaffold, a date that equals a
 start of a context, precedent or imported module (the match adds nothing),
 and a start that is not a readable date. Every unproven case is no basis:
@@ -875,7 +961,8 @@ their dates, and the reasons the snapshot is barred.
 
 The encoder gets the same rule in its prompt for the same units, with the
 bases computed by the same code. It prefers a printed date, then the
-heading's date, then a stated metadata date, then the floor. Of the stated
+heading's date, then a stated metadata date, then the date of the page's last
+line, then the floor. Of the stated
 metadata dates it names the effective-date fields first and the revision or
 current-through fields only when no effective-date field states a date; when
 the fields of that group disagree, it names no single date (each stated date
@@ -1132,11 +1219,22 @@ section places in that paragraph may then carry a start.
 Known limits of the rule:
 
 - A date in the surrounding text (`surrounding-context.txt`: the parent's own
-  text or the other blocks of a manual page) is no basis. It is a barrier only as
-  a later start above the unit, for the snapshot and for a carried start. A
+  text or the other blocks of a manual page) is no basis, except the last line
+  of an Arizona manual page (`page_line` above). It is a barrier only as
+  a later start above the unit, for the snapshot and for a carried start. Any other
   page that states "effective 09/02/2025" in another block gives its date-silent
   blocks no start from that date: they start at the snapshot or at a metadata
   date, which can be later than the true start. The prompt says the same.
+- The reader of a second start date on an Arizona manual page knows the start words
+  above only. A date without one of them in another block is not seen as a second
+  start: "Implementation date: 05/01/2026", "10/01/2025 - 09/30/2026", "This rule
+  applies 05/01/2026", "Applications filed on or after 05/01/2026", "from 5/1",
+  "until 9/30". In the unit's own text each full date refuses the line.
+- The month in a title above the unit ("... for October 2026") does not refuse the
+  date of an Arizona page line, as it refuses other corpus dates. No Arizona page of
+  the release of 2026-12-26 has such a title.
+- A revision date in one block and an effective date in another block are not seen
+  as another form of the line, so they do not bar the snapshot.
 - `created_date` is a capture field only on US Code rows (an http(s) URL on
   the host `uscode.house.gov`). On every other row it stays a stated date, because the
   P.L. 119-21 ingest writes the enactment date of the law under that name; a
@@ -1782,6 +1880,33 @@ When a rule reads imported values in a condition or as a plain result, the findi
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.
 
+## Source labels inside a U.S. Code unit
+
+The Code numbers the parts of a section in one order: (a), (1), (A), (i), (I),
+(aa), (AA). So the form of a label says at which level it stands. For a unit
+`us/statute/...`, a rule's `source:` is read as a whole
+(`harness/us_code_source_labels.py`) when it begins with a full citation of the
+unit or of a part of it, and then holds only:
+
+- **labels with one possible place:** in `42 USC 18795a(c)(4), (A)(i)-(ii)` the
+  part is (c)(4)(A), because (A) is a subparagraph. A label can stand at most one
+  level below the last citation. `(p)(1)` after `170(p)` restates its parent.
+- **the name of the level, `including` and `chapeau`:** `including paragraphs (1)
+  and (2)`, `chapeau and (B)`. After `including`, a label stands below the
+  provision before that word.
+- **at the end, a remark in lower case:** `proviso`, `second sentence, security`. It
+  holds no number, no label and no usual word for a part of the law, so
+  `subsection b` and `and note` are no remarks. The words come from a short list, so
+  `hipaa`, `cfr` or `appendix` still counts as a remark.
+
+If every part lies in the unit, the scope check doesn't refuse the label. The
+complete-source check counts the parts for a derived output, but not when a remark
+follows, because the remark may narrow them. Everything else keeps the reading that
+it had: another section or subsection, an exclusion (`except paragraph (2)`), a
+label with two possible places (`152(b)(3)(B), (i)`), a word with a capital letter.
+
+A label in the unit says nothing about the content of the rule.
+
 ## Printed columns by household size
 
 On a page that holds only complete income tables by household size, the
@@ -1987,14 +2112,43 @@ A formula that takes the number of days as an input is unchanged.
 ## Names that hold "family"
 
 The source scope check reads whom a rule is for from its proof excerpts. In New
-Zealand's Income Tax Act 2007, "family scheme income" and "family tax credit" are
-names. When a rule about a person cites a `nz/` path, an excerpt that is about a
-unit is read again without "family" in these two names. If it is still about a unit,
+Zealand's Income Tax Act 2007, "family scheme income", "family tax credit" and
+"family scheme activity" are names. When a rule about a person cites a `nz/` path,
+the check reads an excerpt about a unit again without "family" in these names.
+If the excerpt is still about a unit,
 nothing changes: "the household is eligible for the family tax credit" is about a
 household. If not, the excerpt counts as unclear, never as one about a person. That
 includes "the family scheme income of the household", since "the scheme income of the
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
+
+## A unit's result that rests on a test of one member
+
+"A budgetary unit gets the deduction if at least one member is 60 years or older or has
+a verified disability" gives a unit the result and tests a member. The source scope
+check accepts such an excerpt for a rule on `Person` with the dtype `Judgment`, when all
+of this is true:
+
+- A rule about the unit in the same file asks for at least one member that passes this
+  rule: `count_where(relation, rule) >= 1` or `> 0`. The 1 can be a parameter of the
+  file. Another count, a sum, or a count of a rule that reads this one is not enough.
+- The excerpt is one sentence of a closed form (`_ONE_MEMBER_CONDITION`): the unit; its
+  result, which is "eligible", or a deduction, credit, allowance or benefit with the
+  words "standard", "excess", "medical" and "shelter" only; "if", "when" or "that has";
+  "at least one member"; and an age, a disability or the receipt of a named benefit,
+  joined by "or".
+- Each other excerpt is a piece of that sentence, or it is one sentence that names a
+  person with a state ("participants who have medical expenses") and holds no unit and no
+  word of a fixed list, such as income, resources or limit (`_CAN_TEST_THE_UNIT`).
+
+Every other rule and excerpt is read as before. Limits, still refused: a true judgment
+about the member in a file without a rule that counts it, a member test in other words
+("is a fleeing felon"), and a result in other words ("is disqualified"). Not seen, as
+before: the check reads the excerpts and not the formula, so a formula of such a
+judgment that also reads an income of the unit gives no finding here. Another excerpt can
+test the unit in words that the list does not hold ("Medical expenses of persons who are
+elderly must exceed $35 a month"). The words around the count are not read either, so
+`not (count_where(relation, rule) >= 1)` is a count.
 
 ## Roman numerals in U.S. Code units
 
@@ -2062,6 +2216,12 @@ them, `complete-source-unit:structure/branch-unencoded` asks for each part as fo
 one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
 `harness/publisher_spans.py` reads the parts. This check uses them, and
 `complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
+
+For a New Zealand branch without a rule or a deferral, and for one whose
+computation or control has no principal output, the finding shows the unit path
+with the paragraph marks for `reason` or `source:`, such as
+`nz/regulation/regulation/public/2018/0202/regulation/18(1)(a)`, when both
+fields accept that citation.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
@@ -2151,8 +2311,11 @@ demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and
-its references to other provisions. The number recall already leaves marked
-numbers out. The checks below read the same marks. A row without marks, and
+its references to other provisions. Number recall leaves marked numbers out.
+Both recall and the check of a calculation also set aside the unqualified 1 in
+"1 of the following" when the sentence runs without a full stop or semicolon
+to a line ending in a colon or dash and a marked label comes next.
+The checks below read the same marks. A row without marks, and
 every other jurisdiction, is read as before. In a marked row a formula can
 satisfy more clauses than before and none fewer, but each result that a test case
 asserts still counts for one clause only. So a finding can disappear, and it can
@@ -2212,11 +2375,15 @@ four ways:
   other formulas, right or wrong. For the reduction, the forms are the rate
   times `max(0, income - X)`, the same with the rate inside the `max`, and one
   comparison of the income with X, with 0 in the other arm. The rate is 0.35, or
-  35 divided by 100, and a division by the printed $1 may stand beside it. For
-  the quarter, they are `min` of the quarter and Y, also inside `max(0, ...)`,
+  35 divided by 100, and a division by the printed $1 may stand beside it.
+  For a period the check also reads `rate * floor(max(0, income - X * weeks)) / weeks`,
+  with the same fact for both week counts. The floor counts whole dollars once
+  over the period, as in "for every $1".
+  For the quarter, the forms are `min` of the quarter and Y, also inside `max(0, ...)`,
   and one comparison of the quarter with Y. The quarter is a product with 0.25
   or a division by 4. A constant or another rule of the module may stand for any
-  part. A constant counts with every digit of the formula that applies to the
+  part but the weeks, which are an input with "week" or "weeks" in its name. A
+  constant counts with every digit of the formula that applies to the
   case, so 0.34999999999999999 isn't 0.35. Where that text gives no exact
   number, the formula is refused: an import, two versions that could both
   apply, an expression such as `35 / 100` in a parameter, or a number without
@@ -2882,6 +3049,56 @@ rule.
   no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
 
+## An earlier version that comes back
+
+The engine runs the version that began last, of those whose dates hold the first day of
+the period. `effective_to` (`to`) is the last day. A version without one keeps holding.
+A later version replaces it, and once that one has ended, it's in force again:
+
+```yaml
+versions:
+  - effective_from: '2024-10-01'
+    formula: 455
+  - effective_from: '2025-10-01'
+    effective_to: '2026-09-30'
+    formula: 469
+```
+
+From October 1, 2026 this rule gives 455, not "no amount". The check
+`rulespec:version/older-returns`
+([`returning_versions.py`](../src/axiom_encode/harness/returning_versions.py)) refuses
+it. It names the rule, both versions and the first day on which the earlier one is back.
+
+- If the source says that the earlier amount applies again, give it a version from the
+  day that the source states. If that leaves days before it, the earlier version needs
+  its last day too. If the source states no day, stop and say so. If the amount doesn't
+  apply again, the earlier version needs its last day, as the law gives it. If the law
+  gives none and a newer version replaces the amount, that's the day before the newer one
+  begins. If nothing replaces it, stop and say so.
+- The day after a last day is no stated day: "through December 31, 2025" says nothing
+  about January 1, 2026, and alone it gives that day no basis (`start_basis`). "Before
+  January 1, 2026" prints the day itself. In a statute or a regulation it counts as
+  stated. In a manual it doesn't, if the page prints the day only like that (see above).
+- An earlier version without a last day is no fault as long as a later one is in force
+  on every day after. Nor is a time in which no version is in force.
+- **Which versions a rule has, the engine says.** The check reads them, with their
+  days, from the program that the validator compiles anyway. So an empty table is no
+  version, and two entries that the engine joins are one rule. If the file doesn't
+  compile, the check says nothing.
+- It judges the versions that the file itself writes. A version that an imported file has
+  for a rule of the same name isn't one of them. A rule that takes the amounts of another
+  one (`sets`) is left out whole, also a second declaration of its name, which the
+  engine keeps.
+- Two versions with one first day give no finding.
+- Tables by interval (`interval_table`), which a newer engine has, aren't covered.
+- `static_ci_findings` runs no engine, so it doesn't have this check.
+
+`rulespec:version/other-day` refuses a first or last day that the engine reads and the
+checks here can't, such as `+2023-01-01`, `2023 - 01 - 01` and `23-1-1` (the year 23).
+Some checks would leave such a version out. They read the years 0001 to 9999. Of the year
+0, only the first day `0000-01-01` is allowed, written like that. If the source needs
+another day, stop and say so.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the
@@ -3117,6 +3334,80 @@ What the check can't tell, and a reader has to look at on the page:
 loses the mark, as it loses anything else that it leaves out of a rule. The rules
 engine reads over a rule's `metadata`. The review digest and `replacement-check` see a
 mark as they see other `metadata` of a rule.
+
+## Descriptions of facts
+
+Somebody who enters a fact doesn't see the page. The `description` of the fact's entry
+in the document-root `inputs` list tells them what counts, whose fact it is, and for
+which day or month where that matters:
+
+```yaml
+inputs:
+  - name: child_counts_for_heating_grant
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: >-
+      Whether this child counts for the household's heating grant in the month: under 16
+      on the first day of the month and living with the household.
+```
+
+A fact that a formula compares with a word can also have `choices`, so that nobody has
+to guess the words or what belongs under them. The encoder's instruction asks for them,
+and no check demands them:
+
+```yaml
+  - name: heating_cost_kind
+    entity: Household
+    dtype: String
+    period: Month
+    description: What the household pays for heating in the month.
+    choices:
+      - value: metered
+        label: A bill for the amount used, such as gas or power from the network.
+      - value: delivered
+        label: Fuel that is bought in advance, such as oil, wood or coal.
+```
+
+The rules engine reads neither key: they are for people and tools that read the file.
+
+Both prompts of the encoder ask for descriptions. `rulespec:input-description/missing`
+([`input_descriptions.py`](../src/axiom_encode/harness/input_descriptions.py)) refuses a
+draft with a fact that has no description or a blank one. That goes for the entries of
+the list and for each input that a rule of the file reads and the list leaves out. A
+fact that only an imported file reads is that file's fact and isn't asked for. A fact
+that a formula of this file reads is listed here too, also if an imported file lists it,
+so that a caller of this file sees it.
+
+What a formula reads stands in the compiled file, and the check takes it from there. So
+the label of a table (`indexed_by`) is asked for where a formula of the file reads it, as
+in `amount_table[household_size]`. Where every lookup uses another name, it is only a
+label, and `inputs` can leave it out. If the list has an entry for it all the same, that
+entry needs its words too. Without quotes, YAML reads the names `on`, `off`, `yes` and
+`no` as true or false. The check asks nothing about a listed fact with such a name.
+
+**When it counts:** where `encode` judges what it is about to hand over for a path at
+which the RuleSpec checkout has no file, from the first version of the encoder that holds
+the check. It looks at the draft, and with `--apply` once more at the final files: the
+plan that it reads is the one that is signed and written, and a plan that can't be read
+stops the run. A run that repairs an earlier candidate is held to the same, and its
+instruction says so. `validate`, a promotion and an evaluation suite don't run it.
+
+**A new encode of an existing file** gets the same findings as a report.
+
+The report is the advisory check `rulespec:input-description/look-again`. For new and existing files it also names
+
+- a description that only repeats the words of the name;
+- a listed fact that no rule of the file reads and that isn't the label of one of its
+  tables (`indexed_by`). If `inputs` is a list, `encode --apply` refuses such a fact as
+  `rulespec:unread-input`, unless another file of the checkout imports this one, directly
+  or through others, and reads the fact, and a case in its test file gives the fact a
+  value under that file's own name. If `inputs` is a mapping, the report is all.
+
+Reports stand in the log (a `WARNING` of `axiom_encode.harness.input_descriptions`) and
+in the result's `advisory_issues`. No model reviewer gets them.
+
+Whether a description fits the page and the formula is for a reader to say.
 
 ## Publish the registry
 

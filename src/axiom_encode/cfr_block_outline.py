@@ -65,6 +65,7 @@ __all__ = [
     "CfrNoBlockReading",
     "bound_paragraph_row_slice",
     "cfr_block_outline",
+    "cfr_block_path_span",
     "cfr_section_note_start",
     "check_old_walk_slice",
     "slice_cfr_block_path",
@@ -267,6 +268,22 @@ class CfrBlockOutline:
                     for node in edge.nodes:
                         found.setdefault(node.path, []).append((layer, state, position))
         return {path: tuple(items) for path, items in found.items()}
+
+    @cached_property
+    def openings(self) -> tuple[tuple[int, tuple[str, ...]], ...]:
+        """``(offset, path)`` of each designation in a complete reading."""
+
+        return tuple(
+            sorted(
+                {
+                    (node.start, node.path)
+                    for states in self.layers
+                    for edges in states
+                    for edge in edges
+                    for node in edge.nodes
+                }
+            )
+        )
 
 
 def _ordinal(token: str, kind: str) -> int | None:
@@ -1169,7 +1186,16 @@ def bound_paragraph_row_slice(
 def slice_cfr_block_path(
     text: str, fragments: tuple[str, ...], *, outline: CfrBlockOutline
 ) -> str:
-    """Return the paragraph at ``fragments`` or raise :class:`CfrBlockSliceRefusal`.
+    """Return the text of the paragraph at ``fragments`` (:func:`cfr_block_path_span`)."""
+
+    start, end = cfr_block_path_span(text, fragments, outline=outline)
+    return text[start:end]
+
+
+def cfr_block_path_span(
+    text: str, fragments: tuple[str, ...], *, outline: CfrBlockOutline
+) -> tuple[int, int]:
+    """Return the span of ``fragments`` or raise :class:`CfrBlockSliceRefusal`.
 
     The span must be the same in every complete reading: the path occurs
     once in each, rests on no uncertain designation, lies under no shadowed
@@ -1288,9 +1314,9 @@ def slice_cfr_block_path(
         raise CfrBlockSliceRefusal(
             f"structural marker path {label!r} {_NOTE_END_REFUSAL}"
         )
-    sliced = text[start:end].strip()
-    if not sliced:
+    start, end = _stripped(text, start, end)
+    if start >= end:
         raise CfrBlockSliceRefusal(
             f"empty block span for structural marker path {label!r}"
         )
-    return sliced
+    return start, end

@@ -89,6 +89,9 @@ TYPED_ISSUE_FACTORIES = frozenset(
         # reviewed_replacement_split_content: wraps ValidationIssue with one
         # of the module's declared split checks.
         "_split_content_issue",
+        # harness/input_descriptions: wraps ValidationIssue with one of the
+        # module's declared input checks.
+        "_input_issue",
     }
 )
 

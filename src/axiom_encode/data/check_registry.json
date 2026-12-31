@@ -250,7 +250,7 @@
       "severity": "important",
       "site": "axiom_encode/harness/start_date_evidence.py:start_basis_issues",
       "title": "Snapshot start used while the unit states a date",
-      "why": "The evidence floor only rounds the corpus snapshot date to a month. When the unit's text, heading or metadata states a date, that date dates the text, and a snapshot start hides it: the module claims the text starts at the capture, which no evidence says."
+      "why": "The evidence floor only rounds the corpus snapshot date to a month. When the unit's text, heading or metadata states a date, that date dates the text, and a snapshot start hides it: the module claims the text starts at the capture, which no evidence says. The effective date in the last line of an Arizona DES manual page also dates every block of that page."
     },
     {
       "category": "complete-source-unit:effective-date",
@@ -286,7 +286,7 @@
       "severity": "important",
       "site": "axiom_encode/harness/start_date_evidence.py:start_basis_issues",
       "title": "Start date of a new candidate has no basis in its unit's evidence",
-      "why": "A start with no basis in the unit's own evidence is a scaffold, a date copied from a neighbouring module or a guess. The engine applies a rule only from its first start, so a scaffold silently applies today's text to every past period, and a copied date is arbitrary; compile, the other checks and the companion tests all pass on it."
+      "why": "A start with no basis in the unit's own evidence is a scaffold, a date copied from a neighbouring module or a guess. The engine applies a rule only from its first start, so a scaffold silently applies today's text to every past period, and a copied date is arbitrary; compile, the other checks and the companion tests all pass on it. On a block of an Arizona DES manual page, the effective date in the page's last line can also be a basis (`page_line`); the issue then names the date and the proof atom that it needs."
     },
     {
       "category": "complete-source-unit:formula-output",
@@ -2124,11 +2124,11 @@
       "fix": "Promote the module again with the writer that computes the start basis from the unit's corpus evidence; never edit a signed manifest.",
       "gate": "manifest",
       "id": "manifest:start-basis/shape",
-      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date), `basis` (`printed`, `heading`, `metadata`, `revision`, `unchanged_since` or `snapshot`; `carried` only in the manifest of a reviewed replacement, and never for `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`) and, on every entry or on none, `kind` (`effective` for `heading`, `version` for `revision` and `unchanged_since`, `snapshot` for `snapshot`, `unclear` for `carried`, else `effective`, `version` or `unclear`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
+      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date), `basis` (`printed`, `heading`, `metadata`, `page_line`, `revision`, `unchanged_since` or `snapshot`; `carried` only in the manifest of a reviewed replacement; neither `page_line` nor `carried` for `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`) and, on every entry or on none, `kind` (`effective` for `heading`, `version` for `revision` and `unchanged_since`, `snapshot` for `snapshot`, `unclear` for `page_line` and `carried`, else `effective`, `version` or `unclear`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
       "severity": "important",
       "site": "axiom_encode/start_basis_manifest.py:shape_problems",
       "title": "Signed start basis of a promotion manifest is malformed",
-      "why": "The start basis tells a reader of a landed module whether its start is printed, headed, metadata-stated or the snapshot floor. A malformed label would sign a basis that no code computed."
+      "why": "The start basis tells a reader of a landed module whether its start is printed, headed, metadata-stated, printed in the last line of its manual page or the snapshot floor. A malformed label would sign a basis that no code computed."
     },
     {
       "category": "migrate:waiver-transition",
@@ -2408,6 +2408,32 @@
       "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
     },
     {
+      "category": "rulespec:input-description",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Say in the description what the name leaves open, or take the fact out.",
+      "gate": "ci",
+      "id": "rulespec:input-description/look-again",
+      "people_only": true,
+      "requires": "A description says more than the name, and a rule of the file reads each listed fact.",
+      "severity": "important",
+      "site": "axiom_encode/harness/input_descriptions.py:find_input_description_issues",
+      "title": "The list of facts needs a look",
+      "why": "Words that only repeat the name don't help whoever enters the fact."
+    },
+    {
+      "category": "rulespec:input-description",
+      "cause": "encoder_output",
+      "fix": "Write a `description` for each fact that the message names: what counts, whose fact it is, and for which day or month where that matters. Send each entry whole, with its `entity`, `dtype` and `period`.",
+      "gate": "ci",
+      "id": "rulespec:input-description/missing",
+      "requires": "Each fact that a new file asks for has an entry in the document-root `inputs` list with a `description` in words.",
+      "severity": "important",
+      "site": "axiom_encode/harness/input_descriptions.py:find_input_description_issues",
+      "title": "A fact has no description",
+      "why": "Whoever enters the fact doesn't see the page. A name alone leaves open what counts, whose fact it is and for which day."
+    },
+    {
       "category": "rulespec:proof-requirement-dropped",
       "cause": "encoder_output",
       "fix": "Add `required: true` under `module.proof_validation`.",
@@ -2454,6 +2480,30 @@
       "site": "axiom_encode/encode_apply_checks.py:unread_input_issue",
       "title": "Declared input has no compiled slot",
       "why": "A request built from the declarations can fail before any rule executes."
+    },
+    {
+      "category": "rulespec:version",
+      "cause": "encoder_output",
+      "fix": "If the source says that the earlier amount applies again, give it a version from the day that the source states. If that leaves days before it, the earlier version needs its last day too. If the source states no day, stop and say so. If the amount doesn't apply again, the earlier version needs its last day, as the law gives it. If the law gives none and a newer version replaces the amount, that's the day before the newer one begins. If nothing replaces it, stop and say so.",
+      "gate": "ci",
+      "id": "rulespec:version/older-returns",
+      "requires": "On the day after a version ends, no version that began before it is in force.",
+      "severity": "important",
+      "site": "axiom_encode/harness/returning_versions.py:find_returning_version_issues",
+      "title": "An earlier version of a rule is in force again after a later one has ended",
+      "why": "The engine runs the version that began last, of those whose dates hold the first day of the period. A version without an `effective_to` never stops holding, so the earlier amount answers again when the later version has ended."
+    },
+    {
+      "category": "rulespec:version",
+      "cause": "encoder_output",
+      "fix": "Write each first and last day as YYYY-MM-DD, as the source states it. The checks read the years 0001 to 9999. Of the year 0, only the first day 0000-01-01 is allowed. If the source needs another day, stop and say so.",
+      "gate": "ci",
+      "id": "rulespec:version/other-day",
+      "requires": "Each first and last day of a version is written as YYYY-MM-DD.",
+      "severity": "important",
+      "site": "axiom_encode/harness/returning_versions.py:find_returning_version_issues",
+      "title": "A day of a version that the engine reads and some checks can't",
+      "why": "The engine also takes a day with a short year, with a sign or with spaces. Some checks here can't read such a day, and leave the version out."
     },
     {
       "category": "source-binding",

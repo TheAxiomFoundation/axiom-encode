@@ -223,7 +223,8 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     ``source_completeness``.
 
 The closed forms of citations, form codes and addresses, the paragraph lists
-and the English article are in ``numeric_recall_closed_forms``.
+and the English article are in ``numeric_recall_closed_forms``. The numbers that
+only point to something are in ``numeric_recall_reference_numbers``.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -244,6 +245,14 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
     citation_and_address_spans,
     english_article_spans,
     paragraph_run_labels,
+)
+from axiom_encode.harness.numeric_recall_page_references import (
+    PAGE_REFERENCE_RULES,
+    page_reference_spans,
+)
+from axiom_encode.harness.numeric_recall_reference_numbers import (
+    REFERENCE_NUMBER_RULES,
+    reference_number_spans,
 )
 from axiom_encode.harness.running_header_witness import (
     EDGE_BOTTOM,
@@ -272,6 +281,11 @@ RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
 #: requirement"); the grammar and the module test are in
 #: `numeric_recall_requirement_references`.
 RULE_REQUIREMENT_REFERENCE = "requirement-reference/module-named-compound"
+RULE_FIRST_BEHIND_HEADING = "list-ordinal/first-behind-lettered-heading"
+RULE_BEHIND_A_SENTENCE = "list-ordinal/behind-a-sentence"
+RULE_LETTERED_TABLE = "reference/lettered-table"
+RULE_NAMED_DIVISION = "citation/federal-code-named-division"
+RULE_REPEATED_HEAD_COUNTER = "running-header/repeated-head-page-counter"
 RULE_FOOTNOTE_MARKER = "footnote/table-cell-marker"
 RULE_FOOTNOTE_DEFINITION = "footnote/definition-label"
 RULE_SENTENCE_ENUMERATION = "list-ordinal/sentence-enumeration"
@@ -312,6 +326,24 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_REQUIREMENT_REFERENCE: (
         "the number of a definite requirement phrase that the module names"
     ),
+    RULE_FIRST_BEHIND_HEADING: (
+        "the label 1 directly behind a lettered heading; the module does not use the 1"
+    ),
+    RULE_BEHIND_A_SENTENCE: (
+        "a label behind the end of a sentence, above 1 only with the label before it; the "
+        "module does not use the number"
+    ),
+    RULE_LETTERED_TABLE: (
+        "the number of a table named by a letter; the module does not use the number"
+    ),
+    RULE_REPEATED_HEAD_COUNTER: (
+        "the page counter behind a head that the nearest pages repeat; the module does "
+        "not use the number"
+    ),
+    RULE_NAMED_DIVISION: (
+        "the title of a federal code in front of a named chapter, part or section; the "
+        "module does not use the number"
+    ),
     RULE_FOOTNOTE_MARKER: (
         "a one-digit table cell between two amounts that a footnote 1..k defines"
     ),
@@ -325,6 +357,8 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_FORM_SPLIT_TOKEN: "the number of a form code split after its dash",
     RULE_LABELLED_FORM_REPEAT: "the number of a code that the unit names as a form",
     **CLOSED_FORM_RULES,
+    **REFERENCE_NUMBER_RULES,
+    **PAGE_REFERENCE_RULES,
 }
 
 
@@ -2476,6 +2510,18 @@ def structural_label_discharges(
         *(
             StructuralLabelDischarge(rule, span, matched)
             for rule, span, matched in citation_and_address_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in reference_number_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in page_reference_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
         ),

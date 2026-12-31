@@ -131,8 +131,9 @@ def test_no_build_raises_naming_the_stale_debug_candidate(tmp_path):
     assert str(stale) in message
     assert "no receipt" in message
     assert pin_sha in message
-    assert "cargo build --release --locked" in message
-    assert "axiom-encode engine-bind" in message
+    assert "run `axiom-encode engine-bind" in message
+    # A plain build writes no receipt, so it is no remediation.
+    assert "cargo build --release" not in message
 
 
 def test_wrong_commit_checkout_raises_naming_both_shas_and_pin_source(
