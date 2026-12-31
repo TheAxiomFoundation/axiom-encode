@@ -7,6 +7,7 @@ look-alike that states a value keeps its demand.
 from __future__ import annotations
 
 import functools
+import time
 
 import pytest
 
@@ -68,7 +69,38 @@ PERCENT = "us-zz/manual/agency/130-percent-gross-income/block-1"
 SOUTH_CAROLINA = "us-sc/manual/dss/snap-policy-manual/page-60"
 ILLINOIS = "us-il/manual/agency/handbook/page-3"
 ARKANSAS = "us-ar/manual/dco/medicaid/policy-manual/page-7"
+HAWAII = "us-hi/regulation/har/17/676/page-10"
+SNAP_PAGE = "us-ar/manual/dhs/snap-policy-manual/page-12"
+RUNNING = "SNAP CERTIFICATION MANUAL – SECTION 9000"
 POINTS = [
+    (forms.RULE_STATE_RULE_NUMBER, "(Imp: HRS §§346-14, 346-29)", HAWAII),
+    (forms.RULE_STATE_RULE_NUMBER, "(Auth: HRS §346-53) Ask first.", HAWAII),
+    (forms.RULE_STATE_RULE_NUMBER, "(Imp: HRS §§231-51 to -59)", HAWAII),
+    (forms.RULE_NAMED_FORM, "Send the notice (DCO- 263) to the client.", SNAP_PAGE),
+    (forms.RULE_NAMED_FORM, "Send the DCO-254. Keep the DCO- 254.", SNAP_PAGE),
+    (
+        forms.RULE_NAMED_FORM,
+        "Give the client Form SSA-2853. Sign the SSA-\n2853.",
+        SNAP_PAGE,
+    ),
+    (forms.RULE_OWN_MANUAL_SECTION, "See SNAP 981.1-981.4 for the terms.", SNAP_PAGE),
+    (forms.RULE_OWN_MANUAL_SECTION, "This is explained in SNAP 4800-4870.", SNAP_PAGE),
+    (forms.RULE_OWN_MANUAL_SECTION, "Ask first (see SNAP 8200-\n8260).", SNAP_PAGE),
+    (
+        forms.RULE_OWN_MANUAL_SECTION,
+        f"{RUNNING} 9400 Processing Standards 9441.1 Postponed Proof\n\nAsk first.",
+        SNAP_PAGE,
+    ),
+    (
+        forms.RULE_OWN_MANUAL_SECTION,
+        f"{RUNNING} 9400 Processing Standards\n\n9441 Proof (When Needed)\n\nAsk.",
+        SNAP_PAGE,
+    ),
+    (
+        forms.RULE_OWN_MANUAL_SECTION,
+        f"{RUNNING}\n\nAsk first. 9441 How Often Is It? SNAP Manual 04/01/2022 Ask.",
+        SNAP_PAGE,
+    ),
     (forms.RULE_STATE_RULE_NUMBER, "Ask first (see OAR 461-160 -0015).", OREGON),
     (forms.RULE_STATE_RULE_NUMBER, "See OAR 407-005-0100 to 407-\n005-0120.", OREGON),
     (forms.RULE_STATE_RULE_NUMBER, "See chapter 388-02 WAC for the terms.", WASHINGTON),
@@ -406,11 +438,140 @@ def test_only_rules_with_a_closed_end_have_no_guard_case():
         ("The home is on MS A-120 acres.", ARKANSAS, [120.0]),
         ("Refer to 130.50 as the limit.", PERCENT, [130.5]),
         ("Send the checklist (IL444-0267) to the client.", PLAIN, [267.0]),
+        ("(Imp: HRS §§346-14, 346-29)", FLORIDA, [29.0]),
+        ("Send the notice (DCO- 263) to the client.", MICHIGAN, [263.0]),
+        ("See SNAP 9440-9446 for the terms.", ARKANSAS, [9446.0]),
+        (
+            f"{RUNNING}\n\nAsk first. 9441 Proof SNAP Manual 04/01/2022 Ask.",
+            MICHIGAN,
+            [9441.0],
+        ),
     ],
 )
 def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
     found = _both_gates(source, citation)
     assert [value for value in kept if value not in found] == []
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # A value behind the program's name.
+        ("The household gets SNAP 150-200 for the month.", 200.0),
+        ("The change in SNAP 150-200 for the month counts.", 200.0),
+        ("The household gets SNAP 1500-1600 for the month.", 1600.0),
+        ("The terms explained in SNAP-ED 1500-1600 for the month.", 1600.0),
+        ("They oversee SNAP 1500-1600 for the month.", 1600.0),
+        ("See SNAP 9440-9446 or more for the terms.", 9446.0),
+        ("See SNAP 1500-1600 dollars.", 1600.0),
+        ("See SNAP 9446-9440 for the terms.", 9440.0),
+        ("See SNAP 9440-9446% for the terms.", 94.46),
+        ("See SNAP 9440-9446/12 for the terms.", 9446.0),
+        ("The household gets SNAP 1500-1600 per month.", 1600.0),
+        ("The household gets SNAP 1500-1600 or more.", 1600.0),
+        ("The household gets SNAP 1500-1600 dollars.", 1600.0),
+        ("The household gets SNAP 1500-1600 Monthly.", 1600.0),
+        ("The household gets SNAP 30-60 for a while.", 60.0),
+        # The running line: a number of another section, a sentence, an amount.
+        (f"{RUNNING} 7400 Processing Standards\n\nAsk.", 7400.0),
+        (f"{RUNNING} 9400 dollars are counted\n\nAsk.", 9400.0),
+        (f"{RUNNING} 9400 People apply. 9500 People ask\n\nAsk.", 9400.0),
+        # A heading that the manual does not close with its date.
+        (f"{RUNNING}\n\nAsk first. 9441 Proof Ask for it.", 9441.0),
+        (
+            f"{RUNNING}\n\nAsk. 9441 Dollars are due. Proof SNAP Manual 04/01/2022",
+            9441.0,
+        ),
+        (f"{RUNNING}\n\nAsk first. 7441 Proof SNAP Manual 04/01/2022 Ask.", 7441.0),
+        (f"{RUNNING}\n\nAsk. $9441 Proof SNAP Manual 04/01/2022 Ask.", 9441.0),
+        (f"{RUNNING}\n\nIt is $ 9441 Net Pay SNAP Manual 04/01/2022", 9441.0),
+        (f"{RUNNING}\n\nIt is $\n9441 Net Pay SNAP Manual 04/01/2022", 9441.0),
+        (f"{RUNNING} 9400 Processing Standards $ 9600 Net Pay\n\nAsk.", 9600.0),
+        (f"{RUNNING}\n\nAsk. 9441 People 9442 Proof SNAP Manual 04/01/2022", 9441.0),
+        # The date behind a heading goes on.
+        (f"{RUNNING}\n\nAsk. 9441 People ask SNAP Manual 04/01/20225", 9441.0),
+        # The heading is longer than a heading.
+        (
+            f"{RUNNING}\n\nAsk. 9441 People {'ask and ' * 27} SNAP Manual 04/01/2022",
+            9441.0,
+        ),
+        (f"{RUNNING}\n\n9441 People {'ask and ' * 22} go\n\nAsk.", 9441.0),
+        # A paragraph that is a wrapped or a second sentence.
+        (f"{RUNNING}\n\n9441 People ask\nfor proof.\n\nAsk.", 9441.0),
+        (f"{RUNNING}\n\n9441 Dollars are due. Ask for proof\n\nAsk.", 9441.0),
+        # A form code with a space, no bracket, and not whole at another place.
+        ("The payment from SSA- 943 for the month is income.", 943.0),
+        ("The payment (from SSA-94) and SSA- 943 are income.", 943.0),
+        ("The DCO-2630 and the DCO- 263 are sent.", 263.0),
+        ("The payment of SSA- 943 is SSA-943% of it.", 943.0),
+        ("The payment of SSA- 943 and the XSSA-943.", 943.0),
+        ("The payments (SSA- 943, SSI- 300) are income.", 943.0),
+        ("The box (XDCO- 263) and the DCO-263.", 263.0),
+        ("The form (DCO- 263–500) is sent.", 263.0),
+        ("Send the notice (DCO- 263%) to the client.", 2.63),
+        # A paragraph behind the running line that is a sentence.
+        (f"{RUNNING}\n\n9441 People ask for proof.\n\nAsk.", 9441.0),
+        (f"{RUNNING}\n\nAsk first.\n\n9441 Monthly Income\n\nAsk.", 9441.0),
+        # No running line, or two of them: the section is not known.
+        ("Ask first. 9441 Proof SNAP Manual 04/01/2022 Ask.", 9441.0),
+        (f"{RUNNING}\n\n{RUNNING} 9400 Processing Standards\n\nAsk.", 9400.0),
+        (
+            f"{RUNNING}\n\n{RUNNING}\n\nAsk. 9441 Proof SNAP Manual 04/01/2022",
+            9441.0,
+        ),
+    ],
+)
+def test_a_number_of_a_snap_page_without_the_form_keeps_its_demand(source, kept):
+    assert kept in _both_gates(source, SNAP_PAGE)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        ("Under HRS §346-29, 100-200 households a month ask.", 200.0),
+        ("Under HRS §346-29, 346-400 households ask.", 400.0),
+        ("Under HRS §§346-14, 346-29, 5 households ask.", 5.0),
+        ("Under HRS §§346-14, 346-29, 100-200 households ask.", 200.0),
+        ("Under HRS §§346-14; 120-150 recipients ask.", 150.0),
+        ("Under HHRS §§346-14, 346-29.", 29.0),
+        ("Under HRS §§346-14, 346-1234 ask.", 1234.0),
+        ("Under HRS §§346-14 and -1234 ask.", -1234.0),
+        ("Under HRS §§346-14, 346-29 percent of it.", 0.29),
+    ],
+)
+def test_a_number_beside_a_hawaii_citation_keeps_its_demand(source, kept):
+    assert kept in _both_gates(source, HAWAII)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "See SNAP 9440-9446.500 for the terms.",
+        "See SNAP 9440-9446,500 for the terms.",
+        "The box (DCO- 263kg) is sent.",
+        "DSNAP CERTIFICATION MANUAL – SECTION 9000\n\nAsk.",
+    ],
+)
+def test_a_number_that_goes_on_is_no_section_or_form_code(text):
+    assert not list(forms.reference_number_spans(text, corpus_citation_path=SNAP_PAGE))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{RUNNING} " + "9400 Proof-of-need " * 3000,
+        f"{RUNNING}\n\n" + "9441 The non-citizen's self-employed member " * 3000,
+        f"{RUNNING}\n\n9441 " + "A " * 30000,
+        f"{RUNNING}" + "\n" * 20000 + "9441 A",
+        f"{RUNNING} 9400 A" + " " * 100000 + "b",
+        " ".join(f"DCO- {number}" for number in range(1, 9999)),
+        f"{RUNNING}\n\n" + "SNAP 9440-9446 " * 5000,
+    ],
+)
+def test_a_long_snap_page_is_read_in_a_short_time(text):
+    start = time.process_time()
+    list(forms.reference_number_spans(text, corpus_citation_path=SNAP_PAGE))
+    assert time.process_time() - start < 5
 
 
 def test_a_zip_after_a_state_name_needs_its_street_or_box():
