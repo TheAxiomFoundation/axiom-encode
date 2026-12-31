@@ -283,15 +283,15 @@ def test_a_missing_or_swapped_generator_refuses(case, generator):
 # at its merge base (ec99a2a6b): the new-module promotion review
 # (``promote-reviewed-candidate --require-review``) and ``review-record
 # create`` without ``--replacement-base``. Question 13 of the generalist
-# reviewer (axiom-encode#3203) and question 14 came since; both digests are of
-# the prompts with them. The replacement-mode prompt is measured on EncodeBench at
+# reviewer (axiom-encode#3203), question 14 and the constant-formula sentences of
+# question 5 came since; both digests are of the prompts with them. The replacement-mode prompt is measured on EncodeBench at
 # activation (decision F6).
 
 PROMOTION_PROMPT_SHA256 = (
-    "5dca7ba08e772934045e1b8874699620cc34430bc059b0f24024be954fd7f070"
+    "6654841c4fcf5f8861a17017bb5833e30b5e940b5a72a8536bdb4c756e4023a3"
 )
 CREATE_PROMPT_SHA256 = (
-    "9f61f83faf3977c35fa45c024246aeeae7b9cfd1ebb14eee0d81c038db129bb5"
+    "6366c6e6c9c88a03efabf645e039f20d13567b8fefdad1cce928d73881a18f55"
 )
 
 

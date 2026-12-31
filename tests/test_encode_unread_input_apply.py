@@ -36,6 +36,7 @@ def _rulespec(formula, *, old_fuel=None):
             "entity": "Household",
             "dtype": "Judgment",
             "period": "Month",
+            "description": "Whether the household asks for fuel in the month.",
         }
     ]
     if old_fuel == "declare":

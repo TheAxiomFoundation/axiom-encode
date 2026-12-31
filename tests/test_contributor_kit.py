@@ -7,6 +7,7 @@ import csv
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,11 +18,21 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode import engine_binding
 from axiom_encode.encode_queue import kit, model
 from axiom_encode.encode_queue.cli import run_queue, seed_document
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
+from axiom_encode.engine_binding import (
+    ENGINE_BINARY_NAME,
+    write_engine_binding_receipt,
+)
+from axiom_encode.repo_routing import (
+    canonical_rulespec_root_identity,
+    inspect_canonical_rulespec_checkout,
+)
+from axiom_encode.toolchain import load_rulespec_local_corpus_release
 from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
@@ -543,6 +554,14 @@ def probe(**extra) -> kit.Probe:
             "signing_merge": "d" * 40,
             "contains": True,
         },
+        engine_error=lambda: None,
+        open_corpus=lambda: {
+            "release": "test-release",
+            "error": None,
+            "provisions": 3,
+            "present": 3,
+            "missing": 0,
+        },
     )
     values.update(extra)
     if "declared_version" not in values:
@@ -553,6 +572,243 @@ def probe(**extra) -> kit.Probe:
             )
         )
     return kit.Probe(**values)
+
+
+def engine_checkout(tmp_path: Path) -> tuple[Path, str, Path]:
+    """An engine checkout with a built binary that has no receipt."""
+
+    engine = tmp_path / "bound-engine"
+    engine.mkdir()
+    git(engine, "init", "-q")
+    (engine / ".gitignore").write_text("target/\n")
+    git(engine, "add", ".gitignore")
+    git(engine, "commit", "-q", "-m", "engine")
+    binary = engine / "target" / "release" / ENGINE_BINARY_NAME
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"engine")
+    return engine, git(engine, "rev-parse", "HEAD"), binary
+
+
+def test_the_engine_needs_a_receipt_for_its_ref(tmp_path: Path) -> None:
+    engine, ref, binary = engine_checkout(tmp_path)
+    assert "no receipt" in kit.engine_error(engine, ref, tmp_path)
+
+    write_engine_binding_receipt(binary, ref, "release")
+    assert kit.engine_error(engine, ref, tmp_path) is None
+    assert "40-hex" in kit.engine_error(engine, "main", tmp_path)
+
+    git(engine, "commit", "-q", "--allow-empty", "-m", "moved")
+    assert "not at engine_ref" in kit.engine_error(engine, ref, tmp_path)
+    git(engine, "checkout", "-q", "--detach", ref)
+
+    binary.write_bytes(b"another build")
+    assert "do not match the receipt" in kit.engine_error(engine, ref, tmp_path)
+
+
+def test_the_engine_check_refuses_what_the_encode_and_the_runner_refuse(
+    tmp_path: Path,
+) -> None:
+    engine, ref, binary = engine_checkout(tmp_path)
+    write_engine_binding_receipt(binary, ref, "release")
+
+    (tmp_path / "leaf").symlink_to(engine)
+    (tmp_path / "parent").symlink_to(tmp_path)
+    for path in (tmp_path / "leaf", tmp_path / "parent" / engine.name):
+        assert "symlink" in kit.engine_error(path, ref, tmp_path)
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert "git cannot read" in kit.engine_error(plain, ref, tmp_path)
+
+    pins = tmp_path / "rules" / ".axiom" / "workflow-toolchain.toml"
+    pins.parent.mkdir(parents=True)
+    for pinned, refused in ((ref, False), ("f" * 40, True)):
+        pins.write_text(f'[workflow_toolchain]\naxiom_rules_engine_ref = "{pinned}"\n')
+        error = kit.engine_error(engine, ref, tmp_path / "rules")
+        assert (error is not None and "rulespec-us pins" in error) is refused
+
+    binary.parent.rename(engine / "target" / "debug")
+    assert "release binary" in kit.engine_error(engine, ref, tmp_path)
+
+
+def test_the_engine_check_never_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @hides_environment
+    def never(*_args, **_keywords) -> None:
+        raise AssertionError("the engine was built")
+
+    monkeypatch.setattr(engine_binding, "_build_pinned_release_binary", never)
+    engine, ref, _ = engine_checkout(tmp_path)
+    error = kit.engine_error(engine, ref, tmp_path)
+    assert "building is disabled" in error
+    assert error.count("engine-bind") == 1 and "run `cargo build" not in error
+
+
+def test_preflight_refuses_an_engine_that_an_encode_refuses(tmp_path: Path) -> None:
+    def never() -> dict:
+        raise AssertionError("the corpus release was opened")
+
+    cfg = make_cfg(tmp_path)
+    ready = probe(engine_error=lambda: "no receipt", open_corpus=never)
+    (problem,), report = kit.preflight(cfg, ready)
+    assert f"the rules engine in {cfg.engine_path}: no receipt" in problem
+    assert "engine-bind" in problem
+    assert report["engine_error"] == "no receipt"
+
+    ready.engine_error = kit.Probe.engine_error  # the field's default
+    (problem,), _ = kit.preflight(cfg, ready)
+    assert "it was not checked" in problem
+
+
+def test_preflight_refuses_a_corpus_release_that_an_encode_cannot_open(
+    tmp_path: Path,
+) -> None:
+    gap = {
+        "release": "test-release",
+        "error": None,
+        "provisions": 1050,
+        "missing": 690,
+        "first_missing": {"data/corpus/provisions/us-ak/a.jsonl": "git: absent"},
+    }
+    problems, report = kit.preflight(make_cfg(tmp_path), probe(open_corpus=lambda: gap))
+    (problem,) = problems
+    assert "690 of 1050 provisions files" in problem
+    assert "us-ak/a.jsonl (git: absent)" in problem
+    assert report["corpus_release"] == gap
+
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(open_corpus=lambda: {"error": "no release object"})
+    )
+    assert len(problems) == 1 and "no release object" in problems[0]
+
+
+def test_preflight_refuses_when_nothing_opened_the_corpus_release(
+    tmp_path: Path,
+) -> None:
+    ready = probe()
+    ready.open_corpus = kit.Probe.open_corpus  # the field's default
+    problems, _ = kit.preflight(make_cfg(tmp_path), ready)
+    assert len(problems) == 1 and "it was not opened" in problems[0]
+
+
+def test_preflight_refuses_when_no_provisions_file_can_be_read(tmp_path: Path) -> None:
+    def state(unreadable: int) -> dict:
+        return {
+            "release": "test-release",
+            "error": None,
+            "provisions": 3,
+            "missing": 0,
+            "unreadable": unreadable,
+            "first_unreadable": {"data/corpus/provisions/us/a.jsonl": "other bytes"},
+        }
+
+    cfg = make_cfg(tmp_path)
+    problems, _ = kit.preflight(cfg, probe(open_corpus=lambda: state(3)))
+    assert len(problems) == 1 and "us/a.jsonl (other bytes)" in problems[0]
+
+    problems, report = kit.preflight(cfg, probe(open_corpus=lambda: state(1)))
+    assert problems == []
+    assert "1 of 3 provisions files" in (kit.corpus_release_warning(report) or "")
+
+    _, report = kit.preflight(cfg, probe())
+    assert kit.corpus_release_warning(report) is None
+
+
+def test_the_live_probe_checks_the_configured_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kit, "engine_error", lambda *found: repr(found))
+    monkeypatch.setattr(kit, "_git_out", lambda *_args: None)  # no fetch
+    monkeypatch.setattr(kit, "_gh_login", lambda: None)
+    cfg = make_cfg(tmp_path)
+    found = kit.Probe.live(cfg).engine_error()
+    assert found == repr((cfg.engine_path, cfg.engine_ref, cfg.rulespec_path))
+
+
+def test_the_live_probe_opens_the_configured_checkouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = []
+    monkeypatch.setattr(
+        kit, "corpus_release_state", lambda *paths: seen.append(paths) or {}
+    )
+    monkeypatch.setattr(kit, "_git_out", lambda *_args: None)  # no fetch
+    monkeypatch.setattr(kit, "_gh_login", lambda: None)
+    cfg = make_cfg(tmp_path)
+    kit.Probe.live(cfg).open_corpus()
+    assert seen == [(cfg.corpus_path, cfg.rulespec_path, cfg.corpus_ref)]
+
+
+def test_the_corpus_checkout_is_at_the_commit_that_the_runner_wants(
+    tmp_path: Path,
+) -> None:
+    corpus, rules = tmp_path / "c", tmp_path / "rules"
+    corpus.mkdir()
+    assert "git cannot read" in kit.corpus_commit_error(corpus, "a" * 40, rules)
+    git(corpus, "init", "-q")
+    git(corpus, "commit", "-q", "--allow-empty", "-m", "corpus")
+    head = git(corpus, "rev-parse", "HEAD")
+    assert kit.corpus_commit_error(corpus, head, rules) is None
+    assert "corpus_ref in the kit" in kit.corpus_commit_error(corpus, "a" * 40, rules)
+    pins = rules / ".axiom" / "workflow-toolchain.toml"
+    pins.parent.mkdir(parents=True)
+    for text, refused in (
+        ("", False),
+        (f'[workflow_toolchain]\naxiom_corpus_ref = "{head}"\n', False),
+        (f'[workflow_toolchain]\naxiom_corpus_ref = "{"f" * 40}"\n', True),
+    ):
+        pins.write_text(text)
+        error = kit.corpus_commit_error(corpus, head, rules)
+        assert (error is not None and "rulespec-us pins" in error) is refused
+    # Another commit places nothing.
+    state = kit.corpus_release_state(corpus, rules, "a" * 40)
+    assert "corpus_ref in the kit" in state["error"] and "provisions" not in state
+    pins.write_text("not toml")
+    assert kit.corpus_release_state(corpus, rules, head)["error"]
+
+
+def test_the_preflight_command_prints_the_corpus_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    state = {"error": None, "provisions": 3, "missing": 0, "unreadable": 1}
+    ready = probe(open_corpus=lambda: state)
+    cfg = make_cfg(tmp_path)
+    monkeypatch.setattr(kit, "load_config", lambda _path: cfg)
+    monkeypatch.setattr(kit.Probe, "live", lambda _cfg: ready)
+    argv = ["--config", str(tmp_path / "contributor.toml"), "preflight"]
+    assert kit.run_contributor(argv) == 0
+    assert "kit: warning: 1 of 3 provisions files" in capsys.readouterr().err
+
+    state["unreadable"] = 3
+    assert kit.run_contributor(argv) == 1
+    err = capsys.readouterr().err
+    assert "kit: warning" not in err and "kit: refused: no provisions file" in err
+
+
+@pytest.mark.parametrize(
+    "case", ["no corpus", "rulespec behind", "rulespec dirty", "disk", "R2 variable"]
+)
+def test_preflight_places_no_corpus_file_on_a_machine_it_refuses_anyway(
+    tmp_path: Path, case: str
+) -> None:
+    def never() -> dict:
+        raise AssertionError("the corpus release was opened")
+
+    cfg, extra = make_cfg(tmp_path), {}
+    if case == "no corpus":
+        cfg.corpus_path = tmp_path / "absent"
+    elif case == "rulespec behind":
+        extra["rulespec"] = {**probe().rulespec, "head": "9" * 40}
+    elif case == "rulespec dirty":
+        extra["rulespec"] = {**probe().rulespec, "dirty": True}
+    elif case == "R2 variable":
+        extra["environ"] = {"HOME": "/h", "R2_ACCESS_KEY_ID": "test"}
+    else:
+        extra["free_gb"] = 1.0
+    problems, report = kit.preflight(cfg, probe(open_corpus=never, **extra))
+    assert len(problems) == 1
+    assert report["corpus_release"] is None
 
 
 def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
@@ -1148,6 +1404,17 @@ def test_the_floor_commit_is_the_merge_of_the_floor_bump() -> None:
     assert kit.declared_version_at(kit.REPO_ROOT, FLOOR_COMMIT) == FLOOR
 
 
+def test_the_floor_commit_contains_the_list_shards() -> None:
+    # The merge of #3409 (the central queue lists as an index and shards). It
+    # declares `Contributor floor: raise`, so every runtime that passes
+    # preflight must contain it, and so the floor commit must.
+    shards = "f2227842df8bf4273ffd82be48f2e06e2bc22a4c"
+    shallow = _repo_git(kit.REPO_ROOT, "rev-parse", "--is-shallow-repository")
+    if shallow == "true" or not (_checkout_has(FLOOR_COMMIT) and _checkout_has(shards)):
+        pytest.skip("the floor commit or the list-shards merge is not in this checkout")
+    assert kit.commit_is_ancestor(kit.REPO_ROOT, shards, FLOOR_COMMIT) is True
+
+
 def test_the_floor_line_check_on_main_and_on_a_branch(
     floor_history: dict[str, Path | str],
 ) -> None:
@@ -1720,7 +1987,8 @@ def git(cwd: Path, *argv: str) -> str:
 def test_publish_prepares_a_branch_with_only_the_module_and_test(
     tmp_path: Path,
 ) -> None:
-    origin = tmp_path / "origin.git"
+    # Named like the repository: the reviewer reads the name after insteadOf.
+    origin = tmp_path / "rulespec-us.git"
     seed = tmp_path / "seed"
     seed.mkdir()
     git(seed, "init", "-q", "-b", "main")
@@ -1756,6 +2024,8 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
     )
     assert prepared["branch"] == "contrib/octocat/us-ks-statute-79-32-296"
     worktree = Path(prepared["worktree"])
+    # The rule that `review-record create` puts on its checkout.
+    assert canonical_rulespec_root_identity(worktree / "us-ks") == "rulespec-us/us-ks"
     changed = git(worktree, "diff", "--name-only", "origin/main", "HEAD").splitlines()
     assert sorted(changed) == prepared["files"]
     assert len(changed) == 2
@@ -1770,6 +2040,276 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
             ),
             "octocat",
         )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "rulespec-contrib-octocat-us-ks-statute-79-32-296",
+        "rulespec-us-contrib-octocat-us-ks-statute-79-32-296",
+        "rulespec-us-record-us-ks-statute-79-32-296",
+        "rulespec-us-2",
+    ],
+)
+def test_the_reviewer_still_refuses_another_folder_name(
+    tmp_path: Path, name: str
+) -> None:
+    """The kit follows the folder rule; the rule itself stays as strict."""
+
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation, on_main=True)
+    refusal = "exact canonical rulespec-<country> checkout"
+    for folder, refused in ((name, True), ("rulespec-us", False)):
+        worktree = tmp_path / "w" / folder
+        git(checkout, "worktree", "add", "-q", "--detach", str(worktree), "origin/main")
+        root = canonical_rulespec_root_identity(worktree / "us-ks")
+        assert (root is None) is refused
+        # The first step of `review-record create` that reads the checkout.
+        with pytest.raises(Exception) as error:
+            load_rulespec_local_corpus_release(worktree, tmp_path / "no-corpus")
+        assert (refusal in str(error.value)) is refused
+        # The name alone is enough to refuse it, whatever its origin is.
+        rejection = "checkout-country-name" if refused else None
+        assert inspect_canonical_rulespec_checkout(worktree).rejection == rejection
+
+
+def test_a_failed_publish_leaves_no_folder_and_no_branch(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation, on_main=True)
+    candidate = _candidate(tmp_path, citation)
+    before = sorted(path.name for path in tmp_path.iterdir())
+    with pytest.raises(kit.KitError, match="already on main"):
+        kit.prepare_candidate_branch(checkout, candidate, "octocat")
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
+    assert git(checkout, "branch", "--list", "contrib/*") == ""
+
+
+def _candidate(tmp_path: Path, citation: str) -> kit.Candidate:
+    module = tmp_path / "m.yaml"
+    module.write_text("format: rulespec/v1\n")
+    test = module.with_name("m.test.yaml")
+    test.write_text("- name: t\n")
+    return kit.Candidate(citation, module, test, model.target_path(citation))
+
+
+def test_a_failed_worktree_add_leaves_no_folder_and_no_branch(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    candidate = _candidate(tmp_path, citation)
+    # Git makes the worktree and the branch, and then reports a failure.
+    hook = checkout / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    before = sorted(path.name for path in tmp_path.iterdir())
+    with pytest.raises(kit.KitError, match="git worktree add"):
+        kit.prepare_candidate_branch(checkout, candidate, "octocat")
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
+    assert git(checkout, "branch", "--list", "contrib/*") == ""
+    hook.unlink()
+    assert kit.prepare_candidate_branch(checkout, candidate, "octocat")
+
+
+@pytest.mark.parametrize(
+    "left",
+    ["all", "empty folder", "branch", "deleted folder", "locked", "older kit"],
+)
+def test_the_refusal_of_a_second_publish_says_how_to_clear_it(
+    tmp_path: Path, left: str
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    candidate = _candidate(tmp_path, citation)
+    first = kit.prepare_candidate_branch(checkout, candidate, "octocat")
+    worktree = Path(first["worktree"])
+    if left in ("empty folder", "branch"):
+        git(checkout, "worktree", "remove", "--force", str(worktree))
+    if left == "empty folder":
+        git(checkout, "branch", "-D", first["branch"])
+    if left == "branch":
+        worktree.parent.rmdir()
+    if left == "deleted folder":
+        shutil.rmtree(worktree.parent)
+    if left == "locked":
+        # What a killed `git worktree add` leaves.
+        git(checkout, "worktree", "lock", "--reason", "initializing", str(worktree))
+    if left == "older kit":
+        # The worktree was the labelled folder itself.
+        git(checkout, "worktree", "remove", str(worktree))
+        worktree.parent.rmdir()
+        git(checkout, "worktree", "add", "-q", str(worktree.parent), first["branch"])
+    if left != "empty folder":
+        with pytest.raises(kit.KitError, match="exists from an earlier run") as error:
+            kit.prepare_candidate_branch(checkout, candidate, "octocat")
+        commands = [
+            line.strip()
+            for line in str(error.value).splitlines()
+            if line.startswith("  git ")
+        ]
+        assert len(commands) == 3
+        for command in commands:
+            subprocess.run(command, shell=True, capture_output=True)
+    again = kit.prepare_candidate_branch(checkout, candidate, "octocat")
+    assert again["files"] == first["files"]
+
+
+def test_the_printed_commands_do_not_follow_a_symlink(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    other = tmp_path / "other"
+    git(checkout, "worktree", "add", "-q", "--detach", str(other), "origin/main")
+    folder = tmp_path / "rulespec-contrib-octocat-us-ks-statute-79-32-296"
+    folder.symlink_to(other)
+    with pytest.raises(kit.KitError, match="exists from an earlier run") as error:
+        kit.prepare_candidate_branch(
+            checkout, _candidate(tmp_path, citation), "octocat"
+        )
+    for line in str(error.value).splitlines():
+        if line.startswith("  git "):
+            subprocess.run(line, shell=True, capture_output=True)
+    assert (other / ".git").is_file() and folder.is_symlink()
+
+
+def test_two_units_of_one_long_chapter_do_not_share_a_branch() -> None:
+    chapter = (
+        "us-al/manual/dhr/poe/"
+        "chapter-10-determining-household-eligibility-and-benefit-levels"
+    )
+    names = [kit.branch_name("Octocat", f"{chapter}/{n}") for n in (1000, 1001)]
+    assert len(set(names)) == 2
+    for name in names:
+        owner, unit = name.removeprefix("contrib/").split("/")
+        assert owner == "octocat" and len(unit) <= 80
+        assert unit.startswith("us-al-manual-dhr-poe-chapter-10-determining")
+    # A name that fits stays as it was.
+    fits = "us-al/manual/" + "a" * 67
+    assert kit.branch_name("o", fits) == f"contrib/o/us-al-manual-{'a' * 67}"
+    assert kit.branch_name("o", fits + "a") != kit.branch_name("o", fits + "b")
+
+
+def test_a_lock_file_that_cannot_be_written_is_a_refusal(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(kit.KitError, match="cannot open the lock file"):
+        kit.RunLock(tmp_path / "file" / "publish.lock")
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_a_failed_review_leaves_only_its_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    passes: bool,
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    # A path with a space: the printed commands must still be right.
+    tmp_path = tmp_path / "my kit"
+    tmp_path.mkdir()
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    candidate = _candidate(tmp_path, citation)
+    calls: list[str | None] = []
+
+    def commands(cfg, prepared, record, run_id) -> list[list[str]]:
+        root = Path(prepared["worktree"]) / "us-ks"
+        calls.append(canonical_rulespec_root_identity(root))
+        body = json.dumps({"status": "passed" if passes else "failed"})
+        code = (
+            "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2]); "
+            f"raise SystemExit({0 if passes else 1})"
+        )
+        create = [sys.executable, "-c", code, str(record), body]
+        return [create, [sys.executable, "-c", "print('block')"]]
+
+    monkeypatch.setattr(kit, "review_record_commands", commands)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    records = tmp_path / "records"
+    records.mkdir()
+    args = argparse.Namespace(run=tmp_path, push=False)
+
+    def publish() -> None:
+        # The stand-in reviewer needs nothing from the environment.
+        kit._publish_one(cfg, args, candidate, records, {}, "s")  # noqa: SLF001
+
+    if passes:
+        publish()
+    else:
+        with pytest.raises(kit.KitError, match="did not pass"):
+            publish()
+    branches = git(checkout, "branch", "--list", "contrib/*")
+    folders = list(tmp_path.glob("rulespec-contrib-*"))
+    assert (bool(branches), len(folders)) == ((True, 1) if passes else (False, 0))
+    # A second publish starts no second review: a person decides on that.
+    printed = capsys.readouterr().out
+    if passes:
+        # A person copies these two lines into a shell.
+        lines = [li for li in printed.splitlines() if li.startswith(("  git", "  gh"))]
+        push, create = (shlex.split(line) for line in lines)
+        assert push[2] == str(folders[0] / "rulespec-us")
+        assert create[create.index("--title") + 1] == f"Encode {citation}"
+    with pytest.raises(kit.KitError, match="this unit had a review call") as error:
+        publish()
+    [record] = records.glob("*.json")
+    assert str(record) in str(error.value)
+    assert calls == ["rulespec-us/us-ks"]
+
+
+@pytest.mark.parametrize(
+    ("record", "raw", "says"),
+    [
+        ('{"status": "failed"}', True, "did not pass"),
+        ('{"status": "unavailable"}', False, r"no verdict \(status unavailable\)"),
+        ('{"status": "error"}', False, r"no verdict \(status error\)"),
+        ('{"status": "partial"}', True, "said yes but did not see everything"),
+        ('{"status": "passed"}', True, "the review passed"),
+        ("not json", False, r"no verdict \(status unreadable\)"),
+        (None, True, "no record is there"),
+    ],
+)
+def test_the_refusal_names_the_result_and_every_file_of_an_earlier_review(
+    tmp_path: Path, record: str | None, raw: bool, says: str
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    path = kit._record_path(tmp_path, citation)  # noqa: SLF001
+    raw_path = path.with_name(path.name + ".raw.txt")
+    if record is not None:
+        path.write_text(record)
+    if raw:
+        raw_path.write_text("answer")
+    with pytest.raises(kit.KitError, match=says) as error:
+        kit._record_path(tmp_path, citation)  # noqa: SLF001
+    left = list(tmp_path.iterdir())
+    assert left and all(str(item) in str(error.value) for item in left)
+    moved = tmp_path / "earlier"
+    moved.mkdir()
+    for item in left:
+        item.rename(moved / item.name)
+    assert kit._record_path(tmp_path, citation) == path  # noqa: SLF001
+
+
+def test_a_review_that_wrote_no_record_is_not_called_a_failed_review(
+    tmp_path: Path,
+) -> None:
+    says = kit._review_result(tmp_path / "none.json")  # noqa: SLF001
+    assert "wrote no record" in says and "none.json" not in says
+
+
+def test_two_publishes_of_one_checkout_do_not_run_at_once(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    args = _record_args(citation, tmp_path / "r.md")
+    lock = kit._publish_lock(checkout)  # noqa: SLF001
+    try:
+        with pytest.raises(kit.KitError, match="another kit run holds"):
+            kit._record(cfg, args)  # noqa: SLF001
+    finally:
+        lock.close()
+    assert not list(tmp_path.glob("rulespec-record-*"))
+    # A refused record releases the lock.
+    (tmp_path / "rulespec-record-us-ks-statute-79-32-296").write_text("x")
+    with pytest.raises(kit.KitError, match=r"earlier run\. Remove it") as error:
+        kit._record(cfg, args)  # noqa: SLF001
+    assert "push that branch" not in str(error.value)
+    kit._publish_lock(checkout).close()  # noqa: SLF001
 
 
 def test_the_worklist_has_the_runner_columns(tmp_path: Path) -> None:
@@ -2352,21 +2892,28 @@ def test_recover_takes_the_run_lock(queue: EncodeQueue, tmp_path: Path) -> None:
         lock.close()
 
 
-def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
-    origin = tmp_path / "origin.git"
+def _checkout_with_a_candidate_branch(
+    tmp_path: Path, citation: str, *, on_main: bool = False, extra: bool = False
+) -> Path:
+    """A RuleSpec checkout with the unit on branch ``cand``, or on ``main``."""
+
+    # Named like the repository: the reviewer reads the name after insteadOf.
+    origin = tmp_path / "rulespec-us.git"
     seed = tmp_path / "seed"
     seed.mkdir()
     git(seed, "init", "-q", "-b", "main")
-    (seed / "README.md").write_text("x\n")
+    (seed / ".axiom").mkdir()
+    (seed / ".axiom" / "toolchain.toml").write_text("[toolchain]\n")
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "base")
-    citation = "us-ks/statute/79-32-296"
     target = seed / model.target_path(citation)
-    git(seed, "checkout", "-q", "-b", "cand")
+    if not on_main:
+        git(seed, "checkout", "-q", "-b", "cand")
     target.parent.mkdir(parents=True)
     target.write_text("format: rulespec/v1\n")
     target.with_name(target.name[:-5] + ".test.yaml").write_text("- name: t\n")
-    (seed / "extra.txt").write_text("not part of the unit\n")
+    if extra:
+        (seed / "extra.txt").write_text("not part of the unit\n")
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "candidate")
     git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
@@ -2375,21 +2922,74 @@ def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
     github = "https://github.com/TheAxiomFoundation/rulespec-us.git"
     git(checkout, "remote", "set-url", "origin", github)
     git(checkout, "config", f"url.{origin}.insteadOf", github)
-    cfg = make_cfg(tmp_path, rulespec_path=checkout)
-    args = kit._parser().parse_args(  # noqa: SLF001
-        [
-            "record",
-            "--branch",
-            "cand",
-            "--citation",
-            citation,
-            "--out",
-            str(tmp_path / "r.md"),
-        ]
+    # The kit commits with the contributor's own git identity; CI has none.
+    git(checkout, "config", "user.name", "t")
+    git(checkout, "config", "user.email", "t@example.invalid")
+    return checkout
+
+
+def _record_args(citation: str, out: Path) -> argparse.Namespace:
+    return kit._parser().parse_args(  # noqa: SLF001
+        ["record", "--branch", "cand", "--citation", citation, "--out", str(out)]
     )
+
+
+def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation, extra=True)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
     with pytest.raises(kit.KitError, match="extra.txt"):
-        kit._record(cfg, args)  # noqa: SLF001
+        kit._record(cfg, _record_args(citation, tmp_path / "r.md"))  # noqa: SLF001
     assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_record_reviews_in_a_checkout_that_the_reviewer_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    seen: list[str | None] = []
+
+    def commands(cfg, prepared, records, run_id) -> list[list[str]]:
+        root = Path(prepared["worktree"]) / "us-ks"
+        seen.append(canonical_rulespec_root_identity(root))
+        create = [sys.executable, "-c", f"raise SystemExit({0 if passes else 1})"]
+        return [create, [sys.executable, "-c", "print('block')"]]
+
+    monkeypatch.setattr(kit, "review_record_commands", commands)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    out = tmp_path / "r.md"
+    if passes:
+        assert kit._record(cfg, _record_args(citation, out)) == 0  # noqa: SLF001
+        assert out.read_text() == "block\n"
+    else:
+        with pytest.raises(kit.KitError, match="wrote no record"):
+            kit._record(cfg, _record_args(citation, out))  # noqa: SLF001
+    assert seen == ["rulespec-us/us-ks"]
+    assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()
+
+
+def test_a_failed_render_after_a_review_names_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    render = [sys.executable, "-c", "raise SystemExit('no block')"]
+
+    def commands(cfg, prepared, record, run_id) -> list[list[str]]:
+        code = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])"
+        body = json.dumps({"status": "passed"})
+        return [[sys.executable, "-c", code, str(record), body], render]
+
+    monkeypatch.setattr(kit, "review_record_commands", commands)
+    cfg = make_cfg(tmp_path, rulespec_path=checkout)
+    out = tmp_path / "r.md"
+    with pytest.raises(kit.KitError, match="the review passed") as error:
+        kit._record(cfg, _record_args(citation, out))  # noqa: SLF001
+    assert "no block" in str(error.value) and shlex.join(render) in str(error.value)
+    assert not out.exists()
+    assert not list(tmp_path.glob("rulespec-record-*"))
 
 
 def _runner_module():
