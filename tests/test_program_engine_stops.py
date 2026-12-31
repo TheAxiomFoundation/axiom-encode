@@ -169,6 +169,30 @@ def test_a_composer_that_drops_last_days_writes_no_program(
     )
 
 
+def test_last_years_amount_is_refused_by_its_page(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    """The real two build the program, and what they built says what an output reads."""
+
+    old = {"effective_from": "2025-01-01", "effective_to": "2026-12-31"}
+    old |= {"formula": "2200"}
+    part = _rule("part", None, "Money", "0", kind="parameter", unit="USD")
+    program.file(
+        "root",
+        _until_december(_yes("lives", "1 == 1")),
+        _until_december(_usd("help", "if 1 == 1: part else: asked")),
+        part | {"versions": [old]},
+    )
+    program.map(outputs=("lives", "help"))
+    engine = real_program_tools.program_engine
+    [refusal] = _assemble(program, real_assembled_composer, engine).refusals
+    assert (refusal.op, refusal.slot) == ("amount", "help")
+    assert refusal.reason == (
+        f"reads 2200 (the whole value) of {MANUAL}/root#part until 2026-12-31, a number "
+        "since 2025-01-01: no entry"
+    )
+
+
 def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
     """One file says who takes part; the other adds up the pay on a list of its own."""
 
@@ -314,16 +338,16 @@ def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
 
 @pytest.mark.usefixtures("with_filters")
 def test_what_a_table_is_indexed_by_can_be_answered(program: Program, ask) -> None:
-    """Only the filter reads the age. The engine takes an answer because of the table."""
+    """Only the filter reads the fact. The engine takes an answer because of the table."""
 
-    table = {"name": "limits", "kind": "parameter", "indexed_by": "age"}
+    table = {"name": "limits", "kind": "parameter", "indexed_by": "adult"}
     table["versions"] = [{"effective_from": "2026-01-01", "values": {1: 5, 2: 7}}]
     count = _until_december(_usd("out", "len(grown) * 10"))
-    program.file("root", RELATION, table, _filter("grown", "age >= 18"), count)
+    program.file("root", RELATION, table, _filter("grown", "adult"), count)
     program.map()
-    write_facts(program.root, {"age": ("Person", "number")}, program.lists())
-    ages = {"root#input.age": {"ann": "20", "bo": "7", "cy": "18"}}
-    assert ask("out", ages, {"root": ("ann", "bo", "cy")}) == "20"
+    write_facts(program.root, {"adult": ("Person", "yes or no")}, program.lists())
+    given = {"root#input.adult": {"ann": True, "bo": False, "cy": True}}
+    assert ask("out", given, {"root": ("ann", "bo", "cy")}) == "20"
 
 
 class _Plain(yaml.SafeDumper):
@@ -345,7 +369,8 @@ rules:
 - {name: again, kind: parameter, dtype: *money, unit: *usd,
    versions: [{effective_from: *day, formula: *five}]}
 - {name: out, kind: derived, entity: Household, dtype: *money, period: Month,
-   unit: *usd, versions: [{effective_from: *day, formula: "again + more[2]"}]}
+   unit: *usd, versions: [{effective_from: *day, effective_to: '2026-12-31',
+   formula: "again + more[2]"}]}
 """
 
 
@@ -389,7 +414,7 @@ rules:
   dtype: Rate
   source: CRA BC428 2025 Part A column 1 line 5 gives the rate as 5.06%
   versions:
-  - effective_from: '2025-01-01'
+  - effective_from: '2026-01-01'
     formula: 0.0506
 - {name: five, kind: parameter, dtype: Rate,
    versions: [{effective_from: '2026-01-01', formula: 5.0}]}
@@ -421,7 +446,7 @@ def test_an_open_version_is_read_alike(
 ) -> None:
     """This engine drops the first day of each of these, but not that of ``cap``."""
 
-    double = _rule("double", None, "Money", "cap * 2", kind="parameter", unit="USD")
+    double = _rule("double", None, "Money", "cap + cap", kind="parameter", unit="USD")
     grown = _yes("grown", "adult", entity="Person")
     pay = _usd("pay", "sum(member_of_home.counted_pay)")
     out = _usd("out", "if count_where(member_of_home, grown) > 0: double else: pay")

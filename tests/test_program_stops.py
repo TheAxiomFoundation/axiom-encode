@@ -15,6 +15,8 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from axiom_encode import program_entries as entries
+from axiom_encode.program_amounts import numbers_reached, versions_missing
 from axiom_encode.program_stops import Answer, People, program_entries
 from tests import program_stand_in
 from tests.process_limits import HANG_TIMEOUT_SECONDS
@@ -490,6 +492,39 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
         f"reading {MANUAL}/root#aside: its version of 2026-01-01 reads answer_out "
         "(asked) for the assembler, and answer_out (a rule) for the engine",
     ]
+
+
+def _everyones_lists(program: Program) -> None:
+    """An output behind a list of everybody in two relations, and one of some people."""
+
+    strikers = _of("striker_of_home", "Person", "Household")
+    pay = (
+        "sum(striker_of_home.counted_pay) if kin and len(member_of_home) > 1 else asked"
+    )
+    out = _usd("out", pay)
+    program.file("kin", RELATION, _yes("kin", "len(member_of_home) > 1"))
+    program.file("root", RELATION, strikers, out, imports=("kin",))
+    program.map()
+
+
+def test_the_scripts_own_rules_need_no_entry(program: Program) -> None:
+    _everyones_lists(program)
+    assert program.check() == []
+    file = program.root / PROGRAM_FILE
+    spec, built = (
+        yaml.safe_load(file.read_bytes()),
+        program_stand_in.stand_in(program.root, file),
+    )
+    names = {entry["name"] for entry in spec["transformations"]}
+    assert len([name for name in names if name.endswith("_is_stated")]) == 3
+    assert any(name.endswith("_is_one_list") for name in names)
+    days = "2026-01-01", "2026-12-31"
+    found = numbers_reached(built, spec["outputs"], *days)
+    assert names & {one.item[1] for one in found if one.version.numbers}
+    asked = entries.Asked(built, *days)
+    sources = entries.Sources(program.root, {}.__getitem__)
+    assert entries.to_cover(asked, found, sources) == ({}, [])
+    assert versions_missing(built, spec["outputs"], *days) == []
 
 
 def test_the_checks_of_a_list_that_may_be_empty_have_the_programs_days() -> None:

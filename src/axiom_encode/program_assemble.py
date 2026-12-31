@@ -113,6 +113,11 @@ doesn't check. Each rule of the pages is compared with what the engine has read 
 days, its names and what it's about (``program_readings``). A page with a form that the
 assembler doesn't follow is refused before that (``program_forms``).
 
+A program with an output that reads a number from before its first day is refused, unless
+a declared year states the number for that time or two readers have found that it stays
+(``program_older_amounts``, ``program_entries``). Every such output is named at once.
+Which numbers an output reads is asked of the compiled program.
+
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
 ``.axiom/composer/<program>/<period>.slot-map.yaml``, because ``programs/`` holds
@@ -308,6 +313,8 @@ class Rule:
     index: str | None = None
     #: Where the rule begins in its file; 0 for a rule that stands in none.
     line: int = field(default=0, compare=False)
+    #: The rule that a ``sets`` replaces, and the one that comes in its place.
+    sets: tuple[str, str] | None = None
 
     @property
     def ref(self) -> str:
@@ -708,6 +715,13 @@ def _rule_lines(data_bytes: bytes) -> dict[str, int]:
     return lines
 
 
+def _sets(rule: Mapping[str, Any]) -> tuple[str, str] | None:
+    body = rule.get("source_relation")
+    if not isinstance(body, Mapping) or body.get("type") != "sets":
+        return None
+    return str(body.get("target")).strip(), str(body.get("value")).strip()
+
+
 def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
 
@@ -744,6 +758,7 @@ def _module_rules(
                 counts=_counted_relations(raw),
                 index=_as_text(raw.get("indexed_by")),
                 line=(lines or {}).get(raw["name"], 0),
+                sets=_sets(raw),
             )
         )
     return tuple(rules)
@@ -994,6 +1009,10 @@ class Loaded:
     years: tuple[Mapping[str, Any], ...] = ()
     #: Why the declared years cannot be joined.
     trouble: str | None = None
+    #: (rule, why) of each ``sets`` that can't be carried out.
+    not_set: tuple[tuple[str, str], ...] = ()
+    #: Each rule that a page sets, with the page's days.
+    set_rules: tuple[Rule, ...] = ()
 
 
 def _load(
@@ -1030,6 +1049,92 @@ def _load(
         members=tuple(sorted(join.payloads)),
         years=join.report,
     )
+
+
+def _set(loaded: Loaded) -> Loaded:
+    """The files with each rule that a page sets, as the engine makes it.
+
+    The rule loses its versions and gets those of the page's rule. So here it reads that
+    one, on its days, and all that is asked of a rule on the way is asked of both.
+    """
+
+    files = [loaded.modules[one] for one in loaded.scoped if one in loaded.modules]
+    rules = {rule.ref: rule for file in files for rule in file.rules}
+    setters: dict[str, list[Rule]] = {}
+    for rule in rules.values():
+        if rule.sets is not None:
+            setters.setdefault(rule.sets[0], []).append(rule)
+    modules, trouble, done = dict(loaded.modules), [], []
+    for target, by in sorted(setters.items()):
+        [_, value] = by[0].sets
+        old, new = rules.get(target), rules.get(value)
+        if len(by) > 1:
+            refs = sorted(rule.ref for rule in by)
+            why = f"{' and '.join(refs)} set it, and only one can"
+        elif old is None or new is None or new.module != by[0].module:
+            why = f"{by[0].ref} sets it to {value}: the program has to load the first one, "
+            why += "and the second one has to stand in the file that sets it"
+        elif value in setters:
+            # The engine sets one rule after the other, so the order would decide.
+            why = f"{by[0].ref} sets it to {value}, which is set itself"
+        elif _set_kind(old) != _set_kind(new) or old.kind != "derived":
+            why = f"{by[0].ref} sets it to {value}, which is another kind of value"
+        elif len({start for start, _ in new.days}) < len(new.days):
+            why = f"{by[0].ref} sets it to {value}, and two versions of that begin on "
+            why += "one day"
+        else:
+            reads = (new.name,)
+            now = replace(
+                old,
+                reads=reads,
+                counts=(),
+                formulas=reads * len(new.days),
+                days=_until_the_next(new.days),
+                version_reads=(reads,) * len(new.days),
+            )
+            home = modules[old.module]
+            changed = tuple(now if rule is old else rule for rule in home.rules)
+            modules[old.module] = replace(home, rules=changed)
+            done.append(now)
+            continue
+        trouble.append((target, why))
+    return replace(
+        loaded, modules=modules, not_set=tuple(trouble), set_rules=tuple(done)
+    )
+
+
+def _first_gap(rule: Rule, days: tuple[str, str]) -> str | None:
+    """The first of the program's days on which a rule has no version."""
+
+    day: str | None = days[0]
+    while day is not None and day <= days[1]:
+        version = rule.version_on(day)
+        if version is None:
+            return day
+        day = _day_after(rule.days[version][1])
+    return None
+
+
+def _until_the_next(
+    days: Sequence[tuple[str, str | None]],
+) -> tuple[tuple[str, str | None], ...]:
+    """The days of a rule's versions, each at most until the next one begins.
+
+    For the engine, an older version without a last day comes back when a later one ends.
+    An amount that a page has replaced isn't its amount for the time after.
+    """
+
+    found = []
+    for start, end in days:
+        if later := [other for other, _ in days if other > start]:
+            last = (date.fromisoformat(min(later)) - timedelta(days=1)).isoformat()
+            end = last if end is None else min(end, last)
+        found.append((start, end))
+    return tuple(found)
+
+
+def _set_kind(rule: Rule) -> tuple[str | None, ...]:
+    return rule.kind, rule.entity, rule.dtype, rule.unit, rule.period
 
 
 @dataclass
@@ -1139,7 +1244,8 @@ def walk(
     years = years or Years()
     files = modules
     brought: dict[str, set[str]] = {}
-    loaded = _load(start, files, years)
+    load = (lambda *all_: _set(_load(*all_))) if discover else _load
+    loaded = load(start, files, years)
     by_name: dict[str, str] = {}
     pool_index: dict[str, list[Rule]] = {}
     # A file that nobody can follow stays in doubt, also if a later one has the name.
@@ -1284,7 +1390,7 @@ def walk(
                 readers=readers_of,
                 loaded=loaded,
             )
-        loaded = _load([*scoped, *added], files, years)
+        loaded = load([*scoped, *added], files, years)
         for target in sorted(set(loaded.scoped) - set(scoped)):
             module = loaded.modules.get(target)
             for rule in module.value_rules() if module else ():
@@ -2213,6 +2319,13 @@ def assemble(
                 f"the declared years are not one rule: {final.loaded.trouble}",
             )
         )
+    days = _program_day(slot_map.period), slot_map.until
+    refusals.extend(Refusal(rule, "set", why) for rule, why in final.loaded.not_set)
+    refusals.extend(
+        Refusal(rule.ref, "set", f"the page's {rule.reads[0]} has no amount on {gap}")
+        for rule in final.loaded.set_rules
+        if (gap := _first_gap(rule, days)) is not None
+    )
     for name, targets in sorted(final.conflicts.items()):
         refusals.append(
             Refusal(
@@ -2234,7 +2347,6 @@ def assemble(
     scope_targets = sorted(
         set(read_modules) | set(slot_map.roots) | set(final.loaded.members)
     )
-    days = _program_day(slot_map.period), slot_map.until
     refusals.extend(_output_refusals(slot_map, final))
     # An output that is no rule of a page is refused above.
     asked = [
@@ -2388,6 +2500,11 @@ def assemble(
             f"{' and '.join(found)}"
             for name in sorted(final.slots)
             if (found := (elsewhere or {}).get(name))
+        ]
+        + [
+            f"{rule.ref} is set by the page's {rule.reads[0]}, whose own days are asked "
+            "here, and not the days of a number that it reads"
+            for rule in final.loaded.set_rules
         ]
         + [
             f"the years of {series} are declared until {last}; later months need the "
@@ -3031,6 +3148,18 @@ def _parser() -> argparse.ArgumentParser:
                 "pins; the command doesn't check the commit"
             ),
         )
+    parser.add_argument(
+        "--corpus",
+        type=Path,
+        help=(
+            "axiom-corpus checkout, needed as soon as there are entries in "
+            ".axiom/composer/amounts-that-stay.jsonl"
+        ),
+    )
+    parser.add_argument(
+        "--corpus-release-public-key",
+        help="with --corpus: the key of the pinned release; default: the broker's",
+    )
     return parser
 
 
@@ -3487,7 +3616,7 @@ def _run_check(options: argparse.Namespace) -> int:
         )
         verifier = None
     try:
-        means = load_means(options)
+        means = load_means(root, options)
     except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
@@ -3625,7 +3754,7 @@ def run_programs(argv: Iterable[str]) -> int:
         slot_map = load_slot_map(options.slot_map)
         inputs = _load_inputs(root, slot_map)
         modules, *_, years = inputs
-        means = load_means(options)
+        means = load_means(root, options)
         assembly = assemble_and_build(root, slot_map, inputs, means)
         if _not_built(assembly):
             _print_report(assembly.report, None)

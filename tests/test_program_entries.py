@@ -189,7 +189,7 @@ class Case:
         program = self.compiled()
         found = numbers_reached(program, [output], *days)
         listed = entries.load_entries(self.root)
-        asked = entries.Asked(program, self.name, *days)
+        asked = entries.Asked(program, *days)
         sources = entries.Sources(self.root, self.laws)
         missing = entries.without_an_entry(asked, found, listed, sources)
         return {one.item[1]: why for one, why in missing}
@@ -246,7 +246,7 @@ def test_two_readers_agree_and_the_amount_goes_on(case: Case, capsys) -> None:
     said = capsys.readouterr().out
     for part in (
         f"'{PAGES}/page#limit', since 1990-01-01",
-        *("for 'us-xx/relief', 2027-01-01 until 2027-12-31", "both say: fixed"),
+        *("for programs from 2027-01-01 to 2027-12-31", "both say: fixed"),
         "numbers: ['19 (the whole value)'], unit: 'age (years)'",
         *(f"model: '{ONE}'", f"model: '{OTHER}'"),
         *("read_at: '2027-01-04'", "read_at: '2027-01-05'"),
@@ -256,7 +256,7 @@ def test_two_readers_agree_and_the_amount_goes_on(case: Case, capsys) -> None:
     for part in (f"words: '{LIMIT}'", f"adjusts: '{RISES}'", *asked):
         assert said.count(part) == 2, part
     [entry] = _read(case.joined)
-    bound = ["program", "period", "asked_until", "rule", "sha256"]
+    bound = ["asked_from", "asked_until", "rule", "sha256"]
     assert list(entry) == [*bound, "reading", "last_day", "readers"]
     case.keep([entry])
     assert (case.open(), case.check(), case.propose()) == ({}, 0, [])
@@ -266,11 +266,11 @@ def test_a_later_year_is_asked_for_again(case: Case, capsys) -> None:
     entry = case.enter()
     later = ("2028-01-01", "2028-12-31")
     assert case.open(later) == {"limit": "no entry"}
-    # A reading can't be carried over to the next year, or to another period or program.
+    # A reading can't be carried over to the next year, or to other days.
     for change in (
         {"asked_until": later[1]},
-        {"asked_until": later[1], "period": later[0]},
-        *({"period": "2027"}, {"program": "us-xx/other"}),
+        {"asked_until": later[1], "asked_from": later[0]},
+        {"asked_from": "2027"},
     ):
         case.keep([entry, entry | change])
         assert (case.open(), case.open(later)) == ({}, {"limit": "no entry"})
@@ -471,10 +471,6 @@ def _address(case: Case) -> None:
     case.page("page-2", ROOT)
 
 
-def _name_of_the_program(case: Case) -> None:
-    case.name = "us-xx/other"
-
-
 @pytest.mark.parametrize(
     "change",
     [
@@ -484,7 +480,7 @@ def _name_of_the_program(case: Case) -> None:
         _limit((19, "1990-01-01", "2039-12-31"), (18, "2040-01-01")),
         _limit((19, "1990-01-01"), source="page 7"),
         *(_another_section_with_the_same_text, _text, _text_gone),
-        *(_a_word_in_the_file, _file_gone, _address, _name_of_the_program),
+        *(_a_word_in_the_file, _file_gone, _address),
     ],
 )
 def test_any_change_ends_the_entry(case: Case, capsys, change) -> None:
@@ -499,7 +495,7 @@ def test_any_change_ends_the_entry(case: Case, capsys, change) -> None:
     said = capsys.readouterr()
     assert said.out.endswith("entries 1\n") and said.err.count("void") == 1
     assert (
-        f"void, line 1: '{PAGES}/page#limit' for 'us-xx/relief' until '2027-12-31': "
+        f"void, line 1: '{PAGES}/page#limit' from 2027-01-01 to 2027-12-31: "
         "no named program needs it, as program, file and law are now"
     ) in said.err
     case.list.unlink()
@@ -537,16 +533,36 @@ def test_another_formula_of_the_same_law_needs_another_reading(case: Case) -> No
 def test_the_hash_has_each_part_of_the_stored_law(case: Case) -> None:
     program = case.compiled()
     [one] = [one for one in numbers_reached(program, ["out"], *YEAR) if one.older]
-    asked = entries.Asked(program, case.name, *YEAR)
+    asked = entries.Asked(program, *YEAR)
     stored = entries.Sources(case.root, case.laws).stored(one)
     changes = {"file": b"x"}, {"section": "us/statute/26/10"}, {"text": f"{PLAIN} "}
     made = [stored, *(stored._replace(**change) for change in changes)]
     hashes = {entries.bound(asked, one, each)["sha256"] for each in made}
     assert len(hashes) == 4
     # And each part of the program that asks.
-    for change in {"name": "us-xx/other"}, {"period": "2027"}, {"until": "2027-11-30"}:
+    for change in {"first": "2026-12-01"}, {"until": "2027-11-30"}:
         other = entries.bound(replace(asked, **change), one, stored)
         assert other["sha256"] not in hashes
+
+
+def test_an_entry_serves_another_program_with_the_same_days(case: Case) -> None:
+    case.enter()
+    case.name = "us-yy/other"
+    case.out = _derived("out", (_all("min", _row("limit"), _asked("b")), YEAR[0]))
+    assert (case.open(), case.check(), case.propose()) == ({}, 0, [])
+
+
+@pytest.mark.parametrize(
+    "days",
+    [("2027-02-01", YEAR[1]), (YEAR[0], "2027-11-30"), ("2026-10-01", "2027-09-30")],
+)
+def test_an_entry_serves_no_program_with_other_days(
+    case: Case, days: tuple[str, str]
+) -> None:
+    # Also if they lie within the days of the entry.
+    case.enter()
+    assert case.open(days) == {"limit": "no entry"}
+    assert case.check(days) == 1
 
 
 def test_an_entry_stays_when_only_other_things_change(case: Case) -> None:
@@ -574,7 +590,7 @@ def test_a_number_that_no_output_needs_keeps_no_entry(case: Case) -> None:
         case.out = _derived("out", (tree, begins))
         program = case.compiled()
         [one] = numbers_reached(program, ["out"], *YEAR)
-        asked = entries.Asked(program, case.name, *YEAR)
+        asked = entries.Asked(program, *YEAR)
         stored = entries.Sources(case.root, case.laws).stored(one)
         case.keep([entry | entries.bound(asked, one, stored)])
         assert (case.open(), case.check()) == ({}, 1)
@@ -704,7 +720,7 @@ def test_the_same_version_twice_is_read_once(case: Case) -> None:
     found = [
         one for one in numbers_reached(program, ["one", "out"], *YEAR) if one.older
     ]
-    asked = entries.Asked(program, case.name, *YEAR)
+    asked = entries.Asked(program, *YEAR)
     sources = entries.Sources(case.root, case.laws)
     [(both, _)] = entries.to_cover(asked, found, sources)[0].values()
     assert (len(found), both.read_by, both.until) == (2, ("one", "out"), YEAR[1])
