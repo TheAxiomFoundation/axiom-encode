@@ -32,3 +32,33 @@ def test_usc_locator_mask_does_not_hide_a_non_citation_amount():
     values = _recall_values(source, "us/statute/7/2012/j")
 
     assert {401, 1201} <= values
+
+
+def test_usc_list_with_a_word_before_its_last_section_is_a_reference():
+    # 7 U.S.C. 2014(a), as stored.
+    source = (
+        "supplemental security income benefits under title XVI of the Social Security Act "
+        "[ 42 U.S.C. 301 et seq., 1201 et seq., 1351 et seq., or 1381 et seq.], shall be eligible"
+    )
+
+    assert _recall_values(source, "us/statute/7/2014/a") == set()
+    assert (
+        _recall_values(source.replace(", or ", ", and "), "us/statute/7/2014/a")
+        == set()
+    )
+
+
+def test_a_word_in_a_usc_list_hides_no_amount():
+    cases = {
+        "[42 U.S.C. 301 et seq., or 401 dollars] The household receives $1201.": {
+            401,
+            1201,
+        },
+        "[42 U.S.C. 301 et seq., or 401 et seq., 50 dollars]": {401, 50},
+        "[42 U.S.C. 301 et seq., or or 401 et seq.]": {401},
+        "[42 U.S.C. 301 et seq. or 401 et seq.]": {401},
+        "42 U.S.C. 301 et seq., or 401 et seq., pays": {401},
+    }
+
+    for source, expected in cases.items():
+        assert expected <= _recall_values(source, "us/statute/7/2014/a"), source
