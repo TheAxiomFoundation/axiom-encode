@@ -1,0 +1,1 @@
+A new module is refused if one of its rules has the name of a rule in a module above it on the path of provisions, or below it (`module:rule-name/taken-above-or-below`). A program that loads both modules can fail to compile. Two relations of one arity may share a name.

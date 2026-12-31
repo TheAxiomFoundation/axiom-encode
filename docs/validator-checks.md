@@ -1730,6 +1730,18 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## Rule names of modules above and below
+
+`module:rule-name/taken-above-or-below`
+([`harness/rule_names_above_and_below.py`](../src/axiom_encode/harness/rule_names_above_and_below.py))
+refuses a new module if one of its rules has the name of a rule in a module on the path
+above it (`273/2/j.yaml` for `273/2/j/2/i.yaml`) or below it. A program that loads both
+can fail to compile, or a formula can read the wrong one of the two rules.
+
+Two relations of one arity may share a name, and so may a `source_relation`: the
+compiler names a relation by its module. The check runs where the complete source unit
+is required, and not in the validation of landed modules.
+
 ## Start on an as-at date
 
 `complete-source-unit:effective-date/start-is-as-at-date`
