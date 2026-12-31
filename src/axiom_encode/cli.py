@@ -202,7 +202,6 @@ from .encode_apply_checks import (
     apply_test_rewrite_refusals,
     proof_requirement_preservation_issues,
     review_finding_noop,
-    unread_input_issue,
     with_proof_requirement,
 )
 from .encode_review_record import (
@@ -262,6 +261,7 @@ from .generalist_review_record import (
 from .harness import import_load_guard as _import_load_guard
 from .harness import surrounding_context as _surrounding_context
 from .harness.amendment_timing import amendment_timing_issues
+from .harness.declared_inputs import unread_input_issue
 from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
     TOKEN_USAGE_FIELDS,
