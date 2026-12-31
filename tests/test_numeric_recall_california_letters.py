@@ -349,6 +349,16 @@ def test_a_value_keeps_its_demand(source, values):
         assert value in demanded
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known gap: a rate-table row in its own paragraph reads as a section label. "
+    "When a guard closes the gap, this test passes: then move the text to VALUES.",
+)
+def test_known_gap_a_row_of_a_rate_table_in_its_own_paragraph():
+    text = "Under Section 63-503.311 the county uses this table.\n\n.30 Earned income"
+    assert _demanded(text) == [0.3]
+
+
 def test_a_number_is_not_released_because_it_is_struck():
     source = (
         "[-A standard allowance of $20 shall be used. Households certified for 24 "
