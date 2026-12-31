@@ -62211,6 +62211,7 @@ _UNREADABLE_IMPORT = (
     yaml.YAMLError,
     TypeError,
     ValueError,
+    LookupError,
     OverflowError,
     RecursionError,
 )
@@ -62226,6 +62227,8 @@ def _resolved_imported_input_reads(
 
     ``module`` is the file that imports. The engine reads it and its imports with one
     list of names, so a rule of any of them can stand for a name that an import reads.
+    A ``sets`` record of any of them can also put another formula in the place of a
+    rule of the import.
     """
 
     wanted = {
@@ -62238,7 +62241,7 @@ def _resolved_imported_input_reads(
     reads: dict[tuple[str, str, str], frozenset[str]] = {}
     if not wanted:
         return reads
-    defined, all_known = _names_defined_with_imports(module, bindings)
+    defined, replaced, all_known = _names_defined_with_imports(module, bindings)
     for binding in bindings:
         name = binding.export_name
         digest = f"sha256:{binding.content_sha256}"
@@ -62263,17 +62266,24 @@ def _resolved_imported_input_reads(
             provider_reads = _closed_provider_input_reads(
                 provider, name, undeclared_inputs=all_known
             )
-            if provider_reads is not None and not provider_reads & defined:
+            if (
+                provider_reads is not None
+                and not provider_reads & defined
+                and not any(rule["name"] in replaced for rule in provider["rules"])
+            ):
                 reads.update(dict.fromkeys(identities, provider_reads))
     return reads
 
 
 def _names_defined_with_imports(
     module: Mapping[str, Any] | None, bindings: Sequence[ResolvedImportedExport]
-) -> tuple[set[str], bool]:
+) -> tuple[set[str], set[str], bool]:
     """The rule names of a module and its direct imports, and whether these are all.
 
-    They are not all when an import is not bound, can't be read or has imports itself,
+    The second set has the names of the rules that a ``sets`` record of these files
+    replaces. A rule of the same name in another file counts too.
+
+    The names are not all when an import is not bound, can't be read or has imports itself,
     or when a name is no text.
     """
 
@@ -62282,6 +62292,7 @@ def _names_defined_with_imports(
         any(item == binding.import_uri for binding in bindings) for item in imports
     )
     defined: set[str] = set()
+    replaced: set[str] = set()
     files: list[Any] = [module]
     for content in {binding.content for binding in bindings}:
         with contextlib.suppress(*_UNREADABLE_IMPORT):
@@ -62299,7 +62310,11 @@ def _names_defined_with_imports(
         # The engine reads the bare name ``on`` as a text, this loader as ``True``.
         all_known = all_known and all(isinstance(name, str) for name in names)
         defined |= {str(name).strip() for name in names}
-    return defined, all_known
+        for rule in rules:
+            record = rule.get("source_relation") if isinstance(rule, Mapping) else None
+            if isinstance(record, Mapping) and record.get("type") == "sets":
+                replaced.add(str(record.get("target")).rpartition("#")[2].strip())
+    return defined, replaced, all_known
 
 
 def _closed_provider_input_reads(

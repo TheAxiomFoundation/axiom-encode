@@ -146,9 +146,40 @@ def test_a_name_that_another_file_defines_is_no_input(fields):
     )
 
 
+def sets(target, value):
+    """A record that puts the formula of ``value`` in the place of ``target``."""
+
+    record = {"type": "sets", "target": target, "value": value, "authority": "state"}
+    return {"name": "a_record", "kind": "source_relation", "source_relation": record}
+
+
+@pytest.mark.parametrize("fields", [{}, {"inputs": [{"name": "provider_fact"}]}])
+def test_a_record_that_replaces_a_rule_of_the_import(fields):
+    """The engine then computes the import with a formula of another file."""
+
+    exported = provider(rule(IMPORTED, "provider_fact"), **fields)
+    inner = provider(
+        rule(IMPORTED, "other_rule"), rule("other_rule", "provider_fact"), **fields
+    )
+    feeding, target = rule("feeding", "not disabled"), "us:statutes/3/3#"
+    for module, name in ((exported, IMPORTED), (inner, "other_rule")):
+        own = [feeding, sets(target + name, "us:statutes/2/2#feeding")]
+        assert pair_is_missing(module, own_rules=own)
+        other = [feeding, sets(target + name, "us:statutes/4/0#feeding")]
+        assert pair_is_missing(module, provider(rule("other", "true"), *other))
+    # A record for another rule, and a record of another type, replace nothing here.
+    elsewhere = sets("us:statutes/6/6#elsewhere", "us:statutes/2/2#feeding")
+    assert not pair_is_missing(exported, own_rules=[feeding, elsewhere])
+    cites = sets(target + IMPORTED, "us:statutes/2/2#feeding")
+    cites["source_relation"]["type"] = "implements"
+    assert not pair_is_missing(exported, own_rules=[feeding, cites])
+
+
 @pytest.mark.parametrize(
     "others",
     [
+        {"others": ['rules: [{name: !!bool "maybe"}]']},
+        {"others": ['rules: []\nx: !!int ""']},
         {"others": [provider(rule("other", "x"), imports=["us:statutes/5/5#y"])]},
         {"others": ["rules: [\n"]},
         {"others": ["rules: 1"]},
