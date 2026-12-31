@@ -3,52 +3,43 @@
  "schema": "axiom-encode/central-queue/ledger/v2",
  "units": {
   "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3010.05.00": {
-   "attempts": 0,
-   "claimed_at": "2026-12-31T18:23:56Z",
+   "attempts": 1,
+   "category": "ci:complete-source-unit:tests/formula-branch-unwitnessed",
+   "closed_lease_id": "snap-us-in:e9eeb6ba0cd14f3cbf8602e2cf629534",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-31T18:24:15Z",
-   "lease_expires_at": "2026-12-31T18:54:15Z",
-   "lease_id": "snap-us-in:e9eeb6ba0cd14f3cbf8602e2cf629534",
-   "lease_seconds": 1800,
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261231T182353Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-31T18:24:15Z"
+   "refused_versions": [
+    "0.2.2584"
+   ],
+   "state": "refused",
+   "updated_at": "2026-12-31T18:27:40Z"
   },
   "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3025.10.00": {
    "attempts": 0,
-   "claimed_at": "2026-12-31T18:23:56Z",
+   "closed_lease_id": "snap-us-in:b77869f216824fb59aa655ea53b7b611",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-31T18:24:15Z",
-   "lease_expires_at": "2026-12-31T18:54:15Z",
-   "lease_id": "snap-us-in:b77869f216824fb59aa655ea53b7b611",
-   "lease_seconds": 1800,
+   "note": "local clean candidate; generalist review yes; not published yet",
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261231T182353Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-31T18:24:15Z"
+   "state": "candidate",
+   "updated_at": "2026-12-31T18:27:40Z"
   },
   "us-in/manual/dfr/snap-tanf-program-policy-manual-chapters/3000--edition-2026-10/3025.15.00": {
    "attempts": 0,
-   "claimed_at": "2026-12-31T18:23:56Z",
+   "closed_lease_id": "snap-us-in:cd7ac8cf6d8440b283ffb7cd4dbcc894",
    "encoder_version": "0.2.2584",
-   "heartbeat_at": "2026-12-31T18:24:15Z",
-   "lease_expires_at": "2026-12-31T18:54:15Z",
-   "lease_id": "snap-us-in:cd7ac8cf6d8440b283ffb7cd4dbcc894",
-   "lease_seconds": 1800,
+   "note": "local clean candidate; generalist review no; not published yet",
    "owner": {
     "machine": "tax-mac",
     "person": "hua7450"
    },
-   "request_id": "tax-mac-20261231T182353Z-b001-00",
-   "state": "encoding",
-   "updated_at": "2026-12-31T18:24:15Z"
+   "state": "candidate",
+   "updated_at": "2026-12-31T18:27:40Z"
   }
  }
 }
