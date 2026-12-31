@@ -231,8 +231,9 @@ def prints_effective_date(text: str, value: date) -> bool:
     03/2026 and ongoing`` and ``effective for the budget month of 03/2026 and
     ongoing``. The words must open their clause. A printed date without them
     ("updated as of 03/23/2026") dates no start, and "budget month" alone dates
-    none: it can name the month whose income counts. It does so too in a
-    paragraph that names a payment or issuance month.
+    none: it can name the month whose income counts. For the
+    same reason that form is not read in a paragraph that names a payment or
+    issuance month.
     """
 
     from axiom_encode.harness import start_date_evidence as dates
@@ -247,6 +248,7 @@ def prints_effective_date(text: str, value: date) -> bool:
             ):
                 return True
         if value.day == 1:
+            other_month = _OTHER_MONTH.search(folded) is not None
             name = dates._month_alternatives(value.month)
             month = (
                 rf"(?:0?{value.month}/{value.year:04d}(?![\d/-])"
@@ -261,7 +263,7 @@ def prints_effective_date(text: str, value: date) -> bool:
                 folded,
                 re.IGNORECASE,
             ):
-                if match["of_a_month"] is not None and _OTHER_MONTH.search(folded):
+                if match["of_a_month"] is not None and other_month:
                     continue
                 if _opens(folded, match.start()):
                     return True

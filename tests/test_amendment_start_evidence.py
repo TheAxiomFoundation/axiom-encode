@@ -875,6 +875,8 @@ def test_many_dates_in_one_text_stay_fast():
         "hvis " + "loven tr\u00e6der i kraft den 1. marts 2026, hvis " * 5000, day
     )
     assert not prints_effective_date("repealed (Effective 03/01/2026) " * 5000, day)
+    budget = "Effective for the budget month of 03/2026 and ongoing. " * 5000
+    assert not prints_effective_date(budget + "The payment month follows.", day)
     assert time.perf_counter() - began < 10
 
 
@@ -965,6 +967,15 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Effective for the budget month of 03/2026 and ongoing", True),
         ("Effective for the budget month of 3/2026 and ongoing, use $195.", True),
         ("Effective for the budget month of March 2026 and ongoing", True),
+        ("Effective for the budget month of 03/2026 and ongoing: use $195.", True),
+        ("Effective for the budget month of 03/2026 and ongoing; use $195.", True),
+        ("Effective 03/2026. The payment month follows.", True),
+        (
+            "Effective for the budget month of 03/2026 and ongoing, affecting the "
+            "May and June Payment Months",
+            False,
+        ),
+        ("Effective for the budget month of 03/2026 and ongoing) use $195.", False),
         ("Effective for the benefit month of 03/2026 and ongoing", True),
         ("The limit is effective for the budget month of 03/2026 and ongoing.", True),
         ("Old text. Effective for the budget month of 03/2026 and ongoing", True),
