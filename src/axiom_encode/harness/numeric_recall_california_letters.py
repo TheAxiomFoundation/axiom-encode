@@ -13,8 +13,10 @@ elsewhere in the unit keeps its demand.
 
 In a list, only the first member stands behind the name of the numbered thing. Each
 later member has the same printed shape, and a closed end must follow it (``_ENDS``).
-When one later member has no closed end, the later members of that list keep their
-demand: ``Section 63-503.242, .3 or .4 times the income`` states two rates.
+When one later member has no closed end, or when the list ends in a value, the later
+members of that list keep their demand: ``Section 63-503.242, .3 or .4 times the
+income`` states two rates. One kind of later member needs no closed end: a section that
+repeats the division of the named one (``Sections 63-301.33 and 63-503.13``).
 
 An amended text marks what it takes out and puts in: ``[-old-]`` and ``{+new+}``. The
 forms read through these marks (``_without_marks``), and a number that a mark parts
@@ -130,17 +132,19 @@ _JOIN = re.compile(
     rf"{_GAP0}(?:[,;]{_GAP0}(?:(?:and|or){_GAP})?|(?:and|or|through|&){_GAP})"
 )
 _NUMBER = re.compile(r"\$?[0-9]{1,9}(?:[.,-][0-9]{1,9}){0,3}")
-_ARITHMETIC = r"(?:whichever|multiplied|rounded|plus|minus)"
+# Counts of this source family that the shared unit words do not have.
+_COUNTED_AFTER = re.compile(r"\s{1,12}(?:households?|cases?|workdays?)\b")
+_GOES_ON = r"(?:of|whichever|multiplied|rounded|plus|minus)"
 # What may follow a later member of a list. A noun, a number or `of` is no end.
 _ENDS = re.compile(
-    rf"{_GAP0}(?:[,;:.)\]](?!\s{{0,6}}{_ARITHMETIC}\b)|\Z"
-    rf"|(?:(?:and|or|through)\b|&){_GAP}(?:[0-9.]|[A-Z])"
-    r"|et[ \t]+seq|to[ \t]+read|as[ \t]+(?:amended|specified)|shall\b|(?i:dated|issued)\b)"
+    rf"{_GAP0}(?:[,;:.)\]](?!\s{{0,6}}{_GOES_ON}\b)|\Z"
+    rf"|(?:and|or|through|&){_GAP}[0-9.A-Z]"
+    r"|et[ \t]+seq|to[ \t]+read|as[ \t]+(?:amended|specified)|shall\b|(?i:dated|issued))"
 )
 
 # -- letters -------------------------------------------------------------------
 
-_NUMBER_WORD = r"(?i:nos?)\b\.?"
+_NUMBER_WORD = r"(?i:nos?)\.?"
 _LETTER_CUE = re.compile(
     rf"{_NO_LETTER_BEFORE}(?:(?:All[ \t-]{{1,3}}County[ \t]{{1,3}}Letters?"
     rf"|ALL[ \t-]{{1,3}}COUNTY[ \t]{{1,3}}LETTERS?)(?:{_GAP0}\(ACLs?\))?|ACLs?)"
@@ -162,9 +166,9 @@ _PAGE_NAME = rf"(?:{'|'.join(_PAGE_NAMES)})"
 _PAGE_BEHIND_HEAD = re.compile(
     rf"[ \t]{{0,6}}\r?\n?[ \t]{{0,6}}Page[ \t]{{1,3}}(?P<number>{_PAGE_NAME})(?![\w-])"
 )
-_PAGE_OPENS = re.compile(rf"\A\s*Page[ \t]{{1,3}}(?P<number>{_PAGE_NAME})[ \t]*\r?\n")
+_PAGE_OPENS = re.compile(rf"\s*Page[ \t]{{1,3}}(?P<number>{_PAGE_NAME})[ \t]*\r?\n")
 _BARE_PAGE = re.compile(
-    r"\A\s*(?P<number>[1-9][0-9]{0,2})[ \t]*\r?\n[ \t]*\r?\n\s*(?![\s$0-9])"
+    r"\s*(?P<number>[1-9][0-9]{0,2})[ \t]*\r?\n[ \t]*\r?\n\s*(?![\s$0-9])"
 )
 #: How many of the nearest pages the proof of a bare page number reads.
 _NEAREST_PAGES = 12
@@ -207,7 +211,7 @@ _FINISHED = re.compile(r"(?:[.)]|[A-Z]{3}|\A\s*[1-9][0-9]{0,2})\s*\Z")
 
 # -- citations --------------------------------------------------------------------
 
-_WELFARE_CODE = rf"Welfare{_GAP}and{_GAP}Institutions{_GAP}Code\b"
+_WELFARE_CODE = rf"Welfare{_GAP}and{_GAP}Institutions{_GAP}Code"
 _CODE_CUE = re.compile(rf"{_NO_LETTER_BEFORE}[Ss]ections?{_GAP}")
 _CODE_SECTION = re.compile(
     rf"[1-9][0-9]{{3,4}}(?:{_POINT})?[a-z]?{_PARAGRAPHS}|{_POINT}{_PARAGRAPHS}"
@@ -240,7 +244,7 @@ _FEDERAL_NOTICE_CUE = re.compile(
 _FEDERAL_NOTICE = re.compile(rf"(?:No\.{_GAP0})?{_YEAR}-\s?[0-9]{{1,3}}")
 _NOTICE_DATE = re.compile(rf"{_GAP0},?{_GAP0}dated{_GAP}{_DATE}")
 _WAIVER_LETTER = re.compile(
-    rf"{_NO_LETTER_BEFORE}Waiver{_GAP}Letter{_GAP}(?P<number>[A-Z]{{2,4}}-\s?"
+    rf"{_NO_LETTER_BEFORE}Waiver{_GAP}Letter{_GAP}(?P<number>[A-Z]{{1,4}}-\s?"
     r"[1-9][0-9]{0,3})"
 )
 
@@ -321,7 +325,9 @@ def california_letter_spans(
 
     def unit_beside(start: int, end: int) -> bool:
         return bool(
-            _us_locator_is_bound(plain, start, end) or _VALUE_AFTER.match(plain, end)
+            _us_locator_is_bound(plain, start, end)
+            or _VALUE_AFTER.match(plain, end)
+            or _COUNTED_AFTER.match(plain, end)
         )
 
     def value_beside(start: int, end: int) -> bool:
