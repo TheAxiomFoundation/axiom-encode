@@ -7,15 +7,16 @@ the shorter name too.
 
 * **The helping verb "have".** "If circumstances change" has the fact
   ``circumstances_have_changed``. "Have" goes only before a form on "-ed" that the
-  condition holds without a form of "be" before it. The name holds every word that
-  stands before the verb in the condition, but for articles and the like. The next word
-  of the name, if any, stands directly behind the verb, after an article at most.
+  condition holds without a form of "be" before it. In front of "have", the name holds
+  every word that stands before the verb in the condition, but for articles and the
+  like. The next word of the name, if any, stands directly behind the verb, after an
+  article at most.
   "Been" and "were" stay: "the rent is paid by the client" is not
   ``client_has_been_paid``.
 * **A statement that is questionable.** "Accept the client's statement unless
   questionable" has the fact ``client_statement_questionable``. The clause opens with
   "Accept ... statement", or it is "... statement is [considered] accepted". The name
-  must hold a further word, "statement" and "questionable", in this order. The clause
+  must hold at least one further word, "statement" and "questionable", in this order. The clause
   has one word at most before "statement", beside an article and a few words such as
   "current" and "written". The further word is that word, or one of a few things that
   the statement is about: ``resource_statement`` for "statement declaring that their
