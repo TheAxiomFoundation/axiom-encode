@@ -72,10 +72,10 @@
    "one_attempt": true,
    "program": "snap",
    "rank": 5,
-   "status": "paused",
-   "status_at": "2026-12-31T17:54:22Z",
+   "status": "active",
+   "status_at": "2026-12-31T18:05:51Z",
    "status_by": "PavelMakarchuk",
-   "unblock": "15 units leave: their start day is only the day of the edition; re-opens with 3 units"
+   "unblock": ""
   }
  ],
  "schema": "axiom-encode/central-queue/packages/v1"
