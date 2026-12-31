@@ -15,7 +15,10 @@ need no credential of their own:
   ``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS``, which is empty.
 
 Both are pure: the caller passes the function that reads GitHub and the data
-that was read. ``scripts/publish_candidate_review.py`` is the only caller.
+that was read. The callers are ``scripts/publish_candidate_review.py`` (an
+enrolled person's account, on the review machine) and
+``scripts/plan_app_review_status.py`` (an enrolled GitHub App, in a workflow);
+both plan with ``plan_publication``.
 
 One review for one set of bytes, and a bounded number for one module: the
 ledger is the review machine's own record. The same bytes are not published
@@ -280,7 +283,8 @@ def _ledger_step(ledger: dict, record: dict) -> dict | None:
 
     The ledger is read in its order, so a review that ``count_reviews``
     entered before the plan has its place and no more: the first current
-    review of a set of bytes is the one that is published, and a set of
+    review of a set of bytes is the one that is published, a passed one only
+    when no current review of these bytes has another result, and a set of
     bytes is published only when it is among the first
     ``MAX_REVIEWS_PER_MODULE`` sets of its module.
     """
@@ -299,6 +303,15 @@ def _ledger_step(ledger: dict, record: dict) -> dict | None:
         raise PublishRefused(
             f"{entry['module_path']}: these bytes were already reviewed; the "
             "stored record is published again, not a second review"
+        )
+    # ``count_reviews`` enters every record it is given, so a passed first
+    # review can have a later one beside it. It then stands for nothing.
+    if entry["status"] == candidate_review_record.STATUS_PASSED and any(
+        item["status"] != candidate_review_record.STATUS_PASSED for item in current
+    ):
+        raise PublishRefused(
+            f"{entry['module_path']}: another review of these bytes did not pass; "
+            "a passed review of them is not published"
         )
     versions: list[tuple[str, str, str]] = []
     for item in _module_group(ledger["entries"], entry):
@@ -390,6 +403,23 @@ def _enrolled(publisher: Publisher) -> bool:
         creator_type=publisher.type,
     )
     return gate._enrolled_publisher(probe)
+
+
+def enrolled_app() -> Publisher | None:
+    """The one enrolled GitHub App, or ``None`` when there is not exactly one.
+
+    The App workflow states with it which account must create the status. Two
+    enrolled Apps give ``None``: the plan would not know which one posts.
+    """
+
+    apps = [
+        Publisher(identity, entry.login, "Bot")
+        for identity, entry in gate.TRUSTED_REVIEW_PUBLISHERS.items()
+        if type(entry) is gate.AppPublisher
+    ]
+    if len(apps) != 1 or not _enrolled(apps[0]):
+        return None
+    return apps[0]
 
 
 def plan_publication(
