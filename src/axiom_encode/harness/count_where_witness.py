@@ -30,7 +30,8 @@ must hold:
   comparisons, ``and``, ``or``, ``not``, numeric or Boolean literals, member
   input names, resolved parameters, and other local derived rules of the same
   form (no cycles). No number that ``P`` compares with equals the source number.
-* ``true`` and ``false`` are truth values in every formula that is read here.
+* ``true`` and ``false`` are truth values in the formula of every derived rule
+  that is read here.
 * Every case used is in a period whose first day is on or after the start,
   and not after the end, of every version of the covering rule,
   ``P`` (and the rules it reaches) and ``K`` is in effect.
@@ -469,14 +470,24 @@ def _member_values(
 
 
 def _same_input(one: Any, other: Any) -> bool:
-    """Equal values. In Python 1 equals True, but they are two inputs."""
+    """Equal values. In Python 1 equals True, but they are two inputs.
 
+    Values nested too deep to compare, or that hold themselves, are not equal.
+    """
+
+    try:
+        return _same_value(one, other)
+    except RecursionError:
+        return False
+
+
+def _same_value(one: Any, other: Any) -> bool:
     if isinstance(one, dict) and isinstance(other, dict):
         return one.keys() == other.keys() and all(
-            _same_input(value, other[key]) for key, value in one.items()
+            _same_value(value, other[key]) for key, value in one.items()
         )
     if isinstance(one, list) and isinstance(other, list):
-        return len(one) == len(other) and all(map(_same_input, one, other))
+        return len(one) == len(other) and all(map(_same_value, one, other))
     return isinstance(one, bool) is isinstance(other, bool) and bool(one == other)
 
 

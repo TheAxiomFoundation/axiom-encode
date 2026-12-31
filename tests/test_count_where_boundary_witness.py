@@ -893,3 +893,10 @@ def test_true_is_read_in_a_rule_that_the_counted_rule_reads():
 def test_when_two_inputs_beside_the_members_are_the_same(one, other, same):
     assert _same_input(one, other) is same
     assert _same_input(other, one) is same
+
+
+def test_values_that_hold_themselves_are_not_the_same():
+    one, other = [], []
+    one.append(one)
+    other.append(other)
+    assert not _same_input(one, other)
