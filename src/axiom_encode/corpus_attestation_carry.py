@@ -37,10 +37,12 @@ release objects' signatures, and from them:
    or in B, is a reference, an ancestor of one or a descendant of one, and
    every reference resolves identically, or when rule 5 proves it and its
    successor row by row. A row is an ancestor of another by the steps of its
-   path, by its printed number (``4.407`` above ``4.407.3`` in a flat list, by
-   ``surrounding_context``'s test) or because the lower row names it as its
-   ``parent_citation_path`` (``_Lineage``). A row beside a reference is neither:
-   a change of it refuses nothing.
+   path, by its number in a flat list of one regulation document in one file
+   (the number that the row prints, or else the last part of its path: ``4.407``
+   above ``4.407.3``, but not ``4.40`` above ``4.407``; ``surrounding_context``
+   compares the numbers), or because the lower row names it as its
+   ``parent_citation_path`` (``_Lineage``). A row beside a reference is none of
+   these: a change of it refuses nothing.
 4. Resolution in materialized corpora of both A and B: the unit, every cited
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
@@ -72,15 +74,17 @@ release objects' signatures, and from them:
    at the same relative place, and the lineage rows of the two files must be
    twins. Every row of the reading counts as a reference there, also one beside
    a text that is cut out of a row above it. A cited text composed of several
-   rows may move, unlike the unit's own. Amendment documents, import candidates
-   and probe paths get no such proof of their own.
-   A cited text that moved may have a row above it in a file of its own: the
-   title of a code, whose sections stand in other files. When that file left B
-   too, and every row that it holds near a reference is above cited texts that
-   moved and above no other reference, each of these rows is proven as a cited
-   row is (``_successor_above``), and the lineage rows of the two files must be
-   twins. A file with any other row near a reference gets no such proof, nor
-   does one above a text whose own file stays.
+   rows may move, unlike the unit's own. One file takes the place of one: cited
+   texts of one file that went to two, or of two files that went to one, refuse.
+   Amendment documents, import candidates and probe paths get no such proof of
+   their own.
+   A cited text that moved may have a title above it in a file of its own: a row
+   with a heading and no text, as that of a code whose sections stand in other
+   files. When that file left B too, and every row that it holds near a reference
+   is such a title above cited texts that moved and above no other reference,
+   each of these rows is proven as a cited row is (``_successor_above``), and the
+   lineage rows of the two files must be twins. A file with any other row near a
+   reference gets no such proof, nor does one above a text whose own file stays.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -1333,21 +1337,20 @@ def _successor_above(
     view_b: CorpusView,
     links: Mapping[str, Iterable[str]],
 ) -> _SuccessorPair | str | None:
-    """Rule 5 for a file that left B and holds only rows above a text that moved.
+    """Rule 5 for a file that left B and holds only titles above a text that moved.
 
-    ``moved`` are the cited texts that carry from another file, with the rows
-    that their readings take. No reading takes a row from this file, so
-    ``_cited_successor`` never sees it. Each of its rows near a reference is
-    proven against its counterpart as ``_successor_pair`` proves the attested
-    unit's row. Returns the pair, the reason for a refusal, or None when the file
-    is not of this kind, for example with a row above a reference that did not
-    move: then ``_replaced_file_reasons`` decides. The caller compares the
-    lineage rows.
+    A title is a row with a heading and no text of its own. ``moved`` are the
+    cited texts that carry from another file, with the rows that their readings
+    take. No reading takes a row from this file, so ``_cited_successor`` never
+    sees it. Each of its rows near a reference is proven against its counterpart
+    as ``_successor_pair`` proves the attested unit's row. Returns the pair, the
+    reason for a refusal, or None when the file is not of this kind, for example
+    with a title above a reference that did not move: then
+    ``_replaced_file_reasons`` decides. The caller compares the lineage rows.
     """
 
     path, _digest = a_file
     lineage = _Lineage(references, links)
-    above = lineage.over(moved)
     others = _Lineage({*references} - {*moved}, links)
     if view_a.row_records is None or view_b.row_records is None:
         return None
@@ -1359,8 +1362,10 @@ def _successor_above(
             if row.get("citation_path") in lineage
         ]
         if not all(
-            row in above and row not in others and not lineage.under(row)
-            for row in (record["citation_path"] for record in near)
+            _is_title(row)
+            and row["citation_path"] not in others
+            and not lineage.under(row["citation_path"])
+            for row in near
         ):
             return None
         for row in near:
@@ -1399,15 +1404,26 @@ def _successor_above(
     return pair
 
 
+def _is_title(row: Mapping[str, Any]) -> bool:
+    """Whether a row has a heading and no text of its own."""
+
+    heading, body = row.get("heading"), row.get("body")
+    return isinstance(heading, str) and heading.strip() != "" and body in (None, "")
+
+
+_PATH_NUMBER = re.compile(r"[0-9]+(\.[0-9]+)*", re.ASCII)
+
+
 def _row_links(
     records: Iterable[Mapping[str, Any]], version: str | None
 ) -> dict[str, frozenset[str]]:
     """The rows above each row of one file that no step of its path shows.
 
     A flat list keeps ``<chapter>/4.407`` above ``<chapter>/4.407.3`` by the
-    printed number alone (``surrounding_context`` has the test), and a row can
-    name a parent whose path is no part of its own (a subpart above a section).
-    Rows without such a link are left out.
+    number alone (``surrounding_context`` compares the two). A row that prints no
+    number has the last part of its path as its number, if that is one. A row
+    can also name a parent whose path is no part of its own (a subpart above a
+    section). Rows without such a link are left out.
     """
 
     from axiom_encode.harness.surrounding_context import _ancestors_by_number
@@ -1424,13 +1440,17 @@ def _row_links(
         if path in rows and record.get("version") != version:
             continue  # a row that this file's release does not read
         metadata = record.get("metadata")
+        metadata = dict(metadata) if isinstance(metadata, Mapping) else {}
+        last = path.rpartition("/")[2]
+        if not metadata.get("section_label") and _PATH_NUMBER.fullmatch(last):
+            metadata["section_label"] = last
         rows[path] = SimpleNamespace(
             row=SimpleNamespace(
                 citation_path=path,
                 document_class=record.get("document_class"),
                 source_path=record.get("source_path"),
             ),
-            metadata=metadata if isinstance(metadata, Mapping) else {},
+            metadata=metadata,
         )
     for path, above in links.items():
         above.update(_ancestors_by_number(path, rows))

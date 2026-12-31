@@ -778,7 +778,7 @@ CHAPTER = TITLE + "/1641"
 
 
 def _title(**fields) -> dict:
-    return {TITLE: {"body": "Title 8. Aliens and nationality.", **fields}}
+    return {TITLE: {"body": None, "heading": "Aliens and nationality", **fields}}
 
 
 def _titles(
@@ -864,6 +864,38 @@ def test_a_title_above_a_cited_text_moves_with_it(tmp_path):
         (_file(STATUTES), _file(STATUTES_NEXT)),
         (_file(SECOND), _file(SECOND_NEXT)),
     )
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"body": "Persons who are not listed here are excluded."},
+        {"body": "Persons who are not listed here are excluded.", "heading": None},
+        {"body": None, "heading": None},
+        {"body": "", "heading": " "},
+    ],
+    ids=["words of its own", "words, no heading", "nothing", "blank"],
+)
+def test_a_row_above_a_cited_text_that_is_no_title_refuses(tmp_path, row):
+    """A title has a heading and no text; any other row above refuses."""
+
+    first = {TITLE: {**_title()[TITLE], **row}}
+    _assert_only_near(_titles(tmp_path, first, first))
+
+
+def test_an_empty_text_makes_no_difference_to_a_title(tmp_path):
+    first = {TITLE: {**_title()[TITLE], "body": ""}}
+    verdict = _titles(tmp_path, first, first)
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+def test_a_title_beside_a_row_above_with_words_refuses(tmp_path):
+    """Every row of the replaced file near a text has to be a title."""
+
+    words = {**_title(), CHAPTER: {"body": "Terms used here.", "heading": "Terms"}}
+    verdict = _rows_above(tmp_path, {SECOND: words}, {SECOND_NEXT: words})
+    _assert_refused(verdict)
+    assert f"{_near(SECOND)}A: {TITLE}, {CHAPTER}" in verdict.reasons
 
 
 def test_a_title_above_a_cited_text_that_stays_refuses(tmp_path):

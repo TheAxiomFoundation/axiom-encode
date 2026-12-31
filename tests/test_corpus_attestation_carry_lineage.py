@@ -1,7 +1,7 @@
 """Which rows stand near a text that the corpus attestation carry compares.
 
-A row stands above another by the steps of its path, by its printed number (a
-flat list) or because the lower row names it as its parent. A changed row above
+A row stands above another by the steps of its path, by its number (a flat
+list) or because the lower row names it as its parent. A changed row above
 or below a text refuses, and so does another source document of such a row. All
 texts are made up.
 """
@@ -38,6 +38,9 @@ MORE = ("us-co", "regulation", "2026-01-02-more")
 MORE_NEXT = ("us-co", "regulation", "2026-02-02-more-next")
 LIST = "us-co/regulation/1-ccr-1"
 UPPER, LOWER = f"{LIST}/4.407", f"{LIST}/4.407.3"
+# A list whose rows print no number: the last part of the path is all there is.
+BOOK = "us-co/regulation/3-ccr-3"
+PATH_UPPER, PATH_LOWER = f"{BOOK}/4.407", f"{BOOK}/4.407.3"
 PART = "us-co/regulation/2-ccr-2"
 SUBPART, RULE = f"{PART}/subpart-A", f"{PART}/5"
 CHAPTER = f"{PART}/chapter-1"
@@ -48,8 +51,15 @@ def _numbered(number: str, body: str) -> dict:
     return {"body": body, "metadata": {"section_label": number}}
 
 
+def _in_book(body: str) -> dict:
+    """A row that prints no number and names the whole book as its parent."""
+
+    metadata = {"section": "a name that no one reads"}
+    return {"body": body, "metadata": metadata, "parent_citation_path": BOOK}
+
+
 def _texts(**changes) -> dict:
-    """A flat list, and a rule that names the subpart above it as its parent."""
+    """Two flat lists, and a rule that names the subpart above it as its parent."""
 
     texts = {
         f"{LIST}/4.40": _numbered("4.40", "The costs of a household."),
@@ -59,6 +69,13 @@ def _texts(**changes) -> dict:
         LOWER + "/note": "Heating costs are shelter costs.",
         f"{LIST}/4.407.4": _numbered("4.407.4", "Medical costs."),
         f"{LIST}/4.4071": _numbered("4.4071", "Travel costs."),
+        BOOK: {"body": None, "heading": "Rules on costs"},
+        f"{BOOK}/4.40": _in_book("The costs of a household."),
+        PATH_UPPER: _in_book("These costs are excluded from income:"),
+        PATH_LOWER: _in_book("Shelter costs of $30 a month."),
+        PATH_LOWER + ".1": _in_book("Rent costs."),
+        PATH_LOWER + "/note": "Heating costs are shelter costs.",
+        f"{BOOK}/4.4071": _in_book("Travel costs."),
         CHAPTER: "Costs in general.",
         SUBPART: {"body": "Costs of a business:", "parent_citation_path": CHAPTER},
         RULE: {"body": "Costs of tools.", "parent_citation_path": SUBPART},
@@ -110,6 +127,10 @@ NEAR = {
     "number, two steps above": (LOWER + ".1", UPPER),
     "number, above a step of the path": (LOWER + "/note", UPPER),
     "number, below by a step of the path": (UPPER, LOWER + "/note"),
+    "number of the path, above": (PATH_LOWER, PATH_UPPER),
+    "number of the path, below": (PATH_UPPER, PATH_LOWER),
+    "number of the path, two steps above": (PATH_LOWER + ".1", PATH_UPPER),
+    "number of the path, above a step": (PATH_LOWER + "/note", PATH_UPPER),
     "parent, above": (RULE, SUBPART),
     "parent, below": (SUBPART, RULE),
     "parent, above a step of the path": (RULE + "/a", SUBPART),
@@ -130,7 +151,9 @@ def test_a_changed_row_above_or_below_a_cited_text_refuses(tmp_path, place, chan
 
 
 @pytest.mark.parametrize("change", ["a word", "a start day", "a heading", "gone"])
-@pytest.mark.parametrize("place", ["number, above", "parent, above"])
+@pytest.mark.parametrize(
+    "place", ["number, above", "number of the path, above", "parent, above"]
+)
 def test_a_changed_row_above_the_units_own_text_refuses(tmp_path, place, change):
     unit, row = NEAR[place]
     verdict = _moved(tmp_path, unit, _change(row, change), unit=unit)
@@ -148,6 +171,9 @@ BESIDE = {
     "4.40 is not above 4.407.3": (LOWER, f"{LIST}/4.40"),
     "4.4071 is not below 4.407": (UPPER, f"{LIST}/4.4071"),
     "4.407.4 stands beside 4.407.3": (LOWER, f"{LIST}/4.407.4"),
+    "4.40 is not above 4.407, without a label": (PATH_UPPER, f"{BOOK}/4.40"),
+    "4.40 is not above 4.407.3, without a label": (PATH_LOWER, f"{BOOK}/4.40"),
+    "4.4071 is not below 4.407, without a label": (PATH_UPPER, f"{BOOK}/4.4071"),
     "a rule beside another of the subpart": (RULE, f"{PART}/6"),
 }
 
@@ -264,6 +290,34 @@ def test_the_number_is_that_of_the_row_that_the_release_reads(first):
     assert links == {LOWER: frozenset({UPPER})}
 
 
+@pytest.mark.parametrize(
+    ("upper", "lower", "linked"),
+    [
+        ({}, {}, True),
+        ({"metadata": None}, {"metadata": {"section_label": ""}}, True),
+        (_label("4.407"), {}, True),
+        ({}, _label("4.407.3"), True),
+        (_label("Sec. 4.407"), {}, False),
+        ({}, _label("4.408"), False),
+        ({"source_path": "sources/t.xml"}, {}, False),
+        ({"document_class": "statute"}, {"document_class": "statute"}, False),
+    ],
+)
+def test_the_path_gives_the_number_only_when_the_row_prints_none(upper, lower, linked):
+    rows = [_record(PATH_UPPER, **upper), _record(PATH_LOWER, **lower)]
+    expected = {PATH_LOWER: frozenset({PATH_UPPER})} if linked else {}
+    assert carry._row_links(rows, "v") == expected
+
+
+@pytest.mark.parametrize(
+    "last", ["r-4.407.3", "4.407.3a", "4.407.3(a)", "4.407.", "4-407.3"]
+)
+def test_a_last_part_with_more_than_digits_and_dots_is_no_number(last):
+    above = last.rpartition(".")[0]
+    rows = [_record(f"{BOOK}/{above}"), _record(f"{BOOK}/{last}")]
+    assert carry._row_links(rows, "v") == {}
+
+
 def test_rows_that_name_each_other_as_parent_end():
     links = {"a/1": {"a/2"}, "a/2": {"a/1"}}
     lineage = carry._Lineage(["a/1"], links)
@@ -297,6 +351,31 @@ def _with_second_document(scope, path) -> dict:
     row = row if isinstance(row, dict) else {"body": row}
     source = "sources/{}/{}/{}/second.txt".format(*scope)
     return _statutes(texts={path: {**row, "source_path": source}})
+
+
+@pytest.mark.parametrize("bytes_", ["the same", "others", "none"])
+@pytest.mark.parametrize(
+    ("cited", "row"), [(RULE, SUBPART), (SUBPART, RULE)], ids=["above", "below"]
+)
+def test_the_source_document_of_a_row_linked_by_a_named_parent(
+    tmp_path, cited, row, bytes_
+):
+    if bytes_ != "none":
+        _source(tmp_path, RULES, "second.txt", "one document\n")
+        text = "one document\n" if bytes_ == "the same" else "another document\n"
+        _source(tmp_path, RULES_NEXT, "second.txt", text)
+    old, new = (
+        _texts(
+            **{row: {**_texts()[row], "source_path": f"sources/{folder}/second.txt"}}
+        )
+        for folder in ("/".join(RULES), "/".join(RULES_NEXT))
+    )
+    verdict = _moved(tmp_path, cited, new, texts=old)
+    if bytes_ == "the same":
+        assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+    else:
+        _assert_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
+        assert _codes(verdict) == {SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS.value}
 
 
 @pytest.mark.parametrize("path", [SECTION, CITED + "/1"], ids=["above", "below"])
