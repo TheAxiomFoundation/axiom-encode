@@ -1,1 +1,1 @@
-The exception-pair check now accepts a pair at a stated number when the proof quotes the whole sentence and the condition is a part of it between semicolons.
+The exception-pair check now accepts a pair at a stated number when the proof quotes the whole sentence and the condition is a part of it between semicolons. The finding stays when another part holds a condition, a status, a negative effect, the same number or a word that points back to it.

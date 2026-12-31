@@ -1395,8 +1395,27 @@ def test_a_number_that_stands_in_two_parts_is_refused():
 def test_a_part_that_points_back_to_the_limit_is_refused():
     """The rule can state the other part, and the clause is left out."""
 
-    second = "staff keep all bills when over that amount"
-    assert PAIR in _sentence_checks(f"S{PART[1:]}; {second}.")
+    for limit in ("that amount", "the full outlay limit"):
+        second = f"staff keep all bills when over {limit}"
+        assert PAIR in _sentence_checks(f"S{PART[1:]}; {second}.")
+
+
+def test_a_list_of_joined_conditions_is_refused():
+    first = "Staff confirm outlays of a person who works; and is in a school"
+    assert PAIR in _sentence_checks(f"{first}; {PART}.")
+
+
+def test_a_number_of_another_part_does_not_state_the_limit():
+    """Only the words of the clause are read from the quoted sentence."""
+
+    clause = "allow $150 for outlays of $40.01 or more when using the flat deduction."
+    sentence = f"Staff keep bills of at least $35; {clause}"
+    assert PAIR not in _checks(
+        _net_module(target_excerpt=sentence).replace(NET_CLAUSE, sentence),
+        NET_CASES,
+        citation=NET_CITATION,
+        source=NET_SOURCE.replace(NET_CLAUSE, sentence),
+    )
 
 
 def test_a_quote_inside_the_clause_goes_before_the_sentence():
@@ -1482,6 +1501,12 @@ def test_a_quote_inside_the_clause_goes_before_the_sentence():
         ("Pay B over $5; pay A over the threshold.", "Pay B over $5;", False),
         ("Pay B over $5; pay A over the maximum.", "Pay B over $5;", False),
         ("Pay B over $5; pay A over the minimum.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the cap.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the standard.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the net limit.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the b c d limit.", "Pay B over $5;", False),
+        ("Pay one who works; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay one whose A; pay B when over $5.", "pay B when over $5.", False),
         ("Pay A that day; pay B when over $5.", "pay B when over $5.", False),
         ("Pay A; pay B that is over $5.", "pay B that is over $5.", True),
     ],

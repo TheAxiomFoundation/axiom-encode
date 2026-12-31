@@ -55143,7 +55143,8 @@ _GOVERNING_PART = re.compile(
 # at least the same number of hours", "income over that amount").
 _BACK_REFERENCE = re.compile(
     r"\b(?:th(?:at|is|ese|ose)|such|same|said|as\s+(?:many|much)|it|them|which|"
-    r"the\s+(?:limit|threshold|maximum|minimum))\b",
+    r"the\s+(?:\w+\s+){0,3}(?:limit|threshold|maximum|minimum|standard|cap)|"
+    r"who|whose)\b",
     flags=re.IGNORECASE,
 )
 
