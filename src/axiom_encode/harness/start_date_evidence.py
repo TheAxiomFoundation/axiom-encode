@@ -137,6 +137,7 @@ from axiom_encode.harness.amendment_start_evidence import (
     AmendmentStarts,
     amendment_start_supported,
 )
+from axiom_encode.harness.last_day_of_text import TextPeriod, text_period
 from axiom_encode.harness.numeric_recall_structural_labels import (
     STATE_REGISTER_REPORTERS,
 )
@@ -797,6 +798,8 @@ class StartDateEvidence:
     amendment_starts: AmendmentStarts | None = dataclass_field(
         default=None, compare=False
     )
+    # The first and the last day that the unit's own row states for its text.
+    text_period: TextPeriod | None = None
 
     def title_refusal(self, start: date) -> str | None:
         """Why a title above the unit refuses a date that no text prints.
@@ -3582,6 +3585,20 @@ def _stated_starts(payload: Mapping[str, Any]) -> Iterator[_StatedStart]:
                 )
 
 
+def stated_periods(
+    content: str,
+) -> tuple[tuple[int, str, str, date | str, date | str | None], ...]:
+    """``(rule index, rule label, field, start, end)`` of each effective version.
+
+    Read as the engine reads the file (:func:`_engine_start_payload`).
+    """
+
+    return tuple(
+        (item.rule_index, item.rule_label, item.field, item.start, item.end)
+        for item in _stated_starts(_engine_start_payload(content))
+    )
+
+
 def _version_starts(
     payload: Mapping[str, Any],
 ) -> Iterator[tuple[str, str, date | str]]:
@@ -5189,6 +5206,9 @@ def candidate_start_date_evidence(
                 (resolved.selected_record, *(components or ())),
                 release,
             )
+        ),
+        text_period=(
+            None if resolved is None else text_period(resolved.selected_record.metadata)
         ),
         replaced_module=replaced_module,
         texts_above=(

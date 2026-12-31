@@ -1,0 +1,166 @@
+"""Refuse a rule that goes on after the last day of its text.
+
+The corpus can state for a row the first and the last day of its text
+(``effective_start`` and ``effective_end``): a table for one fiscal year, a
+temporary rule, a replaced edition. A rule made from it without ``effective_to``
+answers with the old amount for every later month.
+
+The check reads these two fields of the unit's own row and the versions of the
+module. It doesn't read the text, so it can't tell a yearly amount from an age or a
+ratio on the same page: the last day holds for each rule. After it the rule gives no
+answer until the next edition is encoded.
+
+A row that states only a last day is out of scope. In the corpus that's a plan or a
+handbook for one year, and the day is the end of the plan year, not of a rule.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+
+FIRST_DAY_FIELD = "effective_start"
+LAST_DAY_FIELD = "effective_end"
+
+_SITE = "axiom_encode/harness/last_day_of_text.py:last_day_issues"
+_WHY = (
+    "The engine runs a version until its `effective_to`. A version that goes on "
+    "after the last day of its text answers with an old amount, and nothing says so."
+)
+_FIX = (
+    "Set `effective_to` of the version to the `effective_end` of the unit's row. Do "
+    "this for each rule of the module, also for one that looks lasting, such as an "
+    "age or a ratio: the day holds for the whole text."
+)
+
+CHECK_NO_LAST_DAY = declare_check(
+    "complete-source-unit:effective-date/no-last-day",
+    title="A version has no last day, and the corpus states one for its text",
+    requires=(
+        "In a new candidate whose corpus row states `effective_start` and "
+        "`effective_end`, each version of each rule has an `effective_to`."
+    ),
+    why=_WHY,
+    fix=_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE,
+)
+
+CHECK_OTHER_LAST_DAY = declare_check(
+    "complete-source-unit:effective-date/other-last-day",
+    title="A rule ends on another day than its text",
+    requires=(
+        "In a new candidate whose corpus row states `effective_start` and "
+        "`effective_end`, no version ends after `effective_end`, and the newest "
+        "version of a rule ends on that day. A rule whose versions all ended before "
+        "`effective_start` is left alone."
+    ),
+    why=_WHY,
+    fix=_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE,
+)
+
+
+@dataclass(frozen=True)
+class TextPeriod:
+    """The first and the last day that the corpus row states for its text."""
+
+    first: date
+    last: date
+
+
+def _day(value: object) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.isoformat() == value else None
+
+
+def text_period(metadata: Mapping[str, Any] | None) -> TextPeriod | None:
+    """The period of a row's text, or ``None`` when the row doesn't state one."""
+
+    if not isinstance(metadata, Mapping):
+        return None
+    first, last = (
+        _day(metadata.get(FIRST_DAY_FIELD)),
+        _day(metadata.get(LAST_DAY_FIELD)),
+    )
+    if first is None or last is None or last < first:
+        return None
+    return TextPeriod(first, last)
+
+
+def last_day_issues(
+    content: str, period: TextPeriod | None, *, corpus_citation_path: str
+) -> list[ValidationIssue]:
+    """One issue for each check that a version of the module fails."""
+
+    from .start_date_evidence import stated_periods
+
+    if period is None:
+        return []
+    rules: dict[int, list[tuple[str, str, object, object]]] = {}
+    for index, name, place, first, last in stated_periods(content):
+        rules.setdefault(index, []).append((name, place, first, last))
+    open_places: list[str] = []
+    other: list[tuple[str, str]] = []
+    for versions in rules.values():
+        ended = []
+        for name, place, first, last in versions:
+            where = f"`{name}` at `{place}`"
+            if last is None:
+                open_places.append(where)
+            elif not isinstance(last, date) or last > period.last:
+                other.append((where, str(last)))
+            elif isinstance(first, date) and last >= period.first:
+                ended.append((first, last, where))
+        if ended:
+            _, last, where = max(ended)
+            if last != period.last:
+                other.append((where, str(last)))
+    text = (
+        f"the corpus row states `{FIRST_DAY_FIELD}` `{period.first}` and "
+        f"`{LAST_DAY_FIELD}` `{period.last}` for the whole text of this unit"
+    )
+    problems = []
+    if open_places:
+        reason = (
+            f"{len(open_places)} version(s) have no `effective_to` "
+            f"({_listed(open_places)}), but {text}. Set `effective_to: "
+            f"'{period.last}'` on each of them"
+        )
+        problems.append((CHECK_NO_LAST_DAY, reason, "none"))
+    if other:
+        places = _listed([f"{where}: `{last}`" for where, last in other])
+        reason = (
+            f"{len(other)} version(s) end on another day ({places}), but {text}. "
+            f"The newest version of a rule ends on `{period.last}`"
+        )
+        problems.append((CHECK_OTHER_LAST_DAY, reason, other[0][1]))
+    return [
+        ValidationIssue(
+            f"[complete-source-unit:effective-date] {reason}.",
+            check=check,
+            subject=IssueSubject(
+                citation=corpus_citation_path or None, field="versions[].effective_to"
+            ),
+            expected=period.last.isoformat(),
+            found=seen,
+        )
+        for check, reason, seen in problems
+    ]
+
+
+def _listed(places: list[str]) -> str:
+    more = f" and {len(places) - 5} more" if len(places) > 5 else ""
+    return ", ".join(places[:5]) + more

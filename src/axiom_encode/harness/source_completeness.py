@@ -85,6 +85,7 @@ from axiom_encode.harness.imported_judgment_resolution import (
     resolve_imported_judgment,
     scoped_imported_judgment_providers,
 )
+from axiom_encode.harness.last_day_of_text import last_day_issues
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
@@ -11141,6 +11142,14 @@ def analyze_complete_source_unit(
                     notes=history_notes,
                 )
                 analysis = replace(analysis, issues=(*analysis.issues, *as_at_issues))
+            if start_date_evidence is not None:
+                # Only the evidence of a new candidate has a period.
+                last_days = last_day_issues(
+                    content,
+                    start_date_evidence.text_period,
+                    corpus_citation_path=corpus_citation_path,
+                )
+                analysis = replace(analysis, issues=(*analysis.issues, *last_days))
             if start_date_evidence is None or (
                 # The unit's start comes from the publisher's amendment notes,
                 # which `as_at_start_issues` reads; the prompt tells the

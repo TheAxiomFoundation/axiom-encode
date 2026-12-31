@@ -1632,6 +1632,32 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## Last day of the text
+
+`complete-source-unit:effective-date/no-last-day` and
+`complete-source-unit:effective-date/other-last-day`
+([`harness/last_day_of_text.py`](../src/axiom_encode/harness/last_day_of_text.py))
+read the `effective_start` and the `effective_end` of the unit's own corpus row.
+They run on a new candidate only, as the start basis does. When the row states
+both days:
+
+- each version of each rule has an `effective_to`;
+- no version ends after `effective_end`;
+- the newest version of a rule ends on `effective_end`. A version that ended
+  before `effective_start` is an amount that the page prints again, and it stays.
+
+The text isn't read, so an age or a ratio on a page for one year gets the last day
+too. After it the rule has no answer until the next edition is encoded.
+
+A row with only one of the two days asks for nothing. That holds for plans and
+handbooks for one year: they state the end of the plan year, and no first day of
+their text.
+
+No proof atom is asked for a last day that only the row states. A module of a dated
+series (`.axiom/dated-rule-series.json`) that has a rule under `carried_forward`
+can't pass: the series asks for an open version of that rule, and this check for a
+last day.
+
 ## Start on an as-at date
 
 `complete-source-unit:effective-date/start-is-as-at-date`
