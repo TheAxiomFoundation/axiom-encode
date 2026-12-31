@@ -55030,6 +55030,13 @@ _GOVERNING_PART = re.compile(
     r"|(?:^|;)\s*(?:(?:and|or|but)\s+)?(?:for|in|during|after|before)\b",
     flags=re.IGNORECASE,
 )
+# Narrowing only: words that can point back to the number of another part ("for
+# at least the same number of hours", "income over that amount").
+_BACK_REFERENCE = re.compile(
+    r"\b(?:th(?:at|is|ese|ose)|such|same|said|as\s+(?:many|much)|it|them|which|"
+    r"the\s+(?:limit|threshold|maximum|minimum))\b",
+    flags=re.IGNORECASE,
+)
 
 
 def _sentence_holds_clause(
@@ -55043,7 +55050,8 @@ def _sentence_holds_clause(
     "Verify at least $35.01; verify all expenses when over $195." Semicolons set
     the parts apart. No other part has a word of the lists for a condition, a
     status or a negative effect, which could govern the clause too. No number
-    of the clause stands in another part: the rule could state that part.
+    of the clause stands in another part, and no word points back to a number:
+    the rule could state that part.
     """
 
     if sentence == clause or sentence.count(clause) != 1:
@@ -55056,6 +55064,7 @@ def _sentence_holds_clause(
         and not re.search(r"[.:!?](?=\s*\S)(?!\d)", others.strip())
         and not _source_exception_or_applicability_matches(others)
         and not _GOVERNING_PART.search(f"{before};{after}")
+        and not _BACK_REFERENCE.search(others)
         and not _STATUS_PREDICATE_CUE.search(others)
         and not _states_negative_effect(others)
         and _numeric_values(clause, extract_numeric_occurrences).isdisjoint(

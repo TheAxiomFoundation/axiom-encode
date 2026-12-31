@@ -1290,7 +1290,13 @@ RULE = "all_outlays_confirmed"
 
 
 def _sentence_checks(
-    sentence, *, excerpt=None, source=None, rule="{} > full_limit", low=195
+    sentence,
+    *,
+    excerpt=None,
+    source=None,
+    rule="{} > full_limit",
+    low=195,
+    first=None,
 ):
     module = (
         _header(NET_CITATION)
@@ -1305,6 +1311,10 @@ def _sentence_checks(
             rule.format("monthly_bills"),
         )
     )
+    if first:
+        atom = _atom(NET_CITATION, sentence, "condition")
+        assert module.count(atom) == 1
+        module = module.replace(atom, _atom(NET_CITATION, first, "condition") + atom)
     cases = [
         _net("over", {"monthly_bills": 195.01}, {RULE: "holds"}),
         _net("at", {"monthly_bills": low}, {RULE: "not_holds"}),
@@ -1333,6 +1343,14 @@ FIRST = "Staff confirm at least $35.01 for the flat amount"
 )
 def test_a_proof_can_quote_the_sentence_that_holds_the_clause(sentence):
     assert PAIR not in _sentence_checks(sentence)
+
+
+def test_the_sentence_need_not_be_the_first_quote():
+    sentence = f"{FIRST}; {PART}."
+    source = f"The office keeps a file.\n\n{sentence}"
+    assert PAIR not in _sentence_checks(
+        sentence, source=source, first="The office keeps a file."
+    )
 
 
 def test_the_sentence_form_needs_the_new_reading(monkeypatch):
@@ -1372,6 +1390,13 @@ def test_a_number_that_stands_in_two_parts_is_refused():
         checks = _sentence_checks(sentence, rule="{} >= full_limit", low=194.99)
         assert (PAIR in checks) is refused
     assert PAIR in _sentence_checks(f"Staff keep outlays over $195; {PART}.")
+
+
+def test_a_part_that_points_back_to_the_limit_is_refused():
+    """The rule can state the other part, and the clause is left out."""
+
+    second = "staff keep all bills when over that amount"
+    assert PAIR in _sentence_checks(f"S{PART[1:]}; {second}.")
 
 
 def test_a_quote_inside_the_clause_goes_before_the_sentence():
@@ -1423,8 +1448,8 @@ def test_a_quote_inside_the_clause_goes_before_the_sentence():
         ("Pay A; pay B when over $5; only C.", "pay B when over $5;", False),
         ("Pay A until C; pay B when over $5.", "pay B when over $5.", False),
         ("Pay A in the case of C; pay B over $5.", "pay B over $5.", False),
-        ("This applies to A; pay B when over $5.", "pay B when over $5.", False),
-        ("These apply to A; pay B when over $5.", "pay B when over $5.", False),
+        ("The act applies to A; pay B when over $5.", "pay B when over $5.", False),
+        ("The acts apply to A; pay B when over $5.", "pay B when over $5.", False),
         ("Pay the following; pay B when over $5.", "pay B when over $5.", False),
         ("For A, pay C; pay B when over $5.", "pay B when over $5.", False),
         ("In A pay C; pay B when over $5.", "pay B when over $5.", False),
@@ -1438,7 +1463,27 @@ def test_a_quote_inside_the_clause_goes_before_the_sentence():
         ("Pay A for C; pay B when over $5.", "pay B when over $5.", True),
         # A number of the clause in another part.
         ("Pay A over $5; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay B when over $5; pay A over $5.", "Pay B when over $5;", False),
         ("Pay A over $4; pay B when over $5.", "pay B when over $5.", True),
+        # A word that points back to a number.
+        ("Pay B when over $5; pay A over that amount.", "Pay B when over $5;", False),
+        ("Pay B when over $5; pay A over this limit.", "Pay B when over $5;", False),
+        ("Pay B over $5; pay A over these.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over those.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over such a sum.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the same sum.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over said sum.", "Pay B over $5;", False),
+        ("Pay B over 5 hours; pay A for as many.", "Pay B over 5 hours;", False),
+        ("Pay B over $5; pay A for as much.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over it.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over them.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A, which is taxed.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the limit.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the threshold.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the maximum.", "Pay B over $5;", False),
+        ("Pay B over $5; pay A over the minimum.", "Pay B over $5;", False),
+        ("Pay A that day; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A; pay B that is over $5.", "pay B that is over $5.", True),
     ],
 )
 def test_which_sentence_holds_a_clause(sentence, clause, holds):
