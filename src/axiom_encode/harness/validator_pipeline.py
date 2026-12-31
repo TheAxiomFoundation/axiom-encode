@@ -2914,18 +2914,22 @@ _SYNTHETIC_STATEWIDE_ALLOWANCE_RESTATEMENT_PATTERN = re.compile(
 _PERCENT_WORD_PATTERN = r"(?:per\s*cent(?:um)?\b|percent(?=age\b))"
 
 # A number with its unit of measure is a value, not the target of a reference:
-# "chapter 17 and 24 months", "WITHIN 30 DAYS", "TANF 60-month". A bare number of four
-# digits counts dollars only; before another unit it is a label or a year ("MS 5610
-# MONTH OF APPLICATION", "FY 2024 months", "CMS 1789 Percentage of discharges").
+# "chapter 17 and 24 months", "WITHIN 30 DAYS", "TANF 60-month", "AGE 12-17 months". A
+# bare number of four digits counts dollars only; before another unit it is a label or a
+# year ("MS 5610 MONTH OF APPLICATION", "FY 2024 months"). "Percentage" is no unit, but
+# the start of a title ("CMS 506 Percentage of discharges"). The unit stands in the same
+# paragraph. The first end of a range has two digits at most, so that "NRS 422.5 or 30
+# days" is no range.
+_UNIT_SPACE_PATTERN = r"(?:(?![^\S\n]*\n[^\S\n]*\n)\s+|-)"
 _MEASURED_TIME_PATTERN = (
-    r"(?:(?:calendar|business|working|work|consecutive|full)[\s-]+)?"
-    r"(?:minute|hour|day|week|month|year)s?\b"
+    r"(?:(?:calendar|business|working|work|consecutive|full)"
+    rf"{_UNIT_SPACE_PATTERN})?(?:minute|hour|day|week|month|year)s?\b"
 )
 _MEASURED_NUMBER_PATTERN = (
-    r"(?i:(?:\d{1,3}(?:\.\d+)?\s*(?:to|or|[-\u2013])\s*)?(?:"
+    r"(?i:(?:\d{1,2}(?:\.\d)?\s*(?:to|or|[-\u2013])\s*)?(?:"
     r"\d{1,3}(?:,\d{3})*(?:\.\d+)?"
-    rf"(?:\s+|-)(?:{_MEASURED_TIME_PATTERN}|{_PERCENT_WORD_PATTERN})|"
-    r"\d[\d,]*(?:\.\d+)?(?:\s+|-)(?:dollar|cent)s?\b))"
+    rf"{_UNIT_SPACE_PATTERN}(?:{_MEASURED_TIME_PATTERN}|per\s*cent(?:um)?\b)|"
+    rf"\d[\d,]{{0,12}}(?:\.\d+)?{_UNIT_SPACE_PATTERN}(?:dollar|cent)s?\b))"
 )
 
 _SOURCE_REFERENCE_TARGET_PATTERN = (
@@ -2977,7 +2981,8 @@ _SOURCE_REFERENCE_PATTERNS = (
         # excluded from the reference pattern.
         r"\b(?!(?:FRW|RWF|GHS|GHP|NGN|UGX|ZMW|ETB|USD|EUR|GBP|CAD|AUD|CHF|"
         r"KES|TZS|XAF|XOF|ZAR)\b)"
-        rf"[A-Z]{{2,6}}[ \t]+(?!{_MEASURED_NUMBER_PATTERN})"
+        rf"(?:(?:PAGE|LINE|ITEM|TABLE)[ \t]+|"
+        rf"[A-Z]{{2,6}}[ \t]+(?!{_MEASURED_NUMBER_PATTERN}))"
         r"\d+(?:\.\d+)*(?:\([^)]+\))*",
     ),
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),

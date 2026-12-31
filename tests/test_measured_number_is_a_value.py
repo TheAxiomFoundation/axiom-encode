@@ -48,6 +48,9 @@ def _grounded(text):
         ("See column 1 and 40 hours.", "40"),
         ("Do steps 1 and 90 minutes of work.", "90"),
         ("See chapter 17 and 24\nmonths.", "24"),
+        ("Apply WITHIN 30 \n  DAYS.", "30"),
+        ("Apply WITHIN 30 CALENDAR\nDAYS.", "30"),
+        ("Apply WITHIN 30  CALENDAR-DAYS.", "30"),
         ("See chapter 17 and 36-month periods.", "36"),
         ("See chapter 17 and 1,500 hours.", "1,500"),
         ("See chapter 17 and 2.5 hours.", "2.5"),
@@ -72,8 +75,8 @@ def _grounded(text):
         ("Allow the EDG 10 days to respond.", "10"),
         ("Income is below FPL 133 percent.", "133"),
         ("Income is below FPL 133 per cent.", "133"),
+        ("Income is below FPL 133 per centum.", "133"),
         ("Income is below FPL 133.5 percent.", "133.5"),
-        ("The MCE 200 percentage points.", "200"),
         ("The FPL 133% limit.", "133"),
         ("The FPL 133 % limit.", "133"),
         ("THE FEE IS USA 1500 DOLLARS.", "1500"),
@@ -116,10 +119,30 @@ def test_both_ends_of_a_measured_range_are_demanded():
         "MS 5610 MONTH OF APPLICATION",
         "See FY 2024 months.",
         "See chapter 17 and 2024 months.",
-        "CMS 1789 Percentage of discharges",
+        "CMS 506 Percentage of discharges",
+        "See SB 399\n\nmonths",
+        "See SB 399 \n \n months",
+        "PARK 175\n\n\nminutes",
+        "LINE 12 months",
+        "ITEM 4 DAYS ABSENT",
+        "TABLE 2 MONTHS",
         "PAGE 9 months in this State do not count.",
         "The election excludes section 965 years.",
     ],
 )
-def test_a_reference_is_not_demanded(text):
+def test_a_reference_is_no_value(text):
     assert _demanded(text) == []
+    assert _grounded(text) == set()
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("under NRS 422.5 or 10 days", 10),
+        ("per ARM 37.78 to 60 months", 60),
+        ("See HB 123 or 45 days.", 45),
+        ("See chapter 17, 219 or 3 years.", 3),
+    ],
+)
+def test_a_reference_in_front_of_a_value_is_no_range(text, value):
+    assert _demanded(text) == [value]
