@@ -9,8 +9,8 @@ the shorter name too.
   ``circumstances_have_changed``. "Have" goes only before a form on "-ed" that the
   condition holds without a form of "be" before it. In front of "have", the name holds
   every word that stands before the verb in the condition, but for articles and the
-  like. The next word of the name, if any, stands directly behind the verb, after an
-  article at most.
+  like. The next word of the name stands directly behind the verb, after an article
+  at most. A name without a next word needs a condition that ends at the verb.
   "Been" and "were" stay: "the rent is paid by the client" is not
   ``client_has_been_paid``.
 * **A statement that is questionable.** "Accept the client's statement unless
@@ -90,11 +90,14 @@ def _without_have(name: str, condition: str) -> str:
         not any(_same_word(word, other) for other in words) for word in subject - _SMALL
     ):
         return name
-    if helping["next"] and not re.match(
-        rf"\s+(?:(?:an?|the|his|her|their)\s+)?{helping['next']}\b",
-        condition[found.end() :],
-        re.IGNORECASE,
-    ):
+    # A name that ends at the verb says nothing of the words behind it: "if they report
+    # no change", "if their report is late".
+    behind = (
+        rf"\s+(?:(?:an?|the|his|her|their)\s+)?{helping['next']}\b"
+        if helping["next"]
+        else r"\W*$"
+    )
+    if not re.match(behind, condition[found.end() :], re.IGNORECASE):
         return name
     return f"{name[: helping.start()]}_{name[helping.start('verb') :]}"
 

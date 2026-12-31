@@ -129,6 +129,15 @@ def test_a_negative_word_of_the_owner_does_not_turn_the_pair():
             "Aid is payable if the rent is paid by the applicant.",
             "applicant_has_been_paid_rent",
         ),
+        # The words behind the verb turn or narrow the condition.
+        (
+            RESTORED.format("the parents claim no current employment"),
+            "parents_have_claimed",
+        ),
+        (
+            RESTORED.format("the parents' request is late"),
+            "parents_have_requested",
+        ),
         (
             RESTORED.format("the parents retire and their son works"),
             "parents_have_retired_son",
@@ -148,7 +157,7 @@ def test_another_fact_is_refused(law, name):
     [
         ("if rules change", "rules_have_changed", True),
         ("if rules changed", "rules_have_changed", True),
-        ("if RULES ADD late", "rules_have_added", True),
+        ("if RULES ADD;", "rules_have_added", True),
         ("if the basis changed", "basis_have_changed", True),
         ("if a rule changed", "rules_have_changed", True),
         ("if rules change", "rule_have_changed", True),
@@ -175,6 +184,12 @@ def test_another_fact_is_refused(law, name):
         ("if clients need more aid", "clients_have_needed_aid", False),
         ("if clients need the the aid", "clients_have_needed_aid", False),
         ("if parents retire", "parents_have_retired_son", False),
+        # A name that ends at the verb says nothing of the words behind it.
+        ("if rules add late", "rules_have_added", False),
+        ("if parents claim no current employment", "parents_have_claimed", False),
+        ("if the recipients' report is late", "recipients_have_reported", False),
+        ("if clients evicted by the owner move", "clients_have_evicted", False),
+        ("if members work at least 30 hours", "members_have_worked", False),
         # Another verb, or another voice.
         ("if parents support a child", "parents_have_support", False),
         ("if parents hous a child", "parents_have_housing", False),
