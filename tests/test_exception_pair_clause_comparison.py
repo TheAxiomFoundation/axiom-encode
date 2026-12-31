@@ -1281,3 +1281,118 @@ def test_second_numeric_condition_in_an_implication_effect_is_refused():
     assert PAIR in _checks(
         module, cases, citation=LIMIT_CITATION, source=_limit_source(clause)
     )
+
+
+# --- A clause between the semicolons of one sentence ---------------------
+
+PART = "staff confirm all outlays when over $195"
+RULE = "all_outlays_confirmed"
+
+
+def _sentence_checks(
+    sentence, *, excerpt=None, source=None, rule="{} > full_limit", low=195
+):
+    module = (
+        _header(NET_CITATION)
+        + _inputs(("monthly_bills", "Money"))
+        + "rules:\n"
+        + _parameter(NET_CITATION, sentence, "full_limit", 195, "Money")
+        + _derived(
+            NET_CITATION,
+            sentence if excerpt is None else excerpt,
+            RULE,
+            "Judgment",
+            rule.format("monthly_bills"),
+        )
+    )
+    cases = [
+        _net("over", {"monthly_bills": 195.01}, {RULE: "holds"}),
+        _net("at", {"monthly_bills": low}, {RULE: "not_holds"}),
+    ]
+    if "full_limit" not in rule:
+        for case in cases:
+            case["input"][f"{NET_PREFIX}#input.monthly_bills"] -= 160
+    return _checks(
+        module,
+        cases,
+        citation=NET_CITATION,
+        source=f"Outlays.\n\n{source or sentence}\n",
+    )
+
+
+FIRST = "Staff confirm at least $35.01 for the flat amount"
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        f"{FIRST}; {PART}.",
+        f"{FIRST}; {PART}; the notice shows both amounts.",
+        f"S{PART[1:]}; the notice shows both amounts.",
+    ],
+)
+def test_a_proof_can_quote_the_sentence_that_holds_the_clause(sentence):
+    assert PAIR not in _sentence_checks(sentence)
+
+
+def test_the_sentence_form_needs_the_new_reading(monkeypatch):
+    monkeypatch.setattr(sc, "_sentence_holds_clause", lambda *_: False)
+    assert PAIR in _sentence_checks(f"{FIRST}; {PART}.")
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        # Another part can govern the clause.
+        f"If the case is new, staff confirm $35.01 or more; {PART}.",
+        f"For a disabled member staff confirm $35.01; {PART}.",
+        f"Staff do not confirm outlays of a closed case; {PART}.",
+        f"{FIRST}; {PART}; this is not done in a closed case.",
+        f"{FIRST}; {PART}; unless the case is closed, both apply.",
+    ],
+)
+def test_another_part_that_can_govern_the_clause_is_refused(sentence):
+    assert PAIR in _sentence_checks(sentence)
+
+
+def test_a_rule_for_the_number_of_another_part_is_refused():
+    sentence = f"{FIRST}; {PART}."
+    assert PAIR in _sentence_checks(sentence, rule="{} > 35")
+    assert PAIR in _sentence_checks(sentence, rule="{} >= 35.01")
+
+
+def test_the_words_of_another_part_do_not_state_the_limit():
+    first = "Staff confirm at least $195 for the flat amount"
+    for sentence, refused in ((f"{first}; {PART}.", True), (first + ".", False)):
+        checks = _sentence_checks(sentence, rule="{} >= full_limit", low=194.99)
+        assert (PAIR in checks) is refused
+
+
+@pytest.mark.parametrize(
+    ("sentence", "clause", "holds"),
+    [
+        ("Pay A; pay B when over $5.", "pay B when over $5.", True),
+        ("Pay A; pay B when over $5; pay C.", "pay B when over $5;", True),
+        ("Pay A; pay B when over $5; pay C.", "pay B when over $5", True),
+        ("Pay $1.50; pay B when over $5.", "pay B when over $5.", True),
+        # The clause alone, twice, or not at all.
+        ("Pay B when over $5.", "Pay B when over $5.", False),
+        ("Pay B over $5; pay B over $5;", "ay B over $5;", False),
+        ("Pay A; pay C.", "pay B when over $5.", False),
+        # No semicolon on a side of the clause.
+        ("Pay A, pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A; pay B when over $5 a month.", "pay B when over $5", False),
+        # Two sentences, or a lead-in.
+        ("Pay A. Pay D; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A; pay B when over $5; pay C. End.", "pay B when over $5;", False),
+        ("Pay: A; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A! Or D; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A? Yes; pay B when over $5.", "pay B when over $5.", False),
+        # A condition, a status or a negative effect in another part.
+        ("When asked pay A; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay the elderly; pay B when over $5.", "pay B when over $5.", False),
+        ("Do not pay A; pay B when over $5.", "pay B when over $5.", False),
+    ],
+)
+def test_which_sentence_holds_a_clause(sentence, clause, holds):
+    assert sc._sentence_holds_clause(sentence, clause) is holds

@@ -55013,6 +55013,28 @@ def _rule_owned_clause_excerpts(
     )
 
 
+def _sentence_holds_clause(sentence: str, clause: str) -> bool:
+    """Whether ``sentence`` is one sentence with ``clause`` as a part of its own.
+
+    "Verify at least $35.01; verify all expenses when over $195." Semicolons set
+    the parts apart. No other part states a condition, a status or a negative
+    effect: such words could govern the clause too.
+    """
+
+    if sentence == clause or sentence.count(clause) != 1:
+        return False
+    before, after = sentence.split(clause)
+    others = f"{before} {after}"
+    return (
+        (not before or before.endswith("; "))
+        and (not after or after.startswith("; ") or clause.endswith(";"))
+        and not re.search(r"[.:!?](?=\s*\S)(?!\d)", others.strip())
+        and not _source_exception_or_applicability_matches(others)
+        and not _STATUS_PREDICATE_CUE.search(others)
+        and not _states_negative_effect(others)
+    )
+
+
 def _clause_comparison_witness(
     branch: SourceStructureBranch,
     witness: _ExceptionWitness,
@@ -55038,7 +55060,8 @@ def _clause_comparison_witness(
       also holds every same-key pair to equal side outputs);
     - the pair's rule owns the clause: a formula proof excerpt of the formula
       version the cases use, from this source unit, lies inside the clause and
-      contains the whole condition region;
+      contains the whole condition region, or it is the one sentence that holds
+      the clause between semicolons (`_sentence_holds_clause`);
     - an interval: the one the condition region states, else the one bound
       the condition region states with a comparison phrase; the ordinary value
       lies outside it and the exception value inside it;
@@ -55106,13 +55129,15 @@ def _clause_comparison_witness(
     if formula is None:
         return False
     owned_excerpts = tuple(
-        collapsed
+        clause if in_sentence else collapsed
         for excerpt in _rule_owned_clause_excerpts(
             rule, formula, corpus_citation_path=corpus_citation_path
         )
         if (collapsed := _collapse_text(excerpt))
-        and collapsed in clause
-        and condition in collapsed
+        and (
+            (in_sentence := _sentence_holds_clause(collapsed, clause))
+            or (collapsed in clause and condition in collapsed)
+        )
     )
     if not owned_excerpts:
         return False
