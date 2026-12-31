@@ -1,3 +1,10 @@
+## 0.2.2588
+
+- Take the item of a federal regulation that the rule cites as in scope (#3483)
+- Add a reviewed entry for 26 USC 32(c)(1)(E)(ii) (#3462)
+- Read two texts of 26 U.S.C. 642(b) with the Code's own levels (#3460)
+- Ask for a description of each fact that a new file takes in (#3423)
+
 ## 0.2.2587
 
 - Let the reviewer accept a constant result that the source states (#3453)
