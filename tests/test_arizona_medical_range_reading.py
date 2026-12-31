@@ -133,8 +133,14 @@ def test_the_entry_and_its_evidence():
     assert f": characters {start}\N{EN DASH}{start + len(SENTENCE)}\n" in page
     assert TEXT in page
     # The page and the entry say the same, point by point.
-    for point in (*row["not_examined"], *row["reviewer_must_verify"]):
-        assert f"- {point}\n" in page
+    points, below = {}, page.partition("**Not examined.**")[2]
+    for name, end in (
+        ("not_examined", "**The reviewer must verify.**"),
+        ("reviewer_must_verify", "**Cases, "),
+    ):
+        part, _, below = below.partition(end)
+        points[name] = [line[2:] for line in part.splitlines() if line]
+    assert points == {name: list(row[name]) for name in points}
     lower, upper, *_ = row["reviewer_must_verify"]
     assert "$35.01" in lower and "$35.00" in lower
     assert all(amount in upper for amount in ("$194.99", "$195.00", "$195.01"))
@@ -155,6 +161,30 @@ def test_the_pair_of_the_entry_counts(monkeypatch):
     same = {REPORTED: (100, 100)}
     assert refused(monkeypatch, others=same, listed=False)
     assert not refused(monkeypatch, others=same)
+
+
+@pytest.mark.parametrize(
+    ("name", "needs_it"),
+    [
+        # The name has the words of the sentence and no others.
+        ("verified_expenses", False),
+        # The check stops at the status in the words above the list.
+        ("verified_medical_expenses", True),
+        ("total_verified_out_of_pocket_costs", True),
+        # The name has the status, and the check stops at $195.
+        (VERIFIED, True),
+        ("verified_medical_costs_of_elderly_or_disabled_members", True),
+    ],
+)
+def test_the_name_of_the_amount_decides_whether_the_entry_is_needed(
+    monkeypatch, name, needs_it
+):
+    assert refused(monkeypatch, names=(name,), listed=False) is needs_it
+    assert not refused(monkeypatch, names=(name,))
+
+
+def test_a_name_outside_the_groups_gets_no_help(monkeypatch):
+    assert refused(monkeypatch, names=("verified_medical_expense_amount",))
 
 
 def test_each_fact_of_the_entry_is_a_verified_one():
