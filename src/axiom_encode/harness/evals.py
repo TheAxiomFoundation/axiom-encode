@@ -195,7 +195,7 @@ from ..yaml_anchor_limit import (
     check_written_out_size,
 )
 from . import import_load_guard as _import_load_guard
-from . import reviewed_readings
+from . import reviewed_readings, settled_questions
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
@@ -12312,7 +12312,9 @@ def generalist_review_source(
 
     reviewed_entries, shown = "", source_text
     if reviewed_unit is not None:
-        reviewed_entries = reviewed_readings.for_the_reviewer(*reviewed_unit)
+        reviewed_entries = reviewed_readings.for_the_reviewer(
+            *reviewed_unit
+        ) + settled_questions.for_the_reviewer(*reviewed_unit)
     if reviewed_entries:
         # The places count the characters of the stored text, line endings included.
         shown = reviewed_unit[1]
@@ -12397,12 +12399,13 @@ def reviewed_unit_source(
 ) -> tuple[str, str] | None:
     """The path and text by which the complete-source check looks up entries.
 
-    None when the list has no entry for the path. ``content`` is the module; it
+    The settled questions of the unit are looked up by the same two. None when
+    neither list has an entry for the path. ``content`` is the module; it
     gives the path when no ``source_citation_path`` is bound.
     """
 
     path = unit_citation_path(content, source_citation_path)
-    if not reviewed_readings.on_path(path):
+    if not reviewed_readings.on_path(path) and not settled_questions.on_path(path):
         return None
     with _authoritative_corpus_scope(release):
         return path, unit_source_text(content, source_citation_path) or ""
@@ -16864,7 +16867,7 @@ Primary legal authority:
 - `./source.txt` contains the complete source text for this target source unit.
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
-{inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
+{inline_source}{settled_questions.for_the_encoder(corpus_citation_path, source_text)}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
 {source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{_format_split_section_guidance(workspace.split_section_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
