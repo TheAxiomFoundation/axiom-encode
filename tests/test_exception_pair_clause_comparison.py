@@ -1281,3 +1281,178 @@ def test_second_numeric_condition_in_an_implication_effect_is_refused():
     assert PAIR in _checks(
         module, cases, citation=LIMIT_CITATION, source=_limit_source(clause)
     )
+
+
+# --- Two limits of the page in one formula --------------------------------
+
+UPPER = "Outlays over $200 give a deduction of $170."
+RANGE = "Outlays between $40.01 and $200 give a deduction of $150."
+SHOWN = "shown_outlays"
+NEAR_PAIR = ((40, 0), (40.01, 150))
+UPPER_FIRST = (
+    f"if {TOGGLE} > flat_upper: upper_amount\n"
+    f"elif {TOGGLE} >= flat_minimum: flat_amount\n"
+    "else: 0"
+)
+IN_RANGE = (
+    f"if {TOGGLE} >= flat_minimum and {TOGGLE} <= flat_upper: flat_amount\nelse: 0"
+)
+UP_TO_SHOWN = (
+    f"if {TOGGLE} >= flat_minimum and {TOGGLE} <= {SHOWN}: flat_amount\nelse: 0"
+)
+
+
+def _limit_checks(
+    formula,
+    *,
+    second=None,
+    second_atom=None,
+    upper=200,
+    pair=NEAR_PAIR,
+    shown=({}, {}),
+    shown_dtype="Money",
+):
+    """The pair at $40.01 for a formula that reads the outlays a second time."""
+
+    target = _derived(NET_CITATION, NET_CLAUSE, TARGET, "Money", formula)
+    if second_atom is None and second:
+        second_atom = _atom(NET_CITATION, second, "condition")
+    if second_atom:
+        target = target.replace("    versions:\n", second_atom + "    versions:\n")
+    amounts = (
+        ("flat_minimum", 40.01),
+        ("flat_amount", 150),
+        ("flat_upper", upper),
+        ("upper_amount", 170),
+    )
+    module = (
+        _header(NET_CITATION)
+        + _inputs((TOGGLE, "Money"), (SHOWN, shown_dtype), (FLAG, "Boolean"))
+        + "rules:\n"
+        + "".join(
+            _parameter(NET_CITATION, NET_NOTICE, name, value, "Money")
+            for name, value in amounts
+        )
+        + target
+        + _derived(
+            NET_CITATION, NET_NOTICE, "staff_note_kept", "Judgment", FLAG, "formula"
+        )
+    )
+    cases = [
+        _net(f"at_{value}", {TOGGLE: value, **more}, {TARGET: amount})
+        for (value, amount), more in zip(pair, shown, strict=True)
+    ]
+    return _checks(
+        module,
+        [*cases, *SIDE_CASES],
+        citation=NET_CITATION,
+        source=NET_SOURCE.replace(NET_NOTICE, f"{UPPER} {RANGE}\n\n{NET_NOTICE}"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "second"),
+    [(UPPER_FIRST, UPPER), (IN_RANGE, UPPER), (IN_RANGE, RANGE)],
+)
+def test_a_formula_can_hold_a_second_stated_limit(formula, second):
+    assert PAIR not in _limit_checks(formula, second=second)
+    # The second limit needs its own quote, from this page.
+    assert PAIR in _limit_checks(formula)
+    assert PAIR in _limit_checks(formula, second=NET_NOTICE)
+    other = _atom(f"{NET_CITATION}0", second, "condition")
+    assert PAIR in _limit_checks(formula, second_atom=other)
+    # The page states another limit.
+    assert PAIR in _limit_checks(formula, second=second, upper=450)
+
+
+def test_a_second_limit_on_the_wrong_side_is_refused():
+    for wrong in (
+        IN_RANGE.replace("<= flat_upper", "< flat_upper"),
+        IN_RANGE.replace("<= flat_upper", "!= flat_upper"),
+    ):
+        for second in (UPPER, RANGE):
+            assert PAIR in _limit_checks(wrong, second=second)
+
+
+def test_the_changing_comparison_needs_the_limit_of_the_clause():
+    """The pair changes the second limit and leaves the clause's one alone."""
+
+    pair = ((200, 150), (200.01, 170))
+    assert PAIR in _limit_checks(UPPER_FIRST, second=UPPER, pair=pair)
+    assert PAIR in _limit_checks(UPPER_FIRST, second=UPPER, pair=pair[::-1])
+
+
+def test_a_far_pair_with_a_second_limit_is_refused():
+    formula = UPPER_FIRST.replace(": upper_amount", f": {TOGGLE} - 35")
+    assert PAIR not in _limit_checks(formula, second=UPPER)
+    for pair in (((20, 0), (40.01, 150)), ((40, 0), (100, 150))):
+        assert PAIR in _limit_checks(formula, second=UPPER, pair=pair)
+
+
+def test_a_second_number_that_stays_the_same_decides_no_pair():
+    shown = ({SHOWN: 300}, {SHOWN: 300})
+    assert PAIR not in _limit_checks(UP_TO_SHOWN, shown=shown)
+    turned = UP_TO_SHOWN.replace(f"{TOGGLE} <= {SHOWN}", f"{SHOWN} >= {TOGGLE}")
+    assert PAIR not in _limit_checks(turned, shown=shown)
+
+
+@pytest.mark.parametrize(
+    ("formula", "options"),
+    [
+        # The comparison changes with the pair.
+        (
+            UP_TO_SHOWN.replace(f"<= {SHOWN}", f"> {SHOWN}"),
+            {"shown": ({SHOWN: 40}, {SHOWN: 40})},
+        ),
+        # A far pair.
+        (
+            UP_TO_SHOWN,
+            {
+                "shown": ({SHOWN: 300}, {SHOWN: 300}),
+                "pair": ((20, 0), (40.01, 150)),
+            },
+        ),
+        # The other name is no number of the cases.
+        (UP_TO_SHOWN, {}),
+        (UP_TO_SHOWN, {"shown": ({}, {SHOWN: 300})}),
+        (
+            UP_TO_SHOWN,
+            {"shown": ({SHOWN: True}, {SHOWN: True}), "shown_dtype": "Boolean"},
+        ),
+        # More than one plain comparison.
+        (
+            UP_TO_SHOWN.replace(f"<= {SHOWN}", f"<= {SHOWN} + 5"),
+            {"shown": ({SHOWN: 300}, {SHOWN: 300})},
+        ),
+        (
+            UP_TO_SHOWN.replace(f"<= {SHOWN}", f"!= {SHOWN}"),
+            {"shown": ({SHOWN: 300}, {SHOWN: 300})},
+        ),
+    ],
+)
+def test_a_second_number_that_could_decide_the_pair_is_refused(formula, options):
+    assert PAIR in _limit_checks(formula, **options)
+
+
+@pytest.mark.parametrize(
+    ("text", "bounds"),
+    [
+        ("between $35.01 and $195", ((35.01, ">=", True), (195, "<=", True))),
+        ("Between 18 and 60 years", ((18, ">=", False), (60, "<=", False))),
+        ("between $1 and $2 or between $5 and $6", 4),
+        ("$35.01 to $195", ()),
+        ("between $35.01 or $195", ()),
+        ("between $35 and 195 people", ()),
+        ("between the $35 and $195", ()),
+        ("the gap between A and $195 and $200", ()),
+        ("not between $35 and $195", ()),
+        ("neither between $35 and $195", ()),
+        ("between $35 for one and $195", ()),
+    ],
+)
+def test_a_range_states_two_bounds(text, bounds):
+    found = sc._stated_range_bounds(
+        text,
+        extract_numeric_occurrences=extract_typed_numeric_inventory_occurrences_from_text,
+    )
+    assert (len(found) if isinstance(bounds, int) else found) == bounds

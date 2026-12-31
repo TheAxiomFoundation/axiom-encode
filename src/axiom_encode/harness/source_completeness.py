@@ -54569,6 +54569,57 @@ def _selector_constant_comparisons(
     return tuple(found)
 
 
+def _selector_input_comparisons(
+    expression: ast.AST,
+    selector_name: str,
+    *,
+    input_declarations: Mapping[str, dict[str, Any]],
+    case_inputs: Sequence[Mapping[str, Any] | None],
+) -> tuple[ast.Compare, ...]:
+    """Find ``selector <op> other input`` comparisons that decide no pair.
+
+    The other side is another declared input that both cases give the same
+    number, and the comparison has the same result in both cases. Such a
+    comparison is a further fact of the household, like a Boolean input.
+    """
+
+    found: list[ast.Compare] = []
+    for node in ast.walk(expression):
+        if (
+            not isinstance(node, ast.Compare)
+            or len(node.ops) != 1
+            or type(node.ops[0]) not in _CLAUSE_COMPARISON_OPERATORS
+        ):
+            continue
+        sides = (node.left, node.comparators[0])
+        names = [side.id for side in sides if isinstance(side, ast.Name)]
+        if (
+            len(names) != 2
+            or names.count(selector_name) != 1
+            or not set(names) <= input_declarations.keys()
+        ):
+            continue
+        values = [
+            [
+                None
+                if inputs is None or isinstance(inputs.get(name), bool)
+                else _rulespec_runtime_decimal(inputs.get(name))
+                for name in names
+            ]
+            for inputs in case_inputs
+        ]
+        if any(None in pair for pair in values):
+            continue
+        other = 1 - names.index(selector_name)
+        operator = _CLAUSE_COMPARISON_OPERATORS[type(node.ops[0])]
+        if (
+            len({pair[other] for pair in values}) == 1
+            and len({operator(*pair) for pair in values}) == 1
+        ):
+            found.append(node)
+    return tuple(found)
+
+
 # English comparison phrases that state which side of a number a bound
 # keeps. This closed grammar only narrows the clause-comparison route: a
 # number with no such phrase next to it cannot bind there.
@@ -54693,6 +54744,37 @@ def _stated_bounds(
             continue
         relation = next(iter(relations))
         bounds.extend((value, relation, is_dollar_amount) for value in values)
+    return tuple(bounds)
+
+
+def _stated_range_bounds(
+    text: str,
+    *,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> tuple[_StatedBound, ...]:
+    """Return the two bounds of each "between A and B" in ``text``.
+
+    The words do not say whether A and B belong to the range, so both do.
+    """
+
+    bounds: list[_StatedBound] = []
+    occurrences = sorted(extract_numeric_occurrences(text), key=lambda x: x.start)
+    for low, high in zip(occurrences, occurrences[1:]):
+        before = text[max(0, low.start - 48) : low.start]
+        opening = re.search(r"\bbetween\s+(\$?)\s*$", before, flags=re.IGNORECASE)
+        joint = re.fullmatch(
+            r"\s+and\s+(\$?)\s*", text[low.end : high.start], flags=re.IGNORECASE
+        )
+        if (
+            not opening
+            or not joint
+            or opening[1] != joint[1]
+            or _STATED_BOUND_NEGATION.search(before[: opening.start()])
+        ):
+            continue
+        is_dollar_amount = bool(opening[1])
+        bounds.append((float(low.value), ">=", is_dollar_amount))
+        bounds.append((float(high.value), "<=", is_dollar_amount))
     return tuple(bounds)
 
 
@@ -55053,7 +55135,9 @@ def _clause_comparison_witness(
       keeps a stated bound in one direction or the other, and either the pair
       is a near pair (both values within one cent for Money or one for a
       count of the constant of the comparison that changes) or the output
-      reads the selector only through those comparisons;
+      reads the selector only through those comparisons. In a near pair, a
+      comparison that does not change may keep a bound of another proof excerpt
+      of the formula, also of a range "between A and B", or compare the selector with another declared input;
     - polarity: that comparison keeps the stated bound in the source's
       direction, holds at the exception value and fails at the ordinary one,
       the exception side neither blocks nor zeroes the output, and the
@@ -55338,8 +55422,20 @@ def _clause_comparison_witness(
     ]
     # Every comparison that reads the selector must be a plain
     # ``selector <op> constant``, and only one of them may change between the
-    # two cases: a second comparison could be what decides the pair.
-    if len(selector_compares) != len(resolved) or (
+    # two cases: a second comparison could be what decides the pair. A
+    # comparison with another input that has one result in both cases decides
+    # nothing.
+    input_compares = tuple(
+        node
+        for expression in expressions
+        for node in _selector_input_comparisons(
+            expression,
+            witness.selector_name,
+            input_declarations=input_declarations,
+            case_inputs=[_case_input_formula_environment(case) for case in pair_cases],
+        )
+    )
+    if len(selector_compares) != len(resolved) + len(input_compares) or (
         sum(
             predicate(ordinary_value) != predicate(exception_value)
             for _node, predicate, _constant in resolved
@@ -55402,12 +55498,36 @@ def _clause_comparison_witness(
     )
     if not (near_pair or read_only_in_comparisons):
         return False
-    if witness.selector_name not in input_declarations or not all(
-        _comparison_keeps_a_stated_bound(
-            predicate, constant, bounds, is_money=selector_is_money
+    # One formula can hold two limits of the page ("if x <= 35: 0 elif x <= 195:
+    # ..."). In a near pair a comparison that does not change may keep a bound
+    # that another proof excerpt of this formula or a range of the page states.
+    other_bounds = (
+        tuple(
+            bound
+            for excerpt in _rule_owned_clause_excerpts(
+                rule, formula, corpus_citation_path=corpus_citation_path
+            )
+            for read in (_stated_bounds, _stated_range_bounds)
+            for bound in read(
+                _collapse_text(excerpt),
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
         )
-        or _comparison_keeps_a_stated_bound(
-            predicate, constant, bounds, is_money=selector_is_money, negated=True
+        if near_pair
+        else ()
+    )
+    if witness.selector_name not in input_declarations or not all(
+        any(
+            _comparison_keeps_a_stated_bound(
+                predicate,
+                constant,
+                bounds
+                if predicate(ordinary_value) != predicate(exception_value)
+                else (*bounds, *other_bounds),
+                is_money=selector_is_money,
+                negated=negated,
+            )
+            for negated in (False, True)
         )
         for predicate, constant in comparisons
     ):
