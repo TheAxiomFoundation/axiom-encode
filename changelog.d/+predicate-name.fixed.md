@@ -1,1 +1,1 @@
-The exception-pair check takes a fact's name that states a short condition together with its subject, such as `space_at_hearing_is_limited` for "if space is limited".
+The exception-pair check no longer counts helping verbs in a fact's name ("have changed" for "change"), nor the subject that a condition of one word leaves out ("statement questionable" for "accept the statement unless questionable").
