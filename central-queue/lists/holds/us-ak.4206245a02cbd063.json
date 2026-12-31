@@ -1,0 +1,1835 @@
+{
+ "jurisdiction": "us-ak",
+ "list": "holds",
+ "part": 0,
+ "rows": [
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/600-600-2-definitions--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/601-601-4--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-1-a--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-1-d--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-1-g--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-1-i--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-1-k--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-1-l--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-2--edition-2026-10/block-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-2-a--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-2-a--sections-2026-09",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-2-b/block-1",
+   "class": "source-stale:state-text-behind-federal-change",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-30T20:17:37Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-602-2-b/block-1",
+   "class": "state-text-behind-federal-change",
+   "source": "signing-source-currency"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-604-2-e--sections-2026-10/602-4-e",
+   "class": "named-value-wait:waits-for-the-repair-a-page-or-section-number-is-not-an-amount",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-604-2-e--sections-2026-10/602-4-e-3",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-604-2-e--sections-2026-10/602-4-e-4",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/602-604-2-e--sections-2026-10/602-4-e-7",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-1-b--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-1-c--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-2-a--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-6--edition-2026-10/605-6-1",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-6--edition-2026-10/605-6-a",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-6--edition-2026-10/605-6-f",
+   "class": "named-value-wait:waits-for-the-repair-a-page-or-section-number-is-not-an-amount",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-7-permanent-fund-processing--sections-2025-11",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/605-605-7-permanent-fund-processing--sections-2025-11-f-to-l",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/608-608-2--sections-2026-07",
+   "class": "start-day-to-judge",
+   "source": "signing-start-day-to-judge-1231"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/addenda-addendum-4--sections-2026-10/addendum-4",
+   "class": "excluded:heading_or_toc",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/addenda-addendum-4--sections-2026-10/income-limits-and-standard-deductions",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/addenda-addendum-4--sections-2026-10/maximum-and-minimum-allotments",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/addenda-addendum-4--sections-2026-10/note",
+   "class": "excluded:cross_reference",
+   "source": "class-excluded"
+  },
+  {
+   "added_at": "2026-12-31T18:02:31Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/manual/dpa/snap/addenda-addendum-4--sections-2026-10/regional-utility-standards",
+   "class": "content-fault",
+   "source": "signing-content-fault-1224"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/compiled/current-state-plan/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-13-0001/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-13-0002/approval-package/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-22-0001/approval-package/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-30",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/chip-state-plan/spa/ak-cspa-4/final-approved-state-plan/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0001/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0002/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-33",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-40",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-41",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0027-mm1/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-13-0030-mm/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-14-003-mm4/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-14-004-mm1/approval-document/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-14-004-mm1/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-15-0009/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-15-0009/approval-document/page-4",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-15-0009/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-15-0009/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-15-0009/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-17-0010/approval-document/page-3",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-17-0010/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-19-0002/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-7",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-20-0006/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-22-0005/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-22-0005/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-22-0005/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-23-0002/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-23-0002/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-23-0002/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-23-0002/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-23-0002/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-23-0011/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-15",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0001/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-24-0006/approval-document/page-1",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-11",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-14",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-15",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-18",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-2",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-21",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-23",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-4",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-7",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-8",
+   "class": "corpus-text-loss:unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/cms/medicaid-state-plan/spa/ak-26-0001/approval-document/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text+unreadable-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-10",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-11",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-12",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-13",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-16",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-17",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-19",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-20",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-21",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-22",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-23",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-24",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-25",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-26",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-27",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-28",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-29",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-3",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-31",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-32",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-34",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-35",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-36",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-39",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-42",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-43",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-44",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-45",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-46",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-47",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-5",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-50",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-52",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-53",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-54",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-55",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-57",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-58",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-59",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-6",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-60",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-61",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-62",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-63",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-64",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-65",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-66",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-67",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-68",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-69",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-70",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-71",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-72",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-73",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-74",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-75",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-76",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-77",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-78",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-79",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-8",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-80",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-81",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-82",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-83",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-84",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-85",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-86",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-87",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-88",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-89",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-9",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  },
+  {
+   "added_at": "2026-12-28T20:50:25Z",
+   "added_by": "PavelMakarchuk",
+   "citation": "us-ak/policy/snap-et-state-plan/ffy2026/page-97",
+   "class": "corpus-text-loss:checkbox-state-not-in-text",
+   "source": "corpus-holds"
+  }
+ ],
+ "schema": "axiom-encode/central-queue/list-shard/v1"
+}
