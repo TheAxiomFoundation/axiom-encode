@@ -62157,7 +62157,8 @@ def _names_defined_with_imports(
 ) -> tuple[set[str], bool]:
     """The rule names of a module and its direct imports, and whether these are all.
 
-    They are not all when an import is not bound, can't be read or has imports itself.
+    They are not all when an import is not bound, can't be read or has imports itself,
+    or when a name is no text.
     """
 
     imports = (module or {}).get("imports") or []
@@ -62178,9 +62179,10 @@ def _names_defined_with_imports(
             continue
         if file is not module and file.get("imports", []) != []:
             all_known = False
-        defined |= {
-            str(rule.get("name")).strip() for rule in rules if isinstance(rule, Mapping)
-        }
+        names = [rule.get("name") for rule in rules if isinstance(rule, Mapping)]
+        # The engine reads the bare name ``on`` as a text, this loader as ``True``.
+        all_known = all_known and all(isinstance(name, str) for name in names)
+        defined |= {str(name).strip() for name in names}
     return defined, all_known
 
 

@@ -138,6 +138,8 @@ def test_a_name_that_another_file_defines_is_no_input(fields):
     assert not pair_is_missing(module, provider(rule("other", "not disabled")))
     assert pair_is_missing(module, own_rules=[feeding])
     assert pair_is_missing(module, provider(rule("other", "true"), feeding))
+    assert pair_is_missing(module, provider(feeding), provider(rule("other", "true")))
+    assert pair_is_missing(module, own_rules=[feeding], imports=["us:statutes/5/5#y"])
     assert pair_is_missing(module, own_rules=[{**feeding, "name": " provider_fact "}])
     assert pair_is_missing(
         module, own_rules=[{"name": "provider_fact", "kind": "parameter"}]
@@ -150,6 +152,9 @@ def test_a_name_that_another_file_defines_is_no_input(fields):
         {"others": [provider(rule("other", "x"), imports=["us:statutes/5/5#y"])]},
         {"others": ["rules: [\n"]},
         {"others": ["rules: 1"]},
+        {"others": ["rules: []\nrules: []"]},
+        {"others": ["rules: [{name: on, kind: derived}]"]},
+        {"own_rules": [{"name": True, "kind": "derived"}]},
         {"others": ["rules: []\nx: 1" + ":00" * 180 + ".0"]},
         {"others": ["- rules"]},
         {"imports": ["us:statutes/5/5#y"]},
@@ -158,16 +163,18 @@ def test_a_name_that_another_file_defines_is_no_input(fields):
 )
 def test_names_that_are_not_all_known(others):
     module = provider(rule(IMPORTED, "provider_fact"))
-    further = others.get("others", ())
-    assert pair_is_missing(module, *further, imports=others.get("imports", ()))
+    others = dict(others)
+    further = others.pop("others", ())
+    assert pair_is_missing(module, *further, **others)
     # A list of inputs says it without the other files.
     module["inputs"] = [{"name": "provider_fact"}]
-    assert not pair_is_missing(module, *further, imports=others.get("imports", ()))
+    assert not pair_is_missing(module, *further, **others)
 
 
-def test_another_import_feeds_the_import_in_the_complete_check():
+@pytest.mark.parametrize("second", ["us:statutes/2/2", "us:statutes/4/4"])
+def test_another_import_feeds_the_import_in_the_complete_check(second):
     law = "The household is eligible unless the member is disabled."
-    first, second, member = "us:statutes/3/3", "us:statutes/4/4", "member_is_disabled"
+    first, member = "us:statutes/3/3", "member_is_disabled"
 
     def finding(formula, other):
         """``status`` has this formula; a second import defines ``other``."""
