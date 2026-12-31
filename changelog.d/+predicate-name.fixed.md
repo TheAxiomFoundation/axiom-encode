@@ -1,1 +1,1 @@
-The exception-pair check no longer counts helping verbs in a fact's name ("have changed" for "change"), nor the subject that a condition of one word leaves out ("statement questionable" for "accept the statement unless questionable").
+The exception-pair check no longer counts the helping verb in a fact's name when the condition holds the same verb in the same voice (`circumstances_have_changed` for "if circumstances change"), and it reads `client_statement_questionable` for "accept the client's statement unless questionable".
