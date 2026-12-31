@@ -357,6 +357,10 @@ def test_records_that_point_to_each_other_end(tmp_path):
         "'imports':\n  - {0}\n",
         "imports:\n  - {{path: {0}}}\n",
         "imports: {0}\n",
+        "imports: {{parent: {0}}}\n",
+        "imports:\n  the-parent: {0}\n",
+        "imports:\n  parent: [{0}]\n",
+        "imports:\n  parent: {0}\n  2: us:statutes/7/2015\n",
     ],
 )
 def test_an_import_that_the_validator_does_not_see_refuses(tmp_path, form, on_the_way):
@@ -369,8 +373,30 @@ def test_an_import_that_the_validator_does_not_see_refuses(tmp_path, form, on_th
     assert "in a form that the validator does not read" in problem
 
 
+@pytest.mark.parametrize("on_the_way", [False, True], ids=["own list", "on the way"])
+@pytest.mark.parametrize("quote", ["", "'"])
+def test_a_mapping_of_names_to_imports_is_read(tmp_path, quote, on_the_way):
+    """The validator reads this form, so its texts count as cited."""
+
+    page = "sets, beside an import with a record" if on_the_way else "sets"
+    plain = f"imports:\n  - {PARENT}\n"
+    form = f"imports:\n  parent: {quote}{PARENT}{quote}\n"
+    a, b = "snap_standard_utility_allowance", "snap_limited_utility_allowance"
+    modules = {  # without a record: only the import leads to the other texts
+        A_FILE: _module(f"{CLAUSES}/a", _rule(a), PARENT).replace(plain, form),
+        B_FILE: _module(f"{CLAUSES}/b", _rule(b), f"{STATE}/a"),
+    }
+    assert form in modules[A_FILE]
+    cited, files, problems = _references(tmp_path, page, modules)
+    assert (cited - {f"{CLAUSES}/b"}, problems) == ({f"{CLAUSES}/a", SECTION, MEMO}, ())
+    assert {PARENT_FILE, MEMO_FILE} <= files
+    assert _verdict(tmp_path / "same", page, modules, moved=(CFR,)) == "carried"
+    changed = {"moved": (CFR,), "changes": {SECTION: {"body": "(iii) may develop"}}}
+    assert _verdict(tmp_path / "other", page, modules, **changed) == CONTEXT_CHANGED
+
+
 @pytest.mark.parametrize(
-    "empty", ["imports:\n", "imports: []\n", "imports: null\n", ""]
+    "empty", ["imports:\n", "imports: []\n", "imports: null\n", "imports: {}\n", ""]
 )
 def test_a_module_without_imports_needs_no_list(tmp_path, empty):
     plain = f"imports:\n  - {PARENT}\n"

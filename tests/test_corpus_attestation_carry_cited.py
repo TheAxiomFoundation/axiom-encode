@@ -8,6 +8,7 @@ without some sections of another title. Synthetic text only.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -54,6 +55,7 @@ SECOND = ("us", "statute", "2026-01-02-second")
 SECOND_NEXT = ("us", "statute", "2026-02-02-second-next")
 AMENDING = ("us", "statute", "2026-01-03-amending")
 THIRD = ("us", "statute", "2026-01-20-third")
+THIRD_NEXT = ("us", "statute", "2026-02-20-third-next")
 AMENDING_NEXT = ("us", "statute", "2026-02-03-amending-next")
 UNIT = "us/manual/ssa/poms/si/1/block-14"
 SECTION = "us/statute/8/1641"
@@ -573,6 +575,27 @@ def test_a_file_that_stays_with_a_row_of_a_set_that_moved_refuses(
     assert verdict.reasons == (_dormant_reason(SECOND, named),)
 
 
+def test_a_sleeping_row_far_from_every_text_in_a_changed_file_does_not_matter(tmp_path):
+    """SECOND has other bytes under its name; only the new release has THIRD."""
+
+    root_a, root_b = tmp_path / "a", tmp_path / "b"
+    for root, words in ((root_a, "Title 9."), (root_b, "New.")):
+        _world(root)
+        far = {NINTH: words, NINTH + "/a": {"body": "Row.", "version": THIRD[2]}}
+        _write_rows(root, SECOND, _rows(SECOND, far))
+        _write_rows(root, THIRD, _rows(THIRD, {"us/statute/10/1": "Title 10."}))
+    old = [MANUAL, STATUTES, SECOND]
+    verdict = _classify(
+        root_a,
+        _real_attestation(root_a, old, UNIT),
+        old=old,
+        new=[*old, THIRD],
+        root_b=root_b,
+        view_root=root_b,
+    )
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
 def test_without_both_corpora_a_moved_cited_text_is_not_followed(tmp_path):
     verdict = _classify(tmp_path, _world(tmp_path), views=False)
     _assert_refused(verdict)
@@ -748,7 +771,7 @@ def test_a_changed_row_above_an_amendment_document_that_stays_refuses(tmp_path):
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
-# --- a replaced file that holds only rows above a cited text -------------------
+# --- a replaced file that holds only rows above a text that moved ---------------
 
 TITLE = "us/statute/8"
 CHAPTER = TITLE + "/1641"
@@ -765,13 +788,14 @@ def _titles(
     *,
     old=(),
     new=(),
-    cited_moves=False,
+    unit=UNIT,
+    cited_moves=True,
     **options,
 ):
     """The title of the cited section stands in a file of its own, SECOND.
 
-    SECOND is replaced by SECOND_NEXT. The file of the cited text stays, or is
-    replaced too. ``old`` and ``new`` are further files of the two releases.
+    SECOND is replaced by SECOND_NEXT. The file of the cited text is replaced
+    too, or stays. ``old`` and ``new`` are further files of the two releases.
     """
 
     _world(root)
@@ -783,10 +807,30 @@ def _titles(
     statutes = STATUTES_NEXT if cited_moves else STATUTES
     return _classify(
         root,
-        _real_attestation(root, held, UNIT),
+        _real_attestation(root, held, unit),
         old=held,
         new=[MANUAL, statutes, SECOND_NEXT, *new],
         **options,
+    )
+
+
+def _rows_above(root: Path, old: dict, new: dict, below: dict | None = None):
+    """The cited texts, ``below``, move from THIRD to THIRD_NEXT.
+
+    ``old`` and ``new`` are the other files of the two releases, by scope.
+    """
+
+    _write_rows(root, MANUAL, _rows(MANUAL, {UNIT: "Use the list in the statute."}))
+    below = below or {CITED: "(b) A qualified person."}
+    for scope, texts in {THIRD: below, THIRD_NEXT: below, **old, **new}.items():
+        _write_rows(root, scope, _rows(scope, texts))
+    held = [MANUAL, THIRD, *old]
+    return _classify(
+        root,
+        _real_attestation(root, held, UNIT),
+        old=held,
+        new=[MANUAL, THIRD_NEXT, *new],
+        cited_paths=[UNIT, *below],
     )
 
 
@@ -801,25 +845,71 @@ def _assert_title_refused(verdict, code: SuccessorRefusal):
     assert any(reason.startswith(_near(SECOND)) for reason in verdict.reasons)
 
 
-@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
-def test_a_title_above_a_cited_text_moves_to_a_new_file(tmp_path, cited_moves):
-    verdict = _titles(tmp_path, cited_moves=cited_moves)
+def _assert_only_near(verdict):
+    """No proof is tried: the rule for replaced files decides."""
+
+    _assert_refused(verdict)
+    assert verdict.reasons == (
+        f"{_near(SECOND)}A: {TITLE}",
+        f"{_near(SECOND_NEXT)}B: {TITLE}",
+    )
+
+
+def test_a_title_above_a_cited_text_moves_with_it(tmp_path):
+    verdict = _titles(tmp_path)
     assert verdict.status is CarryStatus.CARRIED, verdict.reasons
     assert verdict.resolution_checked is True
     assert verdict.successor_file is None
-    cited = ((_file(STATUTES), _file(STATUTES_NEXT)),) if cited_moves else ()
     assert verdict.cited_successor_files == (
-        *cited,
+        (_file(STATUTES), _file(STATUTES_NEXT)),
         (_file(SECOND), _file(SECOND_NEXT)),
     )
 
 
-def test_a_title_above_a_cited_text_and_an_import_candidate_moves(tmp_path):
-    verdict = _titles(tmp_path, dependency_paths=[OTHER])
-    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+def test_a_title_above_a_cited_text_that_stays_refuses(tmp_path):
+    _assert_only_near(_titles(tmp_path, cited_moves=False))
 
 
 @pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+@pytest.mark.parametrize("cited", [[CITED], [CITED, OTHER]], ids=["alone", "and more"])
+def test_a_title_above_the_units_own_text_refuses(tmp_path, cited, cited_moves):
+    """A module cites its own text too, and can cite another below the title."""
+
+    _assert_only_near(
+        _titles(tmp_path, unit=CITED, cited_moves=cited_moves, cited_paths=cited)
+    )
+
+
+def test_a_title_above_a_text_that_moved_and_one_that_stays_refuses(tmp_path):
+    stays = {"us/statute/8/1101": "A text in a file that stays."}
+    _write_rows(tmp_path, THIRD, _rows(THIRD, stays))
+    cited = [UNIT, CITED, *stays]
+    _assert_only_near(_titles(tmp_path, old=[THIRD], new=[THIRD], cited_paths=cited))
+
+
+@pytest.mark.parametrize("below", [False, True], ids=["above", "above and below"])
+def test_a_row_between_two_cited_texts_that_moved_refuses(tmp_path, below):
+    """A row above one text and below another is no title."""
+
+    cited = {CITED + "/1": "(1) A person who came here."}
+    if below:
+        cited[SECTION] = "The words of this section."
+    row = {CITED: {"body": None, "heading": "Qualified persons"}}
+    verdict = _rows_above(tmp_path, {SECOND: row}, {SECOND_NEXT: row}, cited)
+    if below:
+        _assert_refused(verdict)
+        assert f"{_near(SECOND)}A: {CITED}" in verdict.reasons
+    else:
+        assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+def test_a_title_above_an_import_candidate_too_refuses(tmp_path):
+    stays = {"us/statute/8/1101": "A text in a file that stays."}
+    _write_rows(tmp_path, THIRD, _rows(THIRD, stays))
+    options = {"dependency_paths": [*stays]}
+    _assert_only_near(_titles(tmp_path, old=[THIRD], new=[THIRD], **options))
+
+
 @pytest.mark.parametrize(
     "changed",
     [
@@ -830,8 +920,8 @@ def test_a_title_above_a_cited_text_and_an_import_candidate_moves(tmp_path):
     ],
     ids=["word", "heading", "day", "status"],
 )
-def test_a_changed_title_above_a_cited_text_refuses(tmp_path, changed, cited_moves):
-    verdict = _titles(tmp_path, second=_title(**changed), cited_moves=cited_moves)
+def test_a_changed_title_above_a_cited_text_refuses(tmp_path, changed):
+    verdict = _titles(tmp_path, second=_title(**changed))
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
@@ -860,18 +950,7 @@ def test_a_title_that_the_new_release_lacks_refuses(tmp_path):
 
 def test_one_of_two_rows_above_that_the_new_file_lacks_refuses(tmp_path):
     chapter = {**_title(), CHAPTER: {"body": None, "heading": "Definitions"}}
-    _world(tmp_path)
-    below = {CITED: "(b) A qualified person."}
-    _write_rows(tmp_path, THIRD, _rows(THIRD, below))
-    for scope, texts in ((SECOND, chapter), (SECOND_NEXT, _title())):
-        _write_rows(tmp_path, scope, _rows(scope, texts))
-    old = [MANUAL, THIRD, SECOND]
-    verdict = _classify(
-        tmp_path,
-        _real_attestation(tmp_path, old, UNIT),
-        old=old,
-        new=[MANUAL, THIRD, SECOND_NEXT],
-    )
+    verdict = _rows_above(tmp_path, {SECOND: chapter}, {SECOND_NEXT: _title()})
     _assert_title_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
@@ -879,37 +958,17 @@ def test_two_rows_above_that_go_to_two_new_files_refuse(tmp_path):
     """Each row has one new holder, but no single file follows the old one."""
 
     chapter = {CHAPTER: {"body": None, "heading": "Definitions"}}
-    _world(tmp_path)
-    _write_rows(tmp_path, THIRD, _rows(THIRD, {CITED: "(b) A qualified person."}))
-    for scope, texts in (
-        (SECOND, {**_title(), **chapter}),
-        (SECOND_NEXT, _title()),
-        (STATUTES_NEXT, chapter),
-    ):
-        _write_rows(tmp_path, scope, _rows(scope, texts))
-    old = [MANUAL, THIRD, SECOND]
-    verdict = _classify(
+    verdict = _rows_above(
         tmp_path,
-        _real_attestation(tmp_path, old, UNIT),
-        old=old,
-        new=[MANUAL, THIRD, SECOND_NEXT, STATUTES_NEXT],
+        {SECOND: {**_title(), **chapter}},
+        {SECOND_NEXT: _title(), STATUTES_NEXT: chapter},
     )
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
 def test_a_row_above_that_only_the_new_file_has_refuses(tmp_path):
-    _world(tmp_path)
     chapter = {**_title(), CHAPTER: {"body": None, "heading": "Definitions"}}
-    _write_rows(tmp_path, THIRD, _rows(THIRD, {CITED: "(b) A qualified person."}))
-    for scope, texts in ((SECOND, _title()), (SECOND_NEXT, chapter)):
-        _write_rows(tmp_path, scope, _rows(scope, texts))
-    old = [MANUAL, THIRD, SECOND]
-    verdict = _classify(
-        tmp_path,
-        _real_attestation(tmp_path, old, UNIT),
-        old=old,
-        new=[MANUAL, THIRD, SECOND_NEXT],
-    )
+    verdict = _rows_above(tmp_path, {SECOND: _title()}, {SECOND_NEXT: chapter})
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
@@ -937,18 +996,45 @@ def test_every_row_above_a_cited_text_needs_its_source_document(tmp_path):
 
     _source(tmp_path, SECOND, "second.txt", "one document\n")
     _source(tmp_path, SECOND_NEXT, "second.txt", "another document\n")
-    _world(tmp_path)
-    _write_rows(tmp_path, THIRD, _rows(THIRD, {CITED: "(b) A qualified person."}))
-    for scope in (SECOND, SECOND_NEXT):
-        _write_rows(tmp_path, scope, _rows(scope, texts(scope)))
-    old = [MANUAL, THIRD, SECOND]
-    verdict = _classify(
-        tmp_path,
-        _real_attestation(tmp_path, old, UNIT),
-        old=old,
-        new=[MANUAL, THIRD, SECOND_NEXT],
+    verdict = _rows_above(
+        tmp_path, {SECOND: texts(SECOND)}, {SECOND_NEXT: texts(SECOND_NEXT)}
     )
     _assert_title_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
+
+
+def test_a_row_of_another_class_at_the_title_s_path_does_not_matter(tmp_path):
+    """The new file of another class sorts before the one that took the title."""
+
+    guidance = ("us", "guidance", "2026-02-01-guidance")
+    _write_rows(tmp_path, guidance, _rows(guidance, _title()))
+    verdict = _titles(tmp_path, new=[guidance])
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+@pytest.mark.parametrize("side", ["view_a", "view_b"])
+def test_a_file_above_a_cited_text_that_cannot_be_read_refuses(tmp_path, side):
+    """The rows are read for the proof, and then for every other rule."""
+
+    def unreadable(path):
+        raise ValueError(f"not readable: {path}")
+
+    _titles(tmp_path)
+    held = [MANUAL, STATUTES, SECOND]
+    a = _signed(tmp_path, "rel-a", held)
+    b = _signed(tmp_path, "rel-b", [MANUAL, STATUTES_NEXT, SECOND_NEXT])
+    keys = [TEST_RELEASE_PUBLIC_KEY]
+    views = {"view_a": corpus_view(tmp_path, a, keys)}
+    views["view_b"] = corpus_view(tmp_path, b, keys)
+    views[side] = dataclasses.replace(views[side], row_records=unreadable)
+    verdict = classify_attestation_carry(
+        _real_attestation(tmp_path, held, UNIT),
+        target=b,
+        attested_releases=[a],
+        cited_paths=[UNIT, CITED],
+        **views,
+    )
+    _assert_refused(verdict)
+    assert any("not readable" in reason for reason in verdict.reasons)
 
 
 def test_a_title_in_a_file_that_the_old_release_held_refuses(tmp_path):
@@ -965,7 +1051,7 @@ def test_a_title_in_a_file_that_the_old_release_held_refuses(tmp_path):
         root_a,
         _real_attestation(root_a, old, UNIT),
         old=old,
-        new=[MANUAL, STATUTES, THIRD],
+        new=[MANUAL, STATUTES_NEXT, THIRD],
         root_b=root_b,
         view_root=root_b,
     )
@@ -1012,12 +1098,8 @@ def test_a_title_that_stays_and_stands_in_a_new_file_too_refuses(tmp_path):
 
 
 def test_the_title_of_an_import_candidate_alone_still_refuses(tmp_path):
-    verdict = _titles(tmp_path, cited_paths=[UNIT], dependency_paths=[CITED])
-    _assert_refused(verdict)
-    assert verdict.reasons == (
-        f"{_near(SECOND)}A: {TITLE}",
-        f"{_near(SECOND_NEXT)}B: {TITLE}",
-    )
+    options = {"cited_paths": [UNIT], "dependency_paths": [CITED]}
+    _assert_only_near(_titles(tmp_path, cited_moves=False, **options))
 
 
 def test_the_title_of_an_amendment_document_alone_still_refuses(tmp_path):
@@ -1157,6 +1239,37 @@ def test_a_reading_that_leaves_two_files_refuses():
     )
     assert found.startswith(SuccessorRefusal.NOT_IN_LINEAGE.value)
     assert "leaves 2 file(s) for 1" in found
+
+
+def test_a_reading_that_goes_to_two_files_refuses():
+    two = (_file(("us", "statute", "2026-02-09-two")), "8" * 64)
+    found = _prove(
+        _reading(_read(_A), _read(_A, CITED + "/1")),
+        _reading(_read(_B), _read(two, CITED + "/1")),
+        old=(_A,),
+        new=(_B, two),
+    )
+    assert found.startswith(SuccessorRefusal.NOT_IN_LINEAGE.value)
+    assert "leaves 1 file(s) for 2" in found
+
+
+def test_the_source_document_must_have_the_same_place_in_both_folders():
+    """The bytes are the same, and the name of the document is another one."""
+
+    renamed = {**_read(_B), "source_path": _read(_B)["source_path"] + ".old"}
+    target = _Release(_B)
+    target.artifacts[0].path += ".old"
+    refused = carry._successor_pair(
+        carry._row_evidence(_read(_A)),
+        carry._row_evidence(renamed),
+        attested=_Release(_A),
+        target=target,
+        old_files=dict([_A]),
+        new_files=dict([_B]),
+        view_b=carry.CorpusView(None, None, None),
+        unit_file=_A,
+    )
+    assert refused[1].startswith(SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS.value)
 
 
 # --- the callers -------------------------------------------------------------

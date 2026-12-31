@@ -36,7 +36,11 @@ release objects' signatures, and from them:
    changed, left or was replaced is admitted instead when no row of it, in A
    or in B, is a reference, an ancestor of one or a descendant of one, and
    every reference resolves identically, or when rule 5 proves it and its
-   successor row by row.
+   successor row by row. A row is an ancestor of another by the steps of its
+   path, by its printed number (``4.407`` above ``4.407.3`` in a flat list, by
+   ``surrounding_context``'s test) or because the lower row names it as its
+   ``parent_citation_path`` (``_Lineage``). A row beside a reference is neither:
+   a change of it refuses nothing.
 4. Resolution in materialized corpora of both A and B: the unit, every cited
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
@@ -57,8 +61,10 @@ release objects' signatures, and from them:
    the same-file carry compares is equal (citation, text, source, the signed
    generation input, the whole unit object), with only the row's location in
    its own file masked, and every row of either file in a reference's lineage
-   has an identical twin in the other. Each failed condition is refused with
-   a ``SuccessorRefusal`` code. Components must still be byte-identical.
+   has an identical twin in the other, whose source document is an artifact
+   with the same bytes (``_other_source_documents``). Each failed condition is
+   refused with a ``SuccessorRefusal`` code. Components must still be
+   byte-identical.
    The same proof holds for every citation of the module files that the
    manifest binds (``_cited_successor``), in the unit's own file or in another
    one: when the file it reads left B, every row the reading takes from that
@@ -68,11 +74,13 @@ release objects' signatures, and from them:
    a text that is cut out of a row above it. A cited text composed of several
    rows may move, unlike the unit's own. Amendment documents, import candidates
    and probe paths get no such proof of their own.
-   A replaced file may also hold no cited text, but rows above one: the title of
-   a code, whose sections stand in other files. When every row that it holds near
-   a reference is above a cited text, each of these rows is proven as a cited
+   A cited text that moved may have a row above it in a file of its own: the
+   title of a code, whose sections stand in other files. When that file left B
+   too, and every row that it holds near a reference is above cited texts that
+   moved and above no other reference, each of these rows is proven as a cited
    row is (``_successor_above``), and the lineage rows of the two files must be
-   twins. A file that holds any other row near a reference gets no such proof.
+   twins. A file with any other row near a reference gets no such proof, nor
+   does one above a text whose own file stays.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -126,6 +134,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -279,6 +288,9 @@ class CorpusView:
     repealed: Callable[[str], bool] | None = None
     # Every row object of one provisions file, in file order; None when unknown.
     row_records: Callable[[str], tuple[Mapping[str, Any], ...]] | None = None
+    # ``_row_links`` of one provisions file; None when unknown: then only the
+    # steps of a path show which row stands above another.
+    row_links: Callable[[str], Mapping[str, frozenset[str]]] | None = None
 
 
 class UnverifiableReference(ValueError):
@@ -904,6 +916,21 @@ def classify_attestation_carry(
     unverifiable: list[str] = []
     cited_successors: list[_SuccessorPair] = []
     read_rows: list[str] = []
+    # The unit's own text, and the cited texts that carry from another file.
+    own = [
+        path
+        for path in (
+            requested,
+            attestation.get("resolved_corpus_citation_path"),
+            *(
+                row.get("citation_path")
+                for row in attestation.get("component_rows") or []
+                if isinstance(row, Mapping)
+            ),
+        )
+        if isinstance(path, str)
+    ]
+    moved: set[str] = set()
     references = [
         (path, False) for path in sorted(set(cited_paths) | set(amendment_citations))
     ]
@@ -945,7 +972,9 @@ def classify_attestation_carry(
             proven = found
             # A reading can be cut out of a row above it or put together from
             # others. Those rows are references too, as for the unit's own text.
-            read_rows.extend(row["citation_path"] for row in _read_rows(result_a))
+            taken = [row["citation_path"] for row in _read_rows(result_a)]
+            read_rows.extend(taken)
+            moved.update((reference, *taken))
             if found not in (successor, *cited_successors):
                 cited_successors.append(found)
         elif not _same_reading(result_a, result_b, successor):
@@ -963,35 +992,41 @@ def classify_attestation_carry(
                     "which is not byte-identical in both releases"
                 )
     lineage_references = (
-        requested,
-        *(
-            value
-            for value in (attestation.get("resolved_corpus_citation_path"),)
-            if isinstance(value, str)
-        ),
-        *(
-            row.get("citation_path")
-            for row in attestation.get("component_rows") or []
-            if isinstance(row, Mapping) and isinstance(row.get("citation_path"), str)
-        ),
+        *own,
         *cited_paths,
         *dependency_paths,
         *amendment_citations,
         *read_rows,
     )
+    # A file that stays can hold the one link between two rows of other files.
+    links: dict[str, set[str]] = {}
+    for view, release_files in ((view_a, old_files), (view_b, new_files)):
+        if not replaced or view.row_links is None:
+            continue
+        for path in sorted(release_files):
+            if _scope_pair(path) not in closed_pairs:
+                continue
+            try:
+                found_links = view.row_links(path)
+            except (OSError, ValueError) as exc:
+                reasons.append(f"{path}: its rows cannot be read: {exc}")
+                continue
+            for row, rows_above in found_links.items():
+                links.setdefault(row, set()).update(rows_above)
     for path in sorted(replaced_a):
         if path in new_files:
             continue
         above = _successor_above(
             (path, old_files[path]),
             references=lineage_references,
-            cited_paths=cited_paths,
+            moved=moved.difference(own),
             attested=attested,
             target=target,
             old_files=old_files,
             new_files=new_files,
             view_a=view_a,
             view_b=view_b,
+            links=links,
         )
         if isinstance(above, str):
             reasons.append(above)
@@ -1008,6 +1043,16 @@ def classify_attestation_carry(
                 view_a=view_a,
                 view_b=view_b,
                 references=lineage_references,
+                links=links,
+            )
+            or _other_source_documents(
+                pair,
+                attested=attested,
+                target=target,
+                view_a=view_a,
+                view_b=view_b,
+                references=lineage_references,
+                links=links,
             )
         )
         replaced = [
@@ -1022,6 +1067,7 @@ def classify_attestation_carry(
                 view_a=view_a,
                 view_b=view_b,
                 references=lineage_references,
+                links=links,
             )
         )
     # Paths a validator read can reach without citing them: the requested row
@@ -1277,26 +1323,32 @@ def _cited_successor(
 def _successor_above(
     a_file: tuple[str, str],
     *,
-    references: Iterable[str],
-    cited_paths: Iterable[str],
+    references: Sequence[str],
+    moved: Iterable[str],
     attested: Any,
     target: Any,
     old_files: Mapping[str, str],
     new_files: Mapping[str, str],
     view_a: CorpusView,
     view_b: CorpusView,
+    links: Mapping[str, Iterable[str]],
 ) -> _SuccessorPair | str | None:
-    """Rule 5 for a file that left B and holds only rows above a cited text.
+    """Rule 5 for a file that left B and holds only rows above a text that moved.
 
-    No reading takes a row from such a file, so ``_cited_successor`` never sees
-    it. Each of its rows near a reference is proven against its counterpart as
-    ``_successor_pair`` proves the attested unit's row. Returns the pair, the
-    reason for a refusal, or None when the file is not of this kind: then
-    ``_replaced_file_reasons`` decides. The caller compares the lineage rows.
+    ``moved`` are the cited texts that carry from another file, with the rows
+    that their readings take. No reading takes a row from this file, so
+    ``_cited_successor`` never sees it. Each of its rows near a reference is
+    proven against its counterpart as ``_successor_pair`` proves the attested
+    unit's row. Returns the pair, the reason for a refusal, or None when the file
+    is not of this kind, for example with a row above a reference that did not
+    move: then ``_replaced_file_reasons`` decides. The caller compares the
+    lineage rows.
     """
 
     path, _digest = a_file
-    refs = {ref for ref in references if isinstance(ref, str) and ref}
+    lineage = _Lineage(references, links)
+    above = lineage.over(moved)
+    others = _Lineage({*references} - {*moved}, links)
     if view_a.row_records is None or view_b.row_records is None:
         return None
     pair: _SuccessorPair | None = None
@@ -1304,9 +1356,12 @@ def _successor_above(
         near = [
             row
             for row in view_a.row_records(path)
-            if _in_lineage(row.get("citation_path"), refs)
+            if row.get("citation_path") in lineage
         ]
-        if not all(_above(row["citation_path"], cited_paths, refs) for row in near):
+        if not all(
+            row in above and row not in others and not lineage.under(row)
+            for row in (record["citation_path"] for record in near)
+        ):
             return None
         for row in near:
             citation = row["citation_path"]
@@ -1344,21 +1399,93 @@ def _successor_above(
     return pair
 
 
-def _in_lineage(row: object, refs: Iterable[str]) -> bool:
-    """Whether a row is a reference, an ancestor of one or a descendant of one."""
+def _row_links(
+    records: Iterable[Mapping[str, Any]], version: str | None
+) -> dict[str, frozenset[str]]:
+    """The rows above each row of one file that no step of its path shows.
 
-    return isinstance(row, str) and any(
-        row == ref or ref.startswith(row + "/") or row.startswith(ref + "/")
-        for ref in refs
-    )
+    A flat list keeps ``<chapter>/4.407`` above ``<chapter>/4.407.3`` by the
+    printed number alone (``surrounding_context`` has the test), and a row can
+    name a parent whose path is no part of its own (a subpart above a section).
+    Rows without such a link are left out.
+    """
+
+    from axiom_encode.harness.surrounding_context import _ancestors_by_number
+
+    rows: dict[str, Any] = {}
+    links: dict[str, set[str]] = {}
+    for record in records:
+        path, parent = record.get("citation_path"), record.get("parent_citation_path")
+        if not isinstance(path, str):
+            continue
+        above = links.setdefault(path, set())
+        if isinstance(parent, str) and not path.startswith(parent + "/"):
+            above.add(parent)
+        if path in rows and record.get("version") != version:
+            continue  # a row that this file's release does not read
+        metadata = record.get("metadata")
+        rows[path] = SimpleNamespace(
+            row=SimpleNamespace(
+                citation_path=path,
+                document_class=record.get("document_class"),
+                source_path=record.get("source_path"),
+            ),
+            metadata=metadata if isinstance(metadata, Mapping) else {},
+        )
+    for path, above in links.items():
+        above.update(_ancestors_by_number(path, rows))
+    return {path: frozenset(above) for path, above in links.items() if above}
 
 
-def _above(row: str, cited_paths: Iterable[str], refs: Iterable[str]) -> bool:
-    """Whether a row is above a cited text, and neither a reference nor below one."""
+def _steps_above(path: str) -> set[str]:
+    """Every path that ``path`` continues by one or more steps."""
 
-    return any(cited.startswith(row + "/") for cited in cited_paths) and not any(
-        row == ref or row.startswith(ref + "/") for ref in refs
-    )
+    parts = path.split("/")
+    return {"/".join(parts[:end]) for end in range(1, len(parts))}
+
+
+class _Lineage:
+    """The rows near a set of references: each one, the rows above and below it.
+
+    A row stands above another by the steps of their paths or by a link
+    (``_row_links``), over any number of both.
+    """
+
+    def __init__(self, refs: Iterable[object], links: Mapping[str, Iterable[str]]):
+        self._links = links
+        self._under = {ref for ref in refs if isinstance(ref, str) and ref}
+        self._over = self.over(self._under)
+        while more := {
+            path
+            for path in links
+            if path not in self._under and not self._under.isdisjoint(self._up(path))
+        }:
+            self._under |= more
+
+    def _up(self, path: str) -> set[str]:
+        """The rows one link above a row, with what their paths show."""
+
+        linked = set(self._links.get(path, ()))
+        return linked.union(_steps_above(path), *map(_steps_above, linked))
+
+    def over(self, paths: Iterable[str]) -> set[str]:
+        """Every path above one of ``paths``."""
+
+        found: set[str] = set()
+        todo = list(paths)
+        while todo:
+            more = self._up(todo.pop()) - found
+            found |= more
+            todo += more
+        return found
+
+    def under(self, row: str) -> bool:
+        """Whether a row is a reference or stands below one."""
+
+        return row in self._under or not self._under.isdisjoint(_steps_above(row))
+
+    def __contains__(self, row: object) -> bool:
+        return isinstance(row, str) and (row in self._over or self.under(row))
 
 
 def _located(row: Mapping[str, Any], file: tuple[str, str]) -> dict[str, Any]:
@@ -1544,16 +1671,17 @@ def _successor_lineage_reasons(
     view_a: CorpusView,
     view_b: CorpusView,
     references: Sequence[str],
+    links: Mapping[str, Iterable[str]] | None = None,
 ) -> list[str]:
     """Rule 5, part 3: the lineage rule for the attested file and its successor.
 
     Every row of either file that is a reference, an ancestor of one or a
-    descendant of one must have its twin in the other file, equal in every
-    field except its location in its own file. A row added, dropped or
+    descendant of one (``_Lineage``) must have its twin in the other file, equal
+    in every field except its location in its own file. A row added, dropped or
     changed near a reference refuses, as it would for any replaced file.
     """
 
-    refs = {ref for ref in references if isinstance(ref, str) and ref}
+    lineage = _Lineage(references, links or {})
     near: list[list[str]] = []
     for label, view, (path, sha256) in (
         ("A", view_a, pair.a_file),
@@ -1585,9 +1713,7 @@ def _successor_lineage_reasons(
                         f"{path} has a row without a citation path in {label}",
                     )
                 ]
-            if row in refs or any(
-                ref.startswith(row + "/") or row.startswith(ref + "/") for ref in refs
-            ):
+            if row in lineage:
                 relocated = json.loads(json.dumps(dict(record), default=repr))
                 _relocate_row(relocated, path, sha256)
                 side.append(json.dumps(relocated, sort_keys=True))
@@ -1603,6 +1729,51 @@ def _successor_lineage_reasons(
     return []
 
 
+def _other_source_documents(
+    pair: _SuccessorPair,
+    *,
+    attested: Any,
+    target: Any,
+    view_a: CorpusView,
+    view_b: CorpusView,
+    references: Sequence[str],
+    links: Mapping[str, Iterable[str]],
+) -> list[str]:
+    """Rule 5, part 4: the source documents of the rows that part 3 compared.
+
+    Each has to be an artifact with the same bytes in both releases, as the
+    source document of a row that a reading takes. Part 3 found the rows equal,
+    so a document has the same place under the source folders of both files.
+    """
+
+    lineage = _Lineage(references, links)
+    documents: list[dict[object, str | None]] = []
+    for view, release, (path, sha256) in (
+        (view_a, attested, pair.a_file),
+        (view_b, target, pair.b_file),
+    ):
+        held: dict[object, str | None] = {}
+        for record in view.row_records(path) if view.row_records else ():
+            if record.get("citation_path") not in lineage:
+                continue
+            row = dict(record)
+            _relocate_row(row, path, sha256)
+            if row.get("source_path") not in held:
+                held[row.get("source_path")] = _artifact_sha256(
+                    release, f"data/corpus/{record.get('source_path')}"
+                )
+        documents.append(held)
+    if documents[0] == documents[1] and None not in documents[0].values():
+        return []
+    return [
+        _successor_reason(
+            SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS,
+            f"rows near a reference in {pair.a_file[0]} and {pair.b_file[0]} do not "
+            "have source documents with the same artifact bytes",
+        )
+    ]
+
+
 def _replaced_file_reasons(
     replaced: Sequence[str],
     *,
@@ -1611,6 +1782,7 @@ def _replaced_file_reasons(
     view_a: CorpusView,
     view_b: CorpusView,
     references: Sequence[str],
+    links: Mapping[str, Iterable[str]] | None = None,
 ) -> list[str]:
     """Why a replaced closed-pair file could affect what the unit reads.
 
@@ -1625,7 +1797,7 @@ def _replaced_file_reasons(
     outside the resolver are not covered (see the module docstring).
     """
 
-    refs = {ref for ref in references if isinstance(ref, str) and ref}
+    lineage = _Lineage(references, links or {})
     reasons: list[str] = []
     for path in replaced:
         for label, view, held in (("A", view_a, old_files), ("B", view_b, new_files)):
@@ -1639,15 +1811,7 @@ def _replaced_file_reasons(
             except (OSError, ValueError) as exc:
                 reasons.append(f"{path}: its rows in {label} cannot be read: {exc}")
                 continue
-            near = sorted(
-                row
-                for row in rows
-                if row in refs
-                or any(
-                    ref.startswith(row + "/") or row.startswith(ref + "/")
-                    for ref in refs
-                )
-            )
+            near = sorted(row for row in rows if row in lineage)
             if near:
                 reasons.append(
                     f"{path} changed and holds rows near a reference in {label}: "
@@ -1934,8 +2098,8 @@ def _related_rules(document: Mapping[str, Any]) -> tuple[str, ...]:
             and all(isinstance(x, str) and _parse_rulespec_target(x) for x in found)
         ):
             related += found
-            others = {k: v for k, v in rule.items() if k != "source_relation"}
-            rest += [relation, others]
+            # Its type and addresses leave no room for another relation.
+            rest.append({k: v for k, v in rule.items() if k != "source_relation"})
         else:
             rest.append(rule)
     if _has_source_relation(rest):
@@ -2041,15 +2205,17 @@ def imported_module_citations(
 def _import_items(document: object, text: str) -> list[str]:
     """The imports of a module as the validator reads them from its text.
 
-    The list has to have one plain entry per line, as that reader expects it. An
-    entry in another form, in brackets for example, raises
-    ``UnverifiableReference``.
+    A list or a mapping of names to imports, with one plain entry per line, as
+    that reader expects it. An entry in another form, in brackets for example,
+    raises ``UnverifiableReference``.
     """
 
     from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 
     items = ValidatorPipeline._extract_import_items(None, text)  # type: ignore[arg-type]
     listed = document.get("imports") if isinstance(document, Mapping) else None
+    if isinstance(listed, Mapping):
+        listed = [*listed.values()]
     for item in listed if isinstance(listed, list) else [listed]:
         if item is not None and item not in items:
             raise UnverifiableReference(
@@ -2340,6 +2506,10 @@ def _view_of(local: Any) -> CorpusView:
         )
 
     @functools.cache
+    def row_links(provision_file: str) -> Mapping[str, frozenset[str]]:
+        return _row_links(_rows(provision_file), _file_version(provision_file))
+
+    @functools.cache
     def _repealed(citation_path: str) -> bool:
         # The validator's status read (_requested_corpus_row_is_repealed).
         from axiom_encode.corpus_resolver import local_corpus_row_is_repealed
@@ -2403,6 +2573,7 @@ def _view_of(local: Any) -> CorpusView:
         row_citations=row_citations,
         repealed=_repealed,
         row_records=row_records,
+        row_links=row_links,
     )
 
 
