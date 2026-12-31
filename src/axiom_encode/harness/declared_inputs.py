@@ -1,10 +1,8 @@
 """The `inputs` list of a module names the inputs that its rules read.
 
-In general, the rules engine does not compare the two. It makes a request name
-from each name that a formula reads and that is no derived rule or parameter, and a companion case that sets this name passes. A
-declaration in another spelling (`non citizen_status` for `noncitizen_status`)
-therefore changes no result, but a request that is built from the declarations
-uses a name that the compiled module does not have.
+The rules engine makes a request name from each name that a formula reads and that is
+no derived rule or parameter. A request is built from the declarations, so a name that
+is declared in another spelling is a name that the compiled module does not have.
 
 The compiled input catalog decides what is read, not a second reading of the
 formulas. It also holds the index of each table (`indexed_by`). If a derived

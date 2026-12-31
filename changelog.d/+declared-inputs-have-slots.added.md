@@ -1,0 +1,1 @@
+The validation of a new module compares its `inputs` list with the inputs of the compiled module in both directions. A declared input that no rule reads is refused as `rulespec:unread-input`, which only `encode --apply` checked before. An input that a formula or a table index reads and the list doesn't have is refused as `rulespec:undeclared-input`.
