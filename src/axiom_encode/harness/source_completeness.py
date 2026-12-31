@@ -54375,7 +54375,6 @@ def _exception_witnesses_for_branch(
                 extract_numeric_occurrences=extract_numeric_occurrences,
                 lead_in_text=clause_lead_in,
                 list_lead_in_text=clause_list_lead_in,
-                source_text=source_text,
             )
         }
     )
@@ -54570,55 +54569,6 @@ def _selector_constant_comparisons(
     return tuple(found)
 
 
-def _selector_input_comparisons(
-    expression: ast.AST,
-    selector_name: str,
-    *,
-    input_declarations: Mapping[str, dict[str, Any]],
-    case_inputs: Sequence[Mapping[str, Any] | None],
-) -> tuple[ast.Compare, ...]:
-    """Find ``selector <op> other input`` comparisons that decide no pair.
-
-    The other side is another declared input that both cases give the same
-    number, and the comparison has the same result in both cases. Such a
-    comparison is a further fact of the household, like a Boolean input.
-    """
-
-    found: list[ast.Compare] = []
-    for node in ast.walk(expression):
-        if (
-            not isinstance(node, ast.Compare)
-            or len(node.ops) != 1
-            or type(node.ops[0]) not in _CLAUSE_COMPARISON_OPERATORS
-        ):
-            continue
-        sides = (node.left, node.comparators[0])
-        names = [side.id for side in sides if isinstance(side, ast.Name)]
-        if (
-            len(names) != 2
-            or names.count(selector_name) != 1
-            or not set(names) <= input_declarations.keys()
-        ):
-            continue
-        values = [
-            [
-                None if inputs is None else _rulespec_runtime_decimal(inputs.get(name))
-                for name in names
-            ]
-            for inputs in case_inputs
-        ]
-        if any(None in pair for pair in values):
-            continue
-        other = 1 - names.index(selector_name)
-        operator = _CLAUSE_COMPARISON_OPERATORS[type(node.ops[0])]
-        if (
-            len({pair[other] for pair in values}) == 1
-            and len({operator(*pair) for pair in values}) == 1
-        ):
-            found.append(node)
-    return tuple(found)
-
-
 # English comparison phrases that state which side of a number a bound
 # keeps. This closed grammar only narrows the clause-comparison route: a
 # number with no such phrase next to it cannot bind there.
@@ -54746,35 +54696,100 @@ def _stated_bounds(
     return tuple(bounds)
 
 
-def _stated_range_bounds(
-    text: str,
-    *,
-    extract_numeric_occurrences: NumericOccurrenceExtractor,
-) -> tuple[_StatedBound, ...]:
-    """Return the two bounds of each "between A and B" in ``text``.
+_RANGE_CLAUSE = re.compile(
+    r"(?:[\u25cf\u2022\u25aa\u25e6*-]\s+)?"
+    r"(?:when|if|where)\s+(?:(?P<subject>[a-z ]+?)\s+(?:is|are)\s+)?between\s+"
+    r"(?P<low>\$?\d[\d,]*(?:\.\d+)?)\s+and\s+(?P<high>\$?\d[\d,]*(?:\.\d+)?),\s+"
+    r"the\s+(?P<amount>\$?\d[\d,]*(?:\.\d+)?)\s+(?P<name>[a-z ]+?)\s+is\s+allowed\s+"
+    r"when\s+at\s+least\s+(?P<least>\$?\d[\d,]*(?:\.\d+)?)\s+of\s+"
+    r"(?P<noun>[a-z ]+?)\s+(?:is|are)\s+(?P<state>[a-z]+)\.",
+    flags=re.IGNORECASE,
+)
 
-    The words do not say whether A and B belong to the range, so both do.
+
+def _range_clause(
+    clause: str, *, selector_name: str, own_names: set[str]
+) -> tuple[float, tuple[_StatedBound, _StatedBound]] | None:
+    """Return the amount and the two ends of a clause in one closed form.
+
+    The whole clause is "when between A and B, the $N NAME is allowed when at
+    least A of NOUN are STATE". NOUN, STATE and a subject in front of "between"
+    must name the selector, and NAME what the rule reads or is. The words do not
+    say whether A and B belong to the range, so both do.
     """
 
-    bounds: list[_StatedBound] = []
-    occurrences = sorted(extract_numeric_occurrences(text), key=lambda x: x.start)
-    for low, high in zip(occurrences, occurrences[1:]):
-        before = text[max(0, low.start - 48) : low.start]
-        opening = re.search(r"\bbetween\s+(\$?)\s*$", before, flags=re.IGNORECASE)
-        joint = re.fullmatch(
-            r"\s+and\s+(\$?)\s*", text[low.end : high.start], flags=re.IGNORECASE
+    match = _RANGE_CLAUSE.fullmatch(clause)
+    if match is None or match["least"] != match["low"]:
+        return None
+    is_dollar_amount = match["low"].startswith("$")
+    if match["high"].startswith("$") != is_dollar_amount:
+        return None
+    for group, names in (
+        ("subject", {selector_name}),
+        ("noun", {selector_name}),
+        ("state", {selector_name}),
+        ("name", own_names),
+    ):
+        words = match[group]
+        if words is not None and (
+            _CONDITION_CLAUSE_WORDS & set(words.lower().split())
+            or not _condition_restates_rule_names(
+                words, read_names=names, own_names=names, allow_empty=False
+            )
+        ):
+            return None
+    low, high, amount = (
+        float(match[group].strip("$").replace(",", ""))
+        for group in ("low", "high", "amount")
+    )
+    return amount, (
+        (low, ">=", is_dollar_amount),
+        (high, "<=", is_dollar_amount),
+    )
+
+
+def _cases_show_range_end(
+    end: _StatedBound,
+    amount: float,
+    *,
+    rule: dict[str, Any],
+    rule_name: str,
+    formula: str,
+    selector_name: str,
+    step: float,
+    principal_rules: Mapping[str, dict[str, Any]],
+    asserted_cases: Sequence[dict[str, Any]],
+) -> bool:
+    """Whether two cases one step apart show ``amount`` only inside ``end``."""
+
+    value, relation, _is_dollar_amount = end
+    holds = _STATED_RELATION_HOLDS[relation]
+    for pair in itertools.combinations(asserted_cases, 2):
+        key = _structural_case_pair_toggle_key(
+            *pair, rule_name=rule_name, principal_rules=principal_rules
         )
+        if key is None or selector_name not in _input_key_names(key):
+            continue
+        numbers = [_rulespec_runtime_decimal(case["input"][key]) for case in pair]
         if (
-            not opening
-            or not joint
-            or opening[1] != joint[1]
-            or _STATED_BOUND_NEGATION.search(before[: opening.start()])
+            None in numbers
+            or abs(numbers[0] - numbers[1]) > step + 1e-9
+            or {_source_exception_formula_text_for_case(rule, case) for case in pair}
+            != {formula}
         ):
             continue
-        is_dollar_amount = bool(opening[1])
-        bounds.append((float(low.value), ">=", is_dollar_amount))
-        bounds.append((float(high.value), "<=", is_dollar_amount))
-    return tuple(bounds)
+        inside = [holds(float(number), value) for number in numbers]
+        pays = [
+            any(
+                str(name).rsplit("#", 1)[-1] == rule_name
+                and _same_formula_value(result, amount)
+                for name, result in case["output"].items()
+            )
+            for case in pair
+        ]
+        if inside == pays and inside[0] != inside[1]:
+            return True
+    return False
 
 
 def _bounds_outside_values(
@@ -55125,7 +55140,6 @@ def _clause_comparison_witness(
     corpus_citation_path: str,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     lead_in_text: str = "",
-    source_text: str,
     list_lead_in_text: str = "",
 ) -> bool:
     """Bind a numeric pair to a source condition through the module's structure.
@@ -55152,9 +55166,9 @@ def _clause_comparison_witness(
       is a near pair (both values within one cent for Money or one for a
       count of the constant of the comparison that changes) or the output
       reads the selector only through those comparisons. In a near pair, a
-      comparison that does not change may keep a bound of another proof excerpt
-      of the formula, also of a range "between A and B", or compare the selector
-      with another declared input;
+      comparison that does not change may also keep the other end of a range,
+      when the clause has the one form of `_range_clause` and the cases show its
+      amount at both ends;
     - polarity: that comparison keeps the stated bound in the source's
       direction, holds at the exception value and fails at the ordinary one,
       the exception side neither blocks nor zeroes the output, and the
@@ -55248,17 +55262,14 @@ def _clause_comparison_witness(
         name for name in witness_reads if name in input_declarations
     } | {witness.selector_name}
     condition_own_names = {witness.rule_name, *witness_reads}
-
     # Narrowing only: a status the clause or its own list's lead-ins name ("if the
     # household is elderly") is a further predicate a pair on the amount does
     # not isolate, unless the rule reads a declared input for it.
-    def names_an_unread_status(text: str) -> bool:
-        return any(
-            not _word_names_a_token(match.group(0).lower(), condition_read_names)
-            for match in _STATUS_PREDICATE_CUE.finditer(text)
-        )
-
-    if names_an_unread_status(clause) or names_an_unread_status(list_lead_in_text):
+    if any(
+        not _word_names_a_token(match.group(0).lower(), condition_read_names)
+        for text in (clause, list_lead_in_text)
+        for match in _STATUS_PREDICATE_CUE.finditer(text)
+    ):
         return False
     if numeric_interval is not None:
         if _interval_contains(numeric_interval, ordinary_value) or not (
@@ -55436,20 +55447,8 @@ def _clause_comparison_witness(
     ]
     # Every comparison that reads the selector must be a plain
     # ``selector <op> constant``, and only one of them may change between the
-    # two cases: a second comparison could be what decides the pair. A
-    # comparison with another input that has one result in both cases decides
-    # nothing.
-    input_compares = tuple(
-        node
-        for expression in expressions
-        for node in _selector_input_comparisons(
-            expression,
-            witness.selector_name,
-            input_declarations=input_declarations,
-            case_inputs=[_case_input_formula_environment(case) for case in pair_cases],
-        )
-    )
-    if len(selector_compares) != len(resolved) + len(input_compares) or (
+    # two cases: a second comparison could be what decides the pair.
+    if len(selector_compares) != len(resolved) or (
         sum(
             predicate(ordinary_value) != predicate(exception_value)
             for _node, predicate, _constant in resolved
@@ -55512,29 +55511,31 @@ def _clause_comparison_witness(
     )
     if not (near_pair or read_only_in_comparisons):
         return False
-    # One formula can hold two limits of the page ("if x <= 35: 0 elif x <= 195:
-    # ..."). In a near pair a comparison may also keep a bound that another proof
-    # excerpt of this formula or a range of the page states. The comparison that
-    # changes still has to keep the bound of the clause below. Two cases stay out: a
-    # page that names a status that the rule does not read, because the bound can
-    # hold for that status only, and a rule that computes its amount from the
-    # selector, because "the deduction cannot exceed $200" would become a limit of
-    # the selector.
+    # The clause can state a range ("when between $35.01 and $195, ..."), and the
+    # formula then holds both ends. In a near pair at one end, another comparison
+    # may keep the other end, if near pairs show the clause's amount at both ends. A
+    # rule that computes its amount from the selector stays out.
     stated_bounds = bounds
-    if near_pair and not (amount_reads_selector or names_an_unread_status(source_text)):
-        for excerpt in _rule_owned_clause_excerpts(
-            rule, formula, corpus_citation_path=corpus_citation_path
-        ):
-            stated_bounds += _bounds_outside_values(
-                (
-                    bound
-                    for read in (_stated_bounds, _stated_range_bounds)
-                    for bound in read(
-                        excerpt, extract_numeric_occurrences=extract_numeric_occurrences
-                    )
-                ),
-                returned_values,
+    range_clause = _range_clause(
+        clause, selector_name=witness.selector_name, own_names=condition_own_names
+    )
+    if near_pair and not amount_reads_selector and range_clause is not None:
+        amount, ends = range_clause
+        if all(
+            _cases_show_range_end(
+                end,
+                amount,
+                rule=rule,
+                rule_name=witness.rule_name,
+                formula=formula,
+                selector_name=witness.selector_name,
+                step=step,
+                principal_rules=principal_rules,
+                asserted_cases=asserted_cases,
             )
+            for end in ends
+        ):
+            stated_bounds += _bounds_outside_values(ends, returned_values)
     if witness.selector_name not in input_declarations or not all(
         any(
             _comparison_keeps_a_stated_bound(

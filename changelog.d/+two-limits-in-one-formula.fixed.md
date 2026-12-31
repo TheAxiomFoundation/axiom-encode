@@ -1,1 +1,1 @@
-The exception-pair check now accepts a pair one cent or one step apart when the formula also holds a second limit that the page states, or compares the amount with another number that is the same in both cases.
+The exception-pair check now accepts a formula that holds both ends of a range when the whole clause of the page is "When between A and B, the N name is allowed when at least A of the input are shown", the words name the rule's own input and output, and the test cases show the amount of the page at both ends, one step apart.
