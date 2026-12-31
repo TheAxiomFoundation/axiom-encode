@@ -54375,6 +54375,7 @@ def _exception_witnesses_for_branch(
                 extract_numeric_occurrences=extract_numeric_occurrences,
                 lead_in_text=clause_lead_in,
                 list_lead_in_text=clause_list_lead_in,
+                source_text=source_text,
             )
         }
     )
@@ -55084,6 +55085,30 @@ def _clause_list_lead_in_text(source_text: str, branch: SourceStructureBranch) -
     return " ".join(collected)
 
 
+def _excerpt_surroundings(source_text: str, excerpt: str) -> tuple[str, ...]:
+    """The text around each place of ``excerpt`` in the source.
+
+    It holds the paragraph up to the excerpt, the rest of its last sentence, and the
+    lead-ins of its list.
+    """
+
+    words = excerpt.split()
+    if not words:
+        return ()
+    pattern = r"\s+".join(map(re.escape, words))
+    places = []
+    for match in re.finditer(pattern, source_text):
+        opens = max(source_text.rfind("\n\n", 0, match.start()), 0)
+        rest = re.search(r"[.!?;](?:\s|$)|\n\n|$", source_text[match.end() - 1 :])
+        closes = match.end() - 1 + rest.end()
+        lead_in = _clause_list_lead_in_text(
+            source_text,
+            SourceStructureBranch((), "", "", excerpt, match.start(), match.end()),
+        )
+        places.append(f"{lead_in} {source_text[opens:closes]}")
+    return tuple(places)
+
+
 def _rule_owned_clause_excerpts(
     rule: dict[str, Any],
     formula: str,
@@ -55125,6 +55150,7 @@ def _clause_comparison_witness(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     lead_in_text: str = "",
     list_lead_in_text: str = "",
+    source_text: str = "",
 ) -> bool:
     """Bind a numeric pair to a source condition through the module's structure.
 
@@ -55511,36 +55537,26 @@ def _clause_comparison_witness(
         return False
     # One formula can hold two limits of the page ("if x <= 35: 0 elif x <= 195:
     # ..."). In a near pair a comparison may also keep a bound that another proof
-    # excerpt of this formula or a range of the page states. The excerpt meets the
-    # same terms as the clause: no status that the rule does not read, and no cap or
-    # portion of an amount that the rule computes from the selector. The comparison
-    # that changes still has to keep the bound of the clause below.
+    # excerpt of this formula or a range of the page states. The comparison that
+    # changes still has to keep the bound of the clause below. Two kinds of excerpt
+    # state no such bound: one whose place names a status that the rule does not
+    # read, and any in a rule that computes its amount from the selector, where "the
+    # deduction cannot exceed $200" would turn a cap into a limit of the selector.
     stated_bounds = bounds
-    if near_pair:
-        for excerpt in map(
-            _collapse_text,
-            _rule_owned_clause_excerpts(
-                rule, formula, corpus_citation_path=corpus_citation_path
-            ),
+    if near_pair and not amount_reads_selector:
+        for excerpt in _rule_owned_clause_excerpts(
+            rule, formula, corpus_citation_path=corpus_citation_path
         ):
-            if names_an_unread_status(excerpt) or (
-                amount_reads_selector and _AMOUNT_PORTION_CUE.search(excerpt)
-            ):
+            places = _excerpt_surroundings(source_text, excerpt)
+            if not places or any(map(names_an_unread_status, places)):
                 continue
             stated_bounds += _bounds_outside_values(
                 (
-                    *(
-                        bound
-                        for bound in _stated_bounds(
-                            excerpt,
-                            extract_numeric_occurrences=extract_numeric_occurrences,
-                        )
-                        if not (amount_reads_selector and bound[1] in {"<", "<="})
-                    ),
-                    *_stated_range_bounds(
-                        excerpt,
-                        extract_numeric_occurrences=extract_numeric_occurrences,
-                    ),
+                    bound
+                    for read in (_stated_bounds, _stated_range_bounds)
+                    for bound in read(
+                        excerpt, extract_numeric_occurrences=extract_numeric_occurrences
+                    )
                 ),
                 returned_values,
             )

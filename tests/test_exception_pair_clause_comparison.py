@@ -1313,8 +1313,14 @@ def _limit_checks(
     shown=({}, {}),
     shown_dtype="Money",
     shown_name=SHOWN,
+    page=None,
 ):
-    """The pair at $40.01 for a formula that reads the outlays a second time."""
+    """The pair at $40.01 for a formula that reads the outlays a second time.
+
+    ``page`` is the text above the list. It holds the second quote.
+    """
+
+    page = page or " ".join(dict.fromkeys((UPPER, RANGE, second or UPPER)))
 
     target = _derived(NET_CITATION, NET_CLAUSE, TARGET, "Money", formula)
     if second_atom is None and second:
@@ -1348,7 +1354,7 @@ def _limit_checks(
         module,
         [*cases, *SIDE_CASES],
         citation=NET_CITATION,
-        source=NET_SOURCE.replace(NET_NOTICE, f"{UPPER} {RANGE}\n\n{NET_NOTICE}"),
+        source=NET_SOURCE.replace(NET_NOTICE, f"{page}\n\n{NET_NOTICE}"),
     )
 
 
@@ -1387,53 +1393,73 @@ def test_an_amount_that_the_rule_pays_is_no_second_limit():
     "second",
     [
         "The deduction is up to $200.",
-        "The deduction is at most $200 a month.",
-        "The deduction is limited to a maximum of $200 each month.",
+        "The deduction cannot exceed $200.",
+        "A deduction above $200 is limited to $200.",
+        "The deduction is that portion of outlays over $200.",
+        UPPER,
+        RANGE,
     ],
 )
-def test_a_cap_on_a_computed_amount_is_no_second_limit(second):
-    """A cap must not become a cliff that pays nothing above it."""
+def test_a_rule_that_computes_the_amount_takes_no_second_limit(second):
+    """A cap on the deduction must not become a cliff that pays nothing above it."""
 
+    computed = IN_RANGE.replace("flat_amount", f"{TOGGLE} - 35")
     pair = ((40, 0), (40.01, 5.01))
-    formula = IN_RANGE.replace("flat_amount", f"{TOGGLE} - 35")
-    assert PAIR in _limit_checks(formula, second=second, pair=pair)
-    # A range is no cap, and a rule that pays a fixed amount computes none.
-    assert PAIR not in _limit_checks(formula, second=RANGE, pair=pair)
-    assert PAIR not in _limit_checks(IN_RANGE, second=second)
+    assert PAIR in _limit_checks(computed, second=second, pair=pair)
 
 
-def test_a_strict_cap_on_a_computed_amount_is_no_second_limit():
-    below = IN_RANGE.replace("<= flat_upper", "< flat_upper")
-    second = "The deduction is less than $200."
-    computed = below.replace("flat_amount", f"{TOGGLE} - 35")
-    assert PAIR in _limit_checks(computed, second=second, pair=((40, 0), (40.01, 5.01)))
-    assert PAIR not in _limit_checks(below, second=second)
-
-
-def test_a_portion_of_the_amount_is_no_second_limit():
-    portion = "The deduction is that portion of outlays over $200."
-    formula = UPPER_FIRST.replace("upper_amount", f"{TOGGLE} - 35")
-    assert PAIR in _limit_checks(formula, second=portion)
-    assert PAIR not in _limit_checks(formula, second=UPPER)
-    assert PAIR not in _limit_checks(UPPER_FIRST, second=portion)
+ELDERLY = "For an elderly household, outlays over $200 give a deduction of $170."
+DISABLED = "Outlays between $40.01 and $200 of a disabled member give $150."
 
 
 @pytest.mark.parametrize(
-    "second",
+    ("second", "page"),
     [
-        "For an elderly household, outlays over $200 give a deduction of $170.",
-        "Outlays between $40.01 and $200 of a disabled member give $150.",
+        (ELDERLY, ELDERLY),
+        (DISABLED, DISABLED),
+        # The status stands beside the quote: before it, behind it, or above its list.
+        (UPPER, f"A household can be elderly. {UPPER}"),
+        (UPPER, f"A household can\nbe elderly.\n{UPPER}"),
+        (UPPER[:-1], f"{UPPER[:-1]} to a veteran."),
+        (UPPER[:-1], f"{UPPER[:-1]}\nto a veteran."),
+        (UPPER, f"With a disabled member:\n\n\u2022 {UPPER}\n\n\u2022 {RANGE}"),
+        (UPPER, f"{UPPER}\n\nWith a disabled member:\n\n\u2022 {UPPER}"),
     ],
 )
-def test_a_second_limit_for_a_status_needs_the_status(second):
-    assert PAIR in _limit_checks(IN_RANGE, second=second)
-    status = "elderly_or_disabled_member_present"
-    read = IN_RANGE.replace("if ", f"if {status} and ")
-    shown = ({status: True}, {status: True})
+def test_a_second_limit_for_a_status_needs_the_status(second, page):
+    formula = UPPER_FIRST if "over" in second else IN_RANGE
+    assert PAIR in _limit_checks(formula, second=second, page=page)
+    status = "elderly_disabled_veteran_member_present"
+    read = formula.replace("if ", f"if {status} and ")
     checks = _limit_checks(
-        read, second=second, shown=shown, shown_name=status, shown_dtype="Boolean"
+        read,
+        second=second,
+        page=page,
+        shown=({status: True}, {status: True}),
+        shown_name=status,
+        shown_dtype="Boolean",
     )
     assert PAIR not in checks
+
+
+def test_a_status_in_another_part_of_the_page_is_not_the_quotes():
+    for page in (
+        f"A household can be elderly.\n\n{UPPER}",
+        f"{UPPER} A household can be elderly.",
+        f"{UPPER}\n\nA household can be elderly.",
+        f"With a disabled member:\n\n\u2022 {RANGE}\n\nNote it.\n\n{UPPER}",
+    ):
+        assert PAIR not in _limit_checks(UPPER_FIRST, second=UPPER, page=page)
+    # A blank line ends a sentence that has no full stop.
+    page = f"{UPPER[:-1]}\n\nA household can be elderly."
+    assert PAIR not in _limit_checks(UPPER_FIRST, second=UPPER[:-1], page=page)
+    # A line can break in the quote or on the page.
+    broken = UPPER.replace(" over ", "\nover\n")
+    assert PAIR not in _limit_checks(UPPER_FIRST, second=UPPER, page=broken)
+    assert PAIR not in _limit_checks(UPPER_FIRST, second=broken, page=UPPER)
+    assert sc._excerpt_surroundings(UPPER, " ") == ()
+    # The page doesn't hold the quote.
+    assert PAIR in _limit_checks(UPPER_FIRST, second=UPPER, page=RANGE)
 
 
 def test_the_changing_comparison_needs_the_limit_of_the_clause():
@@ -1445,10 +1471,8 @@ def test_the_changing_comparison_needs_the_limit_of_the_clause():
 
 
 def test_a_far_pair_with_a_second_limit_is_refused():
-    formula = UPPER_FIRST.replace(": upper_amount", f": {TOGGLE} - 35")
-    assert PAIR not in _limit_checks(formula, second=UPPER)
+    assert PAIR not in _limit_checks(UPPER_FIRST, second=UPPER)
     for pair in (((20, 0), (40.01, 150)), ((40, 0), (100, 150))):
-        assert PAIR in _limit_checks(formula, second=UPPER, pair=pair)
         assert PAIR in _limit_checks(UPPER_FIRST, second=UPPER, pair=pair)
 
 
