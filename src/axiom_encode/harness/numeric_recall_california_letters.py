@@ -139,12 +139,12 @@ _GOES_ON = r"(?:of|whichever|multiplied|rounded|plus|minus)"
 _ENDS = re.compile(
     rf"{_GAP0}(?:[,;:.)\]](?!\s{{0,6}}{_GOES_ON}\b)|\Z"
     rf"|(?:and|or|through|&){_GAP}[0-9.A-Z]"
-    r"|et[ \t]+seq|to[ \t]+read|as[ \t]+(?:amended|specified)|shall\b|(?i:dated|issued))"
+    r"|et[ \t]+seq|to[ \t]+read|as[ \t]+(?:amended|specified)|shall\b|(?i:dated|issued)\b)"
 )
 
 # -- letters -------------------------------------------------------------------
 
-_NUMBER_WORD = r"(?i:nos?)\.?"
+_NUMBER_WORD = r"(?i:nos?)\b\.?"
 _LETTER_CUE = re.compile(
     rf"{_NO_LETTER_BEFORE}(?:(?:All[ \t-]{{1,3}}County[ \t]{{1,3}}Letters?"
     rf"|ALL[ \t-]{{1,3}}COUNTY[ \t]{{1,3}}LETTERS?)(?:{_GAP0}\(ACLs?\))?|ACLs?)"
@@ -211,7 +211,7 @@ _FINISHED = re.compile(r"(?:[.)]|[A-Z]{3}|\A\s*[1-9][0-9]{0,2})\s*\Z")
 
 # -- citations --------------------------------------------------------------------
 
-_WELFARE_CODE = rf"Welfare{_GAP}and{_GAP}Institutions{_GAP}Code"
+_WELFARE_CODE = rf"Welfare{_GAP}and{_GAP}Institutions{_GAP}Code\b"
 _CODE_CUE = re.compile(rf"{_NO_LETTER_BEFORE}[Ss]ections?{_GAP}")
 _CODE_SECTION = re.compile(
     rf"[1-9][0-9]{{3,4}}(?:{_POINT})?[a-z]?{_PARAGRAPHS}|{_POINT}{_PARAGRAPHS}"
@@ -244,7 +244,7 @@ _FEDERAL_NOTICE_CUE = re.compile(
 _FEDERAL_NOTICE = re.compile(rf"(?:No\.{_GAP0})?{_YEAR}-\s?[0-9]{{1,3}}")
 _NOTICE_DATE = re.compile(rf"{_GAP0},?{_GAP0}dated{_GAP}{_DATE}")
 _WAIVER_LETTER = re.compile(
-    rf"{_NO_LETTER_BEFORE}Waiver{_GAP}Letter{_GAP}(?P<number>[A-Z]{{1,4}}-\s?"
+    rf"{_NO_LETTER_BEFORE}Waiver{_GAP}Letter{_GAP}(?P<number>[A-Z]{{2,4}}-\s?"
     r"[1-9][0-9]{0,3})"
 )
 
