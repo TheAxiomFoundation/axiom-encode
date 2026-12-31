@@ -105,6 +105,106 @@ def test_right_reductions_pass(formula, helpers):
     assert not refused_one(formula, helpers)
 
 
+PERIOD_EXCESS = "max(0, income - 160 * assessment_weeks)"
+
+
+@pytest.mark.parametrize(
+    "formula, helpers",
+    [
+        (
+            "weekly_excess * reduction_rate",
+            {
+                "weekly_threshold": 160,
+                "dollar_increment": 1,
+                "reduction_rate": 0.35,
+                "period_excess": "max(0, income - weekly_threshold * assessment_weeks)",
+                "whole_dollars": "floor(period_excess / dollar_increment) * dollar_increment",
+                "weekly_excess": "whole_dollars / assessment_weeks",
+            },
+        ),
+        (f"0.35 * floor({PERIOD_EXCESS} / 1) / assessment_weeks", {}),
+        (f"floor({PERIOD_EXCESS}) / assessment_weeks * 0.35", {}),
+        (f"35 / 100 / assessment_weeks * floor({PERIOD_EXCESS}) * 1", {}),
+        (
+            "floor(max(income - assessment_weeks * 160, 0)) / 1 * 0.35 / assessment_weeks",
+            {},
+        ),
+        (
+            "floor(excess) * 0.35 / assessment_weeks",
+            {
+                "excess": "if income > 160 * assessment_weeks: "
+                "income - assessment_weeks * 160 else: 0"
+            },
+        ),
+    ],
+)
+def test_whole_dollars_are_counted_once_over_the_period(formula, helpers):
+    cases = []
+    for income, weeks, reduction in ((161.50, 1, 0.35), (8333.99, 52, 0.0875)):
+        given = {"income": income, "assessment_weeks": weeks}
+        assert value(formula, given, helpers) == reduction
+        outputs = {"kite_levy": reduction}
+        for name, helper in helpers.items():
+            if isinstance(helper, str):
+                outputs[name] = value(helper, given, helpers)
+        cases.append((given, outputs))
+    assert not refused(ONE, formula, cases, helpers=helpers)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        f"floor({PERIOD_EXCESS}) * 0.35 / payment_weeks",
+        f"floor({PERIOD_EXCESS}) * 0.35",
+        "floor(max(0, income - 160)) * 0.35 / assessment_weeks",
+        f"{PERIOD_EXCESS} * 0.35 / assessment_weeks",
+        f"floor({PERIOD_EXCESS} / assessment_weeks) * 0.35",
+        f"floor({PERIOD_EXCESS} * 0.35) / assessment_weeks",
+        f"floor(floor({PERIOD_EXCESS})) * 0.35 / assessment_weeks",
+        f"floor({PERIOD_EXCESS} / 2) * 0.35 / assessment_weeks",
+        f"floor({PERIOD_EXCESS}) * 0.35 / assessment_weeks * 2 / 2",
+        f"floor({PERIOD_EXCESS}) * 0.70 / assessment_weeks",
+        f"floor({PERIOD_EXCESS}) * 0.35 / assessment_weeks / assessment_weeks",
+        "floor(max(0, income - 161 * assessment_weeks)) * 0.35 / assessment_weeks",
+        "floor(max(0, exempt_income - 160 * assessment_weeks)) * 0.35 / assessment_weeks",
+    ],
+)
+def test_wrong_period_reductions_stay_refused(formula):
+    assert not stated(ONE, formula)
+
+
+@pytest.mark.parametrize("name", ["days", "weekly", "other_weeks", "non_week"])
+def test_weeks_must_name_the_unit(name):
+    formula = f"floor(max(0, income - 160 * {name})) * 0.35 / {name}"
+    assert not stated(ONE, formula)
+
+
+def test_the_weeks_are_one_fact():
+    formula = "floor(max(0, income + partner_income - 160 * week)) * 0.35 / week"
+    assert stated(ONE, formula)
+    assert not formula_states_shape(shape_of(ONE), formula, {"week"}, {}.get)
+    for text in ("52", "assessment_weeks", "assessment_weeks * 1"):
+        assert not formula_states_shape(shape_of(ONE), formula, (), {"week": text}.get)
+
+
+def test_only_a_unary_floor_counts():
+    for args in ("", f"{PERIOD_EXCESS}, 1", f"value={PERIOD_EXCESS}"):
+        assert not stated(ONE, f"floor({args}) * 0.35 / assessment_weeks")
+
+
+def test_the_comparison_inside_the_floor_uses_the_same_period():
+    excess = "if income <= weeks * 160: 0 else: income - 160 * weeks"
+    assert stated(ONE, f"floor({excess}) * 0.35 / weeks")
+    assert stated(ONE, f"floor(({excess}) / 1) * 0.35 / weeks")
+    for wrong in (
+        excess.replace("weeks *", "payment_weeks *"),
+        excess.replace("* weeks", "* payment_weeks"),
+        excess.replace("income <=", "farm_income <="),
+        excess.replace(": 0", ": 1"),
+    ):
+        assert not stated(ONE, f"floor({wrong}) * 0.35 / weeks")
+
+
 def test_a_sum_of_two_incomes_is_one_amount():
     cases = [
         ({"own_income": 60, "partner_income": 40}, 0),

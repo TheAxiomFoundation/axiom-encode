@@ -12,6 +12,7 @@ from axiom_encode import checks
 from axiom_encode.harness import evals
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.evals import EvalWorkspace
+from axiom_encode.prompts.encoder import get_encoder_prompt
 from tests.reviewed_row_fixtures import duty_rows
 
 
@@ -194,6 +195,36 @@ def test_complete_source_prompt_adds_branch_coverage_plan(tmp_path):
         < normalized.index("Branch coverage plan:")
         < normalized.index("A child-branch `source:` citation does not cover")
     )
+
+
+def test_nz_branch_citation_guidance_only_in_complete_nz_prompts(tmp_path):
+    unit = "nz/regulation/regulation/public/2018/0202/regulation/18"
+    for citation, complete, expected in (
+        (unit, True, 1),
+        (unit, False, 0),
+        ("us/regulation/7/273/10", True, 0),
+    ):
+        for prompt in (
+            get_encoder_prompt(
+                citation,
+                "a.yaml",
+                corpus_citation_path=citation,
+                require_complete_source_unit=complete,
+            ),
+            _prompt(
+                tmp_path,
+                complete=complete,
+                source_text="(1) The clerk must keep the map.",
+                corpus_citation_path=citation,
+            ),
+        ):
+            assert (
+                _normalized(prompt).count(
+                    "in a rule's `source:` or a deferral's `reason`, for example "
+                    f"`{unit}(1)(a)`"
+                )
+                == expected
+            )
 
 
 def test_default_prompt_has_no_branch_coverage_plan(tmp_path):

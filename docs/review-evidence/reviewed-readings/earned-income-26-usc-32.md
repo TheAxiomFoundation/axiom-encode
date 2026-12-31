@@ -182,7 +182,7 @@ In the two cases that fail (I) he is no member of the Armed Forces. In the cases
 
 A separated mother supplies her own number and needs no number for her husband under (E). She is married under section 7703(a). During all of the last 6 months of the year she and her husband have separate principal places of abode. She files no joint return, but a return of her own with her own number and without his. Her child, who is her qualifying child, lives with her all year, so that she meets (A)(i). Subsection (d)(2)(B) does not treat her as married.
 
-By its bare words (E)(ii) asks for the spouse’s number of every married individual. A module may ask for it on a joint return only. For a separated spouse that follows from subsection (d)(2)(B). For any other married person without a joint return it is the module’s own reading; there subsection (d)(1) refuses the credit anyway.
+Under (E), every eligible individual must include their own qualifying identification number. An individual who is treated as married under subsection (d)(2) must also include the spouse’s qualifying number, whether filing jointly or separately. Among those who are married under section 7703(a), only a spouse who satisfies all of (d)(2)(B) is treated as unmarried and needs only their own number. An individual who is treated as married and files separately without the spouse’s number fails (E)’s identification requirement and independently fails the joint-return requirement in (d)(1).
 
 ## `us/statute/26/32/l`
 
