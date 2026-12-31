@@ -4,6 +4,8 @@ The text is the stored one. The rules, facts and cases are made up for these tes
 """
 
 import json
+import re
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -116,6 +118,7 @@ def refused(
     found = [issue.split(f" For `{SENTENCE}`, show")[0] for issue in found]
     # The page has two more sentences with a condition, and no rule here is for them.
     assert found and all("When over $195" in issue for issue in found)
+    assert all("When $35 or less" in issue for issue in found)
     return any("When between $35.01" in issue for issue in found)
 
 
@@ -144,8 +147,21 @@ def test_the_entry_and_its_evidence():
     lower, upper, *_ = row["reviewer_must_verify"]
     assert "$35.01" in lower and "$35.00" in lower
     assert all(amount in upper for amount in ("$194.99", "$195.00", "$195.01"))
-    assert "| $195.01 | $195.01 | $160.01 |" in page
-    assert "| $260.00 | $20.00 + $200.00 | $185 |" in page
+
+
+def test_the_table_of_cases_follows_the_page():
+    table = (rr.ROOT / EVIDENCE).read_text("utf8").partition("**Cases, ")[2]
+    results = {}
+    for line in table.splitlines():
+        if line.startswith("| $"):
+            _, _, verified, result, *_ = line.split("|")
+            amounts = [Decimal(a) for a in re.findall(r"\$([\d.]+)", verified)]
+            results[sum(amounts)] = Decimal(result.strip(" $"))
+    low, high = Decimal("35.01"), Decimal("195")
+    assert results.keys() >= {low, high, low - Decimal("0.01"), high + Decimal("0.01")}
+    for verified, result in results.items():
+        above = verified - 35 if verified > high else 160
+        assert result == (0 if verified < low else above)
 
 
 def test_the_entry_belongs_to_one_text():
