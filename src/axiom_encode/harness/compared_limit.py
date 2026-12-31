@@ -14,7 +14,7 @@ deadline, and the rule that states it is a decision.
   result (``<``, ``<=``, ``>`` or ``>=``). No rule uses it in another way, and a rule
   that holds it has no arithmetic and no call.
 * **The text has the number of each version in one of two phrases** that say when
-  something happens: "within 10 days of" (or "after", "from", "following", "before"),
+  something happens: "within 10 days of" (or "after", "from", "following"),
   not directly behind "to", "of", "than" or "from", and "issued at least 10 days
   before" or "issued no later than 10 days after" (also "sent", "given", "mailed",
   "filed" and so on). "Provided at least 3 months after" can be a length of time, so
