@@ -8,8 +8,8 @@ the shorter name too.
 * **The helping verb "have".** "If circumstances change" has the fact
   ``circumstances_have_changed``. "Have" goes only before a form on "-ed" that the
   condition holds without a form of "be" before it. In front of "have", the name holds
-  every word that stands before the verb in the condition, but for articles and the
-  like. The next word of the name stands directly behind the verb, after an article
+  the words that stand before the verb in the condition, all of them and no other, but
+  for articles and the like. The next word of the name stands directly behind the verb, after an article
   at most. A name without a next word needs a condition that ends at the verb.
   "Been" and "were" stay: "the rent is paid by the client" is not
   ``client_has_been_paid``.
@@ -18,8 +18,8 @@ the shorter name too.
   "Accept ... statement", or it is "... statement is [considered] accepted". The name
   must hold at least one further word, "statement" and "questionable", in this order. The clause
   has one word at most before "statement", beside an article and a few words such as
-  "current" and "written". The further word is that word, or one of a few things that
-  the statement is about: ``resource_statement`` for "statement declaring that their
+  "current" and "written". The further word is one of these words, or one of a few
+  things that the statement is about: ``resource_statement`` for "statement declaring that their
   resources are ...".
 """
 
@@ -88,6 +88,13 @@ def _without_have(name: str, condition: str) -> str:
     subject = set(re.findall(r"[a-z]+", condition[: found.start()].lower())[1:])
     if not subject - _SMALL or any(
         not any(_same_word(word, other) for other in words) for word in subject - _SMALL
+    ):
+        return name
+    # And no further word: not ``landlord_circumstances_have_changed``.
+    if any(
+        not any(_same_word(word, other) for other in subject)
+        for word in words
+        if word not in _SMALL
     ):
         return name
     # A name that ends at the verb says nothing of the words behind it: "if they report

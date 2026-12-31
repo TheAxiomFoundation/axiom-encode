@@ -95,6 +95,14 @@ def test_a_negative_word_of_the_owner_does_not_turn_the_pair():
             RESTORED.format("household circumstances change"),
             "household_circumstances_abroad_have_changed",
         ),
+        *(
+            (RESTORED.format("living arrangements change"), name)
+            for name in (
+                "landlord_living_arrangements_have_changed",
+                "absent_parent_living_arrangements_have_changed",
+                "living_arrangements_abroad_have_changed",
+            )
+        ),
         # The condition names its own subject.
         (
             "The stepparent of a child may receive aid if rent is late.",
@@ -174,6 +182,10 @@ def test_another_fact_is_refused(law, name):
         ("if the clients of the state need aid", "clients_have_needed_aid", False),
         ("if state clients need aid", "clients_have_needed_aid", False),
         ("if clients need aid", "aid_have_needed_clients", False),
+        # And no other word.
+        ("if clients need aid", "state_clients_have_needed_aid", False),
+        ("if clients need aid", "clients_now_have_needed_aid", False),
+        ("if clients need aid", "the_clients_have_needed_aid", True),
         ("if clients need aid", "sons_have_needed_aid_clients", False),
         ("if they need aid", "clients_have_needed_aid", False),
         ("if it change", "it_have_changed", False),
