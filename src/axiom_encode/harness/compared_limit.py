@@ -65,7 +65,7 @@ _AT_LEAST = _ISSUED + r"(?:at\s+least|(?:no|not)\s+(?:less|fewer)\s+than)\s+$"
 _NO_LATER = _ISSUED + r"(?:no|not)\s+later\s+than\s+$"
 # What stands before the number and what stands behind it.
 _PHRASES = (
-    (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\s+(?:of|after|from|following|before)\s"),
+    (_BEFORE_WITHIN, rf"[\s-]+{_TIME}\s+(?:of|after|from|following)\s"),
     (_AT_LEAST, rf"[\s-]+{_TIME}\s+(?:before|prior\s+to)\s"),
     (_NO_LATER, rf"[\s-]+{_TIME}\s+(?:before|after|prior\s+to|from)\s"),
 )
@@ -76,7 +76,7 @@ _RULE = (
     r"times?|timeframes?)"
 )
 # Verbs of a sum. "Paid within 10 days" is a deadline where the text says "is paid" or
-# "must be paid", but not in "wages paid within 10 days".
+# "must be paid", but not in "wages paid", "costs that are paid" or "a cost if it is paid".
 _EARNED = r"(?:earned|incurred|lost|recovered|transferred|withheld)"
 _PAID = r"(?:paid|made|received|due|owed|spent)"
 _ANOTHER_READING = re.compile(
@@ -86,7 +86,8 @@ _ANOTHER_READING = re.compile(
     rf"|\b{_CHANGED}[a-z]*\s+(?:\w+\s+){{0,6}}by\b|\b(?:equal|averag|includ)[a-z]*\b"
     r"|\b(?:sum|total|value|cover|based\s+on|comput[a-z]*|calculat[a-z]*)\b"
     rf"|\b{_EARNED}\b[^.;]{{0,80}}\bwithin\b"
-    rf"|(?<!\bis\s)(?<!\bare\s)(?<!\bbe\s)\b{_PAID}\b[^.;]{{0,80}}\bwithin\b"
+    rf"|(?<!\bis\s)(?<!\bbe\s)\b{_PAID}\b[^.;]{{0,80}}\bwithin\b"
+    rf"|\b(?:that|which|if\s+it)\s+(?:is|be)\s+{_PAID}\b[^.;]{{0,80}}\bwithin\b"
     rf"|\b{_PAID}\b[^.;]{{0,80}}\bwithin\b[^.;]{{0,40}}\bbefore\b"
     # A quotation, or a wording that is replaced or no longer in force.
     r"|[\"“”‘]|``|(?:^|\s)'(?=\w)|\bsubstitut[a-z]*\b"

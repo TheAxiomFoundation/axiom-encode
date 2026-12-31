@@ -85,7 +85,6 @@ def _is_found(*args, **kwargs):
         ("Replace the card within twenty-one days following the report.", "21"),
         ("Replace the card within 7.5 hours of the report.", "7.50"),
         ("Replace the card within 1,000 working days of the report.", "1000"),
-        ("Notice of a decrease is sent within 10 days before the change.", "10"),
         ("PM 18-04-10. Increase it within 10 days of the report.", "10"),
         ("Increase within 10 days of the report. It is due within 10 days.", "10"),
         ("If aid decreases, notice is issued at least 10 days before it.", "10"),
@@ -96,7 +95,6 @@ def _is_found(*args, **kwargs):
         ("A decreased bill is mailed not later than 10 days from today.", "10"),
         ("A decreased bill is mailed no later than 10 days prior to it.", "10"),
         ("The increased aid must be paid within 10 days of the report.", "10"),
-        ("The increased bills are paid within 10 days of the report.", "10"),
         ("A decrease is known if provided at least 10 days before it.", "10"),
         ("A decrease is known if filed at least 10 days before it.", "10"),
         ("A decrease is known if received at least 10 days before it.", "10"),
@@ -142,7 +140,7 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "Reduce it by the sum that can be repaid within 10 years; increase it.",
         "Reduce it by the sum that can be repaid within 10 years of it; increase it.",
         "The sum is reduced by the bills that are paid within 10 years after it.",
-        "The allotment is increased by the aid lost within 10 months before it.",
+        "The allotment is increased by the aid lost within 10 months after it.",
         "The phrase “within 10 days of the report” replaces the old one.",
         "The phrase ‘within 10 days of the report’ replaces the old one.",
         "The phrase 'within 10 days of the report' replaces the old one.",
@@ -177,9 +175,9 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "Increased hours are up to 20/10; report within 10 days of the change.",
         "The aid increases 1/2 if it is reported within 10 days of the change.",
         "The aid increases tenfold if it is reported within 10 days of the change.",
-        "This act supersedes the increase that is due within 10 days of the change.",
-        "The increased aid is the wages earned within 10 months before the injury.",
-        "The increase is the taxes actually paid within 10 months before the claim.",
+        "This act supersedes the increase that is reported within 10 days of the change.",
+        "The increased aid is the wages earned within 10 months after the injury.",
+        "The increase is the taxes actually paid within 10 months after the claim.",
         "The words ``within 10 days of the increase'' leave the act.",
         "Substitute a new card within 10 days of the report.",
         "This extends the deadline to report an increase within 10 days of it.",
@@ -189,9 +187,9 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "Under prior policy an increase was reported within 10 days of it.",
         "Under former provisions an increase was reported within 10 days of it.",
         "Under the previous timeframe an increase was due within 10 days of it.",
-        "The increase equals the aid lost within 10 months before the request.",
-        "Replace it with the average of the pay received within 10 days before it.",
-        "Increase it to include bills that are due within 10 months before it.",
+        "The increase equals the aid lost within 10 months after the request.",
+        "Replace it with the average of the pay received within 10 days after it.",
+        "Increase it to include bills that are due within 10 months after it.",
         "Increase it within 10 days of the report, by the tenth day.",
         "Formerly it was replaced if asked within 10 days of the report.",
         "Previously it was replaced if asked within 10 days of the report.",
@@ -209,6 +207,10 @@ def test_a_deadline_of_a_decision_changes_no_amount(text, value):
         "Increase it within 10 days of the report. The fee is 10.00 then.",
         "Increase it within 10 days of the report and within 10 miles of it.",
         "Increase the period. The notice lasts at least 10 days.",
+        # A time before an event measures what came before it.
+        "The increase counts services furnished within 10 months before the claim.",
+        "Notice of a decrease is sent within 10 days before the change.",
+        "Notice of a decrease is sent within 10 days before or after the change.",
         # A length of time that a person gets.
         "If pay increases, child care is provided at least 10 months after it.",
         "If pay increases, aid is provided not less than 10 months from that date.",
@@ -244,19 +246,39 @@ def test_a_time_that_measures_a_sum_stays_refused(verb):
     assert _is_found(
         f"The increase is money {verb} to the worker within 10 days of it."
     )
-    text = f"The increase is money that was {verb} by them within 10 months before it."
+    text = f"The increase is money that was {verb} by them within 10 months after it."
     assert _is_found(text)
 
 
 @pytest.mark.parametrize("verb", ["paid", "made", "received", "due", "owed", "spent"])
-@pytest.mark.parametrize("state", ["is", "are", "be"])
+@pytest.mark.parametrize("state", ["is", "be"])
 def test_a_verb_of_a_sum_after_a_present_form_is_a_deadline(state, verb):
     text = (
         f"The increased aid can, or must, {state} {verb} within 10 days of the report."
     )
     assert not _is_found(text)
-    assert _is_found(text.replace("of the report", "or so before the report"))
+    assert _is_found(text.replace("of the report", "of a day before the report"))
     assert _is_found(text.replace("of the report", "before the report"))
+
+
+@pytest.mark.parametrize("verb", ["paid", "made", "received", "due", "owed", "spent"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        "that is",
+        "which is",
+        "if it is",
+        "that be",
+        "that are",
+        "which are",
+        "if they are",
+    ],
+)
+def test_a_cost_that_is_paid_within_a_time_stays_refused(words, verb):
+    assert _is_found(
+        f"The deduction is increased for each cost {words} {verb} within 10 months "
+        "of the report."
+    )
 
 
 @pytest.mark.parametrize(
