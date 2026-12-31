@@ -19,7 +19,8 @@ chapter``. This module names such numbers. It reads only units under
 
 Between the first word and ``of this chapter`` or ``of this regulation`` a reference holds
 only labels: numbers of regulations with a point and two digits, capital letters,
-paragraph marks in brackets, and the words and signs that join them. So no value can
+paragraph marks in brackets, the word ``Schedule``, and the words and signs that join
+them. So no value can
 stand inside. A reference without its last words is not read.
 """
 
@@ -43,7 +44,8 @@ _Span = tuple[int, int]
 _Found = tuple[str, _Span, _Span]
 
 _PREFIX = "us-md/regulation/"
-_MARKS = r"(?:\((?:[0-9][0-9]?|[a-z][a-z]?|[ivxl]+)\))"
+# One mark matches one branch only. Two readings of ``(i)`` would double the time.
+_MARKS = r"(?:\((?:[0-9][0-9]?|[a-z][a-z]?|[ivxl]{3,})\))"
 _PARAGRAPH = rf"[A-Z](?:-[0-9])?{_MARKS}*"
 _REGULATION = rf"\.[0-9]{{2}}(?:{_PARAGRAPH})?"
 _JOIN = r"(?:,\s(?:and\s|or\s)?|\s(?:and|or|through|to)\s|[—–-])"
