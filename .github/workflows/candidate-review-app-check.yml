@@ -1,0 +1,83 @@
+name: Candidate review App check
+
+# Proves what the axiom-candidate-review GitHub App can and cannot do
+# (docs/automatic-promotion-signing.md, "The review status App"). Green means:
+# - GitHub lists exactly two permissions (commit statuses write, metadata read)
+#   and exactly one repository (rulespec-us);
+# - GitHub refuses (403) the App a new branch, a file, an issue, a pull request,
+#   a check run and a status on axiom-encode. Each request is also invalid by
+#   itself, so it changes nothing even if GitHub accepted the App for it;
+# - the App wrote the test status axiom/app-check on the given closed candidate.
+#   GitHub cannot delete a status, so it is written last. It has no meaning for
+#   any check or for the signing lane.
+# The summary names the numeric bot id that an enrolment needs. Only an enrolled
+# signing owner may start it. The "settings" job first checks that the key is
+# kept to the environment and to main.
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Number of an old, CLOSED rulespec-us candidate; gets one public test status
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-review-app-check
+  cancel-in-progress: false
+
+jobs:
+  settings:
+    name: The key is kept to main (no key)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # actions: read shows the environment's rules.
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::dispatch this workflow on main"
+            exit 1
+          fi
+
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # This job selects no environment, so it sees the key only when the key is
+      # saved as a repository or organization secret. The expression gives true
+      # or false, never the value.
+      - name: Refuse a key outside the environment
+        env:
+          KEY_OUTSIDE_ENVIRONMENT: ${{ secrets.AXIOM_CANDIDATE_REVIEW_APP_KEY != '' }}
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
+        run: exec /usr/bin/python3 -I -S scripts/candidate_review_app.py settings
+
+  check:
+    name: Prove the App's limits
+    needs: settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Holds the App's key and client ID; its branch rule allows only main.
+    environment: candidate-review-status
+    steps:
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # The only step with the key. "exec": the program itself gets the cancel
+      # signal and revokes its tokens.
+      - name: Check the App
+        env:
+          AXIOM_CANDIDATE_REVIEW_APP_KEY: ${{ secrets.AXIOM_CANDIDATE_REVIEW_APP_KEY }}
+          AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID: ${{ vars.AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID }}
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+        run: exec /usr/bin/python3 -I -S scripts/candidate_review_app.py check
