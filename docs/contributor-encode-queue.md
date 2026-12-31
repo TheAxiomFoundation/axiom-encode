@@ -93,7 +93,14 @@ your runtime.
 1. Install `uv`, Rust (`cargo`) and the Go version that `go.mod` names. Clone
    `axiom-encode` (main) and run `uv sync --python 3.13 --extra dev`.
 2. Check out `rulespec-us` (main), and `axiom-corpus` and `axiom-rules-engine`
-   at the owner's commits; `cargo build --release --locked` the engine.
+   at the owner's commits. Build and bind the engine: in the `axiom-encode`
+   checkout, in a shell that has `cargo`, and again after each change of
+   `engine_ref`, run
+   `uv run axiom-encode engine-bind --axiom-rules-engine-path <engine_path> --pin <engine_ref>`.
+   `cargo build` alone is not enough: it writes no receipt, and an encode
+   without one stops before the model call. No part of `engine_path` may be a
+   symlink. Preflight refuses such an engine. Keep this checkout for the
+   encodes: the program engine of step 4 needs its own when its pin differs.
 3. Log in with subscriptions only: `codex login` (ChatGPT) and `claude`.
 4. Prepare the runtime in a new folder `<prep>`, without sudo:
    - `VERSION` = the version on main; `COMMIT` =
@@ -167,13 +174,41 @@ your runtime.
    You need write access to `axiom-encode` (queue branch `central-queue-state`)
    and `rulespec-us`.
 
+### Corpus files
+
+An encode opens the whole corpus release that `rulespec-us` pins: every
+provisions file of every jurisdiction, not only the scopes of your units. It
+stops before the model call when one is missing and cannot be placed. Git holds
+only part of these files. `contributor preflight` places the missing ones in
+`corpus_path`, from the local cache (`~/.axiom/corpus-cache`), from git, or
+from R2 when you have a read credential file (never from `R2_*` variables), and
+refuses the start when a file has no source. It warns when a file differs from
+the release: a unit that reads such a file stops. It places files only when
+nothing else refuses the machine. The encode itself sees neither the cache nor
+the credentials, so run preflight, or this command, after you fill the cache:
+
+```text
+uv run axiom-encode corpus-fetch --corpus-path ~/axiom-kit/axiom-corpus \
+  --rulespec-root ~/axiom-kit/rulespec-us --verify
+```
+
+It must exit 0 and report `0 skipped, 0 modified, 0 failed`. Preflight compares
+present files by size only; `--verify` hashes them. No part of `corpus_path`
+or `rulespec_path` may be a symlink, and the corpus checkout must be at
+`corpus_ref`, the commit that `rulespec-us` pins. The release object
+(`releases/<release>/<content_sha256>.json` in the corpus checkout) is not in
+git either. Without R2 credentials, ask the queue owner for both: a bundle of
+the missing files that you unpack into the cache is enough, because each file
+is checked against the pinned release. You do not need the `sources` files.
+More: [Corpus bytes outside git](corpus-bytes-outside-git.md).
+
 ## Run
 
 ```text
 export AXIOM_ENCODE_CONTRIBUTOR_CONFIG=~/.config/axiom-encode/contributor.toml
 git -C <axiom-encode> pull
 git -C ~/axiom-kit/rulespec-us fetch origin main && git -C ~/axiom-kit/rulespec-us checkout --detach origin/main
-uv run axiom-encode contributor preflight     # checks only
+uv run axiom-encode contributor preflight     # checks; places missing corpus files
 uv run axiom-encode contributor run --dry-run # one batch, no model call, no queue write
 uv run axiom-encode contributor run           # the one command
 ```
@@ -186,7 +221,9 @@ version, or that does not contain the floor commit; your checkout is not the sig
 `origin/main`; an API key or provider variable is set (names are listed;
 `--allow-env-names` starts anyway and still removes them for the runner); the
 `gh` login is not `person`; the Codex login file is missing; another encode or
-signing supervisor runs; the disk is nearly full; the lid is closed or the
+signing supervisor runs; the rules engine is not at the pinned commit or
+its binary has no receipt for it (setup, step 2); the pinned corpus release cannot be opened
+([Corpus files](#corpus-files)); the disk is nearly full; the lid is closed or the
 battery is low. Then each batch (one unit per worker) is claimed, screened
 (open PR or module on main: not encoded), run with `scripts/local_encode_runner/`
 and reported. Results go to `results_root`; a summary prints at the end.
