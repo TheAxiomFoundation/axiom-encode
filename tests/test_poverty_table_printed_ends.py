@@ -337,7 +337,9 @@ def test_a_table_that_prints_a_later_end_than_the_text(text_ends):
 
 
 def test_a_page_with_its_newest_row_first(text_ends):
-    _, _, accepts = text_ends
+    _, kwargs, accepts = text_ends
+    cases = kwargs["asserted_by_rule"][LOOKUP]
+    kwargs["asserted_by_rule"] = {LOOKUP: [dict(c, period="2026-03") for c in cases]}
     first = f" A 1/1/25 - 12/31/25 {AMOUNTS}"
     newest = SECOND_ROW.replace("12/31/26", "")
     assert first in OPEN_PAGE and newest in OPEN_PAGE

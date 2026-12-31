@@ -2735,7 +2735,7 @@ that a row prints. For a row marked `1/1/25 - 12/31/25`:
 If the corpus row states the first and the last day of the whole text (see
 [Last day of the text](#last-day-of-the-text)), a table row that prints no end runs
 to the day before the next row, and the newest one to that last day. The largest
-size and the rate may end on that last day too.
+size and the rate may end on that last day too, if no row prints a later one.
 
 Refused: any other end, any other end on the largest size or the rate, and, without
 those two days, an end for a row that prints none. If the rules state an end, the check also refuses a table

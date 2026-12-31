@@ -149,7 +149,7 @@ def test_an_older_version_that_the_page_prints_again():
     assert _found(_module([before, YEAR])) == []
     assert _found(_module([before])) == []
     # It may have run for one day only.
-    assert _found(_module([("2025-10-01", "2025-10-01"), YEAR])) == []
+    assert _found(_module([("2025-10-01", "2025-10-01")])) == []
     # An open older version answers again when the new one ends.
     assert _found(_module([("2025-10-01", None), YEAR])) == [NONE]
     # A last day on the first day of the text is a day of the text.
