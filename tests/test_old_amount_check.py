@@ -56,6 +56,10 @@ NEW = _rule("sua", "586")
         ([NEW, _rule("paid", "max(0,563)")], [OLD]),
         ([NEW, _rule("paid", "min(563,sua)")], [OLD]),
         ([NEW, _rule("paid", "sua # was 563")], []),
+        ([NEW, _rule("paid", "if code == '#7': 563 else: 0")], [OLD]),
+        ([NEW, _rule("paid", 'if code == "#7": 563 else: 0')], [OLD]),
+        ([NEW, _rule("paid", "if code == '563': sua else: 0")], []),
+        ([NEW, _rule("paid", 'if code == "563": sua else: 0')], []),
         ([NEW, _rule("paid", 563)], [OLD]),
         ([NEW, _rule("paid", None, values={"1": 563})], [OLD]),
         ([NEW, _rule("paid", None, values=[{"amount": "563"}])], [OLD]),
@@ -88,8 +92,8 @@ def test_an_old_amount_with_a_comma_and_no_cents():
 
 
 def test_an_amount_that_the_unit_prints_at_another_place_may_be_stated():
-    text = TEXT + " The fee is $563."
-    assert _checks([NEW, _rule("fee", "563")], text) == []
+    text = TEXT + " The LUA amount increased from $500 to $563."
+    assert _checks([NEW, _rule("lua", "563")], text) == []
     assert _checks([NEW], text) == [UNNAMED]
 
 

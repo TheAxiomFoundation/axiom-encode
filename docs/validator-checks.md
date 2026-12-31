@@ -442,11 +442,11 @@ Numeric recall does not ask for $A in this sentence
 It asks for $B. When recall asks for the number of $A at another place of the unit, this
 check says nothing about it. A number beside `*` or `/` is a factor and is not read.
 
-The form is closed. The name of the amount comes from a short list (utility, shelter and
-minimum benefit amounts), $B is higher, and the sentence ends behind $B. A range ("from $A
-to $B a month"), a decrease and an increase by an amount are not this form. The unit must
-print no date and none of a list of words that say that an older amount is still in use
-(`before`, `until`, `claims`). The list only refuses, and it is not complete.
+The form is closed. The whole unit must consist of such sentences and of three known
+sentences about who gets a utility allowance. The name of the amount comes from a short
+list (utility, shelter and minimum benefit amounts), and $B is higher. Any other text in
+the unit, for example a date, a heading or a sentence about some households, keeps the
+demand for both amounts, and this check says nothing.
 
 ## A percentage as an amount of money
 

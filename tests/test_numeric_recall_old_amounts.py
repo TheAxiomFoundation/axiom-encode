@@ -44,56 +44,58 @@ def test_the_rule_is_registered():
 
 
 S = "The SUA amount increased from $63 to $86."
+HAS_COSTS = (
+    "A household that has heating and cooling costs separate from their rent or "
+    "mortgage is eligible for the SUA."
+)
+TWO_UTILITIES = (
+    "A household that does not qualify for the SUA but incurs expenses for at least two "
+    "separate utilities other than heating and cooling, is eligible for the LUA."
+)
+TELEPHONE = (
+    "A household that is not eligible for the SUA or LUA, but incurs a telephone "
+    "expense, or an expense for an equivalent form of communication, is eligible for "
+    "the TUA."
+)
+WITHOUT = "for households without an elderly or disabled member"
 
 
 @pytest.mark.parametrize(
     ("source", "kept"),
     [
         (S, [86]),
+        (f"\n {S} \n", [86]),
         (
-            "The SUA amount increased from $563 to $586 (Attachment I). It is one.",
+            f"The SUA amount increased from $563 to $586 (Attachment I). {HAS_COSTS}",
             [586],
         ),
-        ("The LUA amount increased from $563 to $586 (ATTACHMENT II).", [586]),
-        ("The TUA amount will increase from $19 to $21 (Attachment X)", [21]),
+        (f"{HAS_COSTS}\n\nThe SUA amount increased from $563 to $586.", [586]),
+        ("The LUA amount increased from $563 to $586 (ATTACHMENT IV).", [586]),
+        (f"The LUA amount increased from $563 to $586. {TWO_UTILITIES}", [586]),
+        (f"The TUA amount will increase from $19 to $21. {TELEPHONE}", [21]),
         ("The minimum benefit allotment amount increased from $13 to $15.", [15]),
         (
             "The maximum shelter deduction will increase from $1,512.50 to $1,644.",
             [1644],
         ),
-        ("The maximum excess shelter deduction increased from $80 to $98", [98]),
+        ("The maximum excess shelter deduction increased from $80 to $98.", [98]),
+        (f"The maximum shelter deduction {WITHOUT} increased from $80 to $98.", [98]),
+        (f"The maximum shelter deduction ({WITHOUT}) increased from $80 to $98.", [98]),
         (
-            "The maximum shelter deduction for households without an elderly or "
-            "disabled member increased from $80 to $98. (Attachment I)",
-            [98],
+            "The homeless shelter deduction increased from $80.30 to $98.99. (Attachment I)",
+            [98.99],
         ),
-        (
-            "The maximum shelter deduction (for households without an elderly or "
-            "disabled member) will increase from $80 to $98.",
-            [98],
-        ),
-        ("The homeless shelter deduction increased from $80.30 to $98.99.", [98.99]),
         ("The homeless shelter allowance increased from $80.30 to $98.99.", [98.99]),
         (
-            "The Standard Utility Allowance (SUA) of $66.00 will increase to $70.00.",
-            [70],
+            "The Standard Utility Allowance (SUA) of $66.00 will increase to $70.00.\n\n"
+            "The Limited Utility Allowance (LUA) of $16 will increase to $17.00.\n\n"
+            "The Telephone Utility Allowance (TUA) will increase from $6 to $7.",
+            [7, 17, 70],
         ),
-        (
-            "The Limited Utility Allowance (LUA) of $66.00 will increase to $70.00.",
-            [70],
-        ),
-        ("The Telephone Utility Allowance (TUA) will increase from $6 to $7.", [7]),
-        ("• " + S, [86]),
-        ("New amounts\n" + S, [86]),
-        ("(New) " + S, [86]),
-        ("It is new. " + S, [86]),
-        # Words that only look like a sign that the old amount stays in use.
-        (S + " The limit remains at $900. Homes of older members ask.", [86, 900]),
-        (S + " It may change no earlier than October 1, 2031.", [86]),
-        ("FFY 2031 amounts\n" + S + " FFY 2031 limits follow.", [86]),
-        ("The threshold is new. " + S, [86]),
-        # The same old amount at another place keeps its demand.
-        (S + " The fee is $63.", [63, 86]),
+        # The old amount of one sentence is the new amount of another one.
+        (S + " The LUA amount increased from $51 to $63.", [63, 86]),
+        # Only the pair that goes up is read.
+        (S + " The LUA amount increased from $51 to $42.", [42, 51, 86]),
     ],
 )
 def test_the_old_amount_of_an_increase_leaves_recall(source, kept):
@@ -121,6 +123,8 @@ def test_the_old_amount_of_an_increase_leaves_recall(source, kept):
         ("The Standard Utility Allowance (SUA) of $86 will increase to $63.", [63, 86]),
         # Another verb, or a word between the name and the verb.
         ("The SUA amount may increase from $63 to $86.", [63, 86]),
+        ("The SUA amount increases from $63 to $86.", [63, 86]),
+        ("The SUA amount of $63 increased to $86.", [63, 86]),
         ("The SUA amount has not increased from $63 to $86.", [63, 86]),
         ("The SUA amount for some homes increased from $63 to $86.", [63, 86]),
         # Another name: facts of a case, one group, a longer sentence.
@@ -128,23 +132,17 @@ def test_the_old_amount_of_an_increase_leaves_recall(source, kept):
         ("The standard rent amount increased from $63 to $86.", [63, 86]),
         ("The minimum benefit for elderly homes increased from $63 to $86.", [63, 86]),
         ("The home told that the SUA amount increased from $63 to $86.", [63, 86]),
-        ("The bill failed and the SUA amount increased from $63 to $86.", [63, 86]),
         ("If The SUA amount increased from $63 to $86.", [63, 86]),
-        ("See:The SUA amount increased from $63 to $86.", [63, 86]),
+        ("New:The SUA amount increased from $63 to $86.", [63, 86]),
         # More is said about the amounts.
+        ("The SUA amount increased from $63 to $86", [63, 86]),
         ("The SUA amount increased from $63 to $86 a month.", [63, 86]),
-        (
-            "The SUA amount increased from $63 to $86 for a home (Attachment I).",
-            [63, 86],
-        ),
         (
             "The SUA amount increased from $63 to $86 (Attachment I) for a home.",
             [63, 86],
         ),
-        (
-            "The SUA amount increased from $63 to $86 (Attachment I) and to $90.",
-            [63, 86, 90],
-        ),
+        ("The SUA amount increased from $63 to $86 (Attachment I)", [63, 86]),
+        ("The SUA amount increased from $63 to $86 (Attachment).", [63, 86]),
         ("The SUA amount increased from $63 to $86 (see the table).", [63, 86]),
         ("The SUA amount increased from $63 a month to $86.", [63, 86]),
         ("The SUA amount increased from $63 to $86, then to $90.", [63, 86, 90]),
@@ -153,6 +151,8 @@ def test_the_old_amount_of_an_increase_leaves_recall(source, kept):
         ("The SUA amount increased from $63 to $86.5 it is.", [63, 86.5]),
         ("The SUA amount increased from $63.5 to $86.5.", [63.5, 86.5]),
         ("The SUA amount increased from $63 to $86 million.", [63, 86000000]),
+        ("The SUA amount increased from $63 to $86.(b)", [63, 86]),
+        (HAS_COSTS.replace(".", " of $5."), [5]),
     ],
 )
 def test_a_look_alike_keeps_both_amounts(source, kept):
@@ -160,89 +160,36 @@ def test_a_look_alike_keeps_both_amounts(source, kept):
 
 
 @pytest.mark.parametrize(
-    "sentence",
+    "text",
     [
-        "Homes that applied before noon get less.",
-        "The prior amount is paid.",
-        "The previous figure is paid.",
-        "Use the former amount.",
-        "The old standard is paid.",
-        "Some homes get the lower one.",
-        "The existing amount is paid.",
-        "The earlier amount is paid.",
-        "Ongoing homes get less.",
-        "The first amount is still paid.",
-        "Pay the first amount until noon.",
-        "Pay the first amount through noon.",
-        "This is only for some homes.",
-        "They are for homes and farms, in that order.",
-        "They are for homes and farms, respectively.",
-        "It is paid no longer.",
-        "Some homes keep less.",
-        "The first amount is kept for some homes.",
-        "The first amount stays.",
-        "The first amounts remain.",
-        "Some homes continue with less.",
-        "Use the first amount for an overissuance.",
-        "Use the first amount for an overpayment.",
-        "Use the first amount for claims.",
-        "The change is not retroactive.",
-        "Restored benefits use the first amount.",
-        "The first took effect at noon.",
-        "It will take effect at noon.",
-        "It takes effect at noon.",
-        "It is for homes that ask on or after a day.",
-        "Certified homes get less.",
-        "It starts at the recertification.",
-        "It is paid unless the home moves.",
-        "It is for new households.",
-        "It is for new applicants.",
-        "It is for new cases.",
-        "The current amount is paid.",
-        "The current utility allowance is paid.",
-        "The current shelter deduction is paid.",
-        "The current allotment is paid.",
-        "The current standard is paid.",
-        "The current limit is used.",
-        "The current benefit is paid.",
-        "The current figure is paid.",
-        "Current households get less.",
-        "Current cases get less.",
-        "The increase is temporary.",
-        "The first is in effect at noon.",
-        "The increase ended at noon.",
-        "See the example.",
-        "For instance, a home asks.",
-        "A home asks, e.g. at noon.",
-        "Scenario one.",
-        "A sample home asks.",
-        "See the illustration.",
-        "Question one.",
-        "Suppose that a home asks.",
-        "Assume that a home asks.",
-        "It was so in May.",
-        "It was so on January 1, 2030.",
-        "It was so on February 1, 2030.",
-        "It was so on March 1, 2030.",
-        "It was so on April 1, 2030.",
-        "It was so on June 1, 2030.",
-        "It was so on July 1, 2030.",
-        "It was so on August 1, 2030.",
-        "It was so on September 30, 2030.",
-        "It was so on October 1,2030.",
-        "It was so on November 1, 2030.",
-        "It was so on December 1, 2030.",
-        "It was so on 10/1/2030.",
-        "See FFY 2030 and FFY 2031.",
-        "See FY 2030 and FY 2031.",
-        "See fiscal year 2030 and Fiscal Year 2031.",
+        "Households certified before the change get the prior amount.",
+        "Apply the new amount at the next redetermination.",
+        "Active cases are not affected.",
+        "Use last year's amount for past months.",
+        "The increase was not approved.",
+        "The first amount applied from Oct. 1, 2024 to Sept. 30, 2025.",
+        "EFFECTIVE OCTOBER 1, 2024 AND OCTOBER 1, 2025.",
+        "See the tables for Federal Fiscal Years 2025 and 2026.",
+        "EFFECTIVE DATE: 10-1-24 AND 10-1-25.",
+        "Effective dates: 2024-10-01 and 2025-10-01.",
+        "For example, a household asks.",
+        "FFY 2026 Standard Utility Allowance (SUA)",
+        "It is new.",
+        "and",
+        "•",
+        HAS_COSTS.replace("household", "certified household"),
+        HAS_COSTS.replace("is eligible", "was eligible"),
+        TWO_UTILITIES.replace("two", "three"),
+        TELEPHONE.replace("the TUA.", "the TUA until May."),
     ],
 )
-def test_a_sign_that_the_old_amount_is_used_keeps_both_amounts(sentence):
-    """The sign may stand in front of the increase or behind it."""
+def test_any_other_text_of_the_unit_keeps_both_amounts(text):
+    """The text may stand in front of the increase, behind it or between two of them."""
 
-    for source in (f"{S} {sentence}", f"{sentence} {S}"):
+    other = "The LUA amount increased from $51 to $72."
+    for source in (f"{S} {text}", f"{text} {S}", f"{S}\n\n{text}\n\n{other}"):
         assert {63, 86} <= set(_demanded(source))
+        assert not list(forms.old_amount_spans(source, corpus_citation_path=UNIT))
 
 
 def test_an_amount_is_a_whole_printed_number():
@@ -265,10 +212,13 @@ def test_only_units_of_the_united_states():
         S + " ",
         "The Limited Utility Allowance (LUA) of $6 will increase to $7. ",
         "$1,",
+        " ",
+        HAS_COSTS + "\n",
     ],
 )
 def test_a_long_text_is_read_in_time(part):
     text = part * (400_000 // len(part))
     start = time.perf_counter()
-    list(forms.old_amount_spans(text, corpus_citation_path=UNIT))
+    for source in (text, text + "x"):
+        list(forms.old_amount_spans(source, corpus_citation_path=UNIT))
     assert time.perf_counter() - start < 3

@@ -49,7 +49,8 @@ _FORMULA_NUMBER = re.compile(
 
 #: In a longer formula a comma parts two arguments.
 _WHOLE_AMOUNT = re.compile(r"\s*[0-9]+(?:,[0-9]+)+(?:\.[0-9]+)?\s*")
-_COMMENT = re.compile(r"#.*")
+#: A quoted text is not an amount. A ``#`` inside it does not open a comment.
+_NOT_FORMULA = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|#.*")
 
 
 def _numbers(node: Any) -> Iterator[float]:
@@ -60,7 +61,7 @@ def _numbers(node: Any) -> Iterator[float]:
     elif isinstance(node, str):
         if _WHOLE_AMOUNT.fullmatch(node):
             node = node.replace(",", "")
-        for match in _FORMULA_NUMBER.finditer(_COMMENT.sub("", node)):
+        for match in _FORMULA_NUMBER.finditer(_NOT_FORMULA.sub(" ", node)):
             yield float(match[0].replace("_", ""))
     elif isinstance(node, dict):
         for value in node.values():
