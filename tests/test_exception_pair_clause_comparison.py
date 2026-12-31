@@ -1336,7 +1336,7 @@ def test_a_proof_can_quote_the_sentence_that_holds_the_clause(sentence):
 
 
 def test_the_sentence_form_needs_the_new_reading(monkeypatch):
-    monkeypatch.setattr(sc, "_sentence_holds_clause", lambda *_: False)
+    monkeypatch.setattr(sc, "_sentence_holds_clause", lambda *_, **_k: False)
     assert PAIR in _sentence_checks(f"{FIRST}; {PART}.")
 
 
@@ -1348,7 +1348,10 @@ def test_the_sentence_form_needs_the_new_reading(monkeypatch):
         f"For a disabled member staff confirm $35.01; {PART}.",
         f"Staff do not confirm outlays of a closed case; {PART}.",
         f"{FIRST}; {PART}; this is not done in a closed case.",
-        f"{FIRST}; {PART}; unless the case is closed, both apply.",
+        f"{FIRST}; {PART}; unless the case is closed, both agree.",
+        f"{FIRST}; {PART}; provided that the case is open.",
+        f"{FIRST}; {PART}; this applies to a new case.",
+        f"For new cases, {FIRST.lower()}; {PART}.",
     ],
 )
 def test_another_part_that_can_govern_the_clause_is_refused(sentence):
@@ -1361,11 +1364,32 @@ def test_a_rule_for_the_number_of_another_part_is_refused():
     assert PAIR in _sentence_checks(sentence, rule="{} >= 35.01")
 
 
-def test_the_words_of_another_part_do_not_state_the_limit():
+def test_a_number_that_stands_in_two_parts_is_refused():
+    """The rule can state the other part and leave the clause out."""
+
     first = "Staff confirm at least $195 for the flat amount"
     for sentence, refused in ((f"{first}; {PART}.", True), (first + ".", False)):
         checks = _sentence_checks(sentence, rule="{} >= full_limit", low=194.99)
         assert (PAIR in checks) is refused
+    assert PAIR in _sentence_checks(f"Staff keep outlays over $195; {PART}.")
+
+
+def test_a_quote_inside_the_clause_goes_before_the_sentence():
+    clause = (
+        "allow up to $150 for outlays of at least $40.01 when using the flat deduction."
+    )
+    short = "at least $40.01 when using the flat deduction."
+    sentence = f"Staff keep a copy of each bill; {clause}"
+    atom = _atom(NET_CITATION, short, "condition")
+    module = _net_module(target_excerpt=short).replace(NET_CLAUSE, clause)
+    assert module.count(atom) == 1
+    for more in ("", _atom(NET_CITATION, sentence, "condition")):
+        assert PAIR not in _checks(
+            module.replace(atom, atom + more),
+            NET_CASES,
+            citation=NET_CITATION,
+            source=NET_SOURCE.replace(NET_CLAUSE, sentence),
+        )
 
 
 @pytest.mark.parametrize(
@@ -1392,7 +1416,35 @@ def test_the_words_of_another_part_do_not_state_the_limit():
         ("When asked pay A; pay B when over $5.", "pay B when over $5.", False),
         ("Pay the elderly; pay B when over $5.", "pay B when over $5.", False),
         ("Do not pay A; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A subject to B; pay B when over $5.", "pay B when over $5.", False),
+        # Another word that can govern the clause.
+        ("Pay A; pay B when over $5; provided C.", "pay B when over $5;", False),
+        ("Pay A where C; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A; pay B when over $5; only C.", "pay B when over $5;", False),
+        ("Pay A until C; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A in the case of C; pay B over $5.", "pay B over $5.", False),
+        ("This applies to A; pay B when over $5.", "pay B when over $5.", False),
+        ("These apply to A; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay the following; pay B when over $5.", "pay B when over $5.", False),
+        ("For A, pay C; pay B when over $5.", "pay B when over $5.", False),
+        ("In A pay C; pay B when over $5.", "pay B when over $5.", False),
+        ("During A pay C; pay B when over $5.", "pay B when over $5.", False),
+        ("After A pay C; pay B when over $5.", "pay B when over $5.", False),
+        ("Before A pay C; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A; and for C pay D; pay B over $5.", "pay B over $5.", False),
+        ("Pay A; or for C pay D; pay B over $5.", "pay B over $5.", False),
+        ("Pay A; but for C pay D; pay B over $5.", "pay B over $5.", False),
+        ("Pay B over $5; for C pay D.", "Pay B over $5;", False),
+        ("Pay A for C; pay B when over $5.", "pay B when over $5.", True),
+        # A number of the clause in another part.
+        ("Pay A over $5; pay B when over $5.", "pay B when over $5.", False),
+        ("Pay A over $4; pay B when over $5.", "pay B when over $5.", True),
     ],
 )
 def test_which_sentence_holds_a_clause(sentence, clause, holds):
-    assert sc._sentence_holds_clause(sentence, clause) is holds
+    result = sc._sentence_holds_clause(
+        sentence,
+        clause,
+        extract_numeric_occurrences=extract_typed_numeric_inventory_occurrences_from_text,
+    )
+    assert result is holds

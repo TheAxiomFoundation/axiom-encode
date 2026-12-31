@@ -55013,12 +55013,37 @@ def _rule_owned_clause_excerpts(
     )
 
 
-def _sentence_holds_clause(sentence: str, clause: str) -> bool:
+def _numeric_values(
+    text: str, extract_numeric_occurrences: NumericOccurrenceExtractor
+) -> set[float]:
+    return {
+        round(float(value), 9)
+        for occurrence in extract_numeric_occurrences(text)
+        for value in (occurrence.value, *occurrence.alternative_values)
+    }
+
+
+# Narrowing only: words of a sentence part that can govern the next part too
+# ("provided that ...", "this applies only to ...", "For new cases, ...").
+_GOVERNING_PART = re.compile(
+    r"\b(?:provided|where|only|until|in\s+the\s+case\s+of|appl(?:y|ies)|following)\b"
+    r"|(?:^|;)\s*(?:(?:and|or|but)\s+)?(?:for|in|during|after|before)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _sentence_holds_clause(
+    sentence: str,
+    clause: str,
+    *,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> bool:
     """Whether ``sentence`` is one sentence with ``clause`` as a part of its own.
 
     "Verify at least $35.01; verify all expenses when over $195." Semicolons set
-    the parts apart. No other part states a condition, a status or a negative
-    effect: such words could govern the clause too.
+    the parts apart. No other part has a word of the lists for a condition, a
+    status or a negative effect, which could govern the clause too. No number
+    of the clause stands in another part: the rule could state that part.
     """
 
     if sentence == clause or sentence.count(clause) != 1:
@@ -55030,8 +55055,12 @@ def _sentence_holds_clause(sentence: str, clause: str) -> bool:
         and (not after or after.startswith("; ") or clause.endswith(";"))
         and not re.search(r"[.:!?](?=\s*\S)(?!\d)", others.strip())
         and not _source_exception_or_applicability_matches(others)
+        and not _GOVERNING_PART.search(f"{before};{after}")
         and not _STATUS_PREDICATE_CUE.search(others)
         and not _states_negative_effect(others)
+        and _numeric_values(clause, extract_numeric_occurrences).isdisjoint(
+            _numeric_values(others, extract_numeric_occurrences)
+        )
     )
 
 
@@ -55128,17 +55157,24 @@ def _clause_comparison_witness(
     formula = next(iter(formulas))
     if formula is None:
         return False
-    owned_excerpts = tuple(
-        clause if in_sentence else collapsed
+    collapsed_excerpts = tuple(
+        _collapse_text(excerpt)
         for excerpt in _rule_owned_clause_excerpts(
             rule, formula, corpus_citation_path=corpus_citation_path
         )
-        if (collapsed := _collapse_text(excerpt))
-        and (
-            (in_sentence := _sentence_holds_clause(collapsed, clause))
-            or (collapsed in clause and condition in collapsed)
-        )
     )
+    owned_excerpts = tuple(
+        excerpt
+        for excerpt in collapsed_excerpts
+        if excerpt and excerpt in clause and condition in excerpt
+    )
+    if not owned_excerpts and any(
+        _sentence_holds_clause(
+            excerpt, clause, extract_numeric_occurrences=extract_numeric_occurrences
+        )
+        for excerpt in collapsed_excerpts
+    ):
+        owned_excerpts = (clause,)
     if not owned_excerpts:
         return False
     # Every other value (non-Boolean) rule that cites the clause, or a part of
