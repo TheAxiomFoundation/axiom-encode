@@ -1940,6 +1940,13 @@ class R2ObjectSource:
             ) as exc:
                 failure = f"request for {key} failed: {exc!r}"
                 continue
+            except ValueError:
+                # http.client names the whole header in its message: the key id
+                # and the signature. Neither may reach a report.
+                raise SourceError(
+                    "the R2 credentials or endpoint cannot be sent (is a line "
+                    "break or another control character in one of them?)"
+                ) from None
             length = response.headers.get("Content-Length")
             if length is not None and (
                 not length.isdigit() or int(length) != artifact.byte_count

@@ -1,0 +1,1 @@
+The generalist reviewer no longer treats a formula that is only `true` or `false` as a hard-coded fact when the source states that result for every case that the rule covers, for example an unconditional prohibition. A fact that the source only assumes stays an input. A constant that hides a condition, an exception, a class of persons or a choice is a blocking defect.
