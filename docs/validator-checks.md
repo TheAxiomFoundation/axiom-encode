@@ -170,13 +170,15 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
 - Only an advisory check can be in `PEOPLE_ONLY_CHECKS`. The committed registry says
-  `"people_only": true` for each of them. There is one:
-  `complete-source-unit:structure/paragraph-after-reference`. Its list proves nothing, and
-  a reviewer that takes a wrong place for a defect fails the review.
-- Four checks are advisory:
+  `"people_only": true` for each of them. There are two:
+  `complete-source-unit:structure/paragraph-after-reference`, whose list proves nothing,
+  and `rulespec:input-description/look-again`. A reviewer that takes such a finding for a
+  defect fails the review.
+- Five checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
-  `complete-source-unit:structure/paragraph-after-reference` (issue #3216)
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
+  `rulespec:input-description/look-again`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -3169,6 +3171,80 @@ What the check can't tell, and a reader has to look at on the page:
 loses the mark, as it loses anything else that it leaves out of a rule. The rules
 engine reads over a rule's `metadata`. The review digest and `replacement-check` see a
 mark as they see other `metadata` of a rule.
+
+## Descriptions of facts
+
+Somebody who enters a fact doesn't see the page. The `description` of the fact's entry
+in the document-root `inputs` list tells them what counts, whose fact it is, and for
+which day or month where that matters:
+
+```yaml
+inputs:
+  - name: child_counts_for_heating_grant
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: >-
+      Whether this child counts for the household's heating grant in the month: under 16
+      on the first day of the month and living with the household.
+```
+
+A fact that a formula compares with a word can also have `choices`, so that nobody has
+to guess the words or what belongs under them. The encoder's instruction asks for them,
+and no check demands them:
+
+```yaml
+  - name: heating_cost_kind
+    entity: Household
+    dtype: String
+    period: Month
+    description: What the household pays for heating in the month.
+    choices:
+      - value: metered
+        label: A bill for the amount used, such as gas or power from the network.
+      - value: delivered
+        label: Fuel that is bought in advance, such as oil, wood or coal.
+```
+
+The rules engine reads neither key: they are for people and tools that read the file.
+
+Both prompts of the encoder ask for descriptions. `rulespec:input-description/missing`
+([`input_descriptions.py`](../src/axiom_encode/harness/input_descriptions.py)) refuses a
+draft with a fact that has no description or a blank one. That goes for the entries of
+the list and for each input that a rule of the file reads and the list leaves out. A
+fact that only an imported file reads is that file's fact and isn't asked for. A fact
+that a formula of this file reads is listed here too, also if an imported file lists it,
+so that a caller of this file sees it.
+
+What a formula reads stands in the compiled file, and the check takes it from there. So
+the label of a table (`indexed_by`) is asked for where a formula of the file reads it, as
+in `amount_table[household_size]`. Where every lookup uses another name, it is only a
+label, and `inputs` can leave it out. If the list has an entry for it all the same, that
+entry needs its words too. Without quotes, YAML reads the names `on`, `off`, `yes` and
+`no` as true or false. The check asks nothing about a listed fact with such a name.
+
+**When it counts:** where `encode` judges what it is about to hand over for a path at
+which the RuleSpec checkout has no file, from the first version of the encoder that holds
+the check. It looks at the draft, and with `--apply` once more at the final files: the
+plan that it reads is the one that is signed and written, and a plan that can't be read
+stops the run. A run that repairs an earlier candidate is held to the same, and its
+instruction says so. `validate`, a promotion and an evaluation suite don't run it.
+
+**A new encode of an existing file** gets the same findings as a report.
+
+The report is the advisory check `rulespec:input-description/look-again`. For new and existing files it also names
+
+- a description that only repeats the words of the name;
+- a listed fact that no rule of the file reads and that isn't the label of one of its
+  tables (`indexed_by`). If `inputs` is a list, `encode --apply` refuses such a fact as
+  `rulespec:unread-input`, unless another file of the checkout imports this one, directly
+  or through others, and reads the fact, and a case in its test file gives the fact a
+  value under that file's own name. If `inputs` is a mapping, the report is all.
+
+Reports stand in the log (a `WARNING` of `axiom_encode.harness.input_descriptions`) and
+in the result's `advisory_issues`. No model reviewer gets them.
+
+Whether a description fits the page and the formula is for a reader to say.
 
 ## Publish the registry
 
