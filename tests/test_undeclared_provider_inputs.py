@@ -11,9 +11,11 @@ import pytest
 
 from axiom_encode.harness import source_completeness as c
 from axiom_encode.harness.validator_pipeline import numeric_value_is_grounded
+from tests.pair_cases import pair_finding
 from tests.test_judgment_assertion_bridge import (
     EXTRACT_NUMERIC_OCCURRENCES,
     IMPORTED,
+    provider_input_reads,
     rule,
     rules_for,
 )
@@ -30,27 +32,40 @@ def reads(module, name=IMPORTED):
     return c._closed_provider_input_reads(module, name, undeclared_inputs=True)
 
 
-def pair_is_missing(module, changed="disabled"):
-    """The finding on two cases that change one fact and keep the imported result."""
+def pair_is_missing(module, *others, changed="disabled", own_rules=(), imports=()):
+    """The finding on two cases that change one fact and keep the imported result.
+
+    ``others`` are further imported modules, ``own_rules`` further rules of the
+    importing module, and ``imports`` further imports that could not be read.
+    """
 
     rules = rules_for(f"trigger and not {changed}")
-    content = json.dumps(module)
-    digest = c.hashlib.sha256(content.encode()).hexdigest()
     (atom,) = rules["trigger"]["metadata"]["proof"]["atoms"]
-    atom["import"]["hash"] = f"sha256:{digest}"
     target = atom["import"]["target"]
+    targets = [target, *(f"us:statutes/4/{n}#other" for n in range(len(others)))]
+    contents = [
+        item if isinstance(item, str) else json.dumps(item)
+        for item in (module, *others)
+    ]
+    digests = [c.hashlib.sha256(text.encode()).hexdigest() for text in contents]
+    atom["import"]["hash"] = f"sha256:{digests[0]}"
     bindings = [
         c.ResolvedImportedExport(
-            import_uri=target,
-            canonical_target=target,
-            export_name=IMPORTED,
+            import_uri=uri,
+            canonical_target=uri,
+            export_name=uri.rpartition("#")[2],
             resolved_path="/provider.yaml",
             jurisdiction_root=None,
             content_sha256=digest,
             content=content,
-            consumer_imports=(target,),
+            consumer_imports=tuple(targets),
         )
+        for uri, digest, content in zip(targets, digests, contents, strict=True)
     ]
+    importing = {
+        "imports": [*targets, *imports],
+        "rules": [*rules.values(), *own_rules],
+    }
     branches = c.recognize_source_structure(SOURCE, corpus_citation_path=CITATION)
     cases = [
         {
@@ -79,7 +94,9 @@ def pair_is_missing(module, changed="disabled"):
         formula_environment={},
         source_bound_constant_occurrences={},
         declared_input_names={"local_fact", changed},
-        imported_input_reads=c._resolved_imported_input_reads(rules, bindings),
+        imported_input_reads=c._resolved_imported_input_reads(
+            rules, bindings, module=importing
+        ),
     )
     return any(
         getattr(issue, "check", None) == c.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
@@ -111,6 +128,86 @@ def test_a_fact_that_a_later_version_reads_proves_nothing():
     assert pair_is_missing(provider(exported))
 
 
+@pytest.mark.parametrize("fields", [{}, {"inputs": [{"name": "provider_fact"}]}])
+def test_a_name_that_another_file_defines_is_no_input(fields):
+    """The engine reads the file and its imports with one list of names."""
+
+    module = provider(rule(IMPORTED, "provider_fact"), **fields)
+    feeding = rule("provider_fact", "not disabled")
+    assert not pair_is_missing(module, own_rules=[rule("other", "not disabled")])
+    assert not pair_is_missing(module, provider(rule("other", "not disabled")))
+    assert pair_is_missing(module, own_rules=[feeding])
+    assert pair_is_missing(module, provider(rule("other", "true"), feeding))
+    assert pair_is_missing(module, own_rules=[{**feeding, "name": " provider_fact "}])
+    assert pair_is_missing(
+        module, own_rules=[{"name": "provider_fact", "kind": "parameter"}]
+    )
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        {"others": [provider(rule("other", "x"), imports=["us:statutes/5/5#y"])]},
+        {"others": ["rules: [\n"]},
+        {"others": ["rules: 1"]},
+        {"others": ["- rules"]},
+        {"imports": ["us:statutes/5/5#y"]},
+        {"imports": [{"from": "us:statutes/5/5"}]},
+    ],
+)
+def test_names_that_are_not_all_known(others):
+    module = provider(rule(IMPORTED, "provider_fact"))
+    further = others.get("others", ())
+    assert pair_is_missing(module, *further, imports=others.get("imports", ()))
+    # A list of inputs says it without the other files.
+    module["inputs"] = [{"name": "provider_fact"}]
+    assert not pair_is_missing(module, *further, imports=others.get("imports", ()))
+
+
+def test_another_import_feeds_the_import_in_the_complete_check():
+    law = "The household is eligible unless the member is disabled."
+    first, second, member = "us:statutes/3/3", "us:statutes/4/4", "member_is_disabled"
+
+    def finding(formula, other):
+        """``status`` has this formula; a second import defines ``other``."""
+
+        files = {
+            first: json.dumps(provider(rule("status", formula))),
+            second: json.dumps(provider(rule(other, f"not {member}"))),
+        }
+
+        def used(base, name):
+            digest = c.hashlib.sha256(files[base].encode()).hexdigest()
+            return {
+                "target": f"{base}#{name}",
+                "output": name,
+                "hash": f"sha256:{digest}",
+            }
+
+        rules = {
+            "able": [("2020-01-01", other, "The household is eligible")],
+            "household_is_eligible": f"status and not {member}",
+        }
+        cases = [
+            ("2021", {member: value}, dict.fromkeys(rules, not value))
+            for value in (False, True)
+        ]
+        imports = {
+            "able": [used(second, other)],
+            "household_is_eligible": [used(first, "status")],
+        }
+        return pair_finding(law, rules, cases, imports=imports, context=files)
+
+    assert finding("filed", "other") is None
+    assert finding("filed", "filed")
+    assert finding(f"not {member}", "other")
+
+
+def test_without_the_importing_file_only_a_list_counts():
+    rules = rules_for("trigger")
+    assert set(provider_input_reads(rules).values()) == {frozenset({"provider_fact"})}
+
+
 @pytest.mark.parametrize(
     "module",
     [
@@ -118,6 +215,8 @@ def test_a_fact_that_a_later_version_reads_proves_nothing():
         provider(rule(IMPORTED, "provider_fact"), module={"kind": "composition"}),
         provider(rule(IMPORTED, "any(people, provider_fact)")),
         provider(rule(IMPORTED, "person.provider_fact")),
+        provider(rule(IMPORTED, "provider_fact and other/fact")),
+        provider(rule(IMPORTED, "provider_fact and facts[0]")),
         provider(rule(IMPORTED, "other_rule"), rule("other_rule", IMPORTED)),
         provider(rule("another_export", "provider_fact")),
         provider(rule(IMPORTED, "provider_fact"), rule(IMPORTED, "provider_fact")),

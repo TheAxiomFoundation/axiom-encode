@@ -12055,7 +12055,7 @@ def _analyze_rulespec_payload(
                 numeric_value_is_grounded=numeric_value_is_grounded,
                 formula_environment=formula_environment,
                 imported_input_reads=_resolved_imported_input_reads(
-                    principal_rules, imported_export_bindings
+                    principal_rules, imported_export_bindings, module=payload
                 ),
                 source_bound_constant_occurrences=(
                     _source_bound_constant_numeric_occurrences(
@@ -62094,9 +62094,16 @@ _ImportedEvidenceLoader.add_constructor(
 def _resolved_imported_input_reads(
     principal_rules: Mapping[str, dict[str, Any]],
     bindings: Sequence[ResolvedImportedExport],
+    *,
+    module: Mapping[str, Any] | None = None,
 ) -> dict[tuple[str, str, str], frozenset[str]]:
-    """Bind replay provenance to the same export and bytes named by its proof."""
+    """Bind replay provenance to the same export and bytes named by its proof.
 
+    ``module`` is the file that imports. The engine reads it and its imports with one
+    list of names, so a rule of any of them can stand for a name that an import reads.
+    """
+
+    defined, all_known = _names_defined_with_imports(module, bindings)
     wanted = {
         identity
         for rule in principal_rules.values()
@@ -62127,11 +62134,43 @@ def _resolved_imported_input_reads(
         with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
             provider = yaml.load(binding.content, Loader=_ImportedEvidenceLoader)
             provider_reads = _closed_provider_input_reads(
-                provider, name, undeclared_inputs=True
+                provider, name, undeclared_inputs=all_known
             )
-            if provider_reads is not None:
+            if provider_reads is not None and not provider_reads & defined:
                 reads.update(dict.fromkeys(identities, provider_reads))
     return reads
+
+
+def _names_defined_with_imports(
+    module: Mapping[str, Any] | None, bindings: Sequence[ResolvedImportedExport]
+) -> tuple[set[str], bool]:
+    """The rule names of a module and its direct imports, and whether these are all.
+
+    They are not all when an import is not bound, can't be read or has imports itself.
+    """
+
+    imports = (module or {}).get("imports") or []
+    all_known = isinstance(imports, list) and all(
+        any(item == binding.import_uri for binding in bindings) for item in imports
+    )
+    defined: set[str] = set()
+    files: list[Any] = [module]
+    for content in {binding.content for binding in bindings}:
+        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
+            files.append(yaml.load(content, Loader=_ImportedEvidenceLoader))
+            continue
+        all_known = False
+    for file in files:
+        rules = file.get("rules", []) if isinstance(file, Mapping) else None
+        if not isinstance(rules, list):
+            all_known = False
+            continue
+        if file is not module and file.get("imports", []) != []:
+            all_known = False
+        defined |= {
+            str(rule.get("name")).strip() for rule in rules if isinstance(rule, Mapping)
+        }
+    return defined, all_known
 
 
 def _closed_provider_input_reads(
@@ -62144,9 +62183,9 @@ def _closed_provider_input_reads(
     arm the provider selects.
 
     Most modules have no ``inputs:`` list. With ``undeclared_inputs``, a name that a
-    formula reads and that the module does not define is an input too, as for the
-    engine. This needs a module of derived rules and parameters alone: a relation can
-    give a name another meaning.
+    formula reads and that the module does not define is an input too. This needs a
+    module of derived rules and parameters alone: a relation can give a name another
+    meaning. The caller must know that no other file defines the name.
     """
 
     if (
