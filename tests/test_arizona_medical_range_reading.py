@@ -137,7 +137,7 @@ def test_the_entry_and_its_evidence():
         assert f"- {point}\n" in page
     lower, upper, *_ = row["reviewer_must_verify"]
     assert "$35.01" in lower and "$35.00" in lower
-    assert all(amount in upper for amount in ("$194.00", "$195.00", "$195.01"))
+    assert all(amount in upper for amount in ("$194.99", "$195.00", "$195.01"))
 
 
 def test_the_entry_belongs_to_one_text():
