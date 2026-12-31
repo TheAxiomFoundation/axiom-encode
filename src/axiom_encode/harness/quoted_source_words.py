@@ -31,8 +31,8 @@ _MONTH_AND_DAY = re.compile(
     re.IGNORECASE,
 )
 # The printed text is no part of a longer word, number or name.
-_START = r"(?<!\w)(?<!\w[-–—/])(?<!\d[.,])"
-_END = r"(?!\w)(?![-–—/]\w)(?![.,]\d)"
+_START = r"(?<!\w)(?<!\w[-/\u2010-\u2015\u2212])(?<![.,])"
+_END = r"(?!\w)(?![-/\u2010-\u2015\u2212]\w)(?![.,]\d)"
 
 
 def without_quoted_source_words(formula: str, source: str) -> str:
@@ -54,15 +54,13 @@ def without_quoted_source_words(formula: str, source: str) -> str:
     return _QUOTED.sub(blank, formula)
 
 
-def digits_stand_only_in_quoted_source_words(
-    digits: str, formula: str, source: str
-) -> bool:
-    """Whether every place of ``digits`` in the formula is in such a text.
+def digits_stand_in(digits: str, text: str) -> bool:
+    """Whether the text has these digits, with or without ``,`` and ``_`` in them.
 
-    The digits of an input or rule name (``dfa5_given``) are no such place.
+    The digits of an input or rule name (``dfa5_given``) do not count.
     """
 
-    rest = without_quoted_source_words(formula, source)
-    rest = re.sub(r"(?<!\w)[A-Za-z_]\w*", " ", rest)
-    rest = re.sub(r"(?<=\d)[,_](?=\d)", "", rest)
-    return not re.search(rf"(?<!\d){re.escape(digits)}(?!\d)", rest)
+    text = re.sub(r"(?<!\w)[A-Za-z_]\w*", " ", text)
+    joined = re.sub(r"(?<=\d)[,_](?=\d)", "", text)
+    place = re.compile(rf"(?<!\d){re.escape(digits)}(?!\d)")
+    return bool(place.search(text) or place.search(joined))

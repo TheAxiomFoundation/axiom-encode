@@ -179,7 +179,8 @@ from axiom_encode.harness.coverage_exemptions import (
 from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.quoted_source_words import (
-    digits_stand_only_in_quoted_source_words,
+    digits_stand_in,
+    without_quoted_source_words,
 )
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -20186,13 +20187,17 @@ def _ungrounded_from_values(
 def _literal_is_in_quoted_source_words(
     rule: Mapping[str, Any], anchor_path: str, raw: str, source: str
 ) -> bool:
-    """Whether the formula at this path has these digits only in such a text."""
+    """Whether the formula at this path has the number ``raw`` only in such texts."""
 
     for index, version in enumerate(rule["versions"]):
         if anchor_path == f"versions[{index}].formula":
             formula = version["formula"]
-            return isinstance(formula, str) and (
-                digits_stand_only_in_quoted_source_words(raw, formula, source)
+            if not isinstance(formula, str):
+                return False
+            rest = without_quoted_source_words(formula, source)
+            return not digits_stand_in(raw, rest) and all(
+                raw != other
+                for _line, other, _value in _extract_formula_grounding_values(1, rest)
             )
     return False
 

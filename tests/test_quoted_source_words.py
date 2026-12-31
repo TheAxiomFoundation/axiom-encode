@@ -5,6 +5,7 @@ import yaml
 
 from axiom_encode.harness.quoted_source_words import without_quoted_source_words
 from axiom_encode.harness.validator_pipeline import (
+    evaluate_numeric_grounding_values,
     find_ungrounded_numeric_issues,
     find_ungrounded_numeric_issues_scoped,
 )
@@ -131,6 +132,68 @@ def test_only_the_compared_text_is_blanked():
     assert without_quoted_source_words('a == ""', SOURCE) == 'a == ""'
 
 
+@pytest.mark.parametrize(
+    ("formula", "number"),
+    [
+        ("min(40,20/y)", "40"),
+        ("min(40,20_000)", "40"),
+        ("min(75,1_250)", "75"),
+        ('if a == "lease": min(450,12/x) else: 0', "450"),
+        ("tiers(450,900,1_350)", "450900"),
+        ('if a == "DFA-450900": tiers(450,900,1_350) else: 0', "450900"),
+        ('a == "MDHHS-3688" and i <= max(3688,500/x)', "3688"),
+        ('a == "MDHHS-3688" and i <= max(x/3688,500)', "3688"),
+        ('a == "MDHHS-3688" and i <= x/3,688', "3688"),
+    ],
+)
+def test_a_comma_between_two_numbers_hides_none(formula, number):
+    source = SOURCE + "• lease, DFA-450900.\n"
+    assert any(
+        f"literal: {number} " in issue for issue in findings(formula, source=source)
+    )
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        *(
+            f"MDHHS-3688{mark}A"
+            for mark in "-/\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+        ),
+        *(
+            f"ZZ{mark}MDHHS-3688"
+            for mark in "-/\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+        ),
+        "xMDHHS-3688",
+        "MDHHS-3688x",
+        "MDHHS-3688.5",
+        "MDHHS-3688,500",
+        ".MDHHS-3688",
+        ",MDHHS-3688",
+    ],
+)
+def test_a_part_of_a_longer_name_is_not_printed(printed):
+    formula = 'verification == "MDHHS-3688"'
+    assert without_quoted_source_words(formula, f"Send {printed} now.") == formula
+    both = f"Send {printed} or (MDHHS-3688)."
+    assert without_quoted_source_words(formula, both) == 'verification == ""'
+
+
+def test_a_number_without_its_point_is_not_printed():
+    formula = 'share == "5 percent of income"'
+    assert findings(formula, source="They pay .5 percent of income.")
+    assert findings(formula, source="They pay $.05 percent of income.")
+
+
+@pytest.mark.parametrize(
+    "month", "Jan Feb March April May June July Aug. Sept. October NOV december".split()
+)
+def test_a_day_of_a_month_is_a_number(month):
+    source = f"See {month} 18 and Form 18 A."
+    assert findings(f'arrival == "{month} 18"', source=source)
+    assert not findings('form == "Form 18 A"', source=source)
+
+
 def test_a_proof_text_does_not_print_it_for_the_module():
     other = "us-mi/manual/made-up/page-2"
     text = "Acceptable verifications: MDHHS-3699."
@@ -142,3 +205,19 @@ def test_a_proof_text_does_not_print_it_for_the_module():
     assert findings(
         'verification == "MDHHS-3699"', atoms=[atom], other_texts={other: text}
     )
+
+
+def test_only_the_authoritative_text_prints_it():
+    """``source_text`` may also hold excerpts of proofs."""
+
+    formula = 'verification == "MDHHS-3699"'
+    version = {"effective_from": "2020-01-01", "formula": formula}
+    module = yaml.safe_dump(
+        {"format": "rulespec/v1", "rules": [{"name": "r", "versions": [version]}]}
+    )
+    both = SOURCE + "MDHHS-3699."
+    for authoritative, grounded in ((None, True), (both, True), (SOURCE, False)):
+        ((_line, raw, _value, decision),) = evaluate_numeric_grounding_values(
+            module, both, authoritative_source_text=authoritative
+        )
+        assert (raw, decision) == ("3699", grounded)
