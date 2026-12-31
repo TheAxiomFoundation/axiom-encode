@@ -15,7 +15,9 @@ Per batch it
    ``CONTRIBUTOR_RUNTIME_FLOOR_COMMIT``, and this
    checkout is the signing version and contains the merge of that version's
    bump on origin/main (not only the bump's own commit); no API key, provider, R2 or Supabase variable is
-   set; the Codex subscription login file exists (it is never read); no other
+   set; the pinned corpus release can be opened (its provisions files are
+   placed in the corpus checkout, as an encode does); the Codex subscription
+   login file exists (it is never read); no other
    encode, runner or signing supervisor runs; enough disk; the lid is open
    and the battery is not low;
 2. claims units from the packages assigned to the person (a lease, an atomic
@@ -116,7 +118,7 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # the runner's encode command or to the runtime output it reads, or a security
 # fix. The version is assigned after merge, so raise it in a follow-up pull
 # request, to the version of the bump that carries the change.
-CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2584"
 # The commit that a runtime at the floor must be built from: the merge of the
 # floor's version bump on main's first-parent line (the provisioner's
 # counted-from commit). The bump's own commit declares the same version but
@@ -126,7 +128,7 @@ CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
 # first-parent line, that does not declare the runtime's version, or that does
 # not contain this one. Raise it together with the floor, to the merge that
 # scripts/contributor_runtime_floor.py names.
-CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "1cbafb93c23502b88b3aeab088d8244b8a81314a"
+CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "bfb0e0011e3468df9badd665c924949d8c43632e"
 # Where the provisioner (scripts/provision_verification_supervisor.py) writes
 # the runtime's identity: ``axiom_encode.version`` and ``axiom_encode.commit``.
 RUNTIME_ATTESTATION = Path("python") / RUNTIME_ATTESTATION_FILENAME
@@ -418,6 +420,13 @@ class Probe:
     # is shallow, the merge of the signing version's bump on origin/main, and
     # whether HEAD contains it. None: not read, which preflight refuses.
     checkout: dict[str, Any] | None = None
+    # Why the runner or an encode would refuse the engine (:func:`engine_error`);
+    # None: its binary is bound. The default refuses: not checked.
+    engine_error: Callable[[], str | None] = lambda: "it was not checked"
+    # Opens the pinned corpus release as an encode does
+    # (:func:`corpus_release_state`). Preflight calls it last, and only when
+    # nothing else refuses. The default refuses: not opened.
+    open_corpus: Callable[[], dict[str, Any]] = lambda: {"error": "it was not opened"}
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -462,6 +471,12 @@ class Probe:
             declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
             main_fetched=main_fetched,
             checkout=checkout_state(REPO_ROOT, signing_version),
+            engine_error=lambda: engine_error(
+                cfg.engine_path, cfg.engine_ref, cfg.rulespec_path
+            ),
+            open_corpus=lambda: corpus_release_state(
+                cfg.corpus_path, cfg.rulespec_path
+            ),
         )
 
 
@@ -607,6 +622,194 @@ def checkout_state(repo: Path, signing_version: str | None) -> dict[str, Any]:
         if merge:
             state["contains"] = commit_is_ancestor(repo, merge, state["head"])
     return state
+
+
+def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, Any]:
+    """Place the pinned release's provisions as an encode does, and count them.
+
+    An encode opens the whole release that ``rulespec_path`` pins: in a corpus
+    checkout with lock files it places every provisions file of every
+    jurisdiction, and stops when one has no source
+    (:class:`axiom_encode.corpus_resolver.LocalCorpusRelease`). This does the
+    same placement first, and with more sources: the signing supervisor gives
+    the encode the runtime's folder as HOME, so the encode finds only files
+    that are already placed or in git, not the local cache or R2 credentials.
+    ``missing`` counts the files that could not be placed; one stops every
+    unit. The R2 variables that preflight forbids are not used as a source.
+    ``unreadable`` counts files that differ from the release (the checkout's
+    lock pins other bytes, or a local edit): an encode opens the release
+    without them and stops only when it reads one. ``error`` is set when the
+    release cannot be loaded. The signature is not checked here; the encode
+    checks it.
+    """
+
+    from axiom_encode.corpus_materialize import (
+        corpus_uses_lock_files,
+        load_pinned_release,
+        materialize_release_artifacts,
+        release_sources,
+    )
+    from axiom_encode.signing_cli import resolve_explicit_existing_directory
+    from axiom_encode.toolchain import load_rulespec_corpus_release_pin
+
+    def sources() -> Any:  # opened only when a file is missing
+        print(
+            "kit: placing missing corpus files; this can take minutes", file=sys.stderr
+        )
+        return release_sources(
+            root,
+            git_commit=verified.git_commit,
+            r2_bucket=verified.r2_bucket,
+            environ={
+                name: value
+                for name, value in os.environ.items()
+                if not name.upper().startswith("R2_")
+            },
+        )
+
+    state: dict[str, Any] = {"release": None, "content_sha256": None, "error": None}
+    try:
+        # The encode refuses a symlink in any part of the path.
+        corpus_path = resolve_explicit_existing_directory(
+            corpus_path, label="Axiom Corpus"
+        )
+        name, content_sha256 = load_rulespec_corpus_release_pin(rulespec_path)
+        state.update(release=name, content_sha256=content_sha256)
+        root, verified = load_pinned_release(corpus_path, name, content_sha256)
+        artifacts = [a for a in verified.artifacts if a.artifact_class == "provisions"]
+        state["provisions"] = len(artifacts)
+        state["uses_locks"] = corpus_uses_lock_files(root)
+        if not state["uses_locks"]:  # git tracks the files; an encode places none
+            try:
+                resolve_explicit_existing_directory(
+                    root / "data" / "corpus" / "provisions", label="provisions"
+                )
+            except ValueError as error:
+                state["error"] = f"it has no lock files, and the {error}"
+            return state
+        placed = materialize_release_artifacts(
+            root,
+            artifacts,
+            sources=sources,
+            release_commit=verified.git_commit,
+            note_present=False,
+        )
+    except (ValueError, RuntimeError, OSError) as error:
+        state["error"] = str(error) or type(error).__name__
+        return state
+    unreadable = {**placed.notes, **placed.skipped, **placed.modified}
+    state.update(
+        present=len(placed.present),
+        placed=len(placed.materialized),
+        unreadable=len(unreadable),
+        first_unreadable=dict(sorted(unreadable.items())[:3]),
+        missing=len(placed.failed),
+        first_missing=dict(sorted(placed.failed.items())[:3]),
+    )
+    return state
+
+
+def engine_error(engine_path: Path, engine_ref: str, rulespec_path: Path) -> str | None:
+    """Why the runner or an encode would refuse this engine checkout, or None.
+
+    The encode's own checks, without its build: no part of the path is a
+    symlink, the checkout is at ``engine_ref``, and a binary in it has a
+    receipt for that commit. An encode builds a binary that has none, but the
+    runner's environment has no ``cargo``, so every encode would stop before
+    the model call. The runner also needs the release binary, and refuses an
+    ``engine_ref`` that is not the engine that ``rulespec_path`` pins.
+    """
+
+    from axiom_encode.engine_binding import (
+        ENGINE_BINARY_NAME,
+        EnginePin,
+        load_workflow_engine_pin,
+        require_engine_ref_sha,
+        resolve_pinned_engine_binary,
+    )
+    from axiom_encode.signing_cli import resolve_explicit_existing_directory
+
+    try:
+        ref = require_engine_ref_sha(engine_ref, description="engine_ref")
+        engine = resolve_explicit_existing_directory(
+            engine_path, label="Axiom rules engine"
+        )
+        pinned = load_workflow_engine_pin(rulespec_path)
+        if pinned is not None and pinned.sha != ref:
+            return (
+                f"rulespec-us pins the engine {pinned.sha}, engine_ref in the kit "
+                f"config is {ref} (update it, check that commit out, bind it again)"
+            )
+        head = _git_out(engine, "rev-parse", "HEAD")
+        if head is None:
+            return "git cannot read a commit there"
+        if head != ref:
+            return f"the checkout is at {head}, not at engine_ref {ref}"
+        pin = EnginePin(sha=ref, source=Path("<contributor-config>"))
+        resolve_pinned_engine_binary(engine, pin, allow_build=False)
+        release = engine / "target" / "release" / ENGINE_BINARY_NAME
+        if not release.is_file():
+            return (
+                f"the runner needs the release binary {release} (engine-bind "
+                "keeps a bound debug binary: remove target/debug first)"
+            )
+    except (ValueError, OSError) as exc:
+        return str(exc)
+    return None
+
+
+def _corpus_release_problems(
+    cfg: KitConfig, probe: Probe, report: dict[str, Any]
+) -> list[str]:
+    """Problems when an encode could not open the pinned corpus release.
+
+    Every encode opens it before the model call, and the queue allows one
+    attempt per unit, so a gap must refuse the start and not use up claims.
+    """
+
+    state = probe.open_corpus()
+    report["corpus_release"] = state
+    if state.get("error"):
+        return [
+            f"the corpus release that {cfg.rulespec_path} pins cannot be opened "
+            f"in {cfg.corpus_path}: {state['error']}"
+        ]
+    total = state.get("provisions")
+    if state.get("missing"):
+        return [
+            f"{state['missing']} of {total} provisions files of corpus release "
+            f"{state.get('release')} are missing in {cfg.corpus_path} and could "
+            "not be placed. Every encode opens the whole release, all "
+            "jurisdictions, so every unit would stop. See "
+            'docs/contributor-encode-queue.md ("Corpus files"). '
+            f"First: {_reasons(state.get('first_missing'))}"
+        ]
+    if total and state.get("unreadable") == total:
+        return [
+            f"no provisions file in {cfg.corpus_path} can be read as corpus release "
+            f"{state.get('release')}: every unit would stop. Check out "
+            "axiom-corpus at the commit that rulespec-us pins. "
+            f"First: {_reasons(state.get('first_unreadable'))}"
+        ]
+    return []
+
+
+def _reasons(paths: dict[str, str] | None) -> str:
+    return "; ".join(f"{path} ({why})" for path, why in (paths or {}).items())
+
+
+def corpus_release_warning(report: dict[str, Any]) -> str | None:
+    """A line about files that an encode can open the release without, but not
+    read. They do not refuse the start: only units that read them stop."""
+
+    state = report.get("corpus_release") or {}
+    if not state.get("unreadable"):
+        return None
+    return (
+        f"{state['unreadable']} of {state.get('provisions')} provisions files "
+        "differ from the pinned corpus release; a unit that reads one stops. "
+        f"Tell the queue owner. First: {_reasons(state.get('first_unreadable'))}"
+    )
 
 
 def _checkout_commit_problems(
@@ -798,9 +1001,24 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
     ):
         if not path.is_dir():
             problems.append(f"{label} {path} is not a directory")
+    report["engine_error"] = None
+    if cfg.engine_path.is_dir():
+        report["engine_error"] = error = probe.engine_error()
+        if error:
+            problems.append(
+                f"no unit can be encoded with the rules engine in {cfg.engine_path}: "
+                f"{error}. It must be a clean checkout, without a symlink in its "
+                "path, at the engine that rulespec-us pins, bound with "
+                "`axiom-encode engine-bind` "
+                "(docs/contributor-encode-queue.md, setup step 2)"
+            )
     for label, path in (("results_root", cfg.results_root),):
         if _inside_git(path):
             problems.append(f"{label} {path} is inside a git checkout")
+    # Last, and only on a machine that nothing else refuses: it writes files.
+    report["corpus_release"] = None
+    if not problems:
+        problems.extend(_corpus_release_problems(cfg, probe, report))
     return problems, report
 
 
@@ -2574,6 +2792,9 @@ def run_contributor(argv: list[str]) -> int:
         cfg.allow_env_names = bool(getattr(args, "allow_env_names", False))
         problems, report = preflight(cfg, Probe.live(cfg))
         print(json.dumps(report, indent=1, sort_keys=True))
+        warning = corpus_release_warning(report)
+        if warning and not problems:
+            print(f"kit: warning: {warning}", file=sys.stderr)
         if problems:
             for problem in problems:
                 print(f"kit: refused: {problem}", file=sys.stderr)

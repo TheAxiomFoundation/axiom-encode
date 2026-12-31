@@ -38,6 +38,7 @@ from axiom_encode.corpus_resolver import (
     UnmaterializedCorpusReleaseError,
     resolve_local_corpus_source,
 )
+from axiom_encode.encode_queue import kit
 from tests.environment_assertions import Names, changed_names, hides_environment
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.release_object_fixtures import (
@@ -2073,6 +2074,156 @@ def test_lock_checkout_without_any_source_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setenv(cm.NO_FETCH_ENV, "1")
     with pytest.raises(CorpusLayoutError, match="Canonical data/corpus/provisions"):
         _release(root, release_sha)
+
+
+def _rulespec_pinning(parent: Path, release_sha: str) -> Path:
+    """A RuleSpec checkout whose toolchain pins the test release."""
+
+    root = parent / "rulespec-us"
+    (root / ".axiom").mkdir(parents=True)
+    (root / ".axiom" / "toolchain.toml").write_text(
+        "[toolchain]\n"
+        f'axiom_corpus_release = "{RELEASE}"\n'
+        f'axiom_corpus_release_content_sha256 = "{release_sha}"\n'
+        f'validation_waiver_set_sha256 = "{"0" * 64}"\n'
+    )
+    return root
+
+
+@needs_git
+@pytest.mark.parametrize("have", ["git", "nothing", "cache"])
+def test_contributor_preflight_opens_the_release_as_an_encode_does(
+    tmp_path, monkeypatch, have
+):
+    """The state names missing files when binding the release refuses.
+
+    With a cache, the encode finds the files only because this placed them:
+    the signing supervisor hides the cache from it.
+    """
+
+    root = tmp_path / "axiom-corpus"
+    _, release_sha = _pre_switch_corpus(root, (STATUTE, REGULATION))
+    rulespec = _rulespec_pinning(tmp_path, release_sha)
+    _switch(root)
+    if have != "git":
+        shutil.rmtree(root / ".git")
+    if have == "cache":
+        for scope in (STATUTE, REGULATION):
+            citation, body = SCOPE_TEXT[scope]
+            data = _rows_bytes(body, scope=scope, citation=citation)
+            digest = hashlib.sha256(data).hexdigest()
+            cached = tmp_path / "cache" / "objects" / "sha256" / digest[:2] / digest
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            cached.write_bytes(data)
+        monkeypatch.setenv(cm.CACHE_ENV, str(tmp_path / "cache"))
+
+    state = kit.corpus_release_state(root, rulespec)
+
+    assert state["error"] is None and state["release"] == RELEASE
+    assert (state["provisions"], state["present"]) == (2, 0)
+    monkeypatch.delenv(cm.CACHE_ENV, raising=False)  # as in the supervised encode
+    if have == "nothing":
+        assert (state["placed"], state["missing"]) == (0, 2)
+        assert set(state["first_missing"]) == {PROVISIONS, REG_PROVISIONS}
+        with pytest.raises(UnmaterializedCorpusReleaseError):
+            _release(root, release_sha)
+        return
+    assert (state["placed"], state["missing"]) == (2, 0)
+    _release(root, release_sha)
+    assert kit.corpus_release_state(root, rulespec)["present"] == 2
+
+
+def test_contributor_preflight_reports_a_release_that_cannot_be_loaded(tmp_path):
+    root = tmp_path / "axiom-corpus"
+    root.mkdir()
+    (tmp_path / "empty" / "rulespec-us").mkdir(parents=True)
+    state = kit.corpus_release_state(root, tmp_path / "empty" / "rulespec-us")
+    assert "toolchain" in state["error"]
+    state = kit.corpus_release_state(root, _rulespec_pinning(tmp_path, "a" * 64))
+    assert "Corpus release object not found" in state["error"]
+
+
+@needs_git
+def test_contributor_preflight_never_places_in_a_checkout_without_lock_files(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "axiom-corpus"
+    _, release_sha = _pre_switch_corpus(root)
+    rulespec = _rulespec_pinning(tmp_path, release_sha)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("placement was called")
+
+    monkeypatch.setattr(cm, "materialize_release_artifacts", never)
+    state = kit.corpus_release_state(root, rulespec)
+    assert state["error"] is None and state["uses_locks"] is False
+    shutil.rmtree(root / "data")
+    assert "no lock files" in kit.corpus_release_state(root, rulespec)["error"]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "data" / "corpus").mkdir(parents=True)
+    (root / "data" / "corpus" / "provisions").symlink_to(elsewhere)
+    assert "contains a symlink" in kit.corpus_release_state(root, rulespec)["error"]
+
+
+@needs_git
+def test_contributor_preflight_refuses_a_symlinked_parent_as_an_encode_does(tmp_path):
+    root = tmp_path / "disk" / "axiom-corpus"
+    _, release_sha = _pre_switch_corpus(root)
+    rulespec = _rulespec_pinning(tmp_path, release_sha)
+    (tmp_path / "kit").symlink_to(tmp_path / "disk")
+    state = kit.corpus_release_state(tmp_path / "kit" / "axiom-corpus", rulespec)
+    assert "contains a symlink" in state["error"]
+    assert kit.corpus_release_state(root, rulespec)["error"] is None
+
+
+@needs_git
+def test_contributor_preflight_counts_files_that_differ_as_unreadable(tmp_path):
+    root = tmp_path / "axiom-corpus"
+    _, release_sha = _pre_switch_corpus(root, (STATUTE, REGULATION))
+    rulespec = _rulespec_pinning(tmp_path, release_sha)
+    _switch(root)
+    _repin(root, PROVISIONS, b"other bytes\n")  # re-ingested after the release
+    state = kit.corpus_release_state(root, rulespec)
+    assert (state["missing"], state["placed"], state["unreadable"]) == (0, 1, 1)
+    assert set(state["first_unreadable"]) == {PROVISIONS}
+    _release(root, release_sha)  # an encode opens it too
+
+
+@needs_git
+def test_contributor_preflight_uses_no_r2_variable(tmp_path, monkeypatch):
+    root = tmp_path / "axiom-corpus"
+    _, release_sha = _pre_switch_corpus(root)
+    rulespec = _rulespec_pinning(tmp_path, release_sha)
+    _switch(root)
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "test")
+    seen = []
+
+    @hides_environment
+    def sources(*_args, **keywords):
+        names = keywords["environ"]
+        seen.extend(n for n in ("HOME", "R2_ACCESS_KEY_ID") if n in names)
+        return nullcontext([])
+
+    monkeypatch.setattr(cm, "release_sources", sources)
+    assert kit.corpus_release_state(root, rulespec)["missing"] == 1
+    assert seen == ["HOME"]
+
+
+@needs_git
+def test_contributor_preflight_turns_an_os_error_into_a_refusal(tmp_path, monkeypatch):
+    root = tmp_path / "axiom-corpus"
+    _, release_sha = _pre_switch_corpus(root)
+    rulespec = _rulespec_pinning(tmp_path, release_sha)
+    _switch(root)
+
+    @hides_environment
+    def broken(*_args, **_keywords):
+        raise IsADirectoryError("a folder in place of a cache object")
+
+    monkeypatch.setattr(cm, "materialize_release_artifacts", broken)
+    state = kit.corpus_release_state(root, rulespec)
+    assert "a folder in place" in state["error"]
 
 
 @needs_git
