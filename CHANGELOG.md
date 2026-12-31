@@ -1,3 +1,33 @@
+## 0.2.2590
+
+- Put the kit's candidate worktrees in a folder that the reviewer accepts (#3497)
+- Read the slash in Colorado's "cable/internet fees" as joining two words (#3464)
+
+## 0.2.2589
+
+- Refuse a contributor machine that cannot open the pinned corpus release or use the engine (#3486)
+- Read New Zealand's "family scheme activity" as a name in the source scope check (#3480)
+- Read two more sentence forms of New Zealand law in the source check (#3471)
+- Name the citation that the check reads for New Zealand's paragraphs (#3469)
+- Programs: refuse a file with a form that the assembler doesn't follow (#3416)
+- Read a marginal tax table in the form of the U.S. Code too (#3457)
+- Refuse a rule in which an older version comes back after a later one ends (#3421)
+- Accept the effective date in an Arizona manual page's last line as a start (#2998)
+
+## 0.2.2588
+
+- Take the item of a federal regulation that the rule cites as in scope (#3483)
+- Add a reviewed entry for 26 USC 32(c)(1)(E)(ii) (#3462)
+- Read two texts of 26 U.S.C. 642(b) with the Code's own levels (#3460)
+- Ask for a description of each fact that a new file takes in (#3423)
+
+## 0.2.2587
+
+- Let the reviewer accept a constant result that the source states (#3453)
+- Require that a proof excerpt of a federal regulation opens at an item that the rule cites (#3482)
+- Raise the contributor runtime floor to 0.2.2584 (after #3409, #3006 and #3455) (#3443)
+- Add the code side of the review status App (inactive) (#2973)
+
 ## 0.2.2586
 
 - Read (C) and (D) under a U.S. Code paragraph as letters in the excerpt scope check (#3477)

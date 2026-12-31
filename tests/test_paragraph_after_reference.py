@@ -159,14 +159,14 @@ SAME_ROW = "(1) Rent under this section. (2) Fees.\n(3) File."
 SAME_OUTLINE = [(("1",), 0, 39), (("3",), 39, 48)]
 
 
-def _missing(label, place, cite=""):
-    unit = cite and (
+def _missing(label, place, cite="", path=""):
+    note = cite and (
         f" To cite this branch in `reason` or `source:`, write `{cite}`; "
-        f"`corpus_citation_path` stays `{place.split(' of ')[1]}`."
+        f"`corpus_citation_path` stays `{path or place.split(' of ')[1]}`."
     )
     return (
         f"[complete-source-unit:structure] Source branch ({label}) at {place} is "
-        f"neither encoded nor precisely deferred.{unit}"
+        f"neither encoded nor precisely deferred.{note}"
     )
 
 
@@ -225,18 +225,24 @@ def _missing(label, place, cite=""):
                 f"{unit}(1)",
                 "",
                 SAME_OUTLINE,
-                (structure, _missing("3", f"{unit}(3) [Absatz 3]")),
+                (structure, _missing("3", f"{unit}(3) [Absatz 3]", cite, unit)),
                 suite,
                 False,
             )
-            for unit, structure, suite in (
-                ("uk/statute/ukpga/2007/3/4", "4f79ffa5e2d6cbcb", "895ade68bab19392"),
+            for unit, cite, structure, suite in (
+                (
+                    "uk/statute/ukpga/2007/3/4",
+                    "",
+                    "4f79ffa5e2d6cbcb",
+                    "895ade68bab19392",
+                ),
                 (
                     "nz/statute/public/2018/32/68",
+                    "nz/statute/public/2018/32/68(3)",
                     "c804ff55df18ef4e",
                     "f2a7a579ae4254a7",
                 ),
-                ("ca/statute/i-3.3/118", "3c29db9e2a7f5dfd", "6fe564b2c4e7e495"),
+                ("ca/statute/i-3.3/118", "", "3c29db9e2a7f5dfd", "6fe564b2c4e7e495"),
             )
         ),
     ],

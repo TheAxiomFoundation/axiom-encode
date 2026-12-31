@@ -268,6 +268,7 @@ from .proof_validator import (
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
 from .requirement_marks import find_requirement_mark_issues
+from .returning_versions import find_returning_version_issues
 from .rule_names_above_and_below import find_rule_names_taken_above_or_below
 from .same_case_execution import (
     ExecutionCapture,
@@ -2297,7 +2298,7 @@ Review the file holistically for:
 3. **Whole-rule fidelity**: All operative branches, exceptions, and conditions from the cited text are present for the slice being encoded.
 3. **No semantic compression**: Distinct statutory branches or repeated scalar occurrences are not collapsed into a single over-generic helper.
 4. **Defined terms and imports**: Explicitly or implicitly legally defined terms are imported from their canonical source when one exists.
-5. **Fact modeling**: Factual predicates are modeled as inputs or canonical imports, not hard-coded booleans or deferred placeholders.
+5. **Fact modeling**: Factual predicates are modeled as inputs or canonical imports, not hard-coded booleans or deferred placeholders. A formula that is only `true` or `false` is right when the source states that result for every case inside the limits that the rule's name, entity and start date give, for example an unconditional prohibition written as a constant false Judgment. A fact of the case that the source only assumes, for example that a household has applied, stays an input. A constant is a blocking defect when the source makes that result depend on a condition, an exception, a class of persons or a choice that neither the name nor the formula carries.
 6. **Structured parameters**: Source-stated numeric schedules are parameter tables with `indexed_by` and versioned `values`, not derived `match` formulas with embedded policy cells.
 7. **Entity / period / dtype plausibility**: Core variables use a coherent ontology for the rule being encoded.
 8. **Tests reflect applicability**: Tests cover both applicable and inapplicable branches when the source text makes them meaningful.
@@ -26518,9 +26519,11 @@ def _mask_family_expense_table_instruction(text: str) -> str:
 
 
 # In New Zealand's Income Tax Act 2007 "family" can be part of a name: "a person's
-# family scheme income", "the family tax credit". It doesn't say whom a rule is for.
+# family scheme income", "the family tax credit", "a person's family scheme activity".
+# It doesn't say whom a rule is for.
 _NZ_FAMILY_NAME_PATTERN = re.compile(
-    r"\bfamily(?=\s+(?:scheme\s+income|tax\s+credits?)\b)", re.IGNORECASE
+    r"\bfamily(?=\s+(?:scheme\s+(?:income|activity|activities)|tax\s+credits?)\b)",
+    re.IGNORECASE,
 )
 
 
@@ -30401,6 +30404,42 @@ def find_current_year_final_amount_table_issues(
             "recomputing a rounded current-year value."
         )
     return issues
+
+
+#: Each kind of node with which a compiled file reads an input, and the key of its name.
+_INPUT_READ_NODES = {
+    "input": "name",
+    "input_or_else": "name",
+    "role_input": "name",
+    "input_for_year": "input",
+}
+
+
+def _compiled_input_reads(payload: Any) -> list[str] | None:
+    """The inputs that the formulas of a compiled program read, as request names.
+
+    The engine writes each read as one of ``_INPUT_READ_NODES``, in the expressions of a
+    rule or in the filter of a derived relation, and it goes by the name of the file that
+    has the rule or the relation. The input catalog holds the same names and each
+    ``indexed_by`` of a table besides.
+    """
+    program = payload.get("program") if isinstance(payload, dict) else None
+    if not isinstance(program, dict):
+        return None
+    reads: set[str] = set()
+    for item in (*(program.get("derived") or ()), *(program.get("relations") or ())):
+        module, mark, _ = str(item.get("id") or item.get("name")).partition("#")
+        left = [item.get(key) for key in ("expr", "versions", "derivation")]
+        while left:
+            node = left.pop()
+            if isinstance(node, list):
+                left.extend(node)
+            elif isinstance(node, dict):
+                left.extend(node.values())
+                if (key := _INPUT_READ_NODES.get(node.get("kind"))) is not None:
+                    slot = node[key].rpartition("#input.")[2]
+                    reads.add(f"{module}#input.{slot}" if mark else slot)
+    return sorted(reads)
 
 
 def _rulespec_rule_names(payload: dict[str, Any]) -> set[str]:
@@ -42233,7 +42272,8 @@ class ValidatorPipeline:
                         metadata.get("input_catalog")
                         if isinstance(metadata, dict)
                         else None
-                    )
+                    ),
+                    "input_reads": _compiled_input_reads(payload),
                 },
             )
         except Exception as exc:
@@ -44073,6 +44113,18 @@ class ValidatorPipeline:
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
+        if compiled_payload is not None:
+            issues.extend(
+                find_returning_version_issues(
+                    compiled_payload,
+                    content,
+                    _canonical_rulespec_file_target(
+                        policy_repo_path=self.policy_repo_path,
+                        rules_file=rules_file,
+                        symbol="",
+                    ),
+                )
+            )
         issues.extend(
             find_existing_target_oracle_contract_issues(
                 content,
@@ -51713,8 +51765,9 @@ def static_ci_findings(
     ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
     for an untyped issue), ``subject`` and ``expected`` (the typed fields that
     a fingerprint is made of) and ``message``. The static checks of the
-    companion cases are in the list. The compile finding and the findings of
-    executed companion tests are not: this function
+    companion cases are in the list. The compile finding, the findings of
+    executed companion tests and those of ``find_returning_version_issues``, which
+    reads the compiled program, are not: this function
     runs no engine, no oracle and no model.
 
     An error of the stage is raised, never turned into a finding, so a caller

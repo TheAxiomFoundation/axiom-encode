@@ -207,6 +207,7 @@ _JOINED = {
     "elderly/disabled",
     "emergency/proposed",
     "works/temporary",
+    "cable/internet",
 }
 _DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?"
 _STATED = re.compile(rf"\bis\s+(?:\[{_DOLLARS}\]\s+)?{_DOLLARS}[;.](?=\s|$)", re.I)
