@@ -75,6 +75,7 @@ REFERENCES = [
     (forms.RULE_SUBCHAPTER, "It ends.\n\nSUBCHAPTER 4\n\nSPECIAL RULES", BLOCK),
     (forms.RULE_SUBCHAPTER, "SUBCHAPTER 14 \nSPECIAL RULES\nThe home asks.", BLOCK),
     (forms.RULE_RESERVED_RANGE, "§§17-948-8 to 17-948-11 (Reserved).", BLOCK),
+    (forms.RULE_RESERVED_RANGE, "§§17-948-108 to 17-948-1011 (Reserved).", BLOCK),
     (forms.RULE_RESERVED_RANGE, "§§ 17-984.1-8 to 17-984.1-11 (Reserved).", BLOCK),
 ]
 
@@ -154,6 +155,8 @@ def test_a_reference_leaves_recall(rule, source, citation, monkeypatch):
         ("See subchapter 150, and ask.", BLOCK, [150]),
         ("See Subchapter 5, and ask.", BLOCK, [5]),
         ("See subchapter 5: ask.", BLOCK, [5]),
+        ("See subchapter 05, and ask.", BLOCK, [5]),
+        ("SUBCHAPTER 07\nSPECIAL RULES", BLOCK, [7]),
         ("SUBCHAPTER 4\n\nTHe members ask.", BLOCK, [4]),
         ("See subchapter 3,500 of them.", BLOCK, [3500]),
         ("See subchapter 3;5 of them.", BLOCK, [3]),

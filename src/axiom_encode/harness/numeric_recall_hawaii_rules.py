@@ -19,7 +19,8 @@ subchapter or a section. This module names them. It reads only units under
     heading ``SUBCHAPTER 4`` with its title on a later line. The whole title line is in capitals.
 ``hawaii-rule/reserved-range``
     ``§§17-648-8 to 17-648-11 (Reserved)``: two sections of one chapter, the second one
-    higher. The numbers of the first section leave recall by another rule.
+    higher. The numbers of the first section have no demand: the number extractor does
+    not read them.
 """
 
 from __future__ import annotations
@@ -60,8 +61,8 @@ _CHAPTERS = re.compile(
 )
 _ONE_CHAPTER = re.compile(r"(?P<title>17)-[ ]?(?P<chapter>[0-9]+(?:\.[0-9]+)?)")
 _SUBCHAPTER = re.compile(
-    r"\bsubchapter\s{1,3}(?P<number>[0-9][0-9]?)(?=[.,;)](?![0-9])|\s{1,3}of\s{1,3}chapter\s{1,3}17-)"
-    r"|\bSUBCHAPTER[ ](?P<heading>[0-9][0-9]?)(?=[ ]?\n\s{0,3}[A-Z]{3}[^a-z\n]*(?:\n|\Z))"
+    r"\bsubchapter\s{1,3}(?P<number>[1-9][0-9]?)(?=[.,;)](?![0-9])|\s{1,3}of\s{1,3}chapter\s{1,3}17-)"
+    r"|\bSUBCHAPTER[ ](?P<heading>[1-9][0-9]?)(?=[ ]?\n\s{0,3}[A-Z]{3}[^a-z\n]*(?:\n|\Z))"
 )
 _RESERVED = re.compile(
     r"§§\s?17-(?P<one>[0-9]+(?:\.[0-9])?)-(?P<first>[0-9]{1,4})\s{1,3}to\s{1,3}"
