@@ -1732,6 +1732,20 @@ def test_r2_source_absent_retry_and_failure_paths():
     assert len(garbled) == 3  # retried like any transport failure
 
 
+def test_an_r2_credential_with_a_line_break_is_not_printed():
+    """The real http.client refuses the header, before any connection."""
+
+    source = cm.R2ObjectSource(
+        cm.R2Credentials("https://127.0.0.1:1", "test-id\n", "test-secret"),
+        "bucket",
+        sleep=lambda _seconds: None,
+    )
+    with pytest.raises(cm.SourceError, match="cannot be sent") as error:
+        source.open(_artifact(PROVISIONS, b"x\n"))
+    assert "test-id" not in str(error.value) and "Signature" not in str(error.value)
+    assert error.value.__cause__ is None and error.value.__suppress_context__
+
+
 def test_r2_credentials_resolution(tmp_path):
     assert (
         cm.r2_credentials_from_environment({}, credential_path=tmp_path / "none")
@@ -2173,7 +2187,10 @@ def test_contributor_preflight_refuses_a_symlinked_parent_as_an_encode_does(tmp_
     rulespec = _rulespec_pinning(tmp_path, release_sha)
     (tmp_path / "kit").symlink_to(tmp_path / "disk")
     state = kit.corpus_release_state(tmp_path / "kit" / "axiom-corpus", rulespec)
-    assert "contains a symlink" in state["error"]
+    assert "Axiom Corpus path contains a symlink" in state["error"]
+    (tmp_path / "rules").symlink_to(rulespec.parent)
+    state = kit.corpus_release_state(root, tmp_path / "rules" / rulespec.name)
+    assert "RuleSpec checkout path contains a symlink" in state["error"]
     assert kit.corpus_release_state(root, rulespec)["error"] is None
 
 

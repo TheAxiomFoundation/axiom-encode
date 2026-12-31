@@ -470,7 +470,7 @@ class Probe:
                 cfg.engine_path, cfg.engine_ref, cfg.rulespec_path
             ),
             open_corpus=lambda: corpus_release_state(
-                cfg.corpus_path, cfg.rulespec_path
+                cfg.corpus_path, cfg.rulespec_path, cfg.corpus_ref
             ),
         )
 
@@ -619,7 +619,39 @@ def checkout_state(repo: Path, signing_version: str | None) -> dict[str, Any]:
     return state
 
 
-def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, Any]:
+def corpus_commit_error(
+    corpus_path: Path, corpus_ref: str, rulespec_path: Path
+) -> str | None:
+    """Why the runner would refuse the commit of this corpus checkout, or None.
+
+    The runner compares it with ``corpus_ref`` and with the corpus that
+    ``rulespec_path`` pins, after the claim; every claimed unit is then
+    released without a start.
+    """
+
+    head = _git_out(corpus_path, "rev-parse", "HEAD")
+    if head is None:
+        return "git cannot read a commit there"
+    if head != corpus_ref:
+        return (
+            f"the checkout is at {head}, corpus_ref in the kit config is {corpus_ref}"
+        )
+    toolchain = rulespec_path / ".axiom" / "workflow-toolchain.toml"
+    if not toolchain.is_file():
+        return None
+    table = tomllib.loads(toolchain.read_text()).get("workflow_toolchain")
+    pinned = table.get("axiom_corpus_ref") if isinstance(table, dict) else None
+    if pinned and pinned != head:
+        return (
+            f"rulespec-us pins axiom-corpus {pinned}, the checkout is at {head} "
+            "(check the pinned commit out and update corpus_ref)"
+        )
+    return None
+
+
+def corpus_release_state(
+    corpus_path: Path, rulespec_path: Path, corpus_ref: str | None = None
+) -> dict[str, Any]:
     """Place the pinned release's provisions as an encode does, and count them.
 
     An encode opens the whole release that ``rulespec_path`` pins: in a corpus
@@ -634,8 +666,9 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
     ``unreadable`` counts files that differ from the release (the checkout's
     lock pins other bytes, or a local edit): an encode opens the release
     without them and stops only when it reads one. ``error`` is set when the
-    release cannot be loaded. The signature is not checked here; the encode
-    checks it.
+    release cannot be loaded, when a part of either path is a symlink, or when
+    the checkout is not at ``corpus_ref`` (:func:`corpus_commit_error`); then
+    nothing is placed. The signature is not checked here; the encode checks it.
     """
 
     from axiom_encode.corpus_materialize import (
@@ -664,10 +697,17 @@ def corpus_release_state(corpus_path: Path, rulespec_path: Path) -> dict[str, An
 
     state: dict[str, Any] = {"release": None, "content_sha256": None, "error": None}
     try:
-        # The encode refuses a symlink in any part of the path.
+        # The encode refuses a symlink in any part of the two paths.
         corpus_path = resolve_explicit_existing_directory(
             corpus_path, label="Axiom Corpus"
         )
+        rulespec_path = resolve_explicit_existing_directory(
+            rulespec_path, label="RuleSpec checkout"
+        )
+        if corpus_ref is not None:
+            state["error"] = corpus_commit_error(corpus_path, corpus_ref, rulespec_path)
+            if state["error"]:
+                return state
         name, content_sha256 = load_rulespec_corpus_release_pin(rulespec_path)
         state.update(release=name, content_sha256=content_sha256)
         root, verified = load_pinned_release(corpus_path, name, content_sha256)

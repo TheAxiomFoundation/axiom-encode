@@ -731,7 +731,35 @@ def test_the_live_probe_opens_the_configured_checkouts(
     monkeypatch.setattr(kit, "_gh_login", lambda: None)
     cfg = make_cfg(tmp_path)
     kit.Probe.live(cfg).open_corpus()
-    assert seen == [(cfg.corpus_path, cfg.rulespec_path)]
+    assert seen == [(cfg.corpus_path, cfg.rulespec_path, cfg.corpus_ref)]
+
+
+def test_the_corpus_checkout_is_at_the_commit_that_the_runner_wants(
+    tmp_path: Path,
+) -> None:
+    corpus, rules = tmp_path / "c", tmp_path / "rules"
+    corpus.mkdir()
+    assert "git cannot read" in kit.corpus_commit_error(corpus, "a" * 40, rules)
+    git(corpus, "init", "-q")
+    git(corpus, "commit", "-q", "--allow-empty", "-m", "corpus")
+    head = git(corpus, "rev-parse", "HEAD")
+    assert kit.corpus_commit_error(corpus, head, rules) is None
+    assert "corpus_ref in the kit" in kit.corpus_commit_error(corpus, "a" * 40, rules)
+    pins = rules / ".axiom" / "workflow-toolchain.toml"
+    pins.parent.mkdir(parents=True)
+    for text, refused in (
+        ("", False),
+        (f'[workflow_toolchain]\naxiom_corpus_ref = "{head}"\n', False),
+        (f'[workflow_toolchain]\naxiom_corpus_ref = "{"f" * 40}"\n', True),
+    ):
+        pins.write_text(text)
+        error = kit.corpus_commit_error(corpus, head, rules)
+        assert (error is not None and "rulespec-us pins" in error) is refused
+    # Another commit places nothing.
+    state = kit.corpus_release_state(corpus, rules, "a" * 40)
+    assert "corpus_ref in the kit" in state["error"] and "provisions" not in state
+    pins.write_text("not toml")
+    assert kit.corpus_release_state(corpus, rules, head)["error"]
 
 
 def test_the_preflight_command_prints_the_corpus_warning(
