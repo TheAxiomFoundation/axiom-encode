@@ -1,0 +1,1 @@
+A reviewed entry can say that a place has its answer elsewhere (`answered_elsewhere`): a condition that an output of another module decides, a printed number that another module applies, or a line that ends in "if:" above a list whose cases show each item. An advisory finding names each entry that was used, and its questions need written answers for each version of the file.
