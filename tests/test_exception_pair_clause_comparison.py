@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import functools
 import re
+from decimal import Decimal
 
 import pytest
 
@@ -1305,6 +1306,8 @@ def _window_checks(
     amount=150,
     beside="",
     selector=OUTLAYS,
+    more=({},) * 4,
+    case_fields=({},) * 4,
 ):
     """The checks for a formula that holds both ends of the range in ``clause``.
 
@@ -1340,8 +1343,15 @@ def _window_checks(
         module,
         [
             *(
-                _net(f"case_{number}", {selector: value}, {TARGET: result})
-                for number, (value, result) in enumerate(cases)
+                {
+                    **_net(
+                        f"case_{number}", {selector: value, **inputs}, {TARGET: result}
+                    ),
+                    **fields,
+                }
+                for number, ((value, result), inputs, fields) in enumerate(
+                    zip(cases, (*more, *more), (*case_fields, *case_fields))
+                )
             ),
             *SIDE_CASES,
         ],
@@ -1456,6 +1466,12 @@ def test_a_computed_amount_takes_no_second_end():
         ("at least $40.01", "at least $60"),
         ("at least $40.01", "at least 40.01"),
         ("of outlays", "of rent"),
+        ("of outlays", "of excess outlays"),
+        ("of outlays", "of outlays over minimum"),
+        ("of outlays", "of outlaying costs"),
+        ("When", "When excess outlays are"),
+        ("flat deduction", "maximum flat deduction"),
+        ("flat deduction", "outlays"),
         ("of outlays", "of outlays without bills"),
         ("of outlays", "of child outlays"),
         (" of outlays", ""),
@@ -1467,7 +1483,11 @@ def test_a_computed_amount_takes_no_second_end():
 )
 def test_a_clause_that_says_anything_more_is_refused(old, new):
     assert WINDOW_CLAUSE.count(old) == 1
-    assert PAIR in _window_checks(clause=WINDOW_CLAUSE.replace(old, new))
+    clause = WINDOW_CLAUSE.replace(old, new)
+    assert PAIR in _window_checks(clause=clause)
+    names = {"selector_name": OUTLAYS, "output_names": {TARGET, "flat_amount"}}
+    assert sc._range_clause(WINDOW_CLAUSE, **names)
+    assert sc._range_clause(clause, **names) is None
 
 
 @pytest.mark.parametrize(
@@ -1512,7 +1532,7 @@ def _range_form(old="", new=""):
     return sc._range_clause(
         RANGE_FORM.replace(old, new) if old else RANGE_FORM,
         selector_name="shown_monthly_bills",
-        own_names={"basic_amount", "shown_monthly_bills", "and"},
+        output_names={"basic_amount", "monthly_flat_deduction"},
     )
 
 
@@ -1522,9 +1542,12 @@ def test_the_form_gives_the_amount_and_both_ends():
     assert _range_form("When", "If") == _range_form("When", "where") == (160, ends)
     assert _range_form("bills are between", "between") == (160, ends)
     assert _range_form("\u25cf ", "") == (160, ends)
+    assert _range_form("bills are between", "the monthly bills are between")
+    assert _range_form("basic amount", "MFD") == (160, ends)
+    assert _range_form("basic amount", "FD") == (160, ends)
     plain = RANGE_FORM.replace("$", "")
     assert sc._range_clause(
-        plain, selector_name="shown_monthly_bills", own_names={"basic_amount"}
+        plain, selector_name="shown_monthly_bills", output_names={"basic_amount"}
     ) == (160, ((1035.01, ">=", False), (1195, "<=", False)))
 
 
@@ -1542,11 +1565,21 @@ def test_the_form_gives_the_amount_and_both_ends():
         ("$1,195", "$1,195 net"),
         ("basic amount", "basic and amount"),
         ("basic amount", "rent amount"),
+        ("basic amount", "maximum basic amount"),
+        ("basic amount", "basic monthly bills"),
+        ("basic amount", "basically amount"),
+        ("basic amount", "MD"),
+        ("basic amount", "M"),
         ("basic amount", "the"),
         ("is allowed", "is not allowed"),
         ("at least $1,035.01", "at least $1,035"),
         ("at least", "more than"),
         ("monthly bills are shown", "basic bills are shown"),
+        ("monthly bills are shown", "excess monthly bills are shown"),
+        ("monthly bills are shown", "monthly bills over minimum are shown"),
+        ("monthly bills are shown", "monthly bills only are shown"),
+        ("monthly bills are shown", "month bills are shown"),
+        ("monthly bills are shown", "s m are shown"),
         ("monthly bills are shown", "bills and monthly bills are shown"),
         ("monthly bills are shown", "the are shown"),
         ("are shown", "are basic"),
@@ -1560,75 +1593,95 @@ def test_any_other_form_gives_no_range(old, new):
     assert _range_form(old, new) is None
 
 
-def _paid(
-    first,
-    second,
-    *,
-    period="2026-01",
-    output="paid",
-    key="bills",
-    amount=160,
-    beside=({}, {}),
-):
-    formula = "if bills >= 35 and bills <= 195 and rent <= 195: 160\nelse: 0"
-    rule = {
-        "name": "paid",
-        "versions": [
-            {"effective_from": "2026-01-01", "formula": formula},
-            {"effective_from": "2026-06-01", "formula": f"{formula} + 0"},
-        ],
-    }
-    return sc._cases_show_range_end(
-        (195.0, "<=", True),
-        amount,
-        rule=rule,
-        rule_name="paid",
-        formula=formula,
-        selector_name="bills",
-        step=0.01,
-        principal_rules={"paid": rule, "other": {**rule, "name": "other"}},
-        asserted_cases=[
-            {
-                "period": period,
-                "input": {f"us:a#input.{key}": value, **more},
-                "output": {f"us:a#{output}": result, **outputs},
-            }
-            for (value, result, more), outputs in zip(
-                (first, second), beside, strict=True
-            )
-        ],
-    )
+def _shown(*cases, amount=160):
+    results = {}
+    for number, result in cases:
+        results.setdefault(Decimal(str(number)), []).append(result)
+    ends = ((35.01, ">=", True), (195.0, "<=", True))
+    return sc._cases_show_range(amount, ends, results, step=0.01)
 
 
-INSIDE, ABOVE = (195, 160, {}), (195.01, 0, {})
+LOW, HIGH = ((35, 0), (35.01, 160)), ((195, 160), (195.01, 0))
 
 
-def test_two_cases_show_the_amount_only_inside_the_range():
-    assert _paid(INSIDE, ABOVE) and _paid(ABOVE, INSIDE)
-    beside = ({"us:a#other": 160}, {"us:a#other": 0})
-    assert _paid(INSIDE, ABOVE, beside=beside)
-    assert not _paid((195, 5, {}), (195.01, 5, {}), beside=beside)
+def test_the_cases_show_the_amount_only_inside_the_range():
+    assert _shown(*LOW, *HIGH)
+    assert _shown(*HIGH, (100, 160), *LOW, (35, 0))
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "more"),
+    "cases",
     [
-        (INSIDE, ABOVE, {"output": "other"}),
-        (INSIDE, ABOVE, {"key": "rent"}),
-        (INSIDE, ABOVE, {"amount": 150}),
-        (INSIDE, ABOVE, {"period": "2026-06"}),
-        (INSIDE, (195.01, 160, {}), {}),
-        ((195, 0, {}), (195.01, 160, {}), {}),
-        (INSIDE, (195.02, 0, {}), {}),
-        ((194.99, 160, {}), (195, 0, {}), {}),
-        ((195.01, 160, {}), (195.02, 0, {}), {}),
-        ((True, 160, {}), ABOVE, {}),
-        (
-            (195, 160, {"us:a#input.rent": 1}),
-            (195.01, 0, {"us:a#input.rent": 2}),
-            {},
-        ),
+        (),
+        LOW,
+        HIGH,
+        ((34.99, 0), (35.01, 160), *HIGH),
+        (*LOW, (195, 160), (195.02, 0)),
+        (*LOW, (194.99, 160), (195, 0)),
+        (*LOW, (195, 160), (195.01, 160)),
+        (*LOW, (195, 0), (195.01, 160)),
+        (*LOW, (195, 160), (195.01, 75)),
+        (*LOW, (195, 150), (195.01, 0)),
+        ((35, 75), (35.01, 160), *HIGH),
+        # Two cases with the same number do not agree.
+        (*LOW, *HIGH, (195, 0)),
+        (*LOW, *HIGH, (195.01, 160)),
     ],
 )
-def test_two_cases_that_do_not_show_it(first, second, more):
-    assert not _paid(first, second, **more)
+def test_cases_that_do_not_show_the_range(cases):
+    assert not _shown(*cases)
+    assert not _shown(*LOW, *HIGH, amount=150)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        f"if {FLAG} and {OUTLAYS} >= flat_minimum and {OUTLAYS} <= flat_upper: "
+        "flat_amount\nelse: 0",
+        f"if {OUTLAYS} >= flat_minimum and ({OUTLAYS} <= flat_upper or {FLAG}): "
+        "flat_amount\nelse: 0",
+        f"if ({FLAG} and {OUTLAYS} >= flat_minimum) or (not {FLAG} and {OUTLAYS} "
+        "<= flat_upper): flat_amount\nelse: 0",
+    ],
+)
+def test_a_rule_that_reads_another_input_takes_no_second_end(formula):
+    """The page names one input. Another one could lift or split the range."""
+
+    for lower in (True, False):
+        for upper in (True, False):
+            flags = {FLAG: lower}, {FLAG: lower}, {FLAG: upper}, {FLAG: upper}
+            assert PAIR in _window_checks(formula, more=flags)
+
+
+def test_another_amount_outside_the_range_is_refused():
+    formula = (
+        f"if {OUTLAYS} > flat_upper: 75\n"
+        f"elif {OUTLAYS} >= flat_minimum: flat_amount\nelse: 0"
+    )
+    assert PAIR in _window_checks(formula, cases=(*WINDOW_CASES[:3], (200.01, 75)))
+
+
+def test_only_the_results_of_the_rule_itself_count():
+    fields = [
+        {
+            "output": {
+                f"{NET_PREFIX}#{TARGET}": result,
+                f"{NET_PREFIX}#staff_note_kept": "holds",
+            }
+        }
+        for _value, result in WINDOW_CASES
+    ]
+    assert PAIR not in _window_checks(more=({FLAG: True},) * 4, case_fields=fields)
+
+
+def test_a_rule_that_reads_the_date_takes_no_second_end():
+    formula = IN_WINDOW.replace("if ", "if period_start >= date(2026, 1, 1) and ")
+    assert PAIR in _window_checks(formula)
+
+
+def test_both_ends_are_shown_in_one_period():
+    """A limit can be another number in the next year."""
+
+    for period in ("2026-08", "2027-08"):
+        fields = [{}, {}, {}, {"period": period}]
+        assert (PAIR in _window_checks(case_fields=fields)) is (period == "2027-08")
