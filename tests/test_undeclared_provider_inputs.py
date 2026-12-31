@@ -150,6 +150,7 @@ def test_a_name_that_another_file_defines_is_no_input(fields):
         {"others": [provider(rule("other", "x"), imports=["us:statutes/5/5#y"])]},
         {"others": ["rules: [\n"]},
         {"others": ["rules: 1"]},
+        {"others": ["rules: []\nx: 1" + ":00" * 180 + ".0"]},
         {"others": ["- rules"]},
         {"imports": ["us:statutes/5/5#y"]},
         {"imports": [{"from": "us:statutes/5/5"}]},
@@ -201,6 +202,11 @@ def test_another_import_feeds_the_import_in_the_complete_check():
     assert finding("filed", "other") is None
     assert finding("filed", "filed")
     assert finding(f"not {member}", "other")
+
+
+def test_an_import_that_cannot_be_read_has_unknown_inputs():
+    text = json.dumps(provider(rule(IMPORTED, "provider_fact")))
+    assert pair_is_missing(text[:-1] + ', "x": 1' + ":00" * 180 + ".0}")
 
 
 def test_without_the_importing_file_only_a_list_counts():

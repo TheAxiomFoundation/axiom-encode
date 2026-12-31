@@ -62091,6 +62091,15 @@ _ImportedEvidenceLoader.add_constructor(
 )
 
 
+_UNREADABLE_IMPORT = (
+    yaml.YAMLError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    RecursionError,
+)
+
+
 def _resolved_imported_input_reads(
     principal_rules: Mapping[str, dict[str, Any]],
     bindings: Sequence[ResolvedImportedExport],
@@ -62103,7 +62112,6 @@ def _resolved_imported_input_reads(
     list of names, so a rule of any of them can stand for a name that an import reads.
     """
 
-    defined, all_known = _names_defined_with_imports(module, bindings)
     wanted = {
         identity
         for rule in principal_rules.values()
@@ -62112,6 +62120,9 @@ def _resolved_imported_input_reads(
         for identity in imports
     }
     reads: dict[tuple[str, str, str], frozenset[str]] = {}
+    if not wanted:
+        return reads
+    defined, all_known = _names_defined_with_imports(module, bindings)
     for binding in bindings:
         name = binding.export_name
         digest = f"sha256:{binding.content_sha256}"
@@ -62131,7 +62142,7 @@ def _resolved_imported_input_reads(
             != 1
         ):
             continue
-        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
+        with contextlib.suppress(*_UNREADABLE_IMPORT):
             provider = yaml.load(binding.content, Loader=_ImportedEvidenceLoader)
             provider_reads = _closed_provider_input_reads(
                 provider, name, undeclared_inputs=all_known
@@ -62156,7 +62167,7 @@ def _names_defined_with_imports(
     defined: set[str] = set()
     files: list[Any] = [module]
     for content in {binding.content for binding in bindings}:
-        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
+        with contextlib.suppress(*_UNREADABLE_IMPORT):
             files.append(yaml.load(content, Loader=_ImportedEvidenceLoader))
             continue
         all_known = False
