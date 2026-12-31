@@ -1,3 +1,14 @@
+## 0.2.2589
+
+- Refuse a contributor machine that cannot open the pinned corpus release or use the engine (#3486)
+- Read New Zealand's "family scheme activity" as a name in the source scope check (#3480)
+- Read two more sentence forms of New Zealand law in the source check (#3471)
+- Name the citation that the check reads for New Zealand's paragraphs (#3469)
+- Programs: refuse a file with a form that the assembler doesn't follow (#3416)
+- Read a marginal tax table in the form of the U.S. Code too (#3457)
+- Refuse a rule in which an older version comes back after a later one ends (#3421)
+- Accept the effective date in an Arizona manual page's last line as a start (#2998)
+
 ## 0.2.2588
 
 - Take the item of a federal regulation that the rule cites as in scope (#3483)
