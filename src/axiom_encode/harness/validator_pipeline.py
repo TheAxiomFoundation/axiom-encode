@@ -30402,6 +30402,42 @@ def find_current_year_final_amount_table_issues(
     return issues
 
 
+#: Each kind of node with which a compiled file reads an input, and the key of its name.
+_INPUT_READ_NODES = {
+    "input": "name",
+    "input_or_else": "name",
+    "role_input": "name",
+    "input_for_year": "input",
+}
+
+
+def _compiled_input_reads(payload: Any) -> list[str] | None:
+    """The inputs that the formulas of a compiled program read, as request names.
+
+    The engine writes each read as one of ``_INPUT_READ_NODES``, in the expressions of a
+    rule or in the filter of a derived relation, and it goes by the name of the file that
+    has the rule or the relation. The input catalog holds the same names and each
+    ``indexed_by`` of a table besides.
+    """
+    program = payload.get("program") if isinstance(payload, dict) else None
+    if not isinstance(program, dict):
+        return None
+    reads: set[str] = set()
+    for item in (*(program.get("derived") or ()), *(program.get("relations") or ())):
+        module, mark, _ = str(item.get("id") or item.get("name")).partition("#")
+        left = [item.get(key) for key in ("expr", "versions", "derivation")]
+        while left:
+            node = left.pop()
+            if isinstance(node, list):
+                left.extend(node)
+            elif isinstance(node, dict):
+                left.extend(node.values())
+                if (key := _INPUT_READ_NODES.get(node.get("kind"))) is not None:
+                    slot = node[key].rpartition("#input.")[2]
+                    reads.add(f"{module}#input.{slot}" if mark else slot)
+    return sorted(reads)
+
+
 def _rulespec_rule_names(payload: dict[str, Any]) -> set[str]:
     rules = payload.get("rules")
     if not isinstance(rules, list):
@@ -42232,7 +42268,8 @@ class ValidatorPipeline:
                         metadata.get("input_catalog")
                         if isinstance(metadata, dict)
                         else None
-                    )
+                    ),
+                    "input_reads": _compiled_input_reads(payload),
                 },
             )
         except Exception as exc:

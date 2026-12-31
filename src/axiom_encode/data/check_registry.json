@@ -2394,6 +2394,32 @@
       "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
     },
     {
+      "category": "rulespec:input-description",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Say in the description what the name leaves open, or take the fact out.",
+      "gate": "ci",
+      "id": "rulespec:input-description/look-again",
+      "people_only": true,
+      "requires": "A description says more than the name, and a rule of the file reads each listed fact.",
+      "severity": "important",
+      "site": "axiom_encode/harness/input_descriptions.py:find_input_description_issues",
+      "title": "The list of facts needs a look",
+      "why": "Words that only repeat the name don't help whoever enters the fact."
+    },
+    {
+      "category": "rulespec:input-description",
+      "cause": "encoder_output",
+      "fix": "Write a `description` for each fact that the message names: what counts, whose fact it is, and for which day or month where that matters. Send each entry whole, with its `entity`, `dtype` and `period`.",
+      "gate": "ci",
+      "id": "rulespec:input-description/missing",
+      "requires": "Each fact that a new file asks for has an entry in the document-root `inputs` list with a `description` in words.",
+      "severity": "important",
+      "site": "axiom_encode/harness/input_descriptions.py:find_input_description_issues",
+      "title": "A fact has no description",
+      "why": "Whoever enters the fact doesn't see the page. A name alone leaves open what counts, whose fact it is and for which day."
+    },
+    {
       "category": "rulespec:proof-requirement-dropped",
       "cause": "encoder_output",
       "fix": "Add `required: true` under `module.proof_validation`.",

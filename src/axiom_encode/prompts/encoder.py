@@ -10,7 +10,7 @@ reword guarded content only with a benchmark run.
 
 import re
 
-__version__ = 14
+__version__ = 15
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -904,8 +904,15 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   a formula needs a local true/false fact, reference a descriptive bare fact
   name in the formula, declare that fact in the RuleSpec document-root `inputs`
   list (a sibling of `module` and `rules`, never nested under `module`) with its
-  `entity`, `dtype`, and `period`, and put that fact in tests as
+  `entity`, `dtype`, `period`, and `description`, and put that fact in tests as
   `<jurisdiction>:<repo-path>#input.<fact>`.
+- Every input has a `description`, whatever its `dtype`. It says what counts, whose
+  fact it is, and for which day or month where that matters. Whoever enters the
+  fact doesn't see the page. Descriptions and labels rest on the page's own words
+  and add no condition that it doesn't state.
+- An input that a formula compares with a word also has `choices` in its entry: a
+  list of `value` and `label` with every word that a formula or a test uses, and no
+  other. The `label` says what belongs under the word.
 - If an upstream output is already executable, do not replace it with a local
   placeholder fact or compatibility alias.
 - If the current source computes an amount by reference to an ancestor section
@@ -1115,7 +1122,8 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 - Use `holds` and `not_holds` for actual `dtype: Judgment` rule keys in test
   inputs and outputs; do not use YAML booleans for Judgment rule values.
 - Use YAML booleans `true` and `false` for local factual `#input.<fact>` keys
-  referenced directly by formulas.
+  referenced directly by formulas where the fact is
+  true or false. A fact with `choices` gets one of its words.
 - Compute each expected `output:` value by evaluating the emitted RuleSpec
   formula against the case inputs step by step. Do not guess expected outputs
   from nearby statutory thresholds or caps. For formulas that combine a flat
@@ -1646,6 +1654,12 @@ rules:
 
 Indexed table shape:
 
+inputs:
+  - name: household_size
+    entity: Household
+    dtype: Integer
+    period: Month
+    description: How many people belong to the household in the month.
 rules:
   - name: example_amount_by_household_size
     kind: parameter
@@ -1670,6 +1684,17 @@ rules:
 
 Derived membership shape:
 
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived
@@ -1724,6 +1749,12 @@ rules:
 
 Indexed table shape:
 
+inputs:
+  - name: household_size
+    entity: Household
+    dtype: Integer
+    period: Month
+    description: How many people belong to the household in the month.
 rules:
   - name: example_amount_by_household_size
     kind: parameter
@@ -1748,6 +1779,17 @@ rules:
 
 Derived membership shape:
 
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived
