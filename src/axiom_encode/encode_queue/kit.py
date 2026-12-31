@@ -2546,7 +2546,9 @@ def _new_worktree_path(rulespec: Path, label: str, branch: str | None = None) ->
     ):
         left.append(str(folder))
     # An older kit made the worktree in the outer folder itself.
-    old = folder if (folder / ".git").is_file() else worktree
+    old = worktree
+    if (folder / ".git").is_file() and not folder.is_symlink():
+        old = folder
     remove = [[*git, "worktree", "remove", "--force", "--force", str(old)]]
     remove.append([*git, "worktree", "prune"])
     if branch is not None:
@@ -2618,6 +2620,19 @@ def _review_result(record: Path) -> str:
             f"count as passed (status partial); see {record}"
         )
     return f"the review gave no verdict (status {status}); see {record}"
+
+
+def _rendered_block(render: list[str], env: dict[str, str], record: Path) -> str:
+    """The pull request block of a review record that is already there."""
+
+    rendered = subprocess.run(render, env=env, capture_output=True, text=True)
+    if rendered.returncode != 0:
+        raise KitError(
+            f"{_review_result(record)}. The block for the pull request was not "
+            f"made: {rendered.stderr.strip()[-300:]}. No new review is needed; "
+            f"this command prints the block:\n  {shlex.join(render)}"
+        )
+    return rendered.stdout
 
 
 def _record_path(records: Path, citation: str) -> Path:
@@ -2977,9 +2992,7 @@ def _publish_one(
             f"{_review_result(record)}. Nothing was pushed, and the local branch "
             "is removed"
         )
-    rendered = subprocess.run(
-        render, env=env, capture_output=True, text=True, check=True
-    ).stdout
+    rendered = _rendered_block(render, env, record)
     body = args.run / f"pr-body-{slugify(candidate.citation)}.md"
     body.write_text(pr_body(prepared, rendered, stamp))
     push = [
@@ -3113,14 +3126,7 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         env = child_environment(os.environ)
         if subprocess.run(create, env=env).returncode != 0:
             raise KitError(_review_result(record))
-        rendered = subprocess.run(render, env=env, capture_output=True, text=True)
-        if rendered.returncode != 0:
-            raise KitError(
-                f"{_review_result(record)}. The block for the pull request was not "
-                f"made: {rendered.stderr.strip()[-300:]}. No new review is needed; "
-                f"this command prints the block:\n  {shlex.join(render)}"
-            )
-        args.out.write_text(rendered.stdout)
+        args.out.write_text(_rendered_block(render, env, record))
         print(f"kit: review record block written to {args.out}")
         return 0
     finally:

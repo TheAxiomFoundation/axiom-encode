@@ -2153,6 +2153,23 @@ def test_the_refusal_of_a_second_publish_says_how_to_clear_it(
     assert again["files"] == first["files"]
 
 
+def test_the_printed_commands_do_not_follow_a_symlink(tmp_path: Path) -> None:
+    citation = "us-ks/statute/79-32-296"
+    checkout = _checkout_with_a_candidate_branch(tmp_path, citation)
+    other = tmp_path / "other"
+    git(checkout, "worktree", "add", "-q", "--detach", str(other), "origin/main")
+    folder = tmp_path / "rulespec-contrib-octocat-us-ks-statute-79-32-296"
+    folder.symlink_to(other)
+    with pytest.raises(kit.KitError, match="exists from an earlier run") as error:
+        kit.prepare_candidate_branch(
+            checkout, _candidate(tmp_path, citation), "octocat"
+        )
+    for line in str(error.value).splitlines():
+        if line.startswith("  git "):
+            subprocess.run(line, shell=True, capture_output=True)
+    assert (other / ".git").is_file() and folder.is_symlink()
+
+
 def test_two_units_of_one_long_chapter_do_not_share_a_branch() -> None:
     chapter = (
         "us-al/manual/dhr/poe/"
