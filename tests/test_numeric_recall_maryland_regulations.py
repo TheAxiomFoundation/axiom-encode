@@ -84,6 +84,10 @@ REFERENCES = [
     (PARAGRAPH, "In §A(4) of this regulation and §B(5) of this regulation it asks."),
     (PARAGRAPH, "The income in §A(1), (2), and (3) of this regulation counts."),
     (PARAGRAPH, "The income in §A(1)—(2)(b)(3) of this regulation counts."),
+    (PARAGRAPH, "The income in §A(4)(iii) of this regulation counts."),
+    (PARAGRAPH, "The income in §A(4)\nof\nthis\nregulation counts."),
+    (CHAPTER, "The income in Regulation .45A(1)—(2)(b)(3) of this chapter counts."),
+    (INSERTED, "B. It asks.\nB-1. It pays.\nB-2. It.\nB-3. Its Interview. It asks."),
     (INSERTED, "B. It asks.\nC. It pays.\nB-1. Its Interview. It asks."),
     (INSERTED, "A. It asks.\nB. It pays.\nB-1. Its Interview. It asks."),
     (INSERTED, "B. It asks.\nB-1. It pays.\nB-2. Its Interview. It asks."),
@@ -101,6 +105,14 @@ def test_a_reference_leaves_recall(rule, source, monkeypatch):
 @pytest.mark.parametrize(
     ("source", "kept"),
     [
+        # Two numbers without a joining word are no list of references.
+        ("See Regulation .45 .30 of this chapter.", [0.3, 0.45]),
+        ("See §A(4) — (6) of this regulation.", [4]),
+        ("See Regulation.45A(4) of this chapter.", [4]),
+        ("See §  A(4) of this regulation.", [4]),
+        ("See §A(4)(mild) of this regulation.", [4]),
+        ("B. It asks.\nB-1: Homes ask.", [1]),
+        ("b. It asks.\nb-1. Homes ask.", [1]),
         # The words that close the reference are not there.
         ("The rate in Regulation .45 of the income.", [0.45]),
         ("The rate under Regulation .45 of this chapters.", [0.45]),
