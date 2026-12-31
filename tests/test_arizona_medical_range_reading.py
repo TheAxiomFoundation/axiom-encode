@@ -162,6 +162,10 @@ def test_the_entry_and_its_evidence():
     lower, upper, *_ = row["reviewer_must_verify"]
     assert "$35.01" in lower and "$35.00" in lower
     assert all(amount in upper for amount in ("$194.99", "$195.00", "$195.01"))
+    # At a renewal the section asks for no verification of a change up to $25.
+    [renewal] = [p for p in row["reviewer_must_verify"] if "renewal" in p]
+    assert "more than $25" in renewal and "no reason to reject" in renewal
+    assert sum("more than $25" in point for point in row["not_examined"]) == 1
 
 
 def test_the_table_of_cases_follows_the_page():
