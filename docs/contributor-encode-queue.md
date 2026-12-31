@@ -194,7 +194,8 @@ uv run axiom-encode corpus-fetch --corpus-path ~/axiom-kit/axiom-corpus \
 
 It must exit 0 and report `0 skipped, 0 modified, 0 failed`. Preflight compares
 present files by size only; `--verify` hashes them. No part of `corpus_path`
-may be a symlink. The release object
+or `rulespec_path` may be a symlink, and the corpus checkout must be at
+`corpus_ref`, the commit that `rulespec-us` pins. The release object
 (`releases/<release>/<content_sha256>.json` in the corpus checkout) is not in
 git either. Without R2 credentials, ask the queue owner for both: a bundle of
 the missing files that you unpack into the cache is enough, because each file
