@@ -35,9 +35,9 @@ def test_usc_locator_mask_does_not_hide_a_non_citation_amount():
 
 
 def test_usc_list_with_a_word_before_its_last_section_is_a_reference():
-    # 7 U.S.C. 2014(a), as stored.
+    # Words of 7 U.S.C. 2014(a), as stored.
     source = (
-        "supplemental security income benefits under title XVI of the Social Security Act "
+        "aid to the aged, blind, or disabled under title I, X, XIV, or XVI of the Social Security Act "
         "[ 42 U.S.C. 301 et seq., 1201 et seq., 1351 et seq., or 1381 et seq.], shall be eligible"
     )
 
@@ -48,7 +48,13 @@ def test_usc_list_with_a_word_before_its_last_section_is_a_reference():
     )
 
 
-def test_a_word_in_a_usc_list_hides_no_amount():
+def test_amounts_beside_a_usc_list_with_a_word_stay():
+    source = "Pay $25 [42 U.S.C. 1 et seq., or 2 et seq.] and $60."
+
+    assert _recall_values(source, "us/statute/7/2014/a") == {25, 60}
+
+
+def test_a_usc_list_of_another_form_stays_unread():
     cases = {
         "[42 U.S.C. 301 et seq., or 401 dollars] The household receives $1201.": {
             401,
