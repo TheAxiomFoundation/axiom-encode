@@ -2482,14 +2482,26 @@
       "why": "A correct verification record can conceal swapped or rounded local amounts."
     },
     {
+      "category": "rulespec:undeclared-input",
+      "cause": "encoder_output",
+      "fix": "Give the input one name, spelled the same in the `inputs` list, in each formula and in each companion case. Remove an entry in another spelling with an item containing only name: <old spelling> and repair_remove: true. Add an entry for an input that has none. If the name is no input, correct the formula that reads it.",
+      "gate": "ci",
+      "id": "rulespec:undeclared-input",
+      "requires": "A module with an `inputs` list declares each input that its own formulas read, under the name that they read.",
+      "severity": "important",
+      "site": "axiom_encode/harness/declared_inputs.py:find_declared_input_issues",
+      "title": "Compiled input is not declared",
+      "why": "The compiler makes an input from any name that it does not know, so a request built from the declarations leaves this input out."
+    },
+    {
       "category": "rulespec:unread-input",
       "cause": "encoder_output",
       "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",
-      "gate": "overlay",
+      "gate": "ci",
       "id": "rulespec:unread-input",
       "requires": "Declared runtime inputs have request names in the compiled catalog.",
       "severity": "important",
-      "site": "axiom_encode/encode_apply_checks.py:unread_input_issue",
+      "site": "axiom_encode/harness/declared_inputs.py:unread_input_issue",
       "title": "Declared input has no compiled slot",
       "why": "A request built from the declarations can fail before any rule executes."
     },

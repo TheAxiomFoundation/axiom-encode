@@ -148,6 +148,7 @@
     "rulespec:proof-requirement-dropped": "proof",
     "rulespec:requirement-mark/invalid": "proof",
     "rulespec:source-relation/named-parameter-differs": "values",
+    "rulespec:undeclared-input": "structure",
     "rulespec:unread-input": "structure",
     "rulespec:version/older-returns": "structure",
     "rulespec:version/other-day": "structure",
