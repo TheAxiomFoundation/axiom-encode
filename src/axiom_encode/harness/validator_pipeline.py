@@ -178,6 +178,7 @@ from axiom_encode.harness.coverage_exemptions import (
 )
 from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.quoted_source_words import without_quoted_source_words
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
     document_pages_scope,
@@ -20527,6 +20528,9 @@ def evaluate_numeric_grounding_values_scoped(
                         source_occurrences,
                         decimal_place_scale_values,
                         month_context_values=month_context_values,
+                    )
+                    or _literal_is_only_in_quoted_source_words(
+                        rule, anchor_path, value, module_source
                     ),
                 )
             )
@@ -20541,6 +20545,24 @@ def evaluate_numeric_grounding_values_scoped(
         authoritative_source_text=authoritative_source_text,
         source_citation_path=module_citation_path,
     )
+
+
+def _literal_is_only_in_quoted_source_words(
+    rule: Mapping[str, Any], anchor_path: str, value: float, source: str
+) -> bool:
+    """Whether the formula at this path has ``value`` only in such quoted words."""
+
+    for index, version in enumerate(rule["versions"]):
+        if anchor_path == f"versions[{index}].formula":
+            formula = version["formula"]
+            if not isinstance(formula, str):
+                return False
+            rest = without_quoted_source_words(formula, source)
+            return all(
+                other != value
+                for _line, _raw, other in _extract_formula_grounding_values(1, rest)
+            )
+    return False
 
 
 def find_ungrounded_numeric_issues_scoped(
