@@ -6147,7 +6147,8 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 
 
 # Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
-# 2026-12-26-usc-119-162-sections-24-32-152-title-26. Each reads its outline with the
+# 2026-12-26-usc-119-162-sections-24-32-152-title-26 and of 26 U.S.C. 642 in version
+# 2026-12-26-usc-119-162-sections-151-642-title-26. Each reads its outline with the
 # U.S. Code levels below a clause, and only in exactly these characters: another
 # spelling of its line ends or a blank at its edge is another text. Each entry holds the
 # citation path, the SHA-256 and the length of the text. The fourth field is for a
@@ -6230,6 +6231,18 @@ _US_CODE_EXACT_RECORDS: tuple[
         "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
         1145,
         (1036, ()),
+    ),
+    (
+        "us/statute/26/642/b",
+        "9b9b5b1eb0eafc5ca23402a9953264de322d3eadf9bd38f40f4eb8636b9603b4",
+        2171,
+        (1284, ("2", "c", "ii")),
+    ),
+    (
+        "us/statute/26/642/b/2",
+        "03c7672b79926a29cdbf8524173b4e47f6976be509d279e6d6b266cf882a66f8",
+        1904,
+        (1214, ("c", "ii")),
     ),
 )
 
@@ -6653,6 +6666,7 @@ def _us_code_outline_preserves_markers(
     # A conventional Roman clause may resume after its subclauses where the
     # legacy read had nested it under a misfiled subclause. Require the same
     # preceding sibling in both readings and an actual exit from its subtree.
+    # The preceding sibling may itself have resumed under this rule.
     # An ordinary marker may also sit directly under a proven new level.
     # Evidence for an ancestor does not establish any intervening levels.
     resumptions: dict[int, tuple[str, ...]] = {}
@@ -6671,7 +6685,10 @@ def _us_code_outline_preserves_markers(
             sibling, sibling_start = siblings.get(parent, (None, -1))
             if (
                 sibling is not None
-                and legacy_by_offset.get(sibling_start) == sibling
+                and (
+                    legacy_by_offset.get(sibling_start) == sibling
+                    or sibling_start in resumptions
+                )
                 and previous is not None
                 and previous.path in us_code_level_paths
                 and previous.path[: len(sibling.path)] == sibling.path
@@ -22397,13 +22414,7 @@ def _branch_reason_citation_form(
     corpus_citation_path: str,
     branch: SourceStructureBranch,
 ) -> str | None:
-    """The spelling of a U.S. branch that `reason` and rule `source:` accept.
-
-    The displayed locator (`paragraph (a) of us/regulation/...`) is neither:
-    `_reason_cites_exact_current_statute_branch` reads `<unit path>(a)` (and
-    `42 U.S.C. 415(i)` for the U.S. Code). ``None`` when there is no branch,
-    the branch has sentence components, or the source is not U.S.
-    """
+    """A branch citation that both `reason` and rule `source:` accept."""
 
     unit = corpus_citation_path.strip().rstrip("/")
     # Gate on the path as given: `" tw/..."` is not a Taiwanese unit.
@@ -22412,11 +22423,22 @@ def _branch_reason_citation_form(
         # `_reason_cites_exact_current_statute_branch` and
         # `_paths_from_source_reference` read.
         return unit + "".join(f"({component})" for component in branch.path)
-    if (
-        not branch.path
-        or any(component.startswith("satz-") for component in branch.path)
-        or not _uses_english_branch_labels(unit)
-    ):
+    if not branch.path or any(part.startswith("satz-") for part in branch.path):
+        return None
+    if corpus_citation_path.startswith("nz/"):
+        form = unit + "".join(f"({part})" for part in branch.path)
+        # The source reader lowercases the marks, so check the path it returns.
+        if branch.path not in _paths_from_source_reference(
+            form, corpus_citation_path=corpus_citation_path
+        ) or not _reason_cites_exact_current_statute_branch(
+            form,
+            corpus_citation_path=corpus_citation_path,
+            path=branch.path,
+            strict_terminal=True,
+        ):
+            return None
+        return form
+    if not _uses_english_branch_labels(unit):
         return None
     if unit.startswith("us/statute/"):
         try:

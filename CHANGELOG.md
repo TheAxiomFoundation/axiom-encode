@@ -1,3 +1,10 @@
+## 0.2.2587
+
+- Let the reviewer accept a constant result that the source states (#3453)
+- Require that a proof excerpt of a federal regulation opens at an item that the rule cites (#3482)
+- Raise the contributor runtime floor to 0.2.2584 (after #3409, #3006 and #3455) (#3443)
+- Add the code side of the review status App (inactive) (#2973)
+
 ## 0.2.2586
 
 - Read (C) and (D) under a U.S. Code paragraph as letters in the excerpt scope check (#3477)

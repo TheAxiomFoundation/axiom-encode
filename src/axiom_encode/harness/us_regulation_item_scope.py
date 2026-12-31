@@ -59,6 +59,8 @@ _PART = re.compile(
     rf"(?:(?:the\s+)?{_ORDINAL}(?:(?:,\s*(?:and\s+)?|\s+and\s+){_ORDINAL})*\s+sentences?"
     r"|chapeau|introductory\s+text)"
 )
+# The part that the label of the provision stands in.
+_OPENING = re.compile(r"first|chapeau|introductory")
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,42 @@ class _Reading:
     places: tuple[Span, ...]
     cited: tuple[CitedProvision, ...]
 
+    def proves(self, item: Chain) -> bool:
+        """Tell whether the place of an item is proven, up to the next one.
+
+        A lone label that fits two levels, such as a single "(i)", can be a clause or
+        the paragraph after (h).
+        """
+
+        is_lone = item[-1] in _ROMAN and not any(
+            path[:-1] == item[:-1] and path != item for _, path in self.outline.openings
+        )
+        return (
+            not is_lone
+            and bool(self.spans(item))
+            and self.sees_each_list
+            and not self.can_begin_elsewhere(item)
+        )
+
+    def hides_the_next_item(self, chain: Chain, end: int) -> bool:
+        """Tell whether ``chain`` or a level above it can end unseen before ``end``.
+
+        In "(i) A house, or (ii) a car, if:" the list that comes next belongs to (ii).
+        So the label after each level must not stand as plain text between the start of
+        that level and ``end``. The unit itself is always read this way.
+        """
+
+        chain = max(self.unit, chain, key=len)
+        for depth in range(max(len(self.unit), 1), len(chain) + 1):
+            order, label = _LEVELS[depth - 1], chain[depth - 1]
+            if label not in order[:-1]:
+                return True
+            above = chain[:depth]
+            start = next((at for at, path in self.outline.openings if path == above), 0)
+            if self.prints_unread(order[order.index(label) + 1], start, end):
+                return True
+        return False
+
     def spans(self, chain: Chain) -> list[Span] | None:
         """Return the spans of ``chain`` and the levels above it inside the unit.
 
@@ -229,9 +267,18 @@ class _Reading:
 
     @cached_property
     def read(self) -> frozenset[int]:
-        """Return the places of the labels that the outline reads as items."""
+        """Return the places of the labels that the outline surely reads as items.
 
-        return frozenset(start for start, _ in self.outline.openings)
+        Inside a line only the first label of a list is sure: in "a car that clause (i)
+        names, or (ii)" one reading takes both labels for items.
+        """
+
+        return frozenset(
+            start
+            for start, path in self.outline.openings
+            if path[-1] == _LEVELS[len(path) - 1][0]
+            or not self.text[self.text.rfind("\n\n", 0, start) + 1 : start].strip()
+        )
 
     def stands_in_a_reference(self, start: int) -> bool:
         """Tell whether the label at this place only names an item."""
@@ -344,3 +391,64 @@ def item_that_the_regulation_source_leaves_out(
         if any(first < start < end for start in starts):
             return None
     return labels[starts[0]]
+
+
+def stands_in_what_the_regulation_source_cites(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Tell whether the excerpt opens at an item that the source cites and ends in it.
+
+    A provision that the source cites only in part, or together with a paragraph under
+    it, stands for its own opening line: with "(c)(1), (c)(1)(i)" the source doesn't
+    cite (c)(1)(ii).
+    """
+
+    reading = _read(source_text, evidence_text, rule_source, corpus_citation_path)
+    return reading is not None and any(
+        _stands_in_a_cited_provision(reading, place) for place in reading.places
+    )
+
+
+def _stands_in_a_cited_provision(reading: _Reading, place: Span) -> bool:
+    first, last = place
+    one_line = "\n" not in reading.text[first:last]
+    printed = [
+        (start, path)
+        for start, path in reading.outline.openings
+        if first <= start < last and not _is_under(reading.unit, path)
+    ]
+    items = [path for _, path in printed]
+    if reading.unit and one_line and not reading.text[:first].strip():
+        # The first line of the unit, with the items that open on it.
+        items.insert(0, reading.unit)
+    elif not printed or printed[0][0] != first or not all(map(reading.proves, items)):
+        return False
+    if not _is_under(items[0], reading.unit):
+        return False
+    below = _LEVELS[len(items[0]) : len(items[0]) + 1]
+    prints_a_list = any(reading.prints_unread(level[0], first, last) for level in below)
+    for cited in reading.cited:
+        is_opening_line = (
+            cited.chain == items[0]
+            and one_line
+            and len(items) == 1
+            and not prints_a_list
+            and (not cited.part or _OPENING.search(cited.part) is not None)
+        )
+        is_inside = (
+            not cited.part
+            and all(_is_under(item, cited.chain) for item in items)
+            and not any(
+                other.chain != cited.chain and _is_under(other.chain, cited.chain)
+                for other in reading.cited
+            )
+        )
+        if (is_opening_line or is_inside) and not reading.hides_the_next_item(
+            cited.chain, last
+        ):
+            return True
+    return False
