@@ -327,6 +327,24 @@ def test_a_printed_end_stands_before_the_last_day_of_the_text(text_ends):
     assert not accepts(PAGE.replace("12/31/26", "12/31/26*"))
 
 
+def test_a_table_that_prints_a_later_end_than_the_text(text_ends):
+    rules, _, accepts = text_ends
+    for name in (N, "rate"):
+        rules[name]["versions"][0]["effective_to"] = "2026-11-30"
+    assert not accepts(PAGE, day="2026-11-30")
+    _without_ends({name: rules[name] for name in (N, "rate")})
+    assert accepts(PAGE, day="2026-11-30")
+
+
+def test_a_page_with_its_newest_row_first(text_ends):
+    _, _, accepts = text_ends
+    first = f" A 1/1/25 - 12/31/25 {AMOUNTS}"
+    newest = SECOND_ROW.replace("12/31/26", "")
+    assert first in OPEN_PAGE and newest in OPEN_PAGE
+    page = OPEN_PAGE.replace(first + newest, newest + first)
+    assert page != OPEN_PAGE and accepts(page)
+
+
 def test_a_lookup_does_not_outlive_its_table(text_ends):
     rules, _, accepts = text_ends
     page = PAGE.replace("12/31/26", "11/30/26")

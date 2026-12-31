@@ -9418,7 +9418,10 @@ def _stated_ends_are_printed(
     extra_name: str,
     largest_name: str,
 ) -> bool:
-    """Whether every `effective_to` of the rules is a last day the table prints.
+    """Whether every `effective_to` of the rules is the last day of a row.
+
+    That is the day the table prints, or for a row that prints none the day that
+    the caller took from the corpus row's last day.
 
     The table and the additional amount already hold exactly these rows, so
     every row has a start.
@@ -9426,7 +9429,8 @@ def _stated_ends_are_printed(
     The last day itself counts. The table and the additional amount state the
     end of a row together, or neither does. The lookup and its aliases may run
     over rows that follow each other without a gap, and end with the last of
-    them. Nothing else may end.
+    them. Nothing else may end; the caller has taken out the ends that the last
+    day of the text allows on the other rules.
     """
 
     rows = sorted(rows, key=lambda row: row.start or date.min)
@@ -9509,7 +9513,7 @@ def _formula_branch_is_bound_income_table_caption(
        `text_last_day` is the last day that the corpus row states for the whole
        text. With it, a row that prints no end runs to the day before the next
        row, and the newest one to that last day. A rule that is no T, E or
-       lookup may end on that last day too.
+       lookup may end on that last day too, if no row prints a later one.
     3. T and E are exactly the published rows: for each row, a T version that
        starts on the row's date with the row's size amounts, and an E version
        that starts on that date with the row's additional amount; no other T or
@@ -9656,7 +9660,7 @@ def _formula_branch_is_bound_income_table_caption(
     if text_last_day is not None:
         # A row that prints no end runs to the day before the next row, and the
         # newest one to the last day of the text. The rules beside the table and
-        # the lookups may end on that last day.
+        # the lookups may end on that last day, if no row prints a later one.
         starts = [row.start for row in rows]
         ends = {
             start: following - date.resolution
@@ -9667,9 +9671,10 @@ def _formula_branch_is_bound_income_table_caption(
             [replace(row, end=row.end or ends[row.start]) for row in some]
             for some in (printed_rows, rows)
         )
+        runs_longer = any(row.end > text_last_day for row in rows)
         held_rules = {
             name: rule
-            if name in {table_name, extra_name, *principal_rules}
+            if runs_longer or name in {table_name, extra_name, *principal_rules}
             else {
                 **rule,
                 "versions": [
