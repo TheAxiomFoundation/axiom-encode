@@ -5,7 +5,7 @@ $663 to $686`` (``numeric_recall_old_amounts``). A module that still states it c
 give it a start that the page does not print, or pay an amount that has ended. This
 check refuses both, whatever start the version has.
 
-The check reads the ``versions`` of each rule: every number of a ``formula`` and every
+The check reads the ``versions`` of each rule, or the rule itself when it has none: every number of a ``formula`` and every
 number of ``values``. A number beside ``*`` or ``/`` is a factor and is not read. When
 recall asks for the number of an old amount at another place of the unit, a rule must
 state it: the check then says nothing about that number.
@@ -34,8 +34,8 @@ CHECK_OLD_AMOUNT_STATED = declare_check(
         "it has a wrong start or pays an amount that has ended."
     ),
     fix=(
-        "Remove the old amount and every rule that reads it. State the new amount "
-        "with the start that the source prints for it."
+        "Remove the old amount and every rule that reads it. State only the new "
+        "amount, with a start that the effective-date checks accept."
     ),
     cause="encoder_output",
     gate="ci",
@@ -43,7 +43,8 @@ CHECK_OLD_AMOUNT_STATED = declare_check(
 )
 
 _FORMULA_NUMBER = re.compile(
-    r"(?<![\w.])(?<![*/])(?<![*/] )[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])(?! ?[*/])"
+    r"(?<![\w.])(?<![*/])(?<![*/] )[0-9][0-9_]*(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+    r"(?![\w.])(?! ?[*/])"
 )
 
 
@@ -57,7 +58,7 @@ def _numbers(node: Any) -> Iterator[float]:
     if isinstance(node, bool):
         return
     if isinstance(node, (int, float)):
-        yield float(node)
+        yield float(str(node))
     elif isinstance(node, str):
         if _WHOLE_AMOUNT.fullmatch(node):
             node = node.replace(",", "")
@@ -80,7 +81,10 @@ def _stated(content: str) -> Iterator[tuple[str, float]]:
         return
     rules = payload.get("rules") if isinstance(payload, dict) else None
     for rule in rules if isinstance(rules, list) else ():
-        versions = rule.get("versions") if isinstance(rule, dict) else None
+        if not isinstance(rule, dict):
+            continue
+        # The engine reads a rule without versions as its own only version.
+        versions = rule.get("versions") or [rule]
         for version in versions if isinstance(versions, list) else ():
             if isinstance(version, dict):
                 for number in _numbers([version.get("formula"), version.get("values")]):
@@ -110,8 +114,8 @@ def old_amount_issues(
         ValidationIssue(
             f"[complete-source-unit:old-amount] Rule `{name}` states {value:g}, which "
             "the source names only as the old amount of an increase, without a "
-            "period for it. Remove it and state the new amount with its "
-            "printed start.",
+            "period for it. Remove it and state only the new amount, "
+            "with a start that the effective-date checks accept.",
             check=CHECK_OLD_AMOUNT_STATED,
             subject=IssueSubject(citation=corpus_citation_path),
             expected="the new amount only",

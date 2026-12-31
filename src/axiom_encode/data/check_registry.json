@@ -375,7 +375,7 @@
     {
       "category": "complete-source-unit:old-amount",
       "cause": "encoder_output",
-      "fix": "Remove the old amount and every rule that reads it. State the new amount with the start that the source prints for it.",
+      "fix": "Remove the old amount and every rule that reads it. State only the new amount, with a start that the effective-date checks accept.",
       "gate": "ci",
       "id": "complete-source-unit:old-amount/stated",
       "requires": "No rule version holds an amount that the source names only as the old amount of an increase from one amount to another.",

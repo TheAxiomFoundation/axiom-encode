@@ -462,7 +462,9 @@ keeps the usual formula checks.
 printed increase
 ([`harness/old_amount_check.py`](../src/axiom_encode/harness/old_amount_check.py)). "The
 SUA amount increased from $A to $B" gives $B. It prints no period for $A, so a version
-that holds $A has a wrong start or pays an amount that has ended.
+that holds $A has a wrong start or pays an amount that has ended. This holds for a rule
+without `versions` too. A version for $A that another document dates is also refused:
+that period belongs in the module of its own notice.
 
 Numeric recall does not ask for $A in this sentence
 ([`harness/numeric_recall_old_amounts.py`](../src/axiom_encode/harness/numeric_recall_old_amounts.py)).

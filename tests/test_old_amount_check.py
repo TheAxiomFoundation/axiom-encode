@@ -40,6 +40,13 @@ def _checks(rules, text=TEXT):
 
 
 NEW = _rule("sua", "586")
+BARE = {
+    "name": "previous_sua",
+    "kind": "parameter",
+    "dtype": "Money",
+    "effective_from": "2030-10-01",
+    "formula": "563",
+}
 
 
 @pytest.mark.parametrize(
@@ -49,6 +56,14 @@ NEW = _rule("sua", "586")
         # The old amount with the new start, and with any other start.
         ([NEW, _rule("previous_sua", "563")], [OLD]),
         ([NEW, _rule("previous_sua", "563", start="2029-10-01")], [OLD]),
+        # A rule without versions, which the engine reads as one version.
+        ([NEW, BARE], [OLD]),
+        ([NEW, BARE | {"versions": []}], [OLD]),
+        ([NEW, BARE | {"versions": None, "formula": "sua"}], []),
+        ([NEW, _rule("previous_sua", "563e0")], [OLD]),
+        ([NEW, _rule("previous_sua", "5.63E+2")], [OLD]),
+        ([NEW, _rule("previous_sua", "5630e-1")], [OLD]),
+        ([NEW, _rule("previous_sua", int("9" * 400))], []),
         # A rule that pays the old amount, with and without the new amount.
         ([_rule("sua", "563")], [UNNAMED, OLD]),
         ([NEW, _rule("paid", "if eligible: 563 else: 0")], [OLD]),
