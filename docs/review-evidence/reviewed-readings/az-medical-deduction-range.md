@@ -32,9 +32,9 @@ The first four lines are the table of the page: the total verified monthly expen
 
 **Phrase:** `When between $35.01 and $195, the $160 SMD is allowed when at least $35.01 of expenses are verified.` It stands only once in the text. Reading: `joint_condition`, effect `raises`.
 
-**Why the reading is right.** The sentence allows one deduction, $160, under two conditions. The first is about all expenses: they are between $35.01 and $195. The second is about their verified part: it is at least $35.01. Both must hold, and both are amounts of the same expenses. So no fact of its own is "the" condition, and a pair that changes both amounts together is a fair pair: with no expenses neither condition holds, and with expenses of $100, all of them verified, both hold.
+**Why the reading is right.** The sentence allows one deduction, $160, under two conditions. The first is about the amount of the expenses: it is between $35.01 and $195. The table heads this column “Total Verified Monthly Expenses”, and Example 5 of the section gives $160 for $215 of reported expenses with $75 verified, so $195 limits the verified part. The second is about how much must be verified: at least $35.01, in the table “Only the first $35.01”. Both must hold, and both are amounts of the same expenses. So no fact of its own is "the" condition, and a pair that changes both amounts together is a fair pair: with no expenses neither condition holds, and with expenses of $100, all of them verified, both hold.
 
-**What the pair does not show.** The check asks for one case in which each named amount is zero and one in which it is above zero, with a higher result in the second. **So the pair shows $0 against a positive amount, and not the two ends, $35.01 and $195.** A module with another end, or with none, can have such a pair. The two ends are therefore the first two points under "The reviewer must verify". The complete-source check keeps its other demands, for the printed numbers and for cases at a limit. They don't replace the reading of the two ends: the page prints $195 in two sentences, so a module can hold the number for the fourth sentence and still end this deduction somewhere else.
+**What the pair does not show.** The check asks for one case in which each named amount is zero and one in which at least one of them, which the rule reads, is above zero, with a higher result in the second. The verified part can be zero in both cases, and the amount in the second case can lie above $195. **So the pair shows $0 against a positive amount, and not the two ends, $35.01 and $195.** A module with another end, or with none, can have such a pair. The two ends are therefore the first points under "The reviewer must verify". The complete-source check keeps its other demands, for the printed numbers and for cases at a limit. They don't replace the reading of the two ends: the page prints $195 in two sentences, so a module can hold the number for the fourth sentence and still end this deduction somewhere else.
 
 **Facts that the operand words name.** Each is an amount of the out-of-pocket medical expenses of one month.
 
@@ -47,18 +47,20 @@ A module needn't have a fact for each group. If it has two of them, both are zer
 **Not examined.**
 
 - The pair shows no expenses against some expenses, not the two ends: it doesn't show that the deduction begins at $35.01 or that it ends at $195.
+- The pair doesn't show that the verified part matters, or which amount $195 limits: a module that reads only the reported expenses can have such a pair.
 - The amount is for the module to establish: the pair shows only that the expenses raise the result, not that the result is $160.
-- What is allowed at $35 or less and over $195 is for the module to establish: this entry speaks for one of the three sentences.
+- What is allowed at $35 or less and over $195 is for the module to establish: this entry speaks for one of the three sentences with a condition.
 - Who is an elderly person or a person with a disability, and which expenses count, is for the module to establish.
 - Which expenses are paid out of pocket in the month, and how an expense for several months is divided, is for the module to establish.
 
 **The reviewer must verify.**
 
 - The lower end: with $35.01 of verified expenses the result is $160, and with $35.00 it is zero. A test case shows each of the two.
-- The upper end, which no other demand is sure to test for this sentence: with $195.00 of expenses the result is $160, and with $195.01 it is the actual amount of the next sentence, $160.01, and not $160. A test case shows each of the two. A rule that holds only this sentence gives zero above $195, and then another rule of the module gives the actual amount.
+- The upper end, which no other demand is sure to test for this sentence: with $195.00 of expenses, all of them verified, the result is $160, and with $195.01, all of them verified, it is the actual amount of the next sentence, $160.01, and not $160. With $194.00, all of them verified, it is $160 and not $159.00: an end that is too low shows only below $195, because $195.00 less $35 is $160 too. A test case shows each of the three. A rule that holds only this sentence gives zero above $195, and then another rule of the module gives the actual amount.
+- The amount that $195 limits is the verified part. The table heads its first column “Total Verified Monthly Expenses”, the opening speaks of “verified out-of-pocket costs”, and Example 5 of the same section gives $160 for $215 of reported expenses with $75 verified. Reject a module that refuses the $160, or gives another amount, because all expenses are over $195 while the verified part is from $35.01 to $195.
 - The result between the two ends is $160 for each amount, and it is given once for the household, not once for each member or each expense.
-- The sentence has two conditions that hold together: the expenses are between the two ends, and at least $35.01 of them is verified. If the module has one fact for all expenses and one for the verified part, there is a case with all expenses between the ends and less than $35.01 verified, and it gives zero. If it has only the verified expenses, the name says that they are verified.
-- Each fact that the operand words name is an amount of out-of-pocket medical expenses for one month of the members who are elderly or have a disability, or a yes or no that at least $35.01 of them is verified. More of it can only help here, up to the upper end. Reject an amount for a year, expenses of other members, and expenses that somebody else pays or pays back.
+- The sentence has two conditions that hold together: the expenses are between the two ends, and at least $35.01 of them is verified. If the module has one fact for all expenses and one for the verified part, there is a case with all expenses between the ends and less than $35.01 verified, and it gives zero. If it has only one amount, that amount is the verified part, and its name says so. Reject a module that reads only all or reported expenses, or that has a fact for the verified part and doesn't use it: the pair doesn't show this mistake.
+- Each fact that the operand words name is an amount of out-of-pocket medical expenses for one month of the members who are elderly or have a disability, or a yes or no that at least $35.01 of them is verified. More of it can only help here, up to the upper end. Reject an amount for a year, expenses of other members, expenses that are not verified, and expenses that somebody else pays or pays back.
 - The deduction needs a member who is elderly or has a disability: a case without such a member gives zero, or the name of the amount says whose expenses it holds.
 
 **Cases, each with the result from the page.** The household has one member of 70 years, who pays the expenses in the month. $160.01 is $195.01 less $35, from the fourth sentence.
@@ -70,7 +72,9 @@ A module needn't have a fact for each group. If it has two of them, both are zer
 | $35.01 | $35.01 | $160 | the lower end belongs to the range: "$35.01 to $195" |
 | $100.00 | $35.01 | $160 | the first $35.01 is enough |
 | $100.00 | $35.00 | $0 | between the ends, but less than $35.01 is verified |
+| $194.00 | $194.00 | $160 | below the upper end: not $194.00 less $35 |
 | $195.00 | $195.00 | $160 | the upper end belongs to the range: the next line is "Over $195" |
 | $195.01 | $195.01 | $160.01 | the fourth sentence, not this one |
+| $215.00 | $75.00 | $160 | Example 5 of the section: $195 limits the verified part |
 
-All expenses over $195 with a verified part of $195 or less is a case that this sentence doesn't decide.
+The page doesn't say what is allowed when the verified part is over $195 and more expenses are reported but not verified.

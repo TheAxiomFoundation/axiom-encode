@@ -112,6 +112,8 @@ def refused(
         for issue in issues
         if issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
     ]
+    # The hint of an entry that isn't met repeats the sentence. It is no demand.
+    found = [issue.split(f" For `{SENTENCE}`, show")[0] for issue in found]
     # The page has two more sentences with a condition, and no rule here is for them.
     assert found and all("When over $195" in issue for issue in found)
     return any("When between $35.01" in issue for issue in found)
@@ -135,7 +137,7 @@ def test_the_entry_and_its_evidence():
         assert f"- {point}\n" in page
     lower, upper, *_ = row["reviewer_must_verify"]
     assert "$35.01" in lower and "$35.00" in lower
-    assert "$195.00" in upper and "$195.01" in upper
+    assert all(amount in upper for amount in ("$194.00", "$195.00", "$195.01"))
 
 
 def test_the_entry_belongs_to_one_text():
@@ -148,6 +150,12 @@ def test_the_entry_belongs_to_one_text():
 def test_the_pair_of_the_entry_counts(monkeypatch, names):
     assert refused(monkeypatch, names=names, listed=False)
     assert not refused(monkeypatch, names=names)
+
+
+def test_the_pair_does_not_show_the_verified_part(monkeypatch):
+    """A known limit: `not_examined` and the reviewer's points say so."""
+    assert not refused(monkeypatch, names=(REPORTED,), others={VERIFIED: (0, 0)})
+    assert any("verified part matters" in point for point in entry()["not_examined"])
 
 
 @pytest.mark.parametrize(
