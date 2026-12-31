@@ -23,7 +23,11 @@ EXTRACT = vp.extract_typed_numeric_inventory_occurrences_from_text
 
 
 def section(number):
-    path = Path(__file__).parents[1] / "law" / f"ssa-section-{number}.json"
+    path = (
+        Path(__file__).parent
+        / "fixtures/nz_small_readings"
+        / f"ssa-section-{number}.json"
+    )
     return json.loads(path.read_text(encoding="utf8"))
 
 
