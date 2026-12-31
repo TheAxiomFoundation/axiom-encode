@@ -1,0 +1,170 @@
+"""The reviewed entry for Arizona's SNAP medical deduction between $35.01 and $195.
+
+The text is the stored one. The rules, facts and cases are made up for these tests.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from axiom_encode.harness import reviewed_readings as rr
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness import validator_pipeline as vp
+
+PAGE = json.loads(
+    (Path(__file__).parent / "fixtures/arizona_medical_range/texts.jsonl").read_text(
+        "utf8"
+    )
+)
+CITE, TEXT = PAGE["citation_path"], PAGE["text"]
+EVIDENCE = "docs/review-evidence/reviewed-readings/az-medical-deduction-range.md"
+SENTENCE = (
+    "When between $35.01 and $195, the $160 SMD is allowed when at least $35.01 of "
+    "expenses are verified."
+)
+VERIFIED = "verified_monthly_medical_expenses_of_elderly_or_disabled_members"
+REPORTED = "reported_monthly_medical_expenses_of_elderly_or_disabled_members"
+RENT = "monthly_rent_of_elderly_or_disabled_members"
+IN_RANGE = "{0} >= 35.01 and {0} <= 195"
+
+
+def entry():
+    [row] = [r for r in rr.load() if r["citation_path"] == CITE]
+    return row
+
+
+def refused(
+    monkeypatch,
+    *,
+    cases=((0, 0), (100, 160)),
+    condition=IN_RANGE,
+    amounts=(160, 0),
+    names=(VERIFIED,),
+    others=None,
+    listed=True,
+    text=TEXT,
+):
+    """Whether the sentence still asks for its own pair of cases."""
+
+    formula = " and ".join(condition.format(name) for name in names)
+    payload = {
+        "format": "rulespec/v1",
+        "inputs": [
+            {"name": n, "dtype": "Money", "entity": "Household", "period": "Month"}
+            for n in dict.fromkeys((*names, *(others or {})))
+        ],
+        "rules": [
+            {
+                "name": "medical_deduction_in_the_range",
+                "kind": "derived",
+                "dtype": "Money",
+                "unit": "USD",
+                "entity": "Household",
+                "period": "Month",
+                "source": "FAA5.I03E",
+                "metadata": {
+                    "proof": {
+                        "atoms": [
+                            {
+                                "path": "versions[0].formula",
+                                "kind": "formula",
+                                "source": {
+                                    "corpus_citation_path": CITE,
+                                    "excerpt": SENTENCE,
+                                },
+                            }
+                        ]
+                    }
+                },
+                "versions": [
+                    {
+                        "effective_from": "2026-10-01",
+                        "formula": "if {}: {}\nelse: {}".format(formula, *amounts),
+                    }
+                ],
+            }
+        ],
+    }
+    tests = [
+        {
+            "name": f"case_{number}",
+            "period": "2026-10",
+            "input": {n: value for n in names}
+            | {n: given[number] for n, given in (others or {}).items()},
+            "output": {"medical_deduction_in_the_range": result},
+        }
+        for number, (value, result) in enumerate(cases)
+    ]
+    with monkeypatch.context() as patch:
+        patch.setattr(rr, "load", lambda: (entry_row,) if listed else ())
+        issues = sc.analyze_complete_source_unit(
+            json.dumps(payload),
+            text,
+            corpus_citation_path=CITE,
+            test_cases=tests,
+            extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
+            extract_named_scalars=vp.extract_named_scalar_occurrences,
+            numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        ).issues
+    found = [
+        str(issue)
+        for issue in issues
+        if issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+    ]
+    # The page has two more sentences with a condition, and no rule here is for them.
+    assert found and all("When over $195" in issue for issue in found)
+    return any("When between $35.01" in issue for issue in found)
+
+
+entry_row = entry()
+
+
+def test_the_entry_and_its_evidence():
+    row, start = entry(), TEXT.index(SENTENCE)
+    assert PAGE["sha256"] == row["source_text_sha256"] == rr.text_sha256(TEXT)
+    assert (row["text"], row["physical_start"]) == (SENTENCE, start)
+    assert (row["reading"], row["pair"]["effect"]) == ("joint_condition", "raises")
+    assert row["pair"]["facts"] == row["operand_words"]
+    assert row["review_evidence"] == EVIDENCE
+    page = (rr.ROOT / EVIDENCE).read_text("utf8")
+    assert f": characters {start}\N{EN DASH}{start + len(SENTENCE)}\n" in page
+    assert TEXT in page
+    # The page and the entry say the same, point by point.
+    for point in (*row["not_examined"], *row["reviewer_must_verify"]):
+        assert f"- {point}\n" in page
+    lower, upper, *_ = row["reviewer_must_verify"]
+    assert "$35.01" in lower and "$35.00" in lower
+    assert "$195.00" in upper and "$195.01" in upper
+
+
+def test_the_entry_belongs_to_one_text():
+    assert entry() in rr.lookup(CITE, TEXT)
+    assert entry() not in rr.lookup(CITE, TEXT[:-1])
+    assert entry() not in rr.lookup(CITE[: -len("3")] + "2", TEXT)
+
+
+@pytest.mark.parametrize("names", [(VERIFIED,), (REPORTED,), (VERIFIED, REPORTED)])
+def test_the_pair_of_the_entry_counts(monkeypatch, names):
+    assert refused(monkeypatch, names=names, listed=False)
+    assert not refused(monkeypatch, names=names)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"cases": ((100, 160),)},
+        # Above zero in both cases, and zero twice.
+        {"cases": ((20, 0), (100, 160))},
+        {"cases": ((0, 0), (20, 0))},
+        # The expenses take the deduction away.
+        {"cases": ((0, 160), (100, 0)), "amounts": (0, 160)},
+        # Another amount decides.
+        {"names": (RENT,)},
+        # Another input changes with the expenses.
+        {"others": {RENT: (0, 500)}},
+        {"text": TEXT.replace("$160 SMD", "$165 SMD")},
+    ],
+)
+def test_the_sentence_stays_refused(monkeypatch, changes):
+    assert refused(monkeypatch, **changes)

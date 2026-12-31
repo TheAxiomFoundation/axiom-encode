@@ -1,0 +1,1 @@
+A reviewed entry for Arizona's SNAP medical deduction of October 2026: the sentence that allows $160 between $35.01 and $195 has two conditions on the same expenses, and it takes a pair of cases in which both amounts change together.
