@@ -17,11 +17,16 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode import engine_binding
 from axiom_encode.encode_queue import kit, model
 from axiom_encode.encode_queue.cli import run_queue, seed_document
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
+from axiom_encode.engine_binding import (
+    ENGINE_BINARY_NAME,
+    write_engine_binding_receipt,
+)
 from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
@@ -543,6 +548,14 @@ def probe(**extra) -> kit.Probe:
             "signing_merge": "d" * 40,
             "contains": True,
         },
+        engine_error=lambda: None,
+        open_corpus=lambda: {
+            "release": "test-release",
+            "error": None,
+            "provisions": 3,
+            "present": 3,
+            "missing": 0,
+        },
     )
     values.update(extra)
     if "declared_version" not in values:
@@ -553,6 +566,243 @@ def probe(**extra) -> kit.Probe:
             )
         )
     return kit.Probe(**values)
+
+
+def engine_checkout(tmp_path: Path) -> tuple[Path, str, Path]:
+    """An engine checkout with a built binary that has no receipt."""
+
+    engine = tmp_path / "bound-engine"
+    engine.mkdir()
+    git(engine, "init", "-q")
+    (engine / ".gitignore").write_text("target/\n")
+    git(engine, "add", ".gitignore")
+    git(engine, "commit", "-q", "-m", "engine")
+    binary = engine / "target" / "release" / ENGINE_BINARY_NAME
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"engine")
+    return engine, git(engine, "rev-parse", "HEAD"), binary
+
+
+def test_the_engine_needs_a_receipt_for_its_ref(tmp_path: Path) -> None:
+    engine, ref, binary = engine_checkout(tmp_path)
+    assert "no receipt" in kit.engine_error(engine, ref, tmp_path)
+
+    write_engine_binding_receipt(binary, ref, "release")
+    assert kit.engine_error(engine, ref, tmp_path) is None
+    assert "40-hex" in kit.engine_error(engine, "main", tmp_path)
+
+    git(engine, "commit", "-q", "--allow-empty", "-m", "moved")
+    assert "not at engine_ref" in kit.engine_error(engine, ref, tmp_path)
+    git(engine, "checkout", "-q", "--detach", ref)
+
+    binary.write_bytes(b"another build")
+    assert "do not match the receipt" in kit.engine_error(engine, ref, tmp_path)
+
+
+def test_the_engine_check_refuses_what_the_encode_and_the_runner_refuse(
+    tmp_path: Path,
+) -> None:
+    engine, ref, binary = engine_checkout(tmp_path)
+    write_engine_binding_receipt(binary, ref, "release")
+
+    (tmp_path / "leaf").symlink_to(engine)
+    (tmp_path / "parent").symlink_to(tmp_path)
+    for path in (tmp_path / "leaf", tmp_path / "parent" / engine.name):
+        assert "symlink" in kit.engine_error(path, ref, tmp_path)
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert "git cannot read" in kit.engine_error(plain, ref, tmp_path)
+
+    pins = tmp_path / "rules" / ".axiom" / "workflow-toolchain.toml"
+    pins.parent.mkdir(parents=True)
+    for pinned, refused in ((ref, False), ("f" * 40, True)):
+        pins.write_text(f'[workflow_toolchain]\naxiom_rules_engine_ref = "{pinned}"\n')
+        error = kit.engine_error(engine, ref, tmp_path / "rules")
+        assert (error is not None and "rulespec-us pins" in error) is refused
+
+    binary.parent.rename(engine / "target" / "debug")
+    assert "release binary" in kit.engine_error(engine, ref, tmp_path)
+
+
+def test_the_engine_check_never_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @hides_environment
+    def never(*_args, **_keywords) -> None:
+        raise AssertionError("the engine was built")
+
+    monkeypatch.setattr(engine_binding, "_build_pinned_release_binary", never)
+    engine, ref, _ = engine_checkout(tmp_path)
+    error = kit.engine_error(engine, ref, tmp_path)
+    assert "building is disabled" in error
+    assert error.count("engine-bind") == 1 and "run `cargo build" not in error
+
+
+def test_preflight_refuses_an_engine_that_an_encode_refuses(tmp_path: Path) -> None:
+    def never() -> dict:
+        raise AssertionError("the corpus release was opened")
+
+    cfg = make_cfg(tmp_path)
+    ready = probe(engine_error=lambda: "no receipt", open_corpus=never)
+    (problem,), report = kit.preflight(cfg, ready)
+    assert f"the rules engine in {cfg.engine_path}: no receipt" in problem
+    assert "engine-bind" in problem
+    assert report["engine_error"] == "no receipt"
+
+    ready.engine_error = kit.Probe.engine_error  # the field's default
+    (problem,), _ = kit.preflight(cfg, ready)
+    assert "it was not checked" in problem
+
+
+def test_preflight_refuses_a_corpus_release_that_an_encode_cannot_open(
+    tmp_path: Path,
+) -> None:
+    gap = {
+        "release": "test-release",
+        "error": None,
+        "provisions": 1050,
+        "missing": 690,
+        "first_missing": {"data/corpus/provisions/us-ak/a.jsonl": "git: absent"},
+    }
+    problems, report = kit.preflight(make_cfg(tmp_path), probe(open_corpus=lambda: gap))
+    (problem,) = problems
+    assert "690 of 1050 provisions files" in problem
+    assert "us-ak/a.jsonl (git: absent)" in problem
+    assert report["corpus_release"] == gap
+
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(open_corpus=lambda: {"error": "no release object"})
+    )
+    assert len(problems) == 1 and "no release object" in problems[0]
+
+
+def test_preflight_refuses_when_nothing_opened_the_corpus_release(
+    tmp_path: Path,
+) -> None:
+    ready = probe()
+    ready.open_corpus = kit.Probe.open_corpus  # the field's default
+    problems, _ = kit.preflight(make_cfg(tmp_path), ready)
+    assert len(problems) == 1 and "it was not opened" in problems[0]
+
+
+def test_preflight_refuses_when_no_provisions_file_can_be_read(tmp_path: Path) -> None:
+    def state(unreadable: int) -> dict:
+        return {
+            "release": "test-release",
+            "error": None,
+            "provisions": 3,
+            "missing": 0,
+            "unreadable": unreadable,
+            "first_unreadable": {"data/corpus/provisions/us/a.jsonl": "other bytes"},
+        }
+
+    cfg = make_cfg(tmp_path)
+    problems, _ = kit.preflight(cfg, probe(open_corpus=lambda: state(3)))
+    assert len(problems) == 1 and "us/a.jsonl (other bytes)" in problems[0]
+
+    problems, report = kit.preflight(cfg, probe(open_corpus=lambda: state(1)))
+    assert problems == []
+    assert "1 of 3 provisions files" in (kit.corpus_release_warning(report) or "")
+
+    _, report = kit.preflight(cfg, probe())
+    assert kit.corpus_release_warning(report) is None
+
+
+def test_the_live_probe_checks_the_configured_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kit, "engine_error", lambda *found: repr(found))
+    monkeypatch.setattr(kit, "_git_out", lambda *_args: None)  # no fetch
+    monkeypatch.setattr(kit, "_gh_login", lambda: None)
+    cfg = make_cfg(tmp_path)
+    found = kit.Probe.live(cfg).engine_error()
+    assert found == repr((cfg.engine_path, cfg.engine_ref, cfg.rulespec_path))
+
+
+def test_the_live_probe_opens_the_configured_checkouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = []
+    monkeypatch.setattr(
+        kit, "corpus_release_state", lambda *paths: seen.append(paths) or {}
+    )
+    monkeypatch.setattr(kit, "_git_out", lambda *_args: None)  # no fetch
+    monkeypatch.setattr(kit, "_gh_login", lambda: None)
+    cfg = make_cfg(tmp_path)
+    kit.Probe.live(cfg).open_corpus()
+    assert seen == [(cfg.corpus_path, cfg.rulespec_path, cfg.corpus_ref)]
+
+
+def test_the_corpus_checkout_is_at_the_commit_that_the_runner_wants(
+    tmp_path: Path,
+) -> None:
+    corpus, rules = tmp_path / "c", tmp_path / "rules"
+    corpus.mkdir()
+    assert "git cannot read" in kit.corpus_commit_error(corpus, "a" * 40, rules)
+    git(corpus, "init", "-q")
+    git(corpus, "commit", "-q", "--allow-empty", "-m", "corpus")
+    head = git(corpus, "rev-parse", "HEAD")
+    assert kit.corpus_commit_error(corpus, head, rules) is None
+    assert "corpus_ref in the kit" in kit.corpus_commit_error(corpus, "a" * 40, rules)
+    pins = rules / ".axiom" / "workflow-toolchain.toml"
+    pins.parent.mkdir(parents=True)
+    for text, refused in (
+        ("", False),
+        (f'[workflow_toolchain]\naxiom_corpus_ref = "{head}"\n', False),
+        (f'[workflow_toolchain]\naxiom_corpus_ref = "{"f" * 40}"\n', True),
+    ):
+        pins.write_text(text)
+        error = kit.corpus_commit_error(corpus, head, rules)
+        assert (error is not None and "rulespec-us pins" in error) is refused
+    # Another commit places nothing.
+    state = kit.corpus_release_state(corpus, rules, "a" * 40)
+    assert "corpus_ref in the kit" in state["error"] and "provisions" not in state
+    pins.write_text("not toml")
+    assert kit.corpus_release_state(corpus, rules, head)["error"]
+
+
+def test_the_preflight_command_prints_the_corpus_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    state = {"error": None, "provisions": 3, "missing": 0, "unreadable": 1}
+    ready = probe(open_corpus=lambda: state)
+    cfg = make_cfg(tmp_path)
+    monkeypatch.setattr(kit, "load_config", lambda _path: cfg)
+    monkeypatch.setattr(kit.Probe, "live", lambda _cfg: ready)
+    argv = ["--config", str(tmp_path / "contributor.toml"), "preflight"]
+    assert kit.run_contributor(argv) == 0
+    assert "kit: warning: 1 of 3 provisions files" in capsys.readouterr().err
+
+    state["unreadable"] = 3
+    assert kit.run_contributor(argv) == 1
+    err = capsys.readouterr().err
+    assert "kit: warning" not in err and "kit: refused: no provisions file" in err
+
+
+@pytest.mark.parametrize(
+    "case", ["no corpus", "rulespec behind", "rulespec dirty", "disk", "R2 variable"]
+)
+def test_preflight_places_no_corpus_file_on_a_machine_it_refuses_anyway(
+    tmp_path: Path, case: str
+) -> None:
+    def never() -> dict:
+        raise AssertionError("the corpus release was opened")
+
+    cfg, extra = make_cfg(tmp_path), {}
+    if case == "no corpus":
+        cfg.corpus_path = tmp_path / "absent"
+    elif case == "rulespec behind":
+        extra["rulespec"] = {**probe().rulespec, "head": "9" * 40}
+    elif case == "rulespec dirty":
+        extra["rulespec"] = {**probe().rulespec, "dirty": True}
+    elif case == "R2 variable":
+        extra["environ"] = {"HOME": "/h", "R2_ACCESS_KEY_ID": "test"}
+    else:
+        extra["free_gb"] = 1.0
+    problems, report = kit.preflight(cfg, probe(open_corpus=never, **extra))
+    assert len(problems) == 1
+    assert report["corpus_release"] is None
 
 
 def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
