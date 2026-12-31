@@ -1,0 +1,1 @@
+Numeric recall no longer asks for the old amount of a printed increase of a program amount (`The SUA amount increased from $A to $B`). It still asks for the new amount. The new check `complete-source-unit:old-amount/stated` refuses a rule that states the old amount, unless the unit prints that number at another place too.

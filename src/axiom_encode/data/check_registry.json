@@ -373,6 +373,18 @@
       "why": "A number the source states but the module does not name is either dropped law or hidden inside a formula, where it cannot be grounded or updated."
     },
     {
+      "category": "complete-source-unit:old-amount",
+      "cause": "encoder_output",
+      "fix": "Remove the old amount and every rule that reads it. State the new amount with the start that the source prints for it.",
+      "gate": "ci",
+      "id": "complete-source-unit:old-amount/stated",
+      "requires": "No rule version holds an amount that the source names only as the old amount of an increase from one amount to another.",
+      "severity": "important",
+      "site": "axiom_encode/harness/old_amount_check.py:old_amount_issues",
+      "title": "Rule states the old amount of an increase",
+      "why": "The source prints no period for the old amount, so a version that holds it has a wrong start or pays an amount that has ended."
+    },
+    {
       "category": "complete-source-unit:schedule-n-evidence",
       "cause": "encoder_output",
       "fix": "Correct the complete companion and source-bound module, then rerun ordinary validation with the authenticated release and pinned engine. Preserve the source conditions and their positive and refusal witnesses.",

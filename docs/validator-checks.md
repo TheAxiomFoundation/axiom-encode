@@ -429,6 +429,21 @@ later version, a `match` arm or an `else` that skips the deductions. It doesn't
 ask whether another rule reads the net amount. A clause with any other wording
 keeps the usual formula checks.
 
+## The old amount of an increase
+
+`complete-source-unit:old-amount/stated` refuses a rule that states the old amount of a
+printed increase
+([`harness/old_amount_check.py`](../src/axiom_encode/harness/old_amount_check.py)). "The
+SUA amount increased from $A to $B" gives $B. It prints no period for $A, so a version
+that holds $A has a wrong start or pays an amount that has ended.
+
+Numeric recall does not ask for $A in this sentence
+([`harness/numeric_recall_old_amounts.py`](../src/axiom_encode/harness/numeric_recall_old_amounts.py)).
+It asks for $B. When the unit prints the number of $A at another place too, recall asks
+for it there and this check says nothing about it. A number beside `*` or `/` is a factor
+and is not read. A range ("from $A to $B a month"), a decrease, an increase by an amount
+and a sentence about one household are not this form: recall asks for their numbers.
+
 ## A percentage as an amount of money
 
 `complete-source-unit:formula/rate-as-amount` refuses a formula that uses a printed
