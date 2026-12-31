@@ -59,6 +59,23 @@ _CLAUSE_OPENS = re.compile(
     r"\b(?:is|are|was|were|becomes?|became|(?:shall|will) be)\s*$", re.IGNORECASE
 )
 _STATEMENT_STARTS = re.compile(r"(?:^|[.;:\u2022\u25cf\u25aa])\s*$")
+# Publishers whose budget month is the month from which a benefit changes. In other
+# States it is an earlier month: its income decides the benefit of a later one. An
+# entry needs a review of the publisher's own pages, kept in
+# docs/review-evidence/budget-month-publishers/<jurisdiction>-<publisher>.md.
+BUDGET_MONTH_PUBLISHERS = frozenset({"us-az/manual/des"})
+# Words of that later month. A notice that has one of them can use both months.
+_BENEFIT = r"(?:payment|issuance|issue|allotment|benefit)s?"
+_LATER_MONTH = re.compile(
+    rf"\b{_BENEFIT}\W+months?\b"
+    rf"|\bmonths?\s+of\s+(?:\w+\s+){{0,3}}{_BENEFIT}\b"
+    r"|\bmonths?\s+(?:in\s+which|before|after|later)\b"
+    r"|\bretrospective|\bprior[\s-]+month\b",
+    re.IGNORECASE,
+)
+# The last part of the path of a row that can hold one piece of a document
+# ("block-2", "page-1", "p-1").
+_PIECE = re.compile(r"[a-z]+-\d+")
 # The date line of a page: "last revised 03/23/2026; effective 03/01/2026".
 _REVISED_BEFORE = re.compile(
     r"\blast revised \d{1,2}/\d{1,2}/\d{4};?\s*$", re.IGNORECASE
@@ -151,6 +168,30 @@ class AmendmentStarts:
             return None
         return self.page_text(citation_path)
 
+    def budget_month_starts(self, citation_path: str, page: str) -> bool:
+        """Whether the budget month of this notice is the month of the benefit.
+
+        Only for a publisher of the reviewed list, and only when no other row of
+        the notice names a later month (:func:`prints_effective_date` reads the
+        cited one). A notice that can't be read whole does not count.
+        """
+
+        parts = citation_path.split("/")
+        if "/".join(parts[:_PUBLISHER_DEPTH]) not in BUDGET_MONTH_PUBLISHERS:
+            return False
+        if self.page_text is None:
+            return False
+        rows_above = [
+            text
+            for depth in range(_PUBLISHER_DEPTH + 1, len(parts))
+            if (text := self.page_text("/".join(parts[:depth]))) is not None
+        ]
+        if not rows_above:
+            return _PIECE.fullmatch(parts[-1]) is None
+        return _fold(page) in _fold(rows_above[0]) and not any(
+            _LATER_MONTH.search(text) for text in rows_above
+        )
+
 
 def release_page_text(release: object, citation_path: str) -> str | None:
     """The text of one page of the bound corpus release, or ``None``."""
@@ -220,17 +261,26 @@ def amendment_starts(
     )
 
 
-def prints_effective_date(text: str, value: date) -> bool:
+def prints_effective_date(
+    text: str, value: date, *, budget_month: bool = False
+) -> bool:
     """Whether ``text`` prints ``value`` as the day something is effective.
 
     "Effective" directly before the full date (``effective_date_phrases``), or
-    for the first day of a month ``effective 03/2026`` and ``benefit month of
-    03/2026 and ongoing``. The words must open their clause. A printed date
-    without them ("updated as of 03/23/2026") dates no start.
+    for the first day of a month ``effective 03/2026``, ``benefit month of
+    03/2026 and ongoing`` and, with ``budget_month``, ``effective for the budget
+    month of 03/2026 and ongoing``. The words must open their clause. A printed
+    date without them ("updated as of 03/23/2026") dates no start.
+
+    A budget month can be the month whose income counts for a later benefit. So
+    the caller says whether this notice uses the word for the month of the benefit
+    (:meth:`AmendmentStarts.budget_month_starts`), and the form is not read in a
+    text that names a later month.
     """
 
     from axiom_encode.harness import start_date_evidence as dates
 
+    budget_month = budget_month and not _LATER_MONTH.search(text)
     for paragraph in re.split(r"\n\s*\n", text):
         folded = " ".join(paragraph.split())
         for match in dates._EFFECTIVE_FULL_DATE.finditer(folded):
@@ -249,10 +299,14 @@ def prints_effective_date(text: str, value: date) -> bool:
             for match in re.finditer(
                 rf"\b(?:effective(?: dates?)? ?:? ?(?:(?:in|with|for) )?"
                 rf"(?:the month of )?{month}"
-                rf"|(?:for (?:the )?)?benefit month (?:of )?{month} and ongoing\b)",
+                rf"|(?:for (?:the )?)?benefit month (?:of )?{month} and ongoing\b"
+                rf"|effective for the budget month of {month} and ongoing"
+                r"(?=[.,;:]|$)(?P<budget_month>))",
                 folded,
                 re.IGNORECASE,
             ):
+                if match["budget_month"] is not None and not budget_month:
+                    continue
                 if _opens(folded, match.start()):
                     return True
     return False
@@ -391,8 +445,10 @@ def amendment_start_supported(
             continue
         quotes = [text for _name, text in proof_source_evidence_texts(source)]
         # The page itself too: a quote can cut "no longer" or "if" away.
-        if prints_effective_date(page, value) and any(
-            prints_effective_date(quote, value) for quote in quotes
+        budget_month = starts.budget_month_starts(path, page)
+        if prints_effective_date(page, value, budget_month=budget_month) and any(
+            prints_effective_date(quote, value, budget_month=budget_month)
+            for quote in quotes
         ):
             return True
         if path in starts.sentence_paths and prints_commencement(

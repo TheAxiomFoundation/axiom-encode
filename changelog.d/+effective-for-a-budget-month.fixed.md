@@ -1,0 +1,1 @@
+A start can rest on an amendment notice of the Arizona Department of Economic Security that says "Effective for the budget month of 10/2026 and ongoing", when the whole notice names no payment, issuance, allotment or benefit month. Other publishers need a reviewed entry.
