@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 _DISCHARGING_KINDS = {"label", "citation", "extref", "intref", "leg-title"}
 _LINE_BREAK_THEN_AN = re.compile(r"[\r\n]\s*an", re.IGNORECASE)
+_REFERENCE_WITH_AN = re.compile(r"(?P<number>\d+)(?: +| *(?:\r\n?|\n) *)[aA]n\b")
 _NUMBERED_LABEL = re.compile(r"\d+[A-Z]*")
 _APPLICATION_HEADING = re.compile(
     r"(?:When|How and when) (?:(?:this|these) )?"
@@ -86,6 +87,8 @@ class PublisherSpans:
     labels: tuple[tuple[int, int], ...]
     # The publisher marks some headings only, so a line without a mark can be one.
     headings: tuple[tuple[int, int], ...] = ()
+    # A nested reference can end at the number even when its outer mark continues.
+    references: tuple[tuple[int, int], ...] = ()
 
     def covers(self, start: int, end: int) -> bool:
         index = bisect_right(self.ranges, start, key=lambda span: span[0]) - 1
@@ -107,6 +110,19 @@ class PublisherSpans:
             label_start <= start < label_end < end
             and _LINE_BREAK_THEN_AN.fullmatch(source_text, label_end, end) is not None
             for label_start, label_end in self.labels
+        )
+
+    def is_reference_read_with_an(self, source_text: str, start: int, end: int) -> bool:
+        """Does one reference end with the number in this reading of 'an'?"""
+
+        match = _REFERENCE_WITH_AN.match(source_text, start)
+        return (
+            match is not None
+            and match.end() == end
+            and any(
+                left <= start and right == match.end("number")
+                for left, right in self.references
+            )
         )
 
     def application_heading(self) -> tuple[int, int] | None:
@@ -375,6 +391,11 @@ def parse_publisher_spans(
             (start - lead, end - lead)
             for start, end, kind in entries
             if kind == "heading"
+        ),
+        references=tuple(
+            (start - lead, end - lead)
+            for start, end, kind in entries
+            if kind not in {"heading", "label"}
         ),
     )
 

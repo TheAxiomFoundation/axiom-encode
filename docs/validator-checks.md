@@ -2111,13 +2111,13 @@ A formula that takes the number of days as an input is unchanged.
 
 ## Names that hold "family"
 
-The source scope check reads whom a rule is for from its proof excerpts. In New
-Zealand's Income Tax Act 2007, "family scheme income", "family tax credit" and
-"family scheme activity" are names. When a rule about a person cites a `nz/` path,
-the check reads an excerpt about a unit again without "family" in these names.
-If the excerpt is still about a unit,
-nothing changes: "the household is eligible for the family tax credit" is about a
-household. If not, the excerpt counts as unclear, never as one about a person. That
+The source scope check reads whom a rule is for from its proof excerpts. When a
+rule about a person cites a `nz/` path, the check rereads a unit excerpt without
+"family" in "family scheme income", "family scheme activity" and "family tax credit".
+For the Income Tax Act 2007 it also treats "family scheme" itself as a name, as
+in "family scheme entitlement". An independent reference to a unit still counts.
+For example, "the household is eligible for the family tax credit" is about a
+household. Otherwise the excerpt counts as unclear, never as one about a person. That
 includes "the family scheme income of the household", since "the scheme income of the
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
@@ -2315,11 +2315,33 @@ its references to other provisions. Number recall leaves marked numbers out.
 Both recall and the check of a calculation also set aside the unqualified 1 in
 "1 of the following" when the sentence runs without a full stop or semicolon
 to a line ending in a colon or dash and a marked label comes next.
-The checks below read the same marks. A row without marks, and
-every other jurisdiction, is read as before. In a marked row a formula can
-satisfy more clauses than before and none fewer, but each result that a test case
-asserts still counts for one clause only. So a finding can disappear, and it can
-also move to another clause of the row.
+The checks below read the same marks. A row without marks, and every other
+jurisdiction, is read as before. Each result that a test case asserts counts
+for one clause only.
+
+**Numbers read with “an”.** Numeric recall can read “380 an” in “under section
+380 an order” as a duration. It sets that reading aside when a single reference
+mark contains the whole number and ends at its last digit. Only spaces or a
+single line break with optional spaces may separate the number from “an” or
+“An”, which must end the occurrence. A heading supplies no such evidence.
+The separate label check requires a line break. “Pay 20 an hour” keeps its
+demand when the number has no mark.
+
+**Cited section titles.** In the Income Tax Act 2007, a parenthesised title
+immediately after a marked section reference supplies no number, boundary or
+formula operand. The title must start with a capital letter. The check keeps
+parentheses starting with “if”, “unless”, “other than”, “except”, “including”,
+“but”, “as”, “to the extent”, “when”, “where”, “only”, “up to”, “less”, “more”,
+“for” or “after”, regardless of case. It reads any limit after the closing
+parenthesis in its own place.
+
+**Printed division.** A whole printed formula uses the comparison of names,
+values and operations. When that reader cannot parse the formula, the New
+Zealand arithmetic check can read “÷” as division if the largest expression
+fills the text or follows a line ending in “formula:” or “formula—” and runs
+to the end. A final stop or semicolon is allowed. This lets the check compare
+the grouping of `a × (1 − ((b + c + d) ÷ e))`. It does not ask for the shape
+of `weeks × rate ÷ weeks` inside `weeks × rate ÷ weeks in the year`.
 
 **Numbers in conditions.** The check follows an asserted yes-or-no rule that
 decides a formula branch and quotes the clause, even if it quotes only words.
@@ -2421,11 +2443,10 @@ four ways:
   number, or one whose table has the keys 1, 2 and 3 where the row doesn't print
   them.
 
-What still passes:
+**Limits of the check**
 
-- A formula with the clause's numbers and operations in the wrong order, or with
-  an extra `+ 1`, as on a clause without a label. `b - a` meets "a minus b", and
-  both `a * 365 / days` and `a * days / 365 + 1` meet "a × days ÷ 365".
+- Where neither reader finds a shape, the numbers and kinds of operation
+  alone do not establish their order. For example, `b - a` meets "a minus b".
 - Any formula that no stray number touches, where the clause without its marks
   prints no number and states no operation in any words that the check knows,
   such as "the amount calculated under sections KF 9 to KF 12". The same goes for
@@ -2435,11 +2456,9 @@ What still passes:
 - A stray number in a second rule beside the right one that writes the formula
   out again. Where `levy` holds the right formula, a rule `levy_due` that holds
   the same formula `* 9` and doesn't read `levy` is not refused, as on a clause
-  without a mark. The printed reading refused it by accident.
-- A missing input: if a clause prints `a × b ÷ 365` and `a` is itself a product,
-  `a / 365` passes.
+  without a mark.
 - A label's number, where the first reading counts it as an operand: under a
-  subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
+  subsection (2), `ceil(x * 2)` can meet "rounded up".
 
 **Which names state a condition.** The pair check compares the switched fact's name
 with the condition's words. For ordinary cases, `harness/pair_input_names.py` can

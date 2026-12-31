@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 
+from ..bare_structure import mask_bare_labels
 from ..generalist_review_chunks import _marked_block
 from . import (
     answered_elsewhere,
@@ -695,21 +696,35 @@ def numeric(rows):
     )
 
 
-def local(branch, text, spans):
-    if (
-        0 <= branch.start
-        and branch.start + len(branch.text) <= branch.end
-        and text.startswith(branch.text, branch.start)
-    ):
-        for start, end in spans:
-            if branch.start <= start < end <= branch.start + len(branch.text):
-                yield start - branch.start, end - branch.start
+@lru_cache(maxsize=16)
+def _outline_text(text, cite):
+    """Share the outline reader's label mask across branches of the same source."""
+    return mask_bare_labels(text, corpus_citation_path=cite)
+
+
+def local(branch, text, spans, *, cite=""):
+    """Map spans only where the branch preserves the source or blanks its labels."""
+    limit = branch.start + len(branch.text)
+    if branch.start < 0 or limit > min(branch.end, len(text)):
+        return
+    if not text.startswith(branch.text, branch.start):
+        masked = _outline_text(text, cite)
+        if not masked.startswith(branch.text, branch.start) and any(
+            char != text[i] and not (char == " " and masked[i] == " ")
+            for i, char in enumerate(branch.text, branch.start)
+        ):
+            return
+    for start, end in spans:
+        if branch.start <= start < end <= limit:
+            yield start - branch.start, end - branch.start
 
 
 def annotate(branch, text, rows, extract):
     from dataclasses import replace
 
-    spans = list(local(branch, text, numeric(rows)))
+    if not rows:
+        return branch
+    spans = list(local(branch, text, numeric(rows), cite=rows[0]["citation_path"]))
     if not spans:
         return branch
     numbers = tuple(
@@ -724,6 +739,8 @@ def annotate(branch, text, rows, extract):
 
 def residual(branch, text, rows):
     value = branch.text
+    if not rows:
+        return value
     for a, b in local(
         branch,
         text,
@@ -732,6 +749,7 @@ def residual(branch, text, rows):
             for r in rows
             if r["reading"] in ("arithmetic_step", "hypothetical", "joint_condition")
         ],
+        cite=rows[0]["citation_path"],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -1132,7 +1150,7 @@ def evaluate(
             continue
 
         def holds(b):
-            return bool(list(local(b, text, [span(row)])))
+            return bool(list(local(b, text, [span(row)], cite=cite)))
 
         containing = [b for b in branches if holds(b)]
         if numeric([row]):

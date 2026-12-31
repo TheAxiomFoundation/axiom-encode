@@ -26524,6 +26524,7 @@ _NZ_FAMILY_NAME_PATTERN = re.compile(
     r"\bfamily(?=\s+(?:scheme\s+(?:income|activity|activities)|tax\s+credits?)\b)",
     re.IGNORECASE,
 )
+_NZ_ITA_FAMILY_SCHEME = re.compile(r"\bfamily(?=\s+scheme\b)", re.IGNORECASE)
 
 
 def _classify_cited_source_scope(
@@ -26540,9 +26541,11 @@ def _classify_cited_source_scope(
         scope == _SOURCE_SCOPE_UNIT
         and str(rule.get("entity") or "").strip().lower() == "person"
         and (citation_path or "").startswith("nz/")
-        and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
     ):
-        return None
+        if citation_path.startswith("nz/statute/act/public/2007/0097/"):
+            text = _NZ_ITA_FAMILY_SCHEME.sub(" ", text)
+        if _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope:
+            return None
     return scope
 
 

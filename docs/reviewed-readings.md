@@ -4,6 +4,10 @@ A review changes one demand at one occurrence. To propose one, run
 `uv run python scripts/reviewed_reading_digest.py SOURCE.txt "exact phrase"`.
 Choose the intended zero-based character offset among all matches. The digest
 covers UTF-8 after stripping outer whitespace, preserving internal line endings.
+The entry must match the stored words at that offset. When locating it in a
+branch, the check also accepts spaces where the outline reader blanks a
+proven label in this source. All other characters must match at their original
+positions. The covering rule and its cases must still support the entry.
 
 Add one JSON object on one line of
 `src/axiom_encode/harness/data/reviewed_readings.jsonl`. Supply literal
@@ -131,9 +135,9 @@ only there, or an output between a floor and a cap that both use the operand and
 never bind. A rule for another item that also cites this clause passes too. State
 these under `reviewer_must_verify`.
 
-The encoder's own count of named numbers doesn't see the cases. It leaves the numbers
-of both numeric readings to the complete-source check.
-For a New Zealand row with publisher labels, that count doesn't read this list.
+The encoder's own count of named numbers doesn't see the cases. It leaves
+numbers covered by `names_a_class` or `replaced_wording` to the complete-source
+check, except on New Zealand rows with publisher marks, where it counts them.
 
 Record a one-line `reason`, nonempty sentence lists `not_examined` and
 `reviewer_must_verify`, `author`, a different person or model as `reviewer`,
@@ -270,8 +274,11 @@ a rule of the State's code, and its last group is no age, amount or end of a
 range.” Keep a year in which a rule begins, changes or ends out of the list.
 
 Both numeric checks record the listed places under `reviewed-number/no-amount`.
-Nothing else changes: formula clauses keep their operands and operations, and
-threshold cases, grounding, tables, rates, years and the recall text stay as before.
+On New Zealand rows with publisher marks, both checks apply the entry only
+when the listed span covers the whole occurrence.
+The entry affects only number naming. Formula clauses keep their operands and
+operations. Threshold cases, grounding, tables, rates and years are checked
+independently.
 Currency before or after a number, a percent sign or known unit or multiplier
 after it, or part of a number left outside the list cancels the entire entry. These
 checks read beyond the clause. List every part of a chain like “Steps 1–10” and of
