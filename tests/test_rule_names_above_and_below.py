@@ -67,6 +67,8 @@ def test_a_name_of_the_containing_provision_is_refused(tmp_path, parent, child, 
 
     assert issue.startswith(f"Rule name taken above or below: rule `{name}` is also")
     assert f"`{parent.partition('/')[2]}`" in issue
+    # `compile:import/ancestor-module` refuses an import of the module above.
+    assert "declare an input with that name" in issue and "import that" not in issue
 
 
 @pytest.mark.parametrize(("parent", "child", "name"), PARENTS)
@@ -76,6 +78,7 @@ def test_a_name_of_a_contained_provision_is_refused(tmp_path, parent, child, nam
     (issue,) = _found(tmp_path, parent, "other_rule", name)
 
     assert f"rule `{name}` is also a rule of `{child.partition('/')[2]}`" in issue
+    assert "import that rule instead" in issue
 
 
 @pytest.mark.parametrize(("parent", "child", "name"), PARENTS)

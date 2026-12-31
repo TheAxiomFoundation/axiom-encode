@@ -40,9 +40,10 @@ CHECK_NAME_ABOVE_OR_BELOW = declare_check(
         "can read the wrong one of the two rules."
     ),
     fix=(
-        "If the rule states the same result as the rule of the named module, "
-        "import that rule. If it states another result, give it a name that "
-        "says what this provision states."
+        "If the rule states another result than the rule of the named module, "
+        "give it a name that says what this provision states. If it states the "
+        "same result, keep one rule: import the rule of a module below this one. "
+        "A module above can't be imported, so declare an input with that name."
     ),
     cause="encoder_output",
     gate="ci",
@@ -111,12 +112,20 @@ def find_rule_names_taken_above_or_below(
             "Rule name taken above or below: "
             f"rule `{name}` is also a rule of "
             f"`{other.relative_to(jurisdiction).as_posix()}`. "
-            "A program that loads both modules can fail to compile. If the two "
-            "rules state the same result, import that rule; if not, give this "
-            "rule a name that says what this provision states.",
+            "A program that loads both modules can fail to compile. If this rule "
+            "states another result, give it a name that says what this provision "
+            f"states. If it states the same result, {same}.",
             check=CHECK_NAME_ABOVE_OR_BELOW,
         )
-        for other in [*above, *below]
+        for others, same in (
+            (
+                above,
+                "remove it and declare an input with that name if another rule "
+                "here needs the result; a module above can't be imported",
+            ),
+            (below, "import that rule instead"),
+        )
+        for other in others
         if not other.name.endswith(".test.yaml")
         for name in sorted(names & _rulespec_rule_names_from_file(other))
         if not all(

@@ -2143,7 +2143,7 @@
     {
       "category": "module:rule-name",
       "cause": "encoder_output",
-      "fix": "If the rule states the same result as the rule of the named module, import that rule. If it states another result, give it a name that says what this provision states.",
+      "fix": "If the rule states another result than the rule of the named module, give it a name that says what this provision states. If it states the same result, keep one rule: import the rule of a module below this one. A module above can't be imported, so declare an input with that name.",
       "gate": "ci",
       "id": "module:rule-name/taken-above-or-below",
       "requires": "No rule has the name of a rule in a module of a provision that contains this one, or of a provision that this one contains. Two relations of one arity and a `source_relation` can share a name.",
