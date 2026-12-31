@@ -91,6 +91,12 @@
 /src/axiom_encode/candidate_review_status.py @PavelMakarchuk @MaxGhenis
 /scripts/publish_candidate_review.py @PavelMakarchuk @MaxGhenis
 /tests/test_candidate_review_status.py @PavelMakarchuk @MaxGhenis
+# The review status App: the program that gets its private key, the plan that
+# decides what it writes, and their tests. Its two workflows are under .github/.
+/scripts/candidate_review_app.py @PavelMakarchuk @MaxGhenis
+/scripts/plan_app_review_status.py @PavelMakarchuk @MaxGhenis
+/tests/test_candidate_review_app.py @PavelMakarchuk @MaxGhenis
+/tests/test_candidate_review_app_workflows.py @PavelMakarchuk @MaxGhenis
 /tests/test_content_merge_guard_infrastructure.py @PavelMakarchuk @MaxGhenis
 /data/reviewed-rulespec-refs/ @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/corpus_artifact_transport.py @PavelMakarchuk @MaxGhenis
