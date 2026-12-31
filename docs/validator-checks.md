@@ -1755,9 +1755,19 @@ their text.
 No proof atom is asked for a last day that only the row states, and the check of
 [poverty tables](#printed-last-days-in-poverty-tables) takes it as an end.
 
-A dated series (`.axiom/dated-rule-series.json`) keeps a rule that the next year
-doesn't define open and lists it under `carried_forward`. Such a rule can't pass
-this check.
+One rule may have no `effective_to`: a rule that a dated series
+(`.axiom/dated-rule-series.json`) carries on because the next year's document doesn't
+define it. All of these must hold:
+
+- the file is in the module's own repository, and it is valid as a whole;
+- a period of a series lists this module, at the place where it is validated;
+- that period ends on `effective_end` of the corpus row;
+- the period names the rule under `carried_forward`, with its reason;
+- the module has one rule of that name, only its newest version is open, and that
+  version starts on or before `effective_end`.
+
+Each other rule of the module still ends on the last day. The check doesn't read the
+reason, and it doesn't ask whether the old amount is still right.
 
 ## Start on an as-at date
 

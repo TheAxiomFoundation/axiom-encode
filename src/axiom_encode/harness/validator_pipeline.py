@@ -178,7 +178,7 @@ from axiom_encode.harness.coverage_exemptions import (
 )
 from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
-from axiom_encode.harness.last_day_of_text import text_period
+from axiom_encode.harness.last_day_of_text import carried_forward_rules, text_period
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
     document_pages_scope,
@@ -41035,6 +41035,9 @@ class ValidatorPipeline:
         )
         from .floor_retained_referral_evidence import collect_referral_context
 
+        start_date_evidence = self._complete_source_start_date_evidence(
+            corpus_citation_path
+        )
         completeness = analyze_complete_source_unit(
             content,
             authoritative_source_text or "",
@@ -41067,8 +41070,9 @@ class ValidatorPipeline:
             authenticated_same_act_aliases=(
                 _authenticated_same_act_aliases_from_metadata(self.source_metadata)
             ),
-            start_date_evidence=self._complete_source_start_date_evidence(
-                corpus_citation_path
+            start_date_evidence=start_date_evidence,
+            carried_forward=self._complete_source_carried_forward(
+                rules_file, start_date_evidence
             ),
             history_notes=corpus_publisher_history_notes(
                 corpus_citation_path, self.local_corpus_release
@@ -41114,6 +41118,37 @@ class ValidatorPipeline:
                 "No reviewed duty rows for %s: %s", corpus_citation_path, exc
             )
             return None
+
+    def _complete_source_carried_forward(
+        self, rules_file: Path | None, evidence: StartDateEvidence | None
+    ) -> frozenset[str]:
+        """The rules that a dated series of this checkout keeps open.
+
+        Only for a new candidate with a stated last day. The module is named by its
+        place in the checkout that this run validates; a file at another place, or a
+        checkout that cannot be read, has none.
+        """
+
+        if (
+            rules_file is None
+            or evidence is None
+            or not evidence.basis_rule
+            or evidence.text_period is None
+        ):
+            return frozenset()
+        try:
+            root = Path(self.policy_repo_path).resolve()
+            place = Path(rules_file).resolve().relative_to(root)
+            if place.suffix != RULESPEC_FILE_SUFFIX:
+                return frozenset()
+            return carried_forward_rules(
+                _rulespec_checkout_root_for_active_path(self.policy_repo_path),
+                f"{_rulespec_repo_prefix(root)}:{place.with_suffix('').as_posix()}",
+                evidence.text_period.last,
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            logger.warning("No dated series for %s: %s", rules_file, exc)
+            return frozenset()
 
     def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
         """The unit's heading in the bound corpus release, or ``None``.

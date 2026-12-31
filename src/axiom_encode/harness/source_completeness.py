@@ -11055,6 +11055,7 @@ def analyze_complete_source_unit(
     local_relation_context: object | None = None,
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
+    carried_forward: frozenset[str] = frozenset(),
     history_notes: PublisherHistoryNotes | None = None,
     publisher_spans: PublisherSpans | None = None,
     unit_heading: str | None = None,
@@ -11068,6 +11069,8 @@ def analyze_complete_source_unit(
     corpus dates are missing; ``None`` means the caller holds no corpus
     metadata channel at all, and the check does not run.
 
+    ``carried_forward`` names the rules of this module that a dated series of the
+    same checkout keeps open after the last day of the text.
     ``history_notes`` are the publisher's amendment notes of the unit; they
     turn on the check of a start that is only an as-at date.
 
@@ -11242,7 +11245,10 @@ def analyze_complete_source_unit(
                 analysis = replace(analysis, issues=(*analysis.issues, *as_at_issues))
             if start_date_evidence is not None and start_date_evidence.basis_rule:
                 last_days = last_day_issues(
-                    content, text_period, corpus_citation_path=corpus_citation_path
+                    content,
+                    text_period,
+                    corpus_citation_path=corpus_citation_path,
+                    carried_forward=carried_forward,
                 )
                 analysis = replace(analysis, issues=(*analysis.issues, *last_days))
             if start_date_evidence is None or (

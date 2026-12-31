@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 import yaml
@@ -10,10 +12,12 @@ import yaml
 from axiom_encode import dated_rule_join
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.last_day_of_text import (
     CHECK_NO_LAST_DAY,
     CHECK_OTHER_LAST_DAY,
     TextPeriod,
+    carried_forward_rules,
     last_day_issues,
     text_period,
 )
@@ -354,48 +358,261 @@ def test_a_replacement_is_not_told_to_keep_the_open_end(tmp_path):
     assert [end for *_, end in offered["silent"]] == [None]
 
 
-def test_a_rule_that_a_dated_series_carries_forward():
-    """The series wants no last day for it, and this check wants one."""
-    second = (date(2027, 10, 1), date(2028, 9, 30))
+# --------------------------------------------------------------------------
+# A rule that a dated series carries forward
+# --------------------------------------------------------------------------
 
-    def pages(cost_ends):
-        first = yaml.safe_load(_module([YEAR], [(FIRST, LAST if cost_ends else None)]))
-        first["rules"][1]["name"] = "cost"
+NEXT = (date(2027, 10, 1), date(2028, 9, 30))
+THIS, LATER = "us-zz:policies/one", "us-zz:policies/two"
+
+
+def _series(*, carried=None, first=None, second=None, other=None) -> dict:
+    """The file of a repository: two years, and in the first one a carried rule."""
+
+    def period(days, modules, **more):
         return {
-            "us-zz:policies/one": first,
-            "us-zz:policies/two": yaml.safe_load(_module([second])),
+            "from": str(days[0]),
+            "to": str(days[1]),
+            "source": "a page",
+            "modules": modules,
+            **more,
         }
 
-    series = dated_rule_join.parse_series(
-        {
-            "format": dated_rule_join.SERIES_FORMAT,
-            "series": [
-                {
-                    "id": "yearly",
-                    "periods": [
-                        {
-                            "from": str(FIRST),
-                            "to": str(LAST),
-                            "source": "page 1",
-                            "modules": ["us-zz:policies/one"],
-                            "carried_forward": {"cost": "Page 2 doesn't print it."},
-                        },
-                        {
-                            "from": str(second[0]),
-                            "to": str(second[1]),
-                            "source": "page 2",
-                            "modules": ["us-zz:policies/two"],
-                        },
-                    ],
-                }
-            ],
-        }
+    reasons = {"cost": "The next page doesn't print it."}
+    periods = [
+        period(YEAR, [THIS], carried_forward=reasons if carried is None else carried)
+        | (first or {}),
+        period(NEXT, [LATER]) | (second or {}),
+    ]
+    return {
+        "format": dated_rule_join.SERIES_FORMAT,
+        "series": [{"id": "yearly", "periods": periods}, *(other or ())],
+    }
+
+
+def _pages(*cost) -> dict:
+    """The modules of the two years. The first one has an ended rule and ``cost``."""
+
+    first = yaml.safe_load(_module([YEAR], list(cost)))
+    first["rules"][1]["name"] = "cost"
+    return {THIS: first, LATER: yaml.safe_load(_module([NEXT]))}
+
+
+def _checked(tmp_path, content, *, series=None, raw=None, place="policies/one.yaml"):
+    """The two checks on a new candidate in a checkout with this file of series."""
+
+    checkout = tmp_path / "rulespec-us"
+    file = checkout / "us-zz" / place
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(content)
+    path = checkout / dated_rule_join.SERIES_PATH
+    path.parent.mkdir(exist_ok=True)
+    if raw is not None or series is not None:
+        path.write_text(json.dumps(series) if raw is None else raw)
+    return _pipeline_checks(tmp_path, checkout / "us-zz", file)
+
+
+def _pipeline_checks(tmp_path, root, file):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    row = _row(UNIT, body=TEXT, metadata=DAYS)
+    release, attestation, _body, _evidence = _candidate(corpus, [row], UNIT)
+    pipeline = vp.ValidatorPipeline(
+        root,
+        Path("/tmp/unused"),
+        enable_oracles=False,
+        local_corpus_release=release,
+        source_metadata={"source_attestation": attestation},
+        source_citation_path=UNIT,
+        require_complete_source_unit=True,
     )
-    carried = pages(cost_ends=False)
-    dated_rule_join.join_dated_rules(series, list(carried), carried)
-    assert _found(yaml.safe_dump(carried["us-zz:policies/one"])) == [NONE]
+    analysis = pipeline._complete_source_unit_analysis(
+        file.read_text(),
+        validation_source_texts={UNIT: TEXT},
+        test_cases=[],
+        rules_file=file,
+    )
+    return [issue.check for issue in analysis.issues if issue.check in (NONE, OTHER)]
 
-    ended = pages(cost_ends=True)
-    assert _found(yaml.safe_dump(ended["us-zz:policies/one"])) == []
+
+OPEN_COST = _pages((FIRST, None))
+
+
+def test_the_join_and_the_check_agree_on_a_carried_rule(tmp_path):
+    """The join wants the listed rule open, and the check lets it be open."""
+
+    series = dated_rule_join.parse_series(_series())
+    dated_rule_join.join_dated_rules(series, list(OPEN_COST), OPEN_COST)
+    content = yaml.safe_dump(OPEN_COST[THIS])
+    assert _checked(tmp_path, content, series=_series()) == []
+
+    ended = _pages(YEAR)
+    assert _found(yaml.safe_dump(ended[THIS])) == []
     with pytest.raises(dated_rule_join.DatedRuleJoinError, match="has an end date"):
         dated_rule_join.join_dated_rules(series, list(ended), ended)
+
+
+def test_an_earlier_version_of_a_carried_rule_ends(tmp_path):
+    earlier = (date(2025, 10, 1), date(2026, 9, 30))
+    content = yaml.safe_dump(_pages(earlier, (FIRST, None))[THIS])
+    assert _checked(tmp_path, content, series=_series()) == []
+
+
+@pytest.mark.parametrize(
+    "series",
+    [
+        None,
+        # The name is not listed, or it is listed for another period or module.
+        _series(carried={}),
+        _series(carried={"allowance_0": "Another rule."}),
+        _series(
+            first={"modules": ["us-zz:policies/other"]},
+        ),
+        _series(first={"modules": ["us-yy:policies/one"]}),
+        _series(first={"modules": ["us-zz:policies/one-more"]}),
+        _series(
+            carried={},
+            other=[
+                {
+                    "id": "another",
+                    "periods": _series(first={"modules": ["us-zz:policies/three"]})[
+                        "series"
+                    ][0]["periods"][:1]
+                    + _series(second={"modules": ["us-zz:policies/four"]})["series"][0][
+                        "periods"
+                    ][1:],
+                }
+            ],
+        ),
+        # The period ends on another day than the text.
+        _series(
+            first={"to": "2027-08-31"},
+            second={"from": "2027-09-01"},
+        ),
+        # The file is not valid as a whole.
+        _series(carried={"cost": ""}),
+        _series(second={"carried_forward": {"later": "Nothing follows."}}),
+        _series() | {"format": "rulespec-dated-rule-series/v0"},
+        _series(second={"from": "2027-10-02"}),
+    ],
+)
+def test_a_rule_that_the_series_does_not_carry_is_refused(tmp_path, series):
+    content = yaml.safe_dump(OPEN_COST[THIS])
+    assert _checked(tmp_path, content, series=series) == [NONE]
+
+
+@pytest.mark.parametrize("raw", ["", "{", "[]", "null", '{"series": []}'])
+def test_a_file_that_cannot_be_read_carries_nothing(tmp_path, raw):
+    content = yaml.safe_dump(OPEN_COST[THIS])
+    assert _checked(tmp_path, content, raw=raw) == [NONE]
+
+
+def test_bytes_that_are_no_text_carry_nothing(tmp_path):
+    path = tmp_path / dated_rule_join.SERIES_PATH
+    path.parent.mkdir()
+    path.write_bytes(b"\xff\xfe")
+    assert carried_forward_rules(tmp_path, THIS, LAST) == frozenset()
+
+
+def test_a_linked_file_carries_nothing(tmp_path):
+    checkout, real = tmp_path / "rulespec-us", tmp_path / "real.json"
+    real.write_text(json.dumps(_series()))
+    path = checkout / dated_rule_join.SERIES_PATH
+    path.parent.mkdir(parents=True)
+    path.symlink_to(real)
+    assert carried_forward_rules(checkout, THIS, LAST) == frozenset()
+    path.unlink()
+    path.write_text(json.dumps(_series()))
+    assert carried_forward_rules(checkout, THIS, LAST) == {"cost"}
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / ".axiom").symlink_to(checkout / ".axiom")
+    assert carried_forward_rules(linked, THIS, LAST) == frozenset()
+
+
+def test_only_the_listed_rule_may_be_open(tmp_path):
+    page = yaml.safe_load(_module([(FIRST, None)], [(FIRST, None)]))
+    page["rules"][1]["name"] = "cost"
+    assert _checked(tmp_path, yaml.safe_dump(page), series=_series()) == [NONE]
+
+
+def test_the_listed_rule_in_another_module_is_refused(tmp_path):
+    content = yaml.safe_dump(OPEN_COST[THIS])
+    found = _checked(tmp_path, content, series=_series(), place="policies/two.yaml")
+    assert found == [NONE]
+
+
+def test_the_series_of_another_repository_carries_nothing(tmp_path):
+    """The file lists the rule, but it stands beside another repository's modules."""
+
+    other = tmp_path / "other" / "rulespec-us"
+    path = other / dated_rule_join.SERIES_PATH
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(_series()))
+    (other / "us-zz").mkdir()
+    content = yaml.safe_dump(OPEN_COST[THIS])
+    assert _checked(tmp_path, content) == [NONE]
+    # Validated with that repository as the root, the module isn't one of its files.
+    file = tmp_path / "rulespec-us/us-zz/policies/one.yaml"
+    again = tmp_path / "again"
+    again.mkdir()
+    assert _pipeline_checks(again, other / "us-zz", file) == [NONE]
+
+
+CARRIED = frozenset({"cost"})
+
+
+def _found_carried(content, last=LAST):
+    return [
+        issue.check
+        for issue in last_day_issues(
+            content,
+            TextPeriod(FIRST, last),
+            corpus_citation_path=UNIT,
+            carried_forward=CARRIED,
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "versions",
+    [
+        # An older version is open, alone or beside the newest one.
+        [("2025-10-01", None), YEAR],
+        [("2025-10-01", None), (FIRST, None)],
+        [(FIRST, None), (FIRST, None)],
+        [YEAR, (FIRST, None)],
+        # It begins after the text.
+        [("2027-10-01", None)],
+        [("next year", None)],
+        [("2025-10-01", "2026-09-30"), ("next year", None)],
+    ],
+)
+def test_only_the_newest_version_of_the_listed_rule_may_be_open(versions):
+    assert NONE in _found_carried(yaml.safe_dump(_pages(*versions)[THIS]))
+
+
+def test_an_earlier_version_of_the_listed_rule_is_still_read():
+    late = [("2025-10-01", "2028-09-30"), (FIRST, None)]
+    assert _found_carried(yaml.safe_dump(_pages(*late)[THIS])) == [OTHER]
+
+
+def test_two_rules_of_the_listed_name_are_refused():
+    page = yaml.safe_load(_module([(FIRST, None)], [YEAR]))
+    for rule in page["rules"]:
+        rule["name"] = "cost"
+    assert _found_carried(yaml.safe_dump(page)) == [NONE]
+
+
+def test_a_listed_rule_may_also_end():
+    assert _found_carried(yaml.safe_dump(_pages(YEAR)[THIS])) == []
+
+
+def test_an_existing_module_reads_no_series(monkeypatch):
+    monkeypatch.setattr(vp, "carried_forward_rules", lambda *_: pytest.fail("read"))
+    pipeline = object.__new__(vp.ValidatorPipeline)
+    evidence = sde.StartDateEvidence(None, None, (), text_period=TextPeriod(*YEAR))
+    assert not evidence.basis_rule
+    for given in (evidence, None):
+        found = pipeline._complete_source_carried_forward(Path("one.yaml"), given)
+        assert found == frozenset()
