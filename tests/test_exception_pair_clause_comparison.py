@@ -1312,6 +1312,7 @@ def _limit_checks(
     pair=NEAR_PAIR,
     shown=({}, {}),
     shown_dtype="Money",
+    shown_name=SHOWN,
 ):
     """The pair at $40.01 for a formula that reads the outlays a second time."""
 
@@ -1328,7 +1329,7 @@ def _limit_checks(
     )
     module = (
         _header(NET_CITATION)
-        + _inputs((TOGGLE, "Money"), (SHOWN, shown_dtype), (FLAG, "Boolean"))
+        + _inputs((TOGGLE, "Money"), (shown_name, shown_dtype), (FLAG, "Boolean"))
         + "rules:\n"
         + "".join(
             _parameter(NET_CITATION, NET_NOTICE, name, value, "Money")
@@ -1380,6 +1381,59 @@ def test_an_amount_that_the_rule_pays_is_no_second_limit():
 
     amount = "The deduction is up to $150."
     assert PAIR in _limit_checks(IN_RANGE, second=amount, upper=150)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "The deduction is up to $200.",
+        "The deduction is at most $200 a month.",
+        "The deduction is limited to a maximum of $200 each month.",
+    ],
+)
+def test_a_cap_on_a_computed_amount_is_no_second_limit(second):
+    """A cap must not become a cliff that pays nothing above it."""
+
+    pair = ((40, 0), (40.01, 5.01))
+    formula = IN_RANGE.replace("flat_amount", f"{TOGGLE} - 35")
+    assert PAIR in _limit_checks(formula, second=second, pair=pair)
+    # A range is no cap, and a rule that pays a fixed amount computes none.
+    assert PAIR not in _limit_checks(formula, second=RANGE, pair=pair)
+    assert PAIR not in _limit_checks(IN_RANGE, second=second)
+
+
+def test_a_strict_cap_on_a_computed_amount_is_no_second_limit():
+    below = IN_RANGE.replace("<= flat_upper", "< flat_upper")
+    second = "The deduction is less than $200."
+    computed = below.replace("flat_amount", f"{TOGGLE} - 35")
+    assert PAIR in _limit_checks(computed, second=second, pair=((40, 0), (40.01, 5.01)))
+    assert PAIR not in _limit_checks(below, second=second)
+
+
+def test_a_portion_of_the_amount_is_no_second_limit():
+    portion = "The deduction is that portion of outlays over $200."
+    formula = UPPER_FIRST.replace("upper_amount", f"{TOGGLE} - 35")
+    assert PAIR in _limit_checks(formula, second=portion)
+    assert PAIR not in _limit_checks(formula, second=UPPER)
+    assert PAIR not in _limit_checks(UPPER_FIRST, second=portion)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "For an elderly household, outlays over $200 give a deduction of $170.",
+        "Outlays between $40.01 and $200 of a disabled member give $150.",
+    ],
+)
+def test_a_second_limit_for_a_status_needs_the_status(second):
+    assert PAIR in _limit_checks(IN_RANGE, second=second)
+    status = "elderly_or_disabled_member_present"
+    read = IN_RANGE.replace("if ", f"if {status} and ")
+    shown = ({status: True}, {status: True})
+    checks = _limit_checks(
+        read, second=second, shown=shown, shown_name=status, shown_dtype="Boolean"
+    )
+    assert PAIR not in checks
 
 
 def test_the_changing_comparison_needs_the_limit_of_the_clause():

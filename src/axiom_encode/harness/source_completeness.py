@@ -55245,14 +55245,17 @@ def _clause_comparison_witness(
         name for name in witness_reads if name in input_declarations
     } | {witness.selector_name}
     condition_own_names = {witness.rule_name, *witness_reads}
+
     # Narrowing only: a status the clause or its own list's lead-ins name ("if the
     # household is elderly") is a further predicate a pair on the amount does
     # not isolate, unless the rule reads a declared input for it.
-    if any(
-        not _word_names_a_token(match.group(0).lower(), condition_read_names)
-        for text in (clause, list_lead_in_text)
-        for match in _STATUS_PREDICATE_CUE.finditer(text)
-    ):
+    def names_an_unread_status(text: str) -> bool:
+        return any(
+            not _word_names_a_token(match.group(0).lower(), condition_read_names)
+            for match in _STATUS_PREDICATE_CUE.finditer(text)
+        )
+
+    if names_an_unread_status(clause) or names_an_unread_status(list_lead_in_text):
         return False
     if numeric_interval is not None:
         if _interval_contains(numeric_interval, ordinary_value) or not (
@@ -55377,11 +55380,12 @@ def _clause_comparison_witness(
     # The same holds when the returned amount computes with the selector and
     # the bound reads as a cap ("up to", "at most") or the clause speaks of a
     # portion of the amount ("that portion of outlays in excess of $35").
-    if any(
+    amount_reads_selector = any(
         isinstance(inner, ast.Name) and inner.id in selector_carriers
         for node in returned_nodes
         for inner in _nodes_outside_comparisons(node)
-    ) and (
+    )
+    if amount_reads_selector and (
         any(relation in {"<", "<="} for _value, relation, _dollar in bounds)
         or _AMOUNT_PORTION_CUE.search(clause)
     ):
@@ -55507,24 +55511,39 @@ def _clause_comparison_witness(
         return False
     # One formula can hold two limits of the page ("if x <= 35: 0 elif x <= 195:
     # ..."). In a near pair a comparison may also keep a bound that another proof
-    # excerpt of this formula or a range of the page states. The comparison that
-    # changes still has to keep the bound of the clause below.
+    # excerpt of this formula or a range of the page states. The excerpt meets the
+    # same terms as the clause: no status that the rule does not read, and no cap or
+    # portion of an amount that the rule computes from the selector. The comparison
+    # that changes still has to keep the bound of the clause below.
     stated_bounds = bounds
     if near_pair:
-        stated_bounds += _bounds_outside_values(
-            [
-                bound
-                for excerpt in _rule_owned_clause_excerpts(
-                    rule, formula, corpus_citation_path=corpus_citation_path
-                )
-                for read in (_stated_bounds, _stated_range_bounds)
-                for bound in read(
-                    _collapse_text(excerpt),
-                    extract_numeric_occurrences=extract_numeric_occurrences,
-                )
-            ],
-            returned_values,
-        )
+        for excerpt in map(
+            _collapse_text,
+            _rule_owned_clause_excerpts(
+                rule, formula, corpus_citation_path=corpus_citation_path
+            ),
+        ):
+            if names_an_unread_status(excerpt) or (
+                amount_reads_selector and _AMOUNT_PORTION_CUE.search(excerpt)
+            ):
+                continue
+            stated_bounds += _bounds_outside_values(
+                (
+                    *(
+                        bound
+                        for bound in _stated_bounds(
+                            excerpt,
+                            extract_numeric_occurrences=extract_numeric_occurrences,
+                        )
+                        if not (amount_reads_selector and bound[1] in {"<", "<="})
+                    ),
+                    *_stated_range_bounds(
+                        excerpt,
+                        extract_numeric_occurrences=extract_numeric_occurrences,
+                    ),
+                ),
+                returned_values,
+            )
     if witness.selector_name not in input_declarations or not all(
         any(
             _comparison_keeps_a_stated_bound(
