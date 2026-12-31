@@ -484,6 +484,9 @@ def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
         ),
         (f"{RUNNING}\n\nAsk first. 7441 Proof SNAP Manual 04/01/2022 Ask.", 7441.0),
         (f"{RUNNING}\n\nAsk. $9441 Proof SNAP Manual 04/01/2022 Ask.", 9441.0),
+        (f"{RUNNING}\n\nIt is $ 9441 Net Pay SNAP Manual 04/01/2022", 9441.0),
+        (f"{RUNNING}\n\nIt is $\n9441 Net Pay SNAP Manual 04/01/2022", 9441.0),
+        (f"{RUNNING} 9400 Processing Standards $ 9600 Net Pay\n\nAsk.", 9600.0),
         (f"{RUNNING}\n\nAsk. 9441 People 9442 Proof SNAP Manual 04/01/2022", 9441.0),
         # The date behind a heading goes on.
         (f"{RUNNING}\n\nAsk. 9441 People ask SNAP Manual 04/01/20225", 9441.0),

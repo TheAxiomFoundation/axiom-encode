@@ -86,7 +86,7 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     federal income tax returns, in Illinois units ``IL444-2891``, and in Arkansas
     units ``DCO-254`` and ``SSA-2853``. With a space or a line break at the hyphen
     (``DCO- 254``) a ``DCO`` code stands behind a bracket, or the unit prints the
-    code whole at another place.
+    code whole at another place. A split ``SSA`` code needs the whole code.
 ``form-code/nonimmigrant-class``
     A class of 8 U.S.C. 1101(a)(15) (``K-3``, ``U-1``), when the unit names
     nonimmigrants, that section or a visa status.
@@ -504,6 +504,12 @@ def _own_manual_patterns(
     return tuple(patterns)
 
 
+def _is_an_amount(text: str, start: int) -> bool:
+    """Whether a ``$`` stands before the number, also with a few blanks between."""
+
+    return text[max(0, start - 8) : start].rstrip().endswith("$")
+
+
 def _arkansas_snap_sections(text: str) -> Iterator[tuple[_Span, _Span]]:
     """The section numbers that a page of the Arkansas SNAP manual prints."""
 
@@ -525,6 +531,8 @@ def _arkansas_snap_sections(text: str) -> Iterator[tuple[_Span, _Span]]:
     )
     position = line.end()
     while (heading := label.match(text, position)) is not None:
+        if _is_an_amount(text, heading.start("number")):
+            break
         yield heading.span("number"), (line.start(), heading.end())
         position = heading.end()
     # A paragraph directly behind the running line that holds one heading only.
@@ -538,7 +546,8 @@ def _arkansas_snap_sections(text: str) -> Iterator[tuple[_Span, _Span]]:
         rf"{_SNAP_HEADING_CLOSES}"
     )
     for match in dated.finditer(text):
-        yield match.span("number"), match.span()
+        if not _is_an_amount(text, match.start("number")):
+            yield match.span("number"), match.span()
 
 
 def reference_number_spans(
