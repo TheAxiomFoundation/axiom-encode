@@ -80,6 +80,7 @@ def _grounded(text):
         ("The FPL 133% limit.", "133"),
         ("The FPL 133 % limit.", "133"),
         ("THE FEE IS USA 1500 DOLLARS.", "1500"),
+        ("THE FEE IS USA 200 DOLLARS.", "200"),
         ("THE CLIENT MUST WAIT 1,000 HOURS.", "1,000"),
     ],
 )
@@ -106,12 +107,13 @@ def test_both_ends_of_a_measured_range_are_demanded():
     ("text", "last"),
     [
         ("The care for AGE 12\u201317 months.", 17),
+        ("The care for AGE 12\u2013 17 months.", 17),
         ("The care for AGE 65\u2013100 years.", 100),
         ("The TANF 24\u201360 MONTHS limit.", 60),
         ("Care for an INFANT 0\u201312 MONTHS.", 12),
     ],
 )
-def test_a_range_with_a_tight_dash_keeps_its_last_end(text, last):
+def test_a_range_without_two_spaces_keeps_its_last_end(text, last):
     assert _demanded(text) == [last]
     assert last in _grounded(text)
 
