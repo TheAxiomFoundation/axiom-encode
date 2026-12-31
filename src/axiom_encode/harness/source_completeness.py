@@ -54491,6 +54491,7 @@ def _exception_witnesses_for_branch(
     # generic/composite semantic shortcut below.
     from .case_opening import sentence_pairs
     from .pair_input_names import named_witnesses
+    from .predicate_name import plain_name
 
     return (
         equality_witnesses
@@ -54540,6 +54541,20 @@ def _exception_witnesses_for_branch(
                             principal_rules[witness.rule_name]
                         )
                     ),
+                )
+                or (
+                    (
+                        name := plain_name(
+                            _normalized_selector_name(witness.selector_name),
+                            condition_text,
+                            source_text,
+                            branch.start,
+                        )
+                    )
+                    != _normalized_selector_name(witness.selector_name)
+                    and witness.active_value
+                    == _source_exception_selector_active_value(condition_text, name)
+                    and _source_exception_selector_is_relevant(condition_text, name)
                 )
                 or _source_qualified_cardinality_evidence(
                     branch,
