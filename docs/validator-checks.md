@@ -1749,16 +1749,19 @@ The text isn't read, so an age or a ratio on a page for one year gets the last d
 too. After it the rule has no answer until the next edition is encoded. An amount
 that the page itself ends on an earlier day is refused, so such a page can't pass yet.
 
-A row with only one of the two days asks for nothing. That holds for plans and
-handbooks for one year: they state the end of the plan year, and no first day of
-their text.
+A plan for one year whose row states both days is read as any other text for one
+year. A row with only one of the two days asks for nothing.
+
+`apply-reviewed-repair` is not a new encode. A version of the signed module that the
+repair leaves with the same start and the same end isn't read. A version that the
+repair adds or changes is.
 
 No proof atom is asked for a last day that only the row states, and the check of
 [poverty tables](#printed-last-days-in-poverty-tables) takes it as an end.
 
-One rule may have no `effective_to`: a rule that a dated series
-(`.axiom/dated-rule-series.json`) carries on because the next year's document doesn't
-define it. All of these must hold:
+A rule may have no `effective_to` if a dated series
+(`.axiom/dated-rule-series.json`) carries it on because the next year's document
+doesn't define it. All of these must hold:
 
 - the file is in the module's own repository, and it is valid as a whole;
 - a period of a series lists this module, at the place where it is validated;
@@ -1767,7 +1770,7 @@ define it. All of these must hold:
 - the module has one rule of that name, only its newest version is open, and that
   version starts on or before `effective_end`.
 
-Each other rule of the module still ends on the last day. The check doesn't read the
+The module's other rules still end on the last day. The check doesn't read the
 reason, and it doesn't ask whether the old amount is still right.
 
 ## Start on an as-at date

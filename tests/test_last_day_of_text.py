@@ -398,21 +398,30 @@ def _pages(*cost) -> dict:
     return {THIS: first, LATER: yaml.safe_load(_module([NEXT]))}
 
 
-def _checked(tmp_path, content, *, series=None, raw=None, place="policies/one.yaml"):
+def _checked(
+    tmp_path,
+    content,
+    *,
+    series=None,
+    raw=None,
+    place="policies/one.yaml",
+    jurisdiction="us-zz",
+    predecessor=None,
+):
     """The two checks on a new candidate in a checkout with this file of series."""
 
     checkout = tmp_path / "rulespec-us"
-    file = checkout / "us-zz" / place
+    file = checkout / jurisdiction / place
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(content)
     path = checkout / dated_rule_join.SERIES_PATH
     path.parent.mkdir(exist_ok=True)
     if raw is not None or series is not None:
         path.write_text(json.dumps(series) if raw is None else raw)
-    return _pipeline_checks(tmp_path, checkout / "us-zz", file)
+    return _pipeline_checks(tmp_path, checkout / jurisdiction, file, predecessor)
 
 
-def _pipeline_checks(tmp_path, root, file):
+def _pipeline_checks(tmp_path, root, file, predecessor=None):
     corpus = tmp_path / "corpus"
     corpus.mkdir()
     row = _row(UNIT, body=TEXT, metadata=DAYS)
@@ -425,6 +434,7 @@ def _pipeline_checks(tmp_path, root, file):
         source_metadata={"source_attestation": attestation},
         source_citation_path=UNIT,
         require_complete_source_unit=True,
+        repair_predecessor_rulespec=predecessor,
     )
     analysis = pipeline._complete_source_unit_analysis(
         file.read_text(),
@@ -480,6 +490,61 @@ def test_a_version_after_the_text_does_not_hide_an_earlier_end(late):
     assert OTHER in _found(_module([late, (FIRST, "2027-03-31")]))
 
 
+def test_an_ended_old_amount_does_not_hide_a_wrong_end():
+    versions = [("2025-10-01", "2027-03-31"), ("2026-01-01", "2026-09-30")]
+    assert _found(_module(versions)) == [OTHER]
+    assert _found(_module(versions[::-1])) == [OTHER]
+
+
+def test_a_lone_version_after_the_text_is_refused():
+    assert _found(_module([("2027-11-01", "2027-08-01")])) == [OTHER]
+
+
+def test_the_series_of_a_national_module(tmp_path):
+    content = yaml.safe_dump(OPEN_COST[THIS])
+    named = _series(first={"modules": ["us:policies/one"]})
+    assert _checked(tmp_path, content, series=named, jurisdiction="us") == []
+    again = tmp_path / "again"
+    again.mkdir()
+    assert _checked(again, content, series=_series(), jurisdiction="us") == [NONE]
+
+
+REPAIRS = [
+    # The repair leaves the open version, or a wrong end, as the signed module has it.
+    ([(FIRST, None)], [(FIRST, None)], []),
+    ([(FIRST, "2027-03-31")], [(FIRST, "2027-03-31")], []),
+    # It changes the start or the end, or adds a version.
+    (
+        [("2025-10-01", "2026-09-30"), (FIRST, None)],
+        [("2025-10-01", "2026-09-30"), ("2026-11-01", None)],
+        [NONE],
+    ),
+    ([(FIRST, None)], [("2026-11-01", None)], [NONE]),
+    ([YEAR], [(FIRST, None)], [NONE]),
+    ([(FIRST, None)], [(FIRST, "2027-03-31")], [OTHER]),
+    ([(FIRST, None)], [(FIRST, "2027-03-31"), ("2027-04-01", None)], [NONE]),
+    ([(FIRST, None)], [(FIRST, None), ("2027-04-01", None)], [NONE]),
+    ([(FIRST, None)], [YEAR], []),
+    (None, [(FIRST, None)], [NONE]),
+]
+
+
+@pytest.mark.parametrize("signed, repaired, found", REPAIRS)
+def test_a_reviewed_repair_answers_for_what_it_changes(
+    tmp_path, signed, repaired, found
+):
+    before = None if signed is None else _module(signed)
+    checks = _checked(tmp_path, _module(repaired), predecessor=before)
+    assert checks == found
+
+
+def test_a_rule_that_a_repair_adds_is_read(tmp_path):
+    signed = _module([(FIRST, None)])
+    assert _checked(
+        tmp_path, _module([(FIRST, None)], [(FIRST, None)]), predecessor=signed
+    ) == [NONE]
+
+
 def test_a_late_version_with_another_end_is_refused_beside_a_right_one():
     assert _found(_module([YEAR, ("2027-11-01", "2027-08-01")])) == [OTHER]
 
@@ -514,6 +579,10 @@ def test_a_late_version_with_another_end_is_refused_beside_a_right_one():
         _series(
             first={"to": "2027-08-31"},
             second={"from": "2027-09-01"},
+        ),
+        _series(
+            first={"to": "2027-10-31"},
+            second={"from": "2027-11-01"},
         ),
         # The file is not valid as a whole.
         _series(carried={"cost": ""}),

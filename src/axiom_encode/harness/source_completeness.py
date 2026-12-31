@@ -11249,6 +11249,7 @@ def analyze_complete_source_unit(
                     text_period,
                     corpus_citation_path=corpus_citation_path,
                     carried_forward=carried_forward,
+                    predecessor=start_date_evidence.predecessor_rulespec,
                 )
                 analysis = replace(analysis, issues=(*analysis.issues, *last_days))
             if start_date_evidence is None or (

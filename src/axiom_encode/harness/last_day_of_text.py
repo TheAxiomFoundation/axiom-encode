@@ -10,12 +10,15 @@ module. It doesn't read the text, so it can't tell a yearly amount from an age o
 ratio on the same page: the last day holds for each rule. After it the rule gives no
 answer until the next edition is encoded.
 
-A row that states only a last day is out of scope. In the corpus that's a plan or a
-handbook for one year, and the day is the end of the plan year, not of a rule.
+A plan for one year whose row states both days is read as any other text for one
+year. A row that states only a last day is out of scope: nothing says from when.
 
-One rule may stay open: a rule that the next year's document doesn't define, and that
-the reviewed file of dated series of the same checkout lists by name as carried
-forward (:func:`carried_forward_rules`).
+A rule may stay open if the next year's document doesn't define it, and the reviewed
+file of dated series of the same checkout lists it by name as carried forward
+(:func:`carried_forward_rules`).
+
+A reviewed repair is no new encode: a version that the signed module already has, with
+the same start and the same end, is left alone (:func:`_carried_versions`).
 """
 
 from __future__ import annotations
@@ -50,7 +53,8 @@ CHECK_NO_LAST_DAY = declare_check(
         "In a new candidate whose corpus row states `effective_start` and "
         "`effective_end`, each version of each rule has an `effective_to`. The newest "
         "version of a rule may be open if the checkout's file of dated series lists "
-        "the rule as carried forward from this module on that last day."
+        "the rule as carried forward from this module on that last day. A version that "
+        "a reviewed repair doesn't change is left alone."
     ),
     why=_WHY,
     fix=_FIX,
@@ -66,7 +70,8 @@ CHECK_OTHER_LAST_DAY = declare_check(
         "In a new candidate whose corpus row states `effective_start` and "
         "`effective_end`, no version ends after `effective_end`, and the newest "
         "version of a rule ends on that day. A rule whose versions all ended before "
-        "`effective_start` is left alone."
+        "`effective_start` is left alone, and so is a version that a reviewed repair "
+        "doesn't change."
     ),
     why=_WHY,
     fix=_FIX,
@@ -149,16 +154,40 @@ def _may_stay_open(
     )
 
 
+def _carried_versions(
+    content: str, predecessor: str | None
+) -> frozenset[tuple[int, str]]:
+    """The ``(rule index, field)`` places of the versions that a repair leaves as is.
+
+    The start is carried (``carried_start_sites``), and the end is the same day, or
+    both versions are open.
+    """
+
+    from .start_date_evidence import carried_start_sites, stated_periods
+
+    sites = carried_start_sites(content, predecessor)
+    if predecessor is None or not sites:
+        return frozenset()
+    before = {(item[0], item[2]): item[4] for item in stated_periods(predecessor)}
+    return frozenset(
+        (index, place)
+        for index, _, place, _, last in stated_periods(content)
+        if (index, place) in sites and before.get((index, place), "") == last
+    )
+
+
 def last_day_issues(
     content: str,
     period: TextPeriod | None,
     *,
     corpus_citation_path: str,
     carried_forward: frozenset[str] = frozenset(),
+    predecessor: str | None = None,
 ) -> list[ValidationIssue]:
     """One issue for each check that a version of the module fails.
 
     ``carried_forward`` has the names from :func:`carried_forward_rules`.
+    ``predecessor`` is the signed module that a reviewed repair changes.
     """
 
     from .start_date_evidence import stated_periods
@@ -171,7 +200,8 @@ def last_day_issues(
     open_places: list[str] = []
     other: list[tuple[str, str]] = []
     names = [versions[0][0] for versions in rules.values()]
-    for versions in rules.values():
+    unchanged = _carried_versions(content, predecessor)
+    for index, versions in rules.items():
         current = []
         carried = (
             versions[0][0] in carried_forward
@@ -180,6 +210,8 @@ def last_day_issues(
         )
         for name, place, first, last in versions:
             where = f"`{name}` at `{place}`"
+            if (index, place) in unchanged:
+                continue
             if last is None:
                 if not carried:
                     open_places.append(where)
@@ -190,9 +222,16 @@ def last_day_issues(
             elif isinstance(first, date) and not first <= last < period.first:
                 current.append((first, last, where))
         # An open version may be the newest one, and an ended one before it is not
-        # held to the last day. A version that begins after the text comes too late.
+        # held to the last day. A version that begins after the text comes too late,
+        # and one that ended before it hides nothing.
         starts = [first for _, _, first, _ in versions if isinstance(first, date)]
-        begun = [first for first in starts if first <= period.last]
+        begun = [
+            first
+            for _, _, first, last in versions
+            if isinstance(first, date)
+            and first <= period.last
+            and not (isinstance(last, date) and first <= last < period.first)
+        ]
         newest = max(begun or starts, default=None)
         other += [
             (where, str(last))
@@ -208,7 +247,9 @@ def last_day_issues(
         reason = (
             f"{len(open_places)} version(s) have no `effective_to` "
             f"({_listed(open_places)}), but {text}. Set `effective_to: "
-            f"'{period.last}'` on each of them"
+            f"'{period.last}'` on the newest version of each rule. An older version "
+            "ends on the day before the next one starts, and no version starts after "
+            "the last day"
         )
         problems.append((CHECK_NO_LAST_DAY, reason, "none"))
     if other:
