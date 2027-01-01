@@ -15958,7 +15958,7 @@ def _source_clause_links_dependency(
 # character and has no free text except the defined term and the name of an Act.
 # Other words keep the refusal, so a new wording needs a new alternative here.
 _REFERENCE_SECTION = (
-    r"(?P<section>\d+[a-z]{0,2}(?:-\d+)?)(?P<tail>(?:\([A-Za-z0-9]+\))*)"
+    r"(?P<section>\d+[a-z]{0,2}(?:[-–]\d+)?)(?P<tail>(?:\([A-Za-z0-9]+\))*)"
 )
 _REFERENCE_START = r"\s*(?:\([0-9A-Za-z]{1,4}\)\s*)?"
 _REFERENCE_END = r"\s*(?:(?:[.;]|[,;]\s*(?:and|or))\s*)?"
@@ -15975,14 +15975,36 @@ _REFERENCE_AGREEMENT = (
 # `of this title`, with the footnote number that the U.S. Code text prints.
 _OF_THIS_TITLE = r"(?:\s\d{1,2})?\s+of\s+this\s+title"
 _ACT_NAME_WORD = r"(?!(?i:acts?|codes?|amendments|regulations?)\b)[A-Z][\w’'-]*"
+# `section 13(c) of such Act [ 7 U.S.C. 2022(c) ]`
+_ACT_REFERENCE = (
+    r"section\s+\d+[A-Za-z]?(?P<act_tail>(?:\([A-Za-z0-9]+\))*)\s+of\s+"
+    rf"(?:such|the\s+{_ACT_NAME_WORD}(?:\s+(?:(?:and|of|for)\s+)?{_ACT_NAME_WORD}){{0,9}})"
+    r"\s+Act(?:\s+of\s+\d{4})?\s*"
+    rf"[\[(]\s*(?P<title>\d+)\s+U\.S\.C\.\s+{_REFERENCE_SECTION}\s*[\])]"
+)
+_REFERENCE_TERM = r"[“\"][^“”\"\n]{1,120}[”\"]"
+_TERM_HAS_THE_MEANING = (
+    rf"{_REFERENCE_START}[Tt]he\s+term\s+{_REFERENCE_TERM}\s+has\s+the\s+(?:same\s+)?"
+    r"meaning\s+given\s+(?:to\s+)?(?:such|that|the)\s+term\s+in\s+"
+)
+_TERMS_HAVE_THE_MEANING = (
+    rf"{_REFERENCE_START}(?:In\s+this\s+(?:sub)?section,\s+)?[Tt]he\s+terms\s+"
+    rf"{_REFERENCE_TERM}(?:,\s+{_REFERENCE_TERM})*,?\s+and\s+{_REFERENCE_TERM}"
+    r"\s+have\s+the\s+(?:same\s+)?meanings?\s+given\s+(?:to\s+)?"
+    r"(?:such|those|the)\s+terms\s+in\s+"
+)
 _WHOLE_UNIT_USC_REFERENCES = (
     # the term "X" has the meaning given such term in section 802 of title 21
-    re.compile(
-        rf"{_REFERENCE_START}[Tt]he\s+term\s+[“\"][^“”\"\n]{{1,120}}[”\"]\s+has\s+the\s+"
-        r"(?:same\s+)?meaning\s+given\s+(?:to\s+)?(?:such|that|the)\s+term\s+in\s+"
-        rf"section\s+{_REFERENCE_SECTION}"
-        rf"(?:\s+of\s+title\s+(?P<title>\d+)|{_OF_THIS_TITLE}){_REFERENCE_END}"
+    # the terms "X" and "Y" have the meanings given such terms in section 802 of ...
+    *(
+        re.compile(
+            rf"{terms}section\s+{_REFERENCE_SECTION}"
+            rf"(?:\s+of\s+title\s+(?P<title>\d+)|{_OF_THIS_TITLE}){_REFERENCE_END}"
+        )
+        for terms in (_TERM_HAS_THE_MEANING, _TERMS_HAVE_THE_MEANING)
     ),
+    # the terms "X" and "Y" have ... in section 4 of the ... Act ( 25 U.S.C. 1603 )
+    re.compile(rf"{_TERMS_HAVE_THE_MEANING}{_ACT_REFERENCE}{_REFERENCE_END}"),
     # any amount ... through legal process (as defined in section 662(e) of this title)
     re.compile(
         rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}\s+through\s+legal\s+process\s+"
