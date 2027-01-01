@@ -42,10 +42,10 @@
    "one_attempt": true,
    "program": "income_tax",
    "rank": 3,
-   "status": "active",
-   "status_at": "2026-12-17T18:42:23Z",
+   "status": "paused",
+   "status_at": "2027-01-01T19:49:35Z",
    "status_by": "PavelMakarchuk",
-   "unblock": ""
+   "unblock": "waits for effective_date with effective_basis on the rows"
   },
   {
    "added_at": "2026-12-21T14:38:20Z",
