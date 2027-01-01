@@ -96,8 +96,10 @@ A worker that got no answer (a timeout) sends the same request again:
 | `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it; the `holds: required` and `attempts: required` markers | `add`, `move`, `package`; `holds publish` and `attempts publish` (the markers) |
 | `units/<package>.json` | The derived units of one package, with build inputs (corpus ref, RuleSpec ref, bundle date) and document counts | `build` only |
 | `ledger/<package>.json` | One entry per unit of the package that is not simply `ready`: lease, owner, outcome, attempts, refused versions | `claim`, `heartbeat`, `release`, `report`, `build` |
-| `lists/holds.json` | The hold list: units that must not be claimed, encoded or published now (see "Holds") | `holds publish` only |
-| `lists/attempts.json` | The attempt list of machine 1: units that the owner's local chain attempted (see "Attempts of machine 1") | `attempts publish` only |
+| `lists/holds.json` | The index of the hold list: units that must not be claimed, encoded or published now (see "Holds"). The rows are in its shards, `lists/holds/*.json` (see "Lists in shards") | `holds publish` only |
+| `lists/holds-guard.json` | The input of the hold list's shrink guard: per source, the holds that its files named at the last publish, and the SHA-256 of that list. Not part of the list: no reader opens it (see "Lists for every citation") | `holds publish` only |
+| `lists/attempts.json` | The index of the attempt list of machine 1: units that the owner's local chain attempted (see "Attempts of machine 1"); shards in `lists/attempts/` | `attempts publish` only |
+| `lists/direct_claims.json` | The index of the list of direct claims (see "Direct claims"); shards in `lists/direct_claims/` | `claim --citation`, `heartbeat --claim`, `release`, `report` of a direct claim, `direct-claims init` |
 
 A backend stores the documents with one revision for all of them. Every
 write is a compare-and-swap on that revision: read, decide, commit only if
@@ -200,7 +202,9 @@ The bound is a **new branch per generation**:
 
 1. A person (later: a scheduled job) creates the next branch, for example
    `encoding-queue-state-2026-12`, with one commit that holds the current
-   documents.
+   documents: all of them, `lists/holds-guard.json` too. Without it the
+   first hold publish on the new branch refuses a trimmed `scope: all` list
+   until `--repair` (see "Lists for every citation").
 2. The same step writes `"moved_to": "<new branch>"` into `packages.json` of
    the old branch, as a normal compare-and-swap write.
 3. From that commit on, every operation on the old branch is refused with
@@ -302,6 +306,7 @@ attempts publish [--results [LABEL=]FILE ...] [--drop-source LABEL ...]
          [--allow-shrink] [--repair] [--clear] [--scope all] --person P
 attempts show [--json]
 attempts export --format tsv [--git-remote URL [--git-cache DIR]] [--output FILE]
+         [--person P]
 check    --citation C [--encoder-version V] [--git-remote URL [--git-cache DIR]]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
          [--request-id ID]
@@ -376,7 +381,7 @@ axiom-encode queue ... holds show [--json]
 - **One list, replaced as a whole.** Each publish writes the whole list in one
   commit. Publish all the hold files every time. A publish that changes
   nothing writes nothing (`"changed": false`). Because a publish replaces
-  everything, three guards refuse a publish that looks like a mistake (the
+  everything, these guards refuse a publish that looks like a mistake (the
   queue is then unchanged):
 
   | Guard | To publish anyway |
@@ -385,6 +390,7 @@ axiom-encode queue ... holds show [--json]
   | The holds of a source shrink by more than 20 percent | `--allow-shrink` |
   | The publish has no file | `--clear`, the only way to empty the list |
   | The stored list fails its check, or is missing although `packages.json` has `holds: required` (any publish, `--clear` too) | `--repair`; the answer lists the ledger units it freed (`repair_freed`) |
+  | The guard file `lists/holds-guard.json` is damaged, or it is missing or names another list where the guard cannot know the count of a `scope: all` list (see the guard table in "Lists for every citation"; not for `--clear`) | `--repair`; the guard then counts the stored holds |
 
   The answer gives the holds per source before and after (`per_source`), and
   stderr prints one line per source. A source whose rows all fall outside
@@ -501,7 +507,7 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
 axiom-encode queue ... attempts show [--json]
 axiom-encode queue --branch central-queue-state attempts export --format tsv \
   --git-remote https://github.com/OWNER/NAME.git --git-cache <folder> \
-  --output central-attempts.tsv
+  --output central-attempts.tsv [--person <login>]
 ```
 
 ### The attempt list
@@ -548,7 +554,9 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
   one commit; no commit when nothing changed. A publish is refused when it
   leaves out a published source (`--drop-source LABEL`), when it loses a
   published attempt of a unit that is still in the queue, makes one less
-  blocking (for example `candidate` to `refused`), or a source shrinks by
+  blocking (for example `candidate` to `refused`, or an entry that moves
+  from the tree rule to its own unit only; see "Landed modules"), or a
+  source shrinks by
   more than 20 percent (`--allow-shrink`), and when it has no file
   (`--clear`). An entry is judged by all of its sources: dropping a source
   excuses a lost or less blocking entry only when every source of the
@@ -557,7 +565,9 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
 - **The tree rule.** An attempt applies to its own unit and to every unit
   above or below the attempted citation (the tree rule of the corpus hold
   format), for every outcome: the text of those units overlaps, so an
-  encode of one encodes the text of the other (fail closed). The version
+  encode of one encodes the text of the other (fail closed). The one
+  exception is an entry of a `rulespec-main-empty` source, which blocks
+  its own unit only (see "Landed modules"). The version
   rule below is the same for a tree match. The answer of a publish counts
   the units of the queue that only the tree rule blocks (`held_by_tree`,
   with the first units in `held_by_tree_units`); `status` gives the count
@@ -620,9 +630,10 @@ uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository>
   --dry-run                                    # the counts only; writes nothing
 uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
   --ref origin/main --allow-uncited us/statutes/42/1437l.yaml \
-  --output landed.jsonl
+  --output landed.jsonl --empty-output landed-empty.jsonl
 axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
-  --results rulespec-main=landed.jsonl --person <login>
+  --results rulespec-main=landed.jsonl \
+  --results rulespec-main-empty=landed-empty.jsonl --person <login>
 ```
 
 - **Git only.** The script reads one commit with `git rev-parse`,
@@ -668,6 +679,57 @@ axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
 - A module removed from main (for example by a replacement) drops its
   citations. If the list loses an entry that applies to a unit of the queue,
   the shrink guard asks for `--allow-shrink`.
+- **Zero-rule modules block their own unit only.** A module has zero rules
+  when its top-level `rules` is missing, `null` or `[]`; `status`
+  (`deferred` too), `module.deferred_outputs`, `inputs` and `imports` are
+  not rules, and any other `rules` value counts as rules (fail closed). A
+  zero-rule module counts as empty only when its file is the target path
+  of every citation it names (`build.at_own_target`). One that cites a
+  broader citation than its file (`.../275/24/a/3.yaml` citing
+  `us/regulation/7/275/24`) or a narrower one keeps the tree rule: its file
+  blocks the unit at its own path in the build and the kit, so the attempt
+  list must block it too. A citation that only such empty modules name (no
+  module with rules names it, also not in the source of a rule) goes to
+  `--empty-output`. Its source `rulespec-main-empty`
+  (`model.ATTEMPT_UNIT_ONLY_SOURCES`) blocks the citation's own unit, for
+  every version, and never the units above or below it: such a module
+  encodes nothing, so the text around it is not encoded. A new encode of
+  the empty unit itself goes through the replacement lane. Only a
+  version-less `blocked` entry that no other source names is unit-only;
+  every other entry keeps the tree rule.
+- **The label takes only the landed import.** The publish refuses a line
+  under `rulespec-main-empty` that is not `already_cited_on_main` with no
+  version, that lacks `rulespec_commit` or `modules`, or that has
+  `runner_version` or `citing_modules` (a runner's skip line).
+- **The build uses the same rule** (`build.scan_rulespec_landed`, in
+  `build`, `seed` and the kit's `units_on_main`). Its citation regex stops
+  at a space, so a citation with a space (4 New Hampshire `He-W` rows on
+  2026-12-27) is not empty there: 706 empty paths against the import's
+  710, fail closed. The scan now reads every module as YAML: about 3.8 s
+  against 0.5 s on `rulespec-us`, once per kit screen batch and per build
+  or seed.
+- **Without `--empty-output`**, every citation goes to `--output` and
+  blocks the tree, as before. The label is a plain `local-runner` source:
+  code without this rule reads the list and blocks the tree for it (more,
+  never less).
+- **The first split publish needs `--allow-shrink` once, after a list
+  without the split.** It moves entries from `rulespec-main` to
+  `rulespec-main-empty`. No entry is lost, but an entry that moves from the
+  tree rule to its own unit blocks less: the publish counts it as a
+  downgrade, as a weaker outcome. So a wrong split (a citation with rules in
+  the empty file) is refused the same way. On `rulespec-us` main of
+  2026-12-27 (scope all): 710 of 18,897 citations.
+- **The guard sees only entries published before with the tree rule.** On
+  a first publish of the landed import (no `rulespec-main` source in the
+  list yet), and for a citation that lands for the first time, a wrong
+  split is not caught and no flag is needed. So publish the landed import
+  once without `--empty-output` first, then the split publish with
+  `--allow-shrink`.
+- **Keep the runner files the same for the split publish.** Make the first
+  split publish with the same runner files as the previous publish, so
+  that `--allow-shrink` excuses only the move from the tree rule to
+  unit-only. The refusal message lists everything the flag would excuse;
+  read it before you pass the flag.
 - **Known wording.** The `unblock` text of such a unit says "attempted on
   machine 1 at an unknown version (blocked, rulespec-main, ...)". A source
   kind of its own (for example `rulespec-main`) would fix the wording, but
@@ -705,13 +767,15 @@ The same steps remove an `unknown` attempt from `infra_error` or
 `attempts export --format tsv` prints one row per unit of the queue that is
 `reserved`, `encoding`, a candidate or a later landing step, `refused`,
 `blocked`, or `ready` after an attempt (an earlier attempt, a refused
-version, or an expired `encoding` lease). A `ready` unit with no attempt, and
-an expired `reserved` lease, are not rows. The file is a signing hold file,
-the second format of "Holds":
+version, or an expired `encoding` lease). It also prints one row per `ready`
+member with no attempt of a package assigned to a person (see "Members of an
+assigned package" below). A `ready` unit with no attempt in a package with no
+assignee, and an expired `reserved` lease there, are not rows. The file is a
+signing hold file, the second format of "Holds":
 
 ```text
 # The units of the central encode queue that machine 1 must not encode:
-# claimed, encoding, candidate, refused, blocked or attempted there.
+# claimed, encoding, candidate, refused, blocked, attempted or assigned there.
 # schema: axiom-encode/central-queue/attempts-export/v1
 # revision: <commit of the state branch>
 # at: <time of the read>
@@ -724,9 +788,29 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
 - `class` is `central-<state>` (`central-reserved`, `central-encoding`,
   `central-candidate`, `central-signing`, `central-in-train`,
   `central-landed`, `central-refused`, `central-blocked`,
-  `central-attempted`). `reason` names the package, the attempts, the
-  versions, the category and a candidate pull request. `date` is the time of
-  the ledger entry.
+  `central-attempted`, `central-assigned`). `reason` names the package, the
+  attempts, the versions, the category, a candidate pull request and the
+  assignee. `date` is the time of the ledger entry (for `central-assigned`,
+  the time that the package's units were built).
+- **Members of an assigned package.** `queue check` and a direct claim refuse
+  every member of a package assigned to another person, on the member, above
+  it and below it. So the export writes a `central-assigned` row with `match`
+  `tree` for each such member that has no other row (a `ready` member with no
+  attempt). A member that has a row already (claimed, encoding, decided or
+  attempted) keeps that row and its class, and has no second row
+  (`apply_build` keeps a unit in one package only, the first by rank).
+  `--person P` leaves out the members of packages
+  assigned to `P`, as `queue check --person P` judges them; without it every
+  assigned package gives rows. Machine 1 encodes outside the packages, so its
+  export runs without `--person`.
+- **Schema.** `central-assigned` is a new class value, and the schema stays
+  `attempts-export/v1`. `read_hold_file` checks a class only as text: not
+  empty and at most `MAX_HOLD_CLASS` characters, with no list of values.
+  Today machine 1's filter does not read the export. The planned filter
+  wiring (step 2 of "How machine 1 uses the export", outside this
+  repository) is to skip each row with the class as its rule and to block
+  every `central-*` class under the tree rule. A reader that keeps a closed
+  list of `central-*` classes must add this one.
 - A row names one unit, and its `match` column says how far it reaches.
   Every row is `tree` today: it blocks the unit, every unit above it and
   every unit below it, as the queue's own tree rule does. A filter that
@@ -820,22 +904,104 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
   row as the file names it: there a `unit` row holds the units below it only
   for code that has the unit-below rule, so an older kit holds the row's own
   unit only (it refuses the list anyway, see below).
-- The guards are the same. A publish from `scope: all` back to the filter
-  shrinks the list and needs `--allow-shrink`.
+- **Rows below a held row of the same source are left out.** A `unit` row
+  holds every unit below it, and a `tree` row also holds the units above
+  it (`HoldIndex`). So a row on a citation below a row of its own source
+  holds nothing more, and a `scope: all` publish does not store it. The
+  matches that drop rows are `HOLD_MATCHES_CLOSING_BELOW` (both matches
+  today); a new match outside it drops nothing. The rule:
+  - The drop is derived from the rows of this publish only, never from the
+    list before. When the row above goes from its file, the row below is in
+    the next list again, with its own class. Its `added_at` and `added_by`
+    are those of that publish (the row was not in the list before). No
+    decision reads them; they are for display only.
+  - A row below a row of **another** source stays: `queue check`, the
+    `unblock` text and `holds show` keep naming its own source and class.
+    A `tree` row below a `unit` row always has another source, so it stays;
+    it also holds the units above the `unit` row.
+  - A list filtered to the queue drops nothing: it names each member below
+    a held member as a hold of its own.
+  - No claim, check or kit decision changes: each asks whether
+    `HoldIndex.holds_for` finds a hold, and the row above answers. Only the
+    display loses the class of a row below (its source is the same).
+  - The list keeps its format: no field is new. Code that has the shards
+    but not this rule reads such a list, and every `holds_for`, check,
+    claim and export decision is the same (a test runs the code of the
+    commit before this change on a list with dropped rows). So kits,
+    machine 1 and other checkouts can update in any order.
+  - The answer gives the dropped rows per source (`covered`), and stderr
+    adds "N left out below a held row of the same source". Measured with
+    the owner's files on 2026-12-28: 79,910 holds (19.3 MB) without the
+    drop, 54,963 holds (13.5 MB) with it.
+- The guards are the same. The shrink guard counts what the files name
+  (`named`, before the drop), never what is stored, so the drop is no loss
+  and cannot hide one. In the answer, `per_source.<label>.after` is that
+  named count, `before` is the count of the last publish, and `guard` says
+  how the guard knows `before` (the table below). A publish from
+  `scope: all` back to the filter shrinks the list and needs
+  `--allow-shrink`.
+- **The guard file `lists/holds-guard.json`** keeps the `named` counts,
+  outside the list. Schema `axiom-encode/central-queue/holds-guard/v1`:
+  `list_sha256` (the SHA-256 of the whole list as the store writes it, the
+  shards joined) and `named` (per source, a count). It is written in the
+  commit of the hold index, so the two change together. It is not under
+  `lists/holds/`, so the cleanup of old shards never deletes it. Readers of
+  the list never open it. What the guard counts as `before`, per source of
+  the stored list:
+
+  | Stored list and guard file | `before` | `guard` |
+  | --- | --- | --- |
+  | A guard file of this list (`list_sha256` matches) | its `named` | `exact` |
+  | No list, or a list filtered to the queue (it drops nothing) | the stored holds | `stored` |
+  | A `scope: all` list with at least one row below a held row of the same source, in any source, and no guard file of it (not for a list edited by hand) | the stored holds | `stored` |
+  | The same list without such a row, for a source with no stored hold or a match that drops nothing | the stored holds | `stored` |
+  | The same list without such a row, for any other source | unknown: the publish is refused | `refused` |
+  | A damaged guard file of this list: not JSON, not the schema, no count of a source of the list, or a count below the holds that the list stores of a source | the publish is refused | (refused) |
+
+  The third row is exact: this code leaves out every such row of every
+  source, so a list that still has one was written whole by code without
+  the drop, and it stored every row. It holds only for a list that a publish
+  wrote: one row below a held row, added by hand in one source, makes every
+  source `stored`, also a source whose rows were left out. That is the case of the first publish
+  after this change over a list of older code (in the 2026-12-28
+  measurement, 24,947 such rows). The fifth row is the case where rows may
+  have been left out and the counts are lost, for example after a hand
+  delete of the guard file, a restore of the list from history, a rollover
+  that did not copy the guard file, or a publish by older code that wrote a
+  list with no such row. Counting the stored holds there would let a
+  source lose up to its named holds minus 80 percent of its stored holds
+  without a word, so the publish is refused.
+
+  For the last two rows, check the hold files, then publish with
+  `--repair`. The guard then counts the stored holds, the answer says
+  `guard: refused` for the sources it could not compare, and the publish
+  writes a new guard file.
+- **A publish by older code over a trimmed list** (code with the shards but
+  without this rule) is not refused. It reads the list, stores every row of
+  its files, and leaves the guard file as it is, which then names another
+  list. Its own guard compares with the stored rows of the trimmed list, so
+  it misses a loss of a source that still names at least 80 percent of that
+  source's stored rows (a test shows 11 named -> 3 passing against 1 stored
+  row). The next publish of this code finds a list with rows below a held
+  row (third row of the table, exact) or without any (fifth row, refused).
+  Publish holds only from an updated checkout.
 - Code older than the field refuses the list (an unknown field), so an older
   kit stops at the whole queue. **Every contributor must update the kit
   before the first `--scope all` publish.**
 - **Size.** The hold list holds at most 200,000 holds; the attempt list at
-  most 200,000 entries. A list is one document in one commit; a publish of a
-  list over 25,000,000 bytes (serialized as the store writes it) is refused
-  with a message that names sharding, which is not built. Measured with the
-  owner's files in December 2026: about 50,000 holds are 11.7 MB, about
-  14,000 attempts 2.8 MB. Every transaction parses, checks and indexes both
-  lists: about 1 to 1.5 seconds of CPU; a lookup takes microseconds. Each
-  machine downloads a changed list once (blobs are cached by SHA).
-- **Not tested:** a GitHub `createCommitOnBranch` request with a 12 MB file
-  (about 16 MB in base64). Test it once on a scratch repository before the
-  first live `--scope all` publish.
+  most 200,000 entries. A whole list over 25,000,000 bytes (serialized as
+  the store writes it) is refused whole, never cut, and nothing is written.
+  For a `scope: all` list the refusal says to make the files smaller: for
+  the hold list, the rows that no longer apply and the rows that a row of
+  another file already holds; for the attempt list, the results files and
+  entries that no longer apply. A higher limit is a guard change. The store
+  keeps each list in shards of at most 3 MB (see "Lists in shards").
+  Measured with the owner's files: on 2026-12-28, 54,963 holds are 13.5 MB
+  (79,910 and 19.3 MB without the drop); in December 2026, about 14,000
+  attempts 2.8 MB (about 34,000 with the landed modules). Every transaction parses,
+  checks and indexes the lists: about 1 to 1.5 seconds of CPU; a lookup takes
+  microseconds. Each machine downloads a changed shard once (blobs are
+  cached by SHA).
 - **What is public.** Citations, the hold class (`<hold>:<class>` of a corpus
   row, or the class column or source label of a `unit` row), source labels,
   attempt outcome, encoder version, time and run label, and the login of the
@@ -870,7 +1036,7 @@ run; 2 on a usage error (a missing or bad argument). A script that reads the JSO
 | `attempts` | Each attempt that applies, with `relation` and the `match` of the tree rule |
 | `blocking_attempts` | How many of them block `--encoder-version` (all of them without it, and all of them when `one_attempt` is true) |
 | `one_attempt` | `C`, a unit above it or a unit below it is a member of a `one_attempt` package, so every attempt blocks, as the claim of that package judges it |
-| `queue` | Units of the queue on, above or below `C` that are claimed, encoding, decided or attempted (the rows of the export) |
+| `queue` | Units of the queue on, above or below `C` that are claimed, encoding, decided or attempted (the rows of the export, except `central-assigned`: `members` and `assigned_elsewhere` judge those) |
 | `members` | Members of a package on, above or below `C`, with the person the package is assigned to and its `one_attempt` |
 | `assigned_elsewhere` | How many members are in a package assigned to another person than `--person` (every assigned package without it) |
 | `free` | No hold, no blocking attempt, no such unit of the queue and no member assigned elsewhere |
@@ -880,6 +1046,82 @@ It reads like `attempts export`: only the backend on its command line
 (`--git-remote` with `git fetch`, or `--store-dir`), never the GitHub API and
 never `$AXIOM_ENCODE_QUEUE_DIR` or `$AXIOM_ENCODE_QUEUE_REPO`. It writes
 nothing.
+
+## Lists in shards
+
+GitHub stores a `createCommitOnBranch` file of 4.1 MB and refuses one of
+8.3 MB (measured by the queue owner with synthetic files and this store
+code). So the hold list, the attempt list and the list of direct claims are
+each stored as one index and a set of shards (`encode_queue/shards.py`); the
+same code path serves all three lists and every backend (the local folder,
+the GitHub branch and the `git fetch` reader).
+
+- **Shards.** `lists/<name>/<jurisdiction>[.<n>].<sha256[:16]>.json`. The
+  rows are sorted stably by jurisdiction (the first segment of the
+  citation), so each jurisdiction is one run; a list sorted by citation (the
+  hold and attempt lists) keeps its order and its bytes. No reader depends
+  on the row order. A run over 3,000,000 bytes is cut, in order, into
+  numbered parts (`.1`, `.2`, ...) of at most that size. The same list
+  always gives the same files. The name ends in the digest of the file's
+  bytes, so a shard never changes: a new list writes new names, and an older
+  index still points at intact files.
+- **The index** is `lists/<name>.json`: the list's header (`schema`,
+  `published_at`, `published_by`, `sources`, `scope`, `checked` and so on)
+  under `header`, the total row count, and per shard its path, jurisdiction,
+  part, full sha256 and row count.
+- **Limits.** No file of the queue may pass 4,000,000 bytes, and no commit
+  may carry more than 3,500,000 bytes of additions (before base64; GitHub
+  stored one 4.1 MB file, about 5.5 MB in base64, so the cap keeps a
+  margin). A write over either limit is refused with a message that names
+  the limit (and, for a list, the shard rule).
+- **Write order.** A change of a list is decided once and written as a
+  chain: its new shards first, its index last. When the new shards and the
+  rest of the change fit in one commit (a direct claim, a small publish),
+  that is one commit. Otherwise the shards go in commits of at most
+  3,500,000 bytes, each on the revision that the one before it made
+  (`expectedHeadOid` on GitHub, the revision counter under the lock in a
+  folder), and the index commit goes on the last one. A publish of N shard
+  commits takes N + 1 commits, whatever the clock does. Only another writer
+  in between (a conflict) sends the transaction back to a new snapshot and
+  a new decision.
+- **Clean-up.** Every index commit deletes every file in the shard form of
+  that list (`lists/<name>/...`) that the new index does not name: the old
+  shards and the orphans of a stopped or conflicting publish. A deletion
+  carries no bytes. A reader at an older revision still reads its shards
+  there (by blob sha), and the shards of a concurrent publisher only make
+  its own index commit conflict and decide again. A file in any other form
+  is never deleted, so an index edited by hand cannot make a write delete
+  another file.
+- **A stop in between** (a crash, a refused write) leaves the old index,
+  which still reads its own shards: the list is the old one, whole. The new
+  shards change nothing that a reader sees; the next publish finds them by
+  blob sha (no download) and writes only what is missing, and its index
+  commit deletes the ones it does not name.
+- **The reader** goes only through the index. It refuses the whole list when
+  the index or a shard is missing, a file is over 4,000,000 bytes, a shard
+  does not hold the bytes of the digest that the index names, a row count
+  differs, or a shard holds a row outside its jurisdiction. A list that is
+  refused counts as damaged: no unit is claimed, the direct claims are
+  refused, and the export fails (fail closed). A claim is never checked
+  against part of a list.
+- **Lists written before shards.** A single-file list of at most 4,000,000
+  bytes is still read as it is; the next write replaces it with an index and
+  shards. A single-file list over 4,000,000 bytes (only a hold or attempt
+  list published with `--scope all` can be that large) is refused as
+  damaged; the way out is `holds publish ... --repair` or `attempts publish
+  ... --repair`, which writes it in shards. The list of direct claims has no
+  single-file history of that size.
+- **Older code** (before shards) checks `lists/<name>.json` as the whole
+  list. The index fails that check (another schema, unknown fields), so the
+  older code counts the list as damaged and claims nothing, and it never
+  reads a shard: it never acts on part of a list. **Every runtime and kit
+  must update before the first write in the new layout**, which is the next
+  publish, claim or `direct-claims init` after this change.
+- **Direct claims** take the same path: at most 50,000 entries of about 650
+  bytes (about 1,150 with a note of 500 characters) is 30 to 58 MB, far over
+  4 MB. The cap of 25,000,000 bytes for a whole list binds first, at about
+  38,000 claims without notes. One claim rewrites only the shards of its
+  jurisdiction and the index, in one commit.
 
 ## Direct claims
 

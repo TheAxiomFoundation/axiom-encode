@@ -89,6 +89,9 @@ TYPED_ISSUE_FACTORIES = frozenset(
         # reviewed_replacement_split_content: wraps ValidationIssue with one
         # of the module's declared split checks.
         "_split_content_issue",
+        # harness/input_descriptions: wraps ValidationIssue with one of the
+        # module's declared input checks.
+        "_input_issue",
     }
 )
 
@@ -458,7 +461,7 @@ def test_registry_document_is_versioned_and_digested():
     ids = [check["id"] for check in document["checks"]]
     assert ids == sorted(ids)
     tests_checks = [i for i in ids if i.startswith("complete-source-unit:tests/")]
-    assert len(tests_checks) == 10
+    assert len(tests_checks) == 11
     for required in (
         "complete-source-unit:structure/branch-unencoded",
         "complete-source-unit:deferral/reason-imprecise",

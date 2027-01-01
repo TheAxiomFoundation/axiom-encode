@@ -68,8 +68,8 @@ from axiom_encode.checks import (
 )
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
+from axiom_encode.harness import answered_elsewhere, reviewed_readings
 from axiom_encode.harness import bracket_schedule_rows as brackets
-from axiom_encode.harness import reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -115,6 +115,9 @@ from axiom_encode.harness.non_computational import (
     is_delegates_record,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_document_labels import (
+    document_label_discharges,
+)
 from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
@@ -126,6 +129,11 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     discharge_covering,
     running_header_discharges,
     structural_label_discharges,
+)
+from axiom_encode.harness.nz_formula_shapes import (
+    FormulaShape,
+    formula_shape,
+    formula_states_shape,
 )
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
@@ -199,6 +207,7 @@ from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .us_code_source_labels import read_unit_source_label
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
 if TYPE_CHECKING:
@@ -305,6 +314,14 @@ class SourceStructureBranch:
         default=None, compare=False, repr=False
     )
     rules_without_stray_numbers: frozenset[str] = dataclass_field(
+        default=frozenset(), compare=False, repr=False
+    )
+    # All rules of the module by name, and the names of those that no other rule with
+    # a stray number reads.
+    module_rules: Mapping[str, dict[str, Any]] = dataclass_field(
+        default_factory=dict, compare=False, repr=False
+    )
+    rules_without_stray_readers: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
 
@@ -878,10 +895,11 @@ _MANUAL_SPACED_WORD_DASH = re.compile(r"(?<=[A-Za-z])[ \t]+[-–][ \t]+(?=[A-Za-
 # with a digit and no comma or currency sign; the title starts with a
 # capitalized word and is not itself a word with a number or an identifier.
 # `Line 5 - Deductions`, `Column B2 - Column A` and `Form 9 - 2` stay
-# subtraction.
+# subtraction. "Policy" counts only behind "See", because an insurance policy
+# can have a number and an amount beside it.
 _REFERENCE_IDENTIFIER = r"(?=[A-Za-z0-9.]*\d)[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*"
 _MANUAL_REFERENCE_TITLE_DASH = re.compile(
-    r"(?<![\w$.,/-])(?:Chart|CHART|Section|SECTION|Form|FORM)[ \t]+"
+    r"(?<![\w$.,/-])(?:Chart|CHART|Section|SECTION|Form|FORM|See[ \t]+Policy)[ \t]+"
     rf"{_REFERENCE_IDENTIFIER}"
     r"(?P<dash>[ \t]+[-–][ \t]+)"
     r"(?=[A-Z][A-Za-z]+(?![\w$]))"
@@ -3642,6 +3660,39 @@ def numeric_occurrences_without_us_bibliographic_locators(
     return inventory.kept if inventory.consistent else inventory.occurrences
 
 
+_NZ_ONE_OF_THE_FOLLOWING = re.compile(
+    r"(?<!\$)(?<!\d[.,])\b(1)\s+of\s+the\s+following\b", re.I
+)
+_NZ_COUNT_BEFORE_ONE = re.compile(
+    r"\b(?:at\s+(?:least|most)|only|exactly|any|(?:more|less|fewer)\s+than|up\s+to)\s+\Z",
+    re.I,
+)
+_NZ_LIST_INTRODUCTION = re.compile(r"[^.;]*?[:—–-][^\S\r\n]*[\r\n]\s*")
+
+
+@functools.lru_cache(maxsize=1)
+def _nz_one_of_the_following_spans(
+    marks: PublisherSpans | None,
+) -> frozenset[tuple[int, int]]:
+    """The digit that introduces a marked list of alternatives in the whole row."""
+    if not marks or not marks.citation_path.startswith("nz/") or not marks.labels:
+        return frozenset()
+    text = marks.body.strip()
+    places = set()
+    for match in _NZ_ONE_OF_THE_FOLLOWING.finditer(text):
+        # "More than" and "less than" also cover "no" and "not" before them.
+        if _NZ_COUNT_BEFORE_ONE.search(text, 0, match.start()):
+            continue
+        # A colon at the end of the first item cannot introduce the list.
+        index = bisect.bisect_left(marks.labels, (match.end(),))
+        if index == len(marks.labels):
+            continue
+        introduction = _NZ_LIST_INTRODUCTION.match(text, match.end())
+        if introduction and introduction.end() == marks.labels[index][0]:
+            places.add(match.span(1))
+    return frozenset(places)
+
+
 # How often `_publisher_recall_view` may read one body. A reading shows one more
 # place of a percentage, week or year value whose earlier places are excused.
 _PUBLISHER_RECALL_READINGS = 12
@@ -3670,6 +3721,7 @@ def _publisher_recall_view(
 
     - one mark other than a heading contains all of it;
     - it is a label joined to the next line's word "An";
+    - it is the 1 in "1 of the following" introducing a marked list;
     - it lies in a worked example;
     - it starts a temporal preface; or
     - it is, as a whole span, a reference that the New Zealand word lists or
@@ -3686,6 +3738,7 @@ def _publisher_recall_view(
     """
 
     corpus_citation_path = publisher_spans.citation_path
+    list_digits = _nz_one_of_the_following_spans(publisher_spans)
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
@@ -3705,6 +3758,7 @@ def _publisher_recall_view(
         return (
             publisher_spans.covers(*span)
             or publisher_spans.is_label_read_with_an(source_text, *span)
+            or span in list_digits
             or _in_example_span(span, example_spans)
             or _temporal_occurrence_is_recall_exempt_preface(occurrence, source_text)
             or span in reference_spans
@@ -3999,10 +4053,18 @@ def complete_source_numeric_recall_occurrences(
         source_text, corpus_citation_path=corpus_citation_path
     ) + reviewed_readings.number_discharges(corpus_citation_path, source_text)
     if rulespec_content is not None:
-        label_discharges = label_discharges + requirement_reference_discharges(
-            source_text,
-            rulespec_content,
-            corpus_citation_path=corpus_citation_path,
+        label_discharges = (
+            label_discharges
+            + requirement_reference_discharges(
+                source_text,
+                rulespec_content,
+                corpus_citation_path=corpus_citation_path,
+            )
+            + document_label_discharges(
+                source_text,
+                rulespec_content,
+                corpus_citation_path=corpus_citation_path,
+            )
         )
     exempt.update(
         reviewed_readings.inventory_positions(corpus_citation_path, source_text)
@@ -6121,7 +6183,8 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 
 
 # Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
-# 2026-12-26-usc-119-162-sections-24-32-152-title-26. Each reads its outline with the
+# 2026-12-26-usc-119-162-sections-24-32-152-title-26 and of 26 U.S.C. 642 in version
+# 2026-12-26-usc-119-162-sections-151-642-title-26. Each reads its outline with the
 # U.S. Code levels below a clause, and only in exactly these characters: another
 # spelling of its line ends or a blank at its edge is another text. Each entry holds the
 # citation path, the SHA-256 and the length of the text. The fourth field is for a
@@ -6204,6 +6267,18 @@ _US_CODE_EXACT_RECORDS: tuple[
         "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
         1145,
         (1036, ()),
+    ),
+    (
+        "us/statute/26/642/b",
+        "9b9b5b1eb0eafc5ca23402a9953264de322d3eadf9bd38f40f4eb8636b9603b4",
+        2171,
+        (1284, ("2", "c", "ii")),
+    ),
+    (
+        "us/statute/26/642/b/2",
+        "03c7672b79926a29cdbf8524173b4e47f6976be509d279e6d6b266cf882a66f8",
+        1904,
+        (1214, ("c", "ii")),
     ),
 )
 
@@ -6627,6 +6702,7 @@ def _us_code_outline_preserves_markers(
     # A conventional Roman clause may resume after its subclauses where the
     # legacy read had nested it under a misfiled subclause. Require the same
     # preceding sibling in both readings and an actual exit from its subtree.
+    # The preceding sibling may itself have resumed under this rule.
     # An ordinary marker may also sit directly under a proven new level.
     # Evidence for an ancestor does not establish any intervening levels.
     resumptions: dict[int, tuple[str, ...]] = {}
@@ -6645,7 +6721,10 @@ def _us_code_outline_preserves_markers(
             sibling, sibling_start = siblings.get(parent, (None, -1))
             if (
                 sibling is not None
-                and legacy_by_offset.get(sibling_start) == sibling
+                and (
+                    legacy_by_offset.get(sibling_start) == sibling
+                    or sibling_start in resumptions
+                )
                 and previous is not None
                 and previous.path in us_code_level_paths
                 and previous.path[: len(sibling.path)] == sibling.path
@@ -11709,7 +11788,7 @@ def _analyze_rulespec_payload(
     )
     application_heading = None
     if publisher_spans is not None or (corpus_citation_path or "").startswith("nz/"):
-        rules_without_stray_numbers = _rules_without_stray_numbers(
+        stray_uses = _stray_number_uses(
             named_rules,
             publisher_spans
             or PublisherSpans(corpus_citation_path, source_text, (), ()),
@@ -11717,11 +11796,28 @@ def _analyze_rulespec_payload(
             extract_numeric_occurrences=extract_numeric_grounding_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
         )
+        rules_without_stray_numbers = _rules_apart_from(*stray_uses)
+        rules_without_stray_readers = rules_without_stray_numbers
+        # A quarter may be a division by 4, though the row also numbers a subsection 4.
+        if (corpus_citation_path or "").startswith("nz/") and any(
+            shape is not None and shape.cap is not None
+            for shape in (
+                _nz_formula_shape(source_text, branch, publisher_spans)
+                for branch in formula_branches
+            )
+        ):
+            rules_without_stray_readers |= {
+                name
+                for name in named_rules.keys() - rules_without_stray_numbers
+                if name in _rules_apart_from(*stray_uses, proven=name)
+            }
         formula_branches = tuple(
             replace(
                 branch,
                 publisher_spans=publisher_spans,
                 rules_without_stray_numbers=rules_without_stray_numbers,
+                module_rules=named_rules,
+                rules_without_stray_readers=rules_without_stray_readers,
             )
             for branch in formula_branches
         )
@@ -11952,7 +12048,10 @@ def _analyze_rulespec_payload(
         extract_numeric_occurrences,
     )
     # A condition that other modules decide says nothing about a formula.
-    if any(row["reading"] != "decided_elsewhere" for row in readings):
+    if any(
+        row["reading"] not in ("answered_elsewhere", "decided_elsewhere")
+        for row in readings
+    ):
         formula_branches = tuple(principal_formula_clause_rules)
     if principal_rules:
         companion_issues.extend(
@@ -12005,6 +12104,7 @@ def _analyze_rulespec_payload(
                 example_spans=example_spans,
                 application_heading=application_heading,
                 readings=readings,
+                unmet_readings=tuple(row for _cite, row in reading_failures),
                 deferred_paths=deferred_paths,
                 deferred_clauses=deferred_clauses,
                 test_cases=test_cases,
@@ -12298,6 +12398,9 @@ def _analyze_rulespec_payload(
         )
         + reviewed_readings.number_discharges(corpus_citation_path, source_text)
         + requirement_reference_discharges(
+            source_text, content, corpus_citation_path=corpus_citation_path
+        )
+        + document_label_discharges(
             source_text, content, corpus_citation_path=corpus_citation_path
         )
     )
@@ -14011,6 +14114,12 @@ def _paths_from_source_reference(
                 )
     if not paths:
         paths.add(())
+    if us_source:
+        # `26 USC 170(p), including paragraphs (1) and (2)` cites the unit itself
+        # and then names parts of it.
+        label = read_unit_source_label(value, corpus_citation_path)
+        if label is not None and not label.remarks:
+            paths.update(path for path in label.paths if path)
     return paths
 
 
@@ -22345,13 +22454,7 @@ def _branch_reason_citation_form(
     corpus_citation_path: str,
     branch: SourceStructureBranch,
 ) -> str | None:
-    """The spelling of a U.S. branch that `reason` and rule `source:` accept.
-
-    The displayed locator (`paragraph (a) of us/regulation/...`) is neither:
-    `_reason_cites_exact_current_statute_branch` reads `<unit path>(a)` (and
-    `42 U.S.C. 415(i)` for the U.S. Code). ``None`` when there is no branch,
-    the branch has sentence components, or the source is not U.S.
-    """
+    """A branch citation that both `reason` and rule `source:` accept."""
 
     unit = corpus_citation_path.strip().rstrip("/")
     # Gate on the path as given: `" tw/..."` is not a Taiwanese unit.
@@ -22360,11 +22463,22 @@ def _branch_reason_citation_form(
         # `_reason_cites_exact_current_statute_branch` and
         # `_paths_from_source_reference` read.
         return unit + "".join(f"({component})" for component in branch.path)
-    if (
-        not branch.path
-        or any(component.startswith("satz-") for component in branch.path)
-        or not _uses_english_branch_labels(unit)
-    ):
+    if not branch.path or any(part.startswith("satz-") for part in branch.path):
+        return None
+    if corpus_citation_path.startswith("nz/"):
+        form = unit + "".join(f"({part})" for part in branch.path)
+        # The source reader lowercases the marks, so check the path it returns.
+        if branch.path not in _paths_from_source_reference(
+            form, corpus_citation_path=corpus_citation_path
+        ) or not _reason_cites_exact_current_statute_branch(
+            form,
+            corpus_citation_path=corpus_citation_path,
+            path=branch.path,
+            strict_terminal=True,
+        ):
+            return None
+        return form
+    if not _uses_english_branch_labels(unit):
         return None
     if unit.startswith("us/statute/"):
         try:
@@ -34162,6 +34276,7 @@ def _companion_test_issues(
     example_spans: Sequence[tuple[int, int]] = (),
     application_heading: tuple[int, int] | None = None,
     readings: tuple[dict, ...] = (),
+    unmet_readings: tuple[dict, ...] = (),
     deferred_paths: set[tuple[str, ...]],
     test_cases: Sequence[object] | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
@@ -34702,6 +34817,9 @@ def _companion_test_issues(
             source_text=source_text,
         )
     )
+    answered_numbers = answered_elsewhere.Places(
+        readings, "case_at_number", unmet=unmet_readings
+    )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
         narrative_formula_branches=formula_branches,
@@ -34709,6 +34827,7 @@ def _companion_test_issues(
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
         example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
+        answered=answered_numbers,
     )
     # A fragment that states several thresholds composes them into one
     # interval, which keeps only the tighter of two same-direction bounds
@@ -34722,7 +34841,9 @@ def _companion_test_issues(
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
         example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
+        answered=answered_numbers,
     )
+    issues.extend(answered_numbers.notes())
     # Keyed by the branch object: a narrative formula clause can share its
     # paragraph's path while its offsets are in its own first-line frame.
     conjoined_sources = {
@@ -34947,6 +35068,9 @@ def _companion_test_issues(
                     ),
                     principal_rules=principal_rules,
                     principal_rule_paths=principal_rule_paths,
+                )
+                + answered_numbers.advice(
+                    value for _branch, value in missing_boundaries
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
                 subject=_branch_subject(corpus_citation_path, subject_branch),
@@ -35218,6 +35342,7 @@ def _companion_test_issues(
             and reviewed_readings.needs_pair(branch, source_text, readings)
         )
         list_feedback: dict[SourceStructureBranch, str] = {}
+        unpaired_branches: set[SourceStructureBranch] = set()
         missing_exception_branches = _unwitnessed_exception_branches(
             ordinary_exception_branches,
             publisher_spans=publisher_spans,
@@ -35239,6 +35364,7 @@ def _companion_test_issues(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
+            unpaired=unpaired_branches,
         )
         from .printed_phaseout_definitions import definitions_left
 
@@ -35624,6 +35750,25 @@ def _companion_test_issues(
                 missing_exception_branches = row_allocation.unmatched(
                     missing_exception_branches
                 )
+            # A condition has its answer elsewhere only if no pair of this file fits it.
+            # It stays on the list until here, so that no other one gets its pair.
+            answered_pairs = answered_elsewhere.Places(
+                readings, "pair", "opening", unmet=unmet_readings
+            )
+            still_open = tuple(
+                branch
+                for branch in missing_exception_branches
+                if not answered_pairs.frees(
+                    (branch.start, branch.start + len(branch.text)),
+                    branch,
+                    fitted=branch not in unpaired_branches,
+                )
+            )
+            if 0 < len(still_open) < len(missing_exception_branches):
+                # An entry took a place away, so the finding is about the ones that stay.
+                exception_subject = _branch_subject(corpus_citation_path, still_open[0])
+            missing_exception_branches = still_open
+            issues.extend(answered_pairs.notes())
         if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
@@ -35665,6 +35810,10 @@ def _companion_test_issues(
                     "and distinct-condition witness allocation before adding cases. "
                     "Recognized test pairs alone do not establish source coverage."
                 )
+            pair_effect = functools.partial(
+                _pair_effect_requirement,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)} "
                 + (
@@ -35672,7 +35821,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
+                + f"[{pair_effect(branch.text)}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -35697,7 +35846,8 @@ def _companion_test_issues(
                             *declared_input_names,
                             *formula_environment,
                         },
-                    ),
+                    )
+                    + answered_pairs.advice(missing_exception_branches),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
                     expected="same-period positive/blocking case pair",
@@ -39144,6 +39294,13 @@ def _formula_branch_computation_occurrences(
     interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> tuple[NumericOccurrenceLike, ...]:
+    # The first label of the list can lie beyond the end of the clause.
+    list_digits = (
+        (start - branch.start, end - branch.start)
+        for start, end in _nz_one_of_the_following_spans(branch.publisher_spans)
+        if branch.start <= start < end <= branch.end
+        and branch.text[start - branch.start : end - branch.start] == "1"
+    )
     represented_years = tuple(
         (e.start - branch.start, e.end - branch.start)
         for e in (*annual_evidence, *measurement_evidence)
@@ -39159,6 +39316,7 @@ def _formula_branch_computation_occurrences(
             (
                 *_method_sequence_adverb_spans(branch.text),
                 *_nonnumeric_ordinal_spans(branch.text),
+                *list_digits,
             ),
         )
     )
@@ -39258,6 +39416,7 @@ def _chapeau_computation_occurrences(
         cue_text,
         cue_start,
         cue_end,
+        publisher_spans=branch.publisher_spans,
     )
     cue_occurrences = _formula_branch_computation_occurrences(
         cue,
@@ -39483,6 +39642,8 @@ _REDUCTION_PAST_A_LABEL = re.compile(
     r"[^.;]{0,200}#[^.;]{0,200}\bby\b",
     re.IGNORECASE,
 )
+
+
 _DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
 _WHOLE_NUMBER_AFTER_BY = re.compile(
     r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
@@ -39574,6 +39735,65 @@ def _nz_mask_operands(
     return replace(branch, text=masked[offset:], computation_chapeaux=tuple(cues))
 
 
+def _nz_formula_shape(
+    source_text: str, branch: SourceStructureBranch, marks: PublisherSpans | None
+) -> FormulaShape | None:
+    labels = marks.labels if marks else ()
+    return formula_shape(source_text, branch.start, branch.end, labels)
+
+
+def _nz_shape_reading(branch: SourceStructureBranch) -> SourceStructureBranch:
+    """Leave only the limits or the cap of a clause whose formula is proved."""
+
+    def amounts(text: str) -> str:
+        return re.sub(r"\d+ cents for every \$1 of|\bquarter of", " ", text, flags=re.I)
+
+    return replace(
+        branch,
+        text=amounts(branch.text),
+        computation_chapeaux=tuple(
+            (start, end, amounts(cue))
+            for start, end, cue in branch.computation_chapeaux
+        ),
+    )
+
+
+def _nz_shape_rule_text(
+    rules: Mapping[str, dict[str, Any]],
+    name: str,
+    case: dict[str, Any],
+    *,
+    constant: bool = False,
+) -> str | None:
+    """A rule's formula, or ``None`` when the name is no rule of the module.
+
+    It is empty, which no proof reads, when the rule rounds or when its versions
+    have different formulas, because a case reaches only one of them. A constant
+    has the text of the version that applies to the case. A formula that the YAML
+    holds as a float is empty too: digits of what was written can be lost.
+    """
+
+    if name not in rules:
+        return None
+    versions = rules[name].get("versions")
+    texts = {
+        str(version.get("formula")).strip()
+        for version in (versions if isinstance(versions, list) else ())
+        if isinstance(version, dict)
+    }
+    rounded = any(
+        isinstance(part, dict) and part.get("rounding") is not None
+        for part in (rules[name], *(versions if isinstance(versions, list) else ()))
+    )
+    inexact = any(
+        isinstance(version, dict) and isinstance(version.get("formula"), float)
+        for version in (versions if isinstance(versions, list) else ())
+    )
+    if rounded or inexact or (len(texts) != 1 and not constant):
+        return ""
+    return _rule_formula_text_for_case(rules[name], case) or ""
+
+
 def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
@@ -39582,6 +39802,8 @@ def _formula_clause_readings(
     rule_name: str,
     formula: str,
     environment: dict[str, Any],
+    source_text: str = "",
+    rule_text: Callable[[str], str | None] | None = None,
 ) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
     """Read a formula clause as printed, then without its labels.
 
@@ -39604,11 +39826,22 @@ def _formula_clause_readings(
       unseen);
     - a rule gets no second reading when a stray number is used in it, before it
       or after it (``_rules_without_stray_numbers``).
+
+    Two exact New Zealand sentences are read all the same (`nz_formula_shapes`). The
+    rule's whole formula, which ``rule_text`` gives, is then compared with the one
+    that the sentence states, and no other rule may use a stray number on it.
     """
 
     yield branch, operation_kinds
     marks = branch.publisher_spans
-    if rule_name not in branch.rules_without_stray_numbers:
+    shape = None
+    if rule_text is not None and path.startswith("nz/"):
+        shape = _nz_formula_shape(source_text, branch, marks)
+    if rule_name not in (
+        branch.rules_without_stray_readers
+        if shape
+        else branch.rules_without_stray_numbers
+    ):
         return
     parts = ((branch.start, branch.end, branch.text), *branch.computation_chapeaux)
     numbered_marks = []
@@ -39648,6 +39881,17 @@ def _formula_clause_readings(
     )
     if labels:
         reading = _nz_mask_operands(reading, labels)
+    if shape:
+
+        def read(name: str) -> str | None:
+            # A rule whose formula isn't at hand is no input: its text is unreadable.
+            text = rule_text(name)
+            return "" if text is None and name in branch.module_rules else text
+
+        if formula_states_shape(shape, read(rule_name) or "", environment, read):
+            # The proof holds the $1 and the quarter, so nothing asks for them here.
+            yield _nz_shape_reading(reading), frozenset()
+        return
     text = reading.computation_text
     divisors = _numbers_divided_by(text)
     if (
@@ -39696,7 +39940,54 @@ def _rules_without_stray_numbers(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     numeric_value_is_grounded: NumericGroundingPredicate,
 ) -> frozenset[str]:
-    """The names of the rules that no stray number touches.
+    """The names of the rules that no stray number touches (`_stray_number_uses`)."""
+
+    return _rules_apart_from(
+        *_stray_number_uses(
+            rules,
+            marks,
+            constants=constants,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+        )
+    )
+
+
+def _rules_apart_from(
+    names: frozenset[str],
+    using: frozenset[str],
+    reads: Mapping[str, set[str]],
+    *,
+    proven: str | None = None,
+) -> frozenset[str]:
+    """The rules that no name in ``using`` touches, however many steps away.
+
+    ``proven`` is a rule whose own formula is proved in another way, with what it
+    reads. Only a rule that reads it can spoil it.
+    """
+
+    spoiled = set(using) - {proven}
+    while more := {
+        name
+        for name, read in reads.items()
+        if name not in spoiled and name != proven and read & spoiled
+    }:
+        spoiled |= more
+    refused = set(spoiled)
+    while more := {read for name in refused for read in reads.get(name, ())} - refused:
+        refused |= more
+    return names - refused
+
+
+def _stray_number_uses(
+    rules: Mapping[str, Mapping[str, Any]],
+    marks: PublisherSpans,
+    *,
+    constants: Iterable[tuple[str, float]],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    numeric_value_is_grounded: NumericGroundingPredicate,
+) -> tuple[frozenset[str], frozenset[str], dict[str, set[str]]]:
+    """The rules, the names that hold a stray number, and what each rule reads.
 
     A number is stray when the row prints it only in labels or citations,
     such as a subsection's number or the number of a cited section, and also
@@ -39779,14 +40070,7 @@ def _rules_without_stray_numbers(
             source = str(relation.get("source_relation", relation.get("source")))
             if source.rpartition("#")[2].removeprefix("relation.") not in rules:
                 using.add(name)
-    while more := {
-        name for name, names in reads.items() if name not in using and names & using
-    }:
-        using |= more
-    refused = set(using)
-    while more := {read for name in refused for read in reads.get(name, ())} - refused:
-        refused |= more
-    return frozenset(rules) - refused
+    return frozenset(rules), frozenset(using), reads
 
 
 def _condition_rule_trace(
@@ -39984,6 +40268,12 @@ def _formula_execution_is_source_branch_witness(
             and printed_kinds != replacement_kinds
         ):
             return False
+
+        def nz_shape_rule_text(name: str) -> str | None:
+            constant = name in binding_execution.constant_environment
+            rules = branch.module_rules if constant else principal_rules
+            return _nz_shape_rule_text(rules, name, case, constant=constant)
+
         return _statutory_credit_execution_binds_operands(
             binding_execution,
             branch,
@@ -40018,6 +40308,8 @@ def _formula_execution_is_source_branch_witness(
                 formula=binding_execution.leaf,
                 environment=binding_execution.constant_environment,
                 path=corpus_citation_path or "",
+                source_text=source_text,
+                rule_text=nz_shape_rule_text,
             )
         )
 
@@ -51831,6 +52123,7 @@ def _unwitnessed_exception_branches(
     certified_paths: Any = None,
     certified_operations: Any = None,
     row_allocation: _RowExceptionAllocation | None = None,
+    unpaired: set[SourceStructureBranch] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     bare_branches = (
         recognize_source_structure(
@@ -51950,6 +52243,7 @@ def _unwitnessed_exception_branches(
         missing = _unmatched_exception_branches(normalized)
     elif certified_replacement is not None:
         missing = _unmatched_exception_branches(augmented_witnesses)
+    fitting = augmented_witnesses
     if row_allocation is not None and row_allocation.witnesses and missing:
         if certified_composition is None:
             normalized = {
@@ -51980,6 +52274,10 @@ def _unwitnessed_exception_branches(
             )
         row_allocation.candidates = normalized
         row_allocation.missing = missing
+        fitting = normalized
+    if unpaired is not None and certified_composition is None:
+        # Pairs of cases that are written as rows fit as well.
+        unpaired.update(branch for branch, pairs in fitting.items() if not pairs)
     # New operation evidence cannot retroactively authorize annual evidence
     # from an otherwise unmatched legacy witness. Annual activation is separate.
     if certified_paths is not None:
@@ -54085,7 +54383,9 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-    requirement = _source_exception_effect_requirement(branch.text)
+    requirement = _pair_effect_requirement(
+        branch.text, extract_numeric_occurrences=extract_numeric_occurrences
+    )
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -55915,6 +56215,51 @@ def _source_exception_effect_requirement(text: str) -> str:
         # A citation alone cannot select a direction. Keep both toggles valid.
         return "change"
     return requirement
+
+
+# "Equal to or greater than zero" can be a floor, so a comparison after "or" isn't here.
+# Behind it stands a full stop, a comma or the like, "and" or "but". Before another word or
+# sign the zero can belong to what follows: "zero-rated", or "charge on each limit that the
+# price is greater than zero per cent".
+_COMPARISON_WITH_ZERO = re.compile(
+    r"(?<!\bor )\b((?:greater|more) than) zero(?: \(0\))?(?=$|[,.;:?)]| (?:and|but)\b)",
+    flags=re.IGNORECASE,
+)
+# An extra on the safe side, not a complete list: beside one of these words the pair still
+# has to show a zero, whatever the word means there.
+_NOTHING_OR_ENDING = re.compile(
+    r"\b(?:nil|none|nothing|ceas(?:e|es|ed|ing)|cessations?|end(?:s|ed|ing)?|"
+    r"terminations?|loss(?:es)?|disallowances?|forfeitures?)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _pair_effect_requirement(
+    text: str, *, extract_numeric_occurrences: NumericOccurrenceExtractor
+) -> str:
+    """Return the effect that a pair of cases has to show for one clause.
+
+    "If the claim is more than zero, the credit is $10" states no zero. A comparison in one
+    of the forms above is read like "more than five". With another zero, a negative effect
+    or a word for nothing or an ending beside it, the pair still has to show a zero.
+    """
+
+    requirement = _source_exception_effect_requirement(text)
+    if requirement != "zero":
+        return requirement
+    clause = _collapse_text(text)
+    rest = _COMPARISON_WITH_ZERO.sub(" ", clause)
+    if (
+        any(number.value == 0 for number in extract_numeric_occurrences(rest))
+        or any(_english_cardinal_value(word) == 0 for word in re.findall(r"\w+", rest))
+        or _states_negative_effect(rest)
+        or _NOTHING_OR_ENDING.search(rest)
+    ):
+        return requirement
+    other = _source_exception_effect_requirement(
+        _COMPARISON_WITH_ZERO.sub(r"\1 five", clause)
+    )
+    return requirement if other == "exclude" else other
 
 
 def _clause_effect_requirement(collapsed: str) -> str:
@@ -60970,6 +61315,7 @@ def _source_boundary_obligations(
     source_text: str | None = None,
     corpus_citation_path: str = "",
     example_spans: Sequence[tuple[int, int]] = (),
+    answered: answered_elsewhere.Places | None = None,
 ) -> tuple[tuple[SourceStructureBranch, NumericOccurrenceLike], ...]:
     # Physical deduplication belongs only to positively recognized bare
     # outlines. Ambiguous sources retain the existing fallback obligations.
@@ -60991,7 +61337,7 @@ def _source_boundary_obligations(
     ) -> tuple[str, _NumericRecallSourceMap | None]:
         source_map = (
             _NumericRecallSourceMap(list(range(len(raw_text))))
-            if physical_coordinates or example_spans
+            if physical_coordinates or example_spans or answered
             else None
         )
         return (
@@ -61163,6 +61509,7 @@ def _source_boundary_obligations(
             ): (branch, occurrence)
             for index, (branch, occurrence, raw_span) in enumerate(obligations)
             if not _in_example_span(raw_span, example_spans)
+            and not (answered and answered.frees(raw_span, occurrence))
         }.values()
     )
 
@@ -61282,6 +61629,7 @@ def _source_conjoined_threshold_obligations(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     source_text: str = "",
     example_spans: Sequence[tuple[int, int]] = (),
+    answered: answered_elsewhere.Places | None = None,
 ) -> tuple[
     tuple[SourceStructureBranch, NumericOccurrenceLike, _NumericInterval, int], ...
 ]:
@@ -61337,7 +61685,8 @@ def _source_conjoined_threshold_obligations(
         raw_direct_text = _source_branch_direct_text(branch, branches=boundary_branches)
         source_map = (
             _NumericRecallSourceMap(list(range(len(raw_direct_text))))
-            if example_spans and source_text.startswith(raw_direct_text, branch.start)
+            if (example_spans or answered)
+            and source_text.startswith(raw_direct_text, branch.start)
             else None
         )
         direct_text = authoritative_numeric_recall_text(
@@ -61433,9 +61782,12 @@ def _source_conjoined_threshold_obligations(
                         continue
                     if source_map is not None:
                         span = source_map.source_span(occurrence.start, occurrence.end)
-                        if span is not None and _in_example_span(
-                            (branch.start + span[0], branch.start + span[1]),
-                            example_spans,
+                        place = span and (
+                            branch.start + span[0],
+                            branch.start + span[1],
+                        )
+                        if _in_example_span(place, example_spans) or (
+                            answered and answered.frees(place, occurrence)
                         ):
                             continue
                     branch_claims = claimed.setdefault(branch.path, [])

@@ -13,8 +13,11 @@ Per batch it
    attestation names a build commit on origin/main's first-parent line that
    declares the runtime's version and contains
    ``CONTRIBUTOR_RUNTIME_FLOOR_COMMIT``, and this
-   checkout is the signing version; no API key, provider, R2 or Supabase variable is
-   set; the Codex subscription login file exists (it is never read); no other
+   checkout is the signing version and contains the merge of that version's
+   bump on origin/main (not only the bump's own commit); no API key, provider, R2 or Supabase variable is
+   set; the pinned corpus release can be opened (its provisions files are
+   placed in the corpus checkout, as an encode does); the Codex subscription
+   login file exists (it is never read); no other
    encode, runner or signing supervisor runs; enough disk; the lid is open
    and the battery is not low;
 2. claims units from the packages assigned to the person (a lease, an atomic
@@ -55,12 +58,14 @@ merges.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import datetime as dt
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -88,6 +93,9 @@ from axiom_encode.runtime_attestation import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RULESPEC_REPO = "TheAxiomFoundation/rulespec-us"
+# `review-record create` reads a RuleSpec checkout only from a folder with
+# exactly this name.
+RULESPEC_CHECKOUT_NAME = RULESPEC_REPO.split("/", 1)[1]
 RUNNER_DIR = REPO_ROOT / "scripts" / "local_encode_runner"
 ENV_CONFIG = "AXIOM_ENCODE_CONTRIBUTOR_CONFIG"
 RUN_SCHEMA = "axiom-encode/contributor-run/v1"
@@ -110,7 +118,7 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # the runner's encode command or to the runtime output it reads, or a security
 # fix. The version is assigned after merge, so raise it in a follow-up pull
 # request, to the version of the bump that carries the change.
-CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2584"
 # The commit that a runtime at the floor must be built from: the merge of the
 # floor's version bump on main's first-parent line (the provisioner's
 # counted-from commit). The bump's own commit declares the same version but
@@ -120,7 +128,7 @@ CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
 # first-parent line, that does not declare the runtime's version, or that does
 # not contain this one. Raise it together with the floor, to the merge that
 # scripts/contributor_runtime_floor.py names.
-CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "1cbafb93c23502b88b3aeab088d8244b8a81314a"
+CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "bfb0e0011e3468df9badd665c924949d8c43632e"
 # Where the provisioner (scripts/provision_verification_supervisor.py) writes
 # the runtime's identity: ``axiom_encode.version`` and ``axiom_encode.commit``.
 RUNTIME_ATTESTATION = Path("python") / RUNTIME_ATTESTATION_FILENAME
@@ -228,7 +236,8 @@ class KitConfig:
     lease_seconds: int = 30 * 60
     heartbeat_seconds: int = 240
     model_name: str = "gpt-6.1-sol"
-    timeout_min: float = 15.0
+    # Room for two encoder calls that stop after 900 silent seconds, and the checks.
+    timeout_min: float = 45.0
     min_free_gb: float = 20.0
     min_battery: int = 30
     codex_auth_file: Path = Path("~/.codex/auth.json")
@@ -408,6 +417,17 @@ class Probe:
     declared_version: Callable[[str], str | None] = lambda commit: None
     # Whether the fetch of origin main in this checkout succeeded; None: unknown.
     main_fetched: bool | None = None
+    # This axiom-encode checkout (:func:`checkout_state`): its HEAD, whether it
+    # is shallow, the merge of the signing version's bump on origin/main, and
+    # whether HEAD contains it. None: not read, which preflight refuses.
+    checkout: dict[str, Any] | None = None
+    # Why the runner or an encode would refuse the engine (:func:`engine_error`);
+    # None: its binary is bound. The default refuses: not checked.
+    engine_error: Callable[[], str | None] = lambda: "it was not checked"
+    # Opens the pinned corpus release as an encode does
+    # (:func:`corpus_release_state`). Preflight calls it last, and only when
+    # nothing else refuses. The default refuses: not opened.
+    open_corpus: Callable[[], dict[str, Any]] = lambda: {"error": "it was not opened"}
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -451,6 +471,13 @@ class Probe:
             ),
             declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
             main_fetched=main_fetched,
+            checkout=checkout_state(REPO_ROOT, signing_version),
+            engine_error=lambda: engine_error(
+                cfg.engine_path, cfg.engine_ref, cfg.rulespec_path
+            ),
+            open_corpus=lambda: corpus_release_state(
+                cfg.corpus_path, cfg.rulespec_path, cfg.corpus_ref
+            ),
         )
 
 
@@ -537,6 +564,339 @@ def declared_version_at(repo: Path, ref: str) -> str | None:
     return match.group(1) if match else None
 
 
+# How far back origin/main's first-parent commits that change
+# src/axiom_encode/__init__.py are read to find where the version arrived.
+VERSION_ARRIVAL_DEPTH = 50
+
+
+def version_arrival(repo: Path, ref: str, version: str) -> str | None:
+    """The commit on ``ref``'s first-parent line where it reached ``version``.
+
+    That is the merge of the version's bump: the first first-parent commit that
+    declares ``version`` while its first parent does not (the commit that the
+    install steps call ``COMMIT``). Only version bumps change the version, so
+    it holds every pull request that merged before the bump's merge. None when
+    the history cannot be read or does not show the arrival (a missing ref, a
+    shallow boundary, or ``ref`` at another version).
+    """
+
+    commits = _git_out(
+        repo,
+        "log",
+        "--first-parent",
+        f"--max-count={VERSION_ARRIVAL_DEPTH}",
+        "--format=%H",
+        ref,
+        "--",
+        "src/axiom_encode/__init__.py",
+    )
+    for commit in (commits or "").split():
+        if declared_version_at(repo, commit) != version:
+            return None
+        parent = _git_out(repo, "rev-parse", "--verify", "-q", f"{commit}^1")
+        if parent is None:
+            return None
+        if declared_version_at(repo, parent) != version:
+            return commit
+    return None
+
+
+def checkout_state(repo: Path, signing_version: str | None) -> dict[str, Any]:
+    """This checkout's HEAD and whether it contains the signing version's merge.
+
+    Read from the local git data only (after the fetch of origin main). A
+    checkout at a bump's own commit declares the signing version but lacks the
+    pull requests that merged between the bump's base and its merge; only a
+    checkout that contains the merge has them.
+    """
+
+    shallow = _git_out(repo, "rev-parse", "--is-shallow-repository")
+    state: dict[str, Any] = {
+        "head": _git_out(repo, "rev-parse", "--verify", "-q", "HEAD^{commit}"),
+        "shallow": {"true": True, "false": False}.get(shallow or ""),
+        "signing_merge": None,
+        "contains": None,
+    }
+    if signing_version and state["shallow"] is False and state["head"]:
+        merge = version_arrival(repo, MAIN_REF, signing_version)
+        state["signing_merge"] = merge
+        if merge:
+            state["contains"] = commit_is_ancestor(repo, merge, state["head"])
+    return state
+
+
+def corpus_commit_error(
+    corpus_path: Path, corpus_ref: str, rulespec_path: Path
+) -> str | None:
+    """Why the runner would refuse the commit of this corpus checkout, or None.
+
+    The runner compares it with ``corpus_ref`` and with the corpus that
+    ``rulespec_path`` pins, after the claim; every claimed unit is then
+    released without a start.
+    """
+
+    head = _git_out(corpus_path, "rev-parse", "HEAD")
+    if head is None:
+        return "git cannot read a commit there"
+    if head != corpus_ref:
+        return (
+            f"the checkout is at {head}, corpus_ref in the kit config is {corpus_ref}"
+        )
+    toolchain = rulespec_path / ".axiom" / "workflow-toolchain.toml"
+    if not toolchain.is_file():
+        return None
+    table = tomllib.loads(toolchain.read_text()).get("workflow_toolchain")
+    pinned = table.get("axiom_corpus_ref") if isinstance(table, dict) else None
+    if pinned and pinned != head:
+        return (
+            f"rulespec-us pins axiom-corpus {pinned}, the checkout is at {head} "
+            "(check the pinned commit out and update corpus_ref)"
+        )
+    return None
+
+
+def corpus_release_state(
+    corpus_path: Path, rulespec_path: Path, corpus_ref: str | None = None
+) -> dict[str, Any]:
+    """Place the pinned release's provisions as an encode does, and count them.
+
+    An encode opens the whole release that ``rulespec_path`` pins: in a corpus
+    checkout with lock files it places every provisions file of every
+    jurisdiction, and stops when one has no source
+    (:class:`axiom_encode.corpus_resolver.LocalCorpusRelease`). This does the
+    same placement first, and with more sources: the signing supervisor gives
+    the encode the runtime's folder as HOME, so the encode finds only files
+    that are already placed or in git, not the local cache or R2 credentials.
+    ``missing`` counts the files that could not be placed; one stops every
+    unit. The R2 variables that preflight forbids are not used as a source.
+    ``unreadable`` counts files that differ from the release (the checkout's
+    lock pins other bytes, or a local edit): an encode opens the release
+    without them and stops only when it reads one. ``error`` is set when the
+    release cannot be loaded, when a part of either path is a symlink, or when
+    the checkout is not at ``corpus_ref`` (:func:`corpus_commit_error`); then
+    nothing is placed. The signature is not checked here; the encode checks it.
+    """
+
+    from axiom_encode.corpus_materialize import (
+        corpus_uses_lock_files,
+        load_pinned_release,
+        materialize_release_artifacts,
+        release_sources,
+    )
+    from axiom_encode.signing_cli import resolve_explicit_existing_directory
+    from axiom_encode.toolchain import load_rulespec_corpus_release_pin
+
+    def sources() -> Any:  # opened only when a file is missing
+        print(
+            "kit: placing missing corpus files; this can take minutes", file=sys.stderr
+        )
+        return release_sources(
+            root,
+            git_commit=verified.git_commit,
+            r2_bucket=verified.r2_bucket,
+            environ={
+                name: value
+                for name, value in os.environ.items()
+                if not name.upper().startswith("R2_")
+            },
+        )
+
+    state: dict[str, Any] = {"release": None, "content_sha256": None, "error": None}
+    try:
+        # The encode refuses a symlink in any part of the two paths.
+        corpus_path = resolve_explicit_existing_directory(
+            corpus_path, label="Axiom Corpus"
+        )
+        rulespec_path = resolve_explicit_existing_directory(
+            rulespec_path, label="RuleSpec checkout"
+        )
+        if corpus_ref is not None:
+            state["error"] = corpus_commit_error(corpus_path, corpus_ref, rulespec_path)
+            if state["error"]:
+                return state
+        name, content_sha256 = load_rulespec_corpus_release_pin(rulespec_path)
+        state.update(release=name, content_sha256=content_sha256)
+        root, verified = load_pinned_release(corpus_path, name, content_sha256)
+        artifacts = [a for a in verified.artifacts if a.artifact_class == "provisions"]
+        state["provisions"] = len(artifacts)
+        state["uses_locks"] = corpus_uses_lock_files(root)
+        if not state["uses_locks"]:  # git tracks the files; an encode places none
+            try:
+                resolve_explicit_existing_directory(
+                    root / "data" / "corpus" / "provisions", label="provisions"
+                )
+            except ValueError as error:
+                state["error"] = f"it has no lock files, and the {error}"
+            return state
+        placed = materialize_release_artifacts(
+            root,
+            artifacts,
+            sources=sources,
+            release_commit=verified.git_commit,
+            note_present=False,
+        )
+    except (ValueError, RuntimeError, OSError) as error:
+        state["error"] = str(error) or type(error).__name__
+        return state
+    unreadable = {**placed.notes, **placed.skipped, **placed.modified}
+    state.update(
+        present=len(placed.present),
+        placed=len(placed.materialized),
+        unreadable=len(unreadable),
+        first_unreadable=dict(sorted(unreadable.items())[:3]),
+        missing=len(placed.failed),
+        first_missing=dict(sorted(placed.failed.items())[:3]),
+    )
+    return state
+
+
+def engine_error(engine_path: Path, engine_ref: str, rulespec_path: Path) -> str | None:
+    """Why the runner or an encode would refuse this engine checkout, or None.
+
+    The encode's own checks, without its build: no part of the path is a
+    symlink, the checkout is at ``engine_ref``, and a binary in it has a
+    receipt for that commit. An encode builds a binary that has none, but the
+    runner's environment has no ``cargo``, so every encode would stop before
+    the model call. The runner also needs the release binary, and refuses an
+    ``engine_ref`` that is not the engine that ``rulespec_path`` pins.
+    """
+
+    from axiom_encode.engine_binding import (
+        ENGINE_BINARY_NAME,
+        EnginePin,
+        load_workflow_engine_pin,
+        require_engine_ref_sha,
+        resolve_pinned_engine_binary,
+    )
+    from axiom_encode.signing_cli import resolve_explicit_existing_directory
+
+    try:
+        ref = require_engine_ref_sha(engine_ref, description="engine_ref")
+        engine = resolve_explicit_existing_directory(
+            engine_path, label="Axiom rules engine"
+        )
+        pinned = load_workflow_engine_pin(rulespec_path)
+        if pinned is not None and pinned.sha != ref:
+            return (
+                f"rulespec-us pins the engine {pinned.sha}, engine_ref in the kit "
+                f"config is {ref} (update it, check that commit out, bind it again)"
+            )
+        head = _git_out(engine, "rev-parse", "HEAD")
+        if head is None:
+            return "git cannot read a commit there"
+        if head != ref:
+            return f"the checkout is at {head}, not at engine_ref {ref}"
+        pin = EnginePin(sha=ref, source=Path("<contributor-config>"))
+        resolve_pinned_engine_binary(engine, pin, allow_build=False)
+        release = engine / "target" / "release" / ENGINE_BINARY_NAME
+        if not release.is_file():
+            return (
+                f"the runner needs the release binary {release} (engine-bind "
+                "keeps a bound debug binary: remove target/debug first)"
+            )
+    except (ValueError, OSError) as exc:
+        return str(exc)
+    return None
+
+
+def _corpus_release_problems(
+    cfg: KitConfig, probe: Probe, report: dict[str, Any]
+) -> list[str]:
+    """Problems when an encode could not open the pinned corpus release.
+
+    Every encode opens it before the model call, and the queue allows one
+    attempt per unit, so a gap must refuse the start and not use up claims.
+    """
+
+    state = probe.open_corpus()
+    report["corpus_release"] = state
+    if state.get("error"):
+        return [
+            f"the corpus release that {cfg.rulespec_path} pins cannot be opened "
+            f"in {cfg.corpus_path}: {state['error']}"
+        ]
+    total = state.get("provisions")
+    if state.get("missing"):
+        return [
+            f"{state['missing']} of {total} provisions files of corpus release "
+            f"{state.get('release')} are missing in {cfg.corpus_path} and could "
+            "not be placed. Every encode opens the whole release, all "
+            "jurisdictions, so every unit would stop. See "
+            'docs/contributor-encode-queue.md ("Corpus files"). '
+            f"First: {_reasons(state.get('first_missing'))}"
+        ]
+    if total and state.get("unreadable") == total:
+        return [
+            f"no provisions file in {cfg.corpus_path} can be read as corpus release "
+            f"{state.get('release')}: every unit would stop. Check out "
+            "axiom-corpus at the commit that rulespec-us pins. "
+            f"First: {_reasons(state.get('first_unreadable'))}"
+        ]
+    return []
+
+
+def _reasons(paths: dict[str, str] | None) -> str:
+    return "; ".join(f"{path} ({why})" for path, why in (paths or {}).items())
+
+
+def corpus_release_warning(report: dict[str, Any]) -> str | None:
+    """A line about files that an encode can open the release without, but not
+    read. They do not refuse the start: only units that read them stop."""
+
+    state = report.get("corpus_release") or {}
+    if not state.get("unreadable"):
+        return None
+    return (
+        f"{state['unreadable']} of {state.get('provisions')} provisions files "
+        "differ from the pinned corpus release; a unit that reads one stops. "
+        f"Tell the queue owner. First: {_reasons(state.get('first_unreadable'))}"
+    )
+
+
+def _checkout_commit_problems(
+    signing: str, probe: Probe, report: dict[str, Any]
+) -> list[str]:
+    """Problems when this checkout lacks the merge of the signing bump."""
+
+    state = probe.checkout or {}
+    head = state.get("head")
+    merge = state.get("signing_merge")
+    report["checkout_commit"] = head
+    report["signing_version_merge"] = merge
+    if state.get("shallow") is True:
+        return [
+            "this axiom-encode checkout is shallow, so preflight cannot check "
+            f"that it contains the merge of the {signing} version bump: run "
+            "`git fetch --unshallow origin`, then pull main"
+        ]
+    if state.get("shallow") is not False or not isinstance(head, str):
+        return [
+            "cannot read the commit of this axiom-encode checkout with git: "
+            "use a full git clone of axiom-encode and pull main"
+        ]
+    if not isinstance(merge, str):
+        return [
+            f"cannot find the merge of the {signing} version bump on "
+            "origin/main in this axiom-encode checkout: fetch origin main, "
+            "then pull main"
+        ]
+    contains = state.get("contains")
+    if contains is True:
+        return []
+    if contains is None:
+        return [
+            f"cannot check that this axiom-encode checkout ({head[:12]}) "
+            f"contains {merge[:12]}, the merge of the {signing} version bump: "
+            "fetch origin main, then pull main"
+        ]
+    return [
+        f"this axiom-encode checkout ({head[:12]}) declares {signing} but does "
+        f"not contain {merge[:12]}, the merge of the {signing} version bump "
+        "on main; a bump's own commit lacks the pull requests that merged "
+        "before its merge: pull main"
+    ]
+
+
 def _fetch_main(repo: Path) -> bool:
     return _git_out(repo, "fetch", "--quiet", "origin", "main") is not None
 
@@ -611,6 +971,8 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
             f"this axiom-encode checkout is {probe.checkout_version}, main is "
             f"{signing}: pull main"
         )
+    elif signing:
+        problems.extend(_checkout_commit_problems(signing, probe, report))
     if runtime and version_tuple(runtime) < version_tuple(MINIMUM_RUNTIME_VERSION):
         problems.append(
             f"runtime {runtime} is older than {MINIMUM_RUNTIME_VERSION}, "
@@ -680,9 +1042,24 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
     ):
         if not path.is_dir():
             problems.append(f"{label} {path} is not a directory")
+    report["engine_error"] = None
+    if cfg.engine_path.is_dir():
+        report["engine_error"] = error = probe.engine_error()
+        if error:
+            problems.append(
+                f"no unit can be encoded with the rules engine in {cfg.engine_path}: "
+                f"{error}. It must be a clean checkout, without a symlink in its "
+                "path, at the engine that rulespec-us pins, bound with "
+                "`axiom-encode engine-bind` "
+                "(docs/contributor-encode-queue.md, setup step 2)"
+            )
     for label, path in (("results_root", cfg.results_root),):
         if _inside_git(path):
             problems.append(f"{label} {path} is inside a git checkout")
+    # Last, and only on a machine that nothing else refuses: it writes files.
+    report["corpus_release"] = None
+    if not problems:
+        problems.extend(_corpus_release_problems(cfg, probe, report))
     return problems, report
 
 
@@ -800,8 +1177,11 @@ class RunLock:
     def __init__(self, path: Path):
         import fcntl
 
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = open(path, "a+")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._handle = open(path, "a+")
+        except OSError as error:
+            raise KitError(f"cannot open the lock file {path}: {error}") from error
         try:
             fcntl.flock(self._handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -1095,16 +1475,17 @@ def rulespec_open_prs() -> dict[str, int]:
 
 
 def units_on_main(rulespec: Path, citations: list[str]) -> set[str]:
-    """Citations whose target file exists or that a module cites, a parent or a part."""
+    """Citations whose target file exists or that a module cites, or whose
+    parent or part a module with rules cites (the rule of the build)."""
 
-    from axiom_encode.encode_queue.build import _on_main, scan_rulespec
+    from axiom_encode.encode_queue.build import _on_main, scan_rulespec_landed
 
-    modules, cited = scan_rulespec(rulespec)
+    modules, cited, empty = scan_rulespec_landed(rulespec)
     ordered = sorted(cited)
     return {
         c
         for c in citations
-        if model.target_path(c) in modules or _on_main(c, cited, ordered)
+        if model.target_path(c) in modules or _on_main(c, cited, ordered, empty)
     }
 
 
@@ -2119,7 +2500,16 @@ def reviewed_candidates(run_root: Path) -> list[Candidate]:
 
 
 def branch_name(person: str, citation: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", citation.lower()).strip("-")[:80]
+    """The candidate branch of one unit.
+
+    A name that is cut ends in a digest of the citation: units of one manual
+    chapter differ only at the end, and two of them must not share a branch.
+    """
+
+    slug = re.sub(r"[^a-z0-9]+", "-", citation.lower()).strip("-")
+    if len(slug) > 80:
+        digest = hashlib.sha256(citation.encode()).hexdigest()[:10]
+        slug = f"{slug[:69].rstrip('-')}-{digest}"
     return f"contrib/{person.lower()}/{slug}"
 
 
@@ -2137,6 +2527,131 @@ def check_origin(url: str) -> None:
             f"origin is {url.strip()!r}, not {RULESPEC_REPO}: the signing lane "
             "admits only branches of that repository"
         )
+
+
+def _new_worktree_path(rulespec: Path, label: str, branch: str | None = None) -> Path:
+    """Where a new worktree goes: ``<checkout>-<label>/rulespec-us``.
+
+    The label is in the outer folder and never in the worktree's own name,
+    because the reviewer refuses a checkout with another name. What an
+    earlier run left there, or as the new ``branch``, is never touched: the
+    refusal gives the commands that remove it.
+    """
+
+    folder = rulespec.parent / f"{rulespec.name}-{label}"
+    worktree = folder / RULESPEC_CHECKOUT_NAME
+    git = ["git", "-C", str(rulespec)]
+    left = []
+    if folder.is_symlink() or (
+        folder.exists() and not (folder.is_dir() and not any(folder.iterdir()))
+    ):
+        left.append(str(folder))
+    # An older kit made the worktree in the outer folder itself.
+    old = worktree
+    if (folder / ".git").is_file() and not folder.is_symlink():
+        old = folder
+    remove = [[*git, "worktree", "remove", "--force", "--force", str(old)]]
+    remove.append([*git, "worktree", "prune"])
+    if branch is not None:
+        remove.append([*git, "branch", "-D", branch])
+        ref = f"refs/heads/{branch}"
+        found = subprocess.run([*git, "show-ref", "--verify", "--quiet", ref])
+        if found.returncode == 0:
+            left.append(f"branch {branch}")
+    if left:
+        raise KitError(
+            f"{' and '.join(left)} exists from an earlier run. "
+            + ("If its review passed, push that branch. " if branch else "")
+            + f"{'Otherwise remove' if branch else 'Remove'} it (a command for a part "
+            "that is already gone fails; go on with the next one):\n  "
+            + "\n  ".join(shlex.join(command) for command in remove)
+            + f"\nIf {folder} is still there after that, look at what it holds and "
+            "remove it yourself."
+        )
+    return worktree
+
+
+def _remove_worktree(rulespec: Path, worktree: Path, *, git: str = "git") -> None:
+    """Remove a worktree of the kit and its outer folder, if that is empty.
+
+    A killed ``worktree add`` leaves the worktree locked: only a second
+    ``--force`` removes that.
+    """
+
+    subprocess.run(
+        [git, "worktree", "remove", "--force", "--force", str(worktree)],
+        cwd=rulespec,
+        capture_output=True,
+    )
+    with contextlib.suppress(OSError):
+        worktree.parent.rmdir()
+
+
+def _remove_branch(
+    rulespec: Path, worktree: Path, branch: str, *, git: str = "git"
+) -> None:
+    """Remove a worktree that the kit made and its local branch."""
+
+    _remove_worktree(rulespec, worktree, git=git)
+    subprocess.run([git, "branch", "-D", branch], cwd=rulespec, capture_output=True)
+
+
+def _publish_lock(rulespec: Path) -> RunLock:
+    """One publish or record per checkout: they make worktrees and branches."""
+
+    return RunLock(rulespec.parent / f".{rulespec.name}-publish.lock")
+
+
+def _review_result(record: Path) -> str:
+    """What a review record file says, for a message to a person."""
+
+    if not record.is_file():
+        return "the review wrote no record; see its message above"
+    try:
+        status = json.loads(record.read_text())["status"]
+    except (OSError, ValueError, KeyError, TypeError):
+        status = "unreadable"
+    if status == "passed":
+        return f"the review passed; see {record}"
+    if status == "failed":
+        return f"the review did not pass; see {record}"
+    if status == "partial":
+        return (
+            "the reviewer said yes but did not see everything, which does not "
+            f"count as passed (status partial); see {record}"
+        )
+    return f"the review gave no verdict (status {status}); see {record}"
+
+
+def _rendered_block(render: list[str], env: dict[str, str], record: Path) -> str:
+    """The pull request block of a review record that is already there."""
+
+    rendered = subprocess.run(render, env=env, capture_output=True, text=True)
+    if rendered.returncode != 0:
+        raise KitError(
+            f"{_review_result(record)}. The block for the pull request was not "
+            f"made: {rendered.stderr.strip()[-300:]}. No new review is needed; "
+            f"this command prints the block:\n  {shlex.join(render)}"
+        )
+    return rendered.stdout
+
+
+def _record_path(records: Path, citation: str) -> Path:
+    """The record file of one unit; refused when a review already wrote it."""
+
+    record = records / f"{slugify(citation)}.json"
+    # The reviewer also refuses a raw answer that an earlier review left.
+    raw = record.with_name(record.name + ".raw.txt")
+    left = [str(p) for p in (record, raw) if p.exists() or p.is_symlink()]
+    if left:
+        result = _review_result(record) if record.is_file() else "no record is there"
+        raise KitError(
+            f"this unit had a review call: {result}. If it passed, push its "
+            f"branch. Otherwise send {' and '.join(left)} to the queue owner, who "
+            "decides on another review. Delete nothing: after the owner's yes, "
+            "move what is named here to another folder and run this again"
+        )
+    return record
 
 
 def prepare_candidate_branch(
@@ -2163,20 +2678,15 @@ def prepare_candidate_branch(
     run("fetch", "--quiet", "origin", "main")
     base = run("rev-parse", "origin/main")
     branch = branch_name(person, candidate.citation)
-    worktree = rulespec.parent / f"{rulespec.name}-{branch.replace('/', '-')}"
-    if worktree.exists():
-        raise KitError(f"{worktree} exists; remove it or publish from it")
-    run("worktree", "add", "--quiet", "-b", branch, str(worktree), base)
+    # Neither the folder nor the branch exists, and the caller holds the
+    # publish lock: what the cleanup below removes is this call's own.
+    worktree = _new_worktree_path(rulespec, branch.replace("/", "-"), branch)
     try:
+        run("worktree", "add", "--quiet", "-b", branch, str(worktree), base)
         return _fill_branch(candidate, worktree, branch, base, run)
     except BaseException:
         # Leave nothing behind, so the next publish can try again.
-        subprocess.run(
-            [git, "worktree", "remove", "--force", str(worktree)],
-            cwd=rulespec,
-            capture_output=True,
-        )
-        subprocess.run([git, "branch", "-D", branch], cwd=rulespec, capture_output=True)
+        _remove_branch(rulespec, worktree, branch, git=git)
         raise
 
 
@@ -2220,11 +2730,10 @@ def _fill_branch(
 
 
 def review_record_commands(
-    cfg: KitConfig, prepared: dict[str, Any], records: Path, run_id: str
+    cfg: KitConfig, prepared: dict[str, Any], record: Path, run_id: str
 ) -> list[list[str]]:
     """The review-record commands for one prepared branch (see ``publish``)."""
 
-    record = records / f"{slugify(prepared['citation'])}.json"
     keys = []
     for flag in (
         "corpus-release-public-key",
@@ -2357,6 +2866,9 @@ def run_contributor(argv: list[str]) -> int:
         cfg.allow_env_names = bool(getattr(args, "allow_env_names", False))
         problems, report = preflight(cfg, Probe.live(cfg))
         print(json.dumps(report, indent=1, sort_keys=True))
+        warning = corpus_release_warning(report)
+        if warning and not problems:
+            print(f"kit: warning: {warning}", file=sys.stderr)
         if problems:
             for problem in problems:
                 print(f"kit: refused: {problem}", file=sys.stderr)
@@ -2438,12 +2950,19 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
     env = child_environment(os.environ)
     stamp = args.run.name.removeprefix("run-")
     failed = 0
-    for candidate in candidates:
-        try:
-            _publish_one(cfg, args, candidate, records, env, stamp)
-        except (KitError, subprocess.CalledProcessError, OSError) as error:
-            failed += 1
-            print(f"kit: {candidate.citation}: not published: {error}", file=sys.stderr)
+    lock = _publish_lock(cfg.rulespec_path)
+    try:
+        for candidate in candidates:
+            try:
+                _publish_one(cfg, args, candidate, records, env, stamp)
+            except (KitError, subprocess.CalledProcessError, OSError) as error:
+                failed += 1
+                print(
+                    f"kit: {candidate.citation}: not published: {error}",
+                    file=sys.stderr,
+                )
+    finally:
+        lock.close()
     return 1 if failed else 0
 
 
@@ -2455,17 +2974,26 @@ def _publish_one(
     env: dict[str, str],
     stamp: str,
 ) -> None:
+    record = _record_path(records, candidate.citation)
     prepared = prepare_candidate_branch(cfg.rulespec_path, candidate, cfg.person)
     create, render = review_record_commands(
-        cfg, prepared, records, f"local:{cfg.machine}-{stamp}"
+        cfg, prepared, record, f"local:{cfg.machine}-{stamp}"
     )
-    if subprocess.run(create, env=env).returncode != 0:
+    passed = False
+    try:
+        passed = subprocess.run(create, env=env).returncode == 0
+    finally:
+        if not passed:
+            # The run folder still has the candidate's bytes.
+            _remove_branch(
+                cfg.rulespec_path, Path(prepared["worktree"]), prepared["branch"]
+            )
+    if not passed:
         raise KitError(
-            "the review record did not pass; the branch stays local and unpushed"
+            f"{_review_result(record)}. Nothing was pushed, and the local branch "
+            "is removed"
         )
-    rendered = subprocess.run(
-        render, env=env, capture_output=True, text=True, check=True
-    ).stdout
+    rendered = _rendered_block(render, env, record)
     body = args.run / f"pr-body-{slugify(candidate.citation)}.md"
     body.write_text(pr_body(prepared, rendered, stamp))
     push = [
@@ -2498,8 +3026,8 @@ def _publish_one(
         subprocess.run(create_pr, check=True)
     else:
         print(f"kit: {candidate.citation}: branch {prepared['branch']} is ready")
-        print("  " + " ".join(push))
-        print("  " + " ".join(create_pr))
+        print("  " + shlex.join(push))
+        print("  " + shlex.join(create_pr))
 
 
 # -------------------------------------------------------------- recover
@@ -2582,29 +3110,26 @@ def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
         raise KitError(
             f"branch {args.branch} changes {changed}, not {target} and its test"
         )
-    worktree = rulespec.parent / f"{rulespec.name}-record-{slugify(args.citation)}"
-    if worktree.exists():
-        raise KitError(f"{worktree} exists; remove it first")
-    git(
-        "worktree", "add", "--quiet", "--detach", str(worktree), f"origin/{args.branch}"
-    )
+    head = f"origin/{args.branch}"
+    lock = _publish_lock(rulespec)
     try:
+        record = _record_path(args.out.parent, args.citation)
+        worktree = _new_worktree_path(rulespec, f"record-{slugify(args.citation)}")
+    except BaseException:
+        lock.close()
+        raise
+    try:
+        git("worktree", "add", "--quiet", "--detach", str(worktree), head)
         prepared = {"citation": args.citation, "worktree": str(worktree)}
         create, render = review_record_commands(
-            cfg, prepared, args.out.parent, f"local:{cfg.machine}-record"
+            cfg, prepared, record, f"local:{cfg.machine}-record"
         )
         env = child_environment(os.environ)
         if subprocess.run(create, env=env).returncode != 0:
-            raise KitError("the review record did not pass; see the record file")
-        rendered = subprocess.run(
-            render, env=env, capture_output=True, text=True, check=True
-        ).stdout
-        args.out.write_text(rendered)
+            raise KitError(_review_result(record))
+        args.out.write_text(_rendered_block(render, env, record))
         print(f"kit: review record block written to {args.out}")
         return 0
     finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=rulespec,
-            capture_output=True,
-        )
+        _remove_worktree(rulespec, worktree)
+        lock.close()

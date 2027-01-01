@@ -1557,13 +1557,19 @@ def test_repair_candidate_overlay_normalizes_destination_root_deferrals(tmp_path
 def test_run_model_eval_appends_repair_parameters_after_existing_public_parameters():
     signature = inspect.signature(run_model_eval)
     parameters = list(signature.parameters)
-    # Appended last, and off without --generate-from-repair-candidate.
+    # Appended last: the section that a split replaces, none otherwise.
+    assert parameters.pop() == "split_section"
+    assert signature.parameters["split_section"].default is None
+    # Appended before it: the module that a replacement replaces.
+    assert parameters.pop() == "replaced_module"
+    assert signature.parameters["replaced_module"].default is None
+    # Appended before it, and off without --generate-from-repair-candidate.
     assert parameters.pop() == "generate_from_candidate"
     assert signature.parameters["generate_from_candidate"].default is None
     # Appended before it, and empty unless an encode requires an import.
     assert parameters.pop() == "required_import_paths"
     assert signature.parameters["required_import_paths"].default == ()
-    # Appended before it, and off unless a non-apply encode asks for it.
+    # Appended before that, and off unless a non-apply encode asks for it.
     assert parameters.pop() == "bind_source_verification"
     assert signature.parameters["bind_source_verification"].default is False
     assert parameters.pop() == "producer_review_guidance"
@@ -9556,9 +9562,9 @@ def test_codex_prompt_timeouts_use_long_limits_for_large_source(tmp_path):
 
 @pytest.mark.parametrize(
     ("source_chars", "expected"),
-    [(3_999, (600, 300)), (4_000, (1800, 900)), (13_770, (1800, 900))],
+    [(2_499, (600, 300)), (2_500, (1800, 900)), (13_770, (1800, 900))],
 )
-def test_codex_prompt_timeouts_switch_to_long_limits_at_4000_chars(
+def test_codex_prompt_timeouts_switch_to_long_limits_at_2500_chars(
     tmp_path, source_chars, expected
 ):
     # 7 CFR 273.1 (13,770 characters) was stopped twice by the 300 s idle
@@ -9571,6 +9577,28 @@ def test_codex_prompt_timeouts_switch_to_long_limits_at_4000_chars(
         axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
         mode="cold",
         extra_context_paths=[],
+    )
+
+    assert _codex_prompt_timeouts(workspace) == expected
+
+
+@pytest.mark.parametrize(
+    ("findings_chars", "expected"), [(499, (600, 300)), (500, (1800, 900))]
+)
+def test_codex_prompt_timeouts_count_the_review_findings(
+    tmp_path, findings_chars, expected
+):
+    findings = tmp_path / "findings.md"
+    findings.write_text("y" * findings_chars)
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=parse_runner_spec("codex:gpt-5.4"),
+        output_root=tmp_path / "out",
+        source_text="x" * 2_000,
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+        review_findings_paths=[findings],
     )
 
     assert _codex_prompt_timeouts(workspace) == expected
@@ -21957,7 +21985,7 @@ cases:
                     "wall_seconds": 2345,
                     "idle_seconds": 678,
                 },
-                "long_source_char_threshold": 4_000,
+                "long_source_char_threshold": 2_500,
             },
             "openai": {
                 "request_connect_seconds": 30,

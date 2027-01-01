@@ -144,8 +144,8 @@ Check the exact source and proof, add positive and negative tests and run
 `uv run pytest tests/test_reviewed_readings.py` before accepting a review.
 One line that can't be read makes the whole list unreadable, and then no entry counts.
 A stale binding, unreadable registry or uncertain position retains the demand.
-When a module doesn't meet an entry, today's demands stay, and one of today's
-findings says what would meet it. A module that meets today's demands passes.
+When a module doesn't meet an entry, today's demands stay. A module that meets today's
+demands passes.
 
 ## Reviewed date readings
 
@@ -363,18 +363,146 @@ name counts for anything. Whether an address is the right one, how the addresses
 joined, and whether an asserted value is what the other module gives is for the reviewer to
 say. State what stays open under `not_examined`.
 
+## A place that has its answer elsewhere
+
+At three kinds of places the check asks a file for something that it can't have:
+
+* a condition that an output of another module decides. No case of this file can switch it;
+* a printed number that another module applies. "Expenses in excess of 40 percent of the income
+  after all other deductions" sounds like a limit, so the check wants a case at exactly 40
+  percent;
+* a line that ends in "if:" or "unless:". It holds no fact itself. The items below it do.
+
+An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else.
+`text` is the whole condition as the check cut it out, or the printed number as the check reads
+it, such as `40 percent`. An entry on a part of these words, or on more, changes nothing. An
+entry on a whole percentage changes nothing either if the page breaks it over two lines. In
+place of `operand_words`, `answered_by` holds the demand and where the answer stands.
+
+An entry can also leave out the words. In place of `text` it then holds `physical_end`, the
+offset behind the last character, and `text_sha256`, the SHA-256 of exactly these characters in
+UTF-8. The end lies within the text. The check and the module's reviewer take the words from
+the stored text.
+
+An entry belongs to one exact text, by its `source_text_sha256`. After a change to the text,
+apart from spaces and line ends around it, the entry isn't used, and no notice says so. The log
+has a notice only if the text is the right one, but its words at this place don't fit
+`text_sha256` or end before `physical_end`.
+
+If an entry of this kind makes the list unreadable, the log names its place and the field.
+
+**Another module answers.** `demand` is `pair` for a condition and `case_at_number` for a
+number. `citation_path` is the text that the other module encodes.
+
+```json
+{
+  "citation_path": "us/statute/7/9998/b",
+  "output": "state_has_opted",
+  "demand": "pair"
+}
+```
+
+* For a condition, the file imports the output for a rule that reads it, and that rule's proof
+  holds the import with the same target, the same output and its hash. Every other proof in the
+  file that names this target or this output says exactly the same. Nothing else in the file has
+  this name, and the file imports no whole module. The formula reads the output by its name
+  alone: a comment, a quoted text, a call or a field of another row such as
+  `members.state_has_opted` doesn't count. If two or more outputs decide, use
+  `decided_elsewhere`.
+* For a number, a rule's description names the output, such as
+  `us:statutes/7/9998/b#excess_housing_expense`, between blanks.
+
+**The items below the line answer.** `items` names the file's own rule for each item, by the
+mark that the page prints. `result` is the file's result for the list, and `effect` is what the
+list does to it when it is met.
+
+```json
+{
+  "demand": "opening",
+  "items": {
+    "(A)": "us:statutes/7/9999/a#applicant_has_left",
+    "(B)": "us:statutes/7/9999/a#applicant_is_exempt"
+  },
+  "join": "or",
+  "result": "us:statutes/7/9999/a#grant_is_paid",
+  "effect": "lowers"
+}
+```
+
+* The words of the condition are only "if", "unless" or "when" with a colon or a dash. "Shall
+  not apply" right before them counts as the result.
+* Each name stands for one rule, fact or import of the file, and the formula language has no
+  other use for it. The file has no `source_relation` of the type `sets` and imports no whole
+  module. Each formula stands in a version, with its days under `effective_from` and
+  `effective_to`.
+* One rule joins the items' rules by "and" or "or" and holds no more, no remark either, such as
+  `applicant_has_left or applicant_is_exempt`. It can have brackets. The result is another rule
+  and reads this one.
+* The result, and each rule between it and the list, is made of names in small letters, `and`,
+  `or`, `not` and brackets. The items' names stand in small letters too. These rules and the
+  items' rules are derived Judgments with one version and no field that changes what the
+  formula gives, such as `rounding`. Each formula can stand on several lines.
+* Beside the list stand only rules that hold or don't hold, and yes-or-no facts: derived
+  Judgments of this file, and facts that `inputs` declares as `Boolean` or `Judgment`. None of
+  these rules reads the rule of an item again. Whether one of them reads the same facts as an
+  item is for the reviewer. Such a rule may read numbers, text, lists or imports itself, since
+  the cases state its answer.
+* Cases show the result with none of the items met, with each one alone, and with all. For
+  `and`: with all, with each one alone missing, and with none. They have one period, on or after
+  the last start date of any version in the file, and what stands beside the list is the same in
+  all of them.
+* Every case of the file that gives the result also gives the rules of all items and all that
+  stands beside the list: a rule as `holds` or `not_holds`, a fact as `true` or `false`. It
+  gives no result of another entity. It is a plain case or has one row in one table. Its
+  `oracle_inputs` are left out, since the file doesn't read them. If a case is different, the
+  entry doesn't count. Only a case before the start of these rules can stay as it is.
+* No two of these cases agree on whether the list is met and in all that stands beside it, but
+  not in the result. Their periods can be different. The finding names two that do.
+* No rule of the file has an earlier version that is still in force when its last one ends.
+
+An entry for a condition counts only if no pair of cases of this file fits the words. If one
+does, the check pairs it as always, so that the pair can't go to another condition. No entry
+counts in a text that defines terms, by the same test as for `decided_elsewhere`.
+
+**A reviewer answers the rest in writing:** whether the file uses another module's output in
+each result and the right way round, whether the rule of an item asks what the item asks,
+whether a met list raises or lowers the result as the page says, and whether page and file hold
+the same conditions. `reviewer_must_verify` holds these questions, word for word as
+`answered_elsewhere.questions(row)` gives them. Each new version of the file or of its cases
+needs new answers, from a reviewer who wrote neither the file nor the entry. They stand in a
+comment on the pull request that brings the file, with the SHA-256 of the file, its cases, the
+entry and the other file if there is one. Without them the file isn't merged.
+
+Where the entry took a demand away, the result holds the advisory finding
+`complete-source-unit:tests/answered-elsewhere`. It names the place, where the answer stands
+and the first 16 letters of the entry's SHA-256. It refuses nothing, and no change to the
+module clears it.
+
+**Whoever merges a file checks:**
+
+1. Does the log of `validate` hold an `ADVISORY` line of this check for the file? There is one
+   for each entry that the file used, with those 16 letters. Without one, go on to point 6.
+2. Does a comment on the pull request answer every question of each of these entries?
+3. Do its hashes fit the file and its cases at the head to be merged, the entry, and the other
+   file if there is one?
+4. Did the comment's author write neither the file nor the entry?
+5. Does an answer call something wrong or leave it open? Then the file isn't merged.
+6. Does this pull request bring or change a file that an entry names under `answered_by`? Then
+   the questions are asked again for each file that relies on it.
+
 ## Slashes that join words
 
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
 case pair. Copy the entire formula clause, including punctuation and literal
 square brackets. List each occurrence in order and in its printed case, omitting
-a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
-`emergency/proposed` qualify. Leave out `and/or`.
+a line break after the slash. Only `heating/cooling`, `elderly/disabled`,
+`emergency/proposed`, `works/temporary` and `cable/internet` qualify. Leave out `and/or`.
 An item below a heading that ends in “computed as follows:” gets no entry.
 
 The parser rejects percentages and digits except for parenthesized labels,
-§ 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
-such as “is [$1,062] $1,100;”.
+§ 387.12, Title 18, the listed October dates, FFY 2026, the exact phrase
+“one additional time thereafter during each 12-month period” and one stated amount such as
+“is [$1,062] $1,100;”.
 
 One clause with a table qualifies too, New York's notice of its SNAP utility allowances
 (`_ALLOWANCE_NOTICE` in `reviewed_readings.py`). Its title, its column headings, its three
@@ -425,6 +553,112 @@ kind.
 The reader compares each amount with its size and its column on the page.
 `reviewer_must_verify` asks for separate cases for the last printed size, for one more
 person and for a much larger group.
+
+## Words that only describe a step
+
+An `arithmetic_step` entry says that the page's condition word asks no fact, because it
+belongs to an arithmetic step that answers it. It supplies `step` instead of
+`operand_words`:
+
+```json
+{"form": "excess_if_any", "rule": "excess_of_income", "amounts": ["income", "costs"]}
+```
+
+`rule` is the name of the module's rule that is the step. `amounts` are the names of its
+two amounts, in the order of the step. The three names differ, hold lower-case letters,
+digits and underscores, and aren't words of the engine. `form` is one of two, and `text`
+is the whole of its printed words:
+
+* `excess_if_any`: "excess (if any) of". The formula is `max(0, income - costs)` or
+  `max(income - costs, 0)`.
+* `greater_of`: "(or, if greater, the rent)". One to eight plain words name the amount,
+  each of letters, with single hyphens between them. The formula is `max(wages, rent)` or
+  `max(rent, wages)`.
+
+A list with an entry whose words hold a second condition word can't be read.
+
+The entry answers only "if any" or "if greater". The check asks for no pair of cases for
+this word if it finds all of the following, and in every other case it asks as without
+the entry:
+
+* **The words.** They stand in a marked provision of the source. The smallest one holds no
+  other condition word that the check reads, but for the word of another entry of this
+  kind that holds too. Before the words stand blanks or line ends, and before those a
+  letter from A to Z, a digit or one of `, ; : . ) —`. Behind them stand an optional
+  comma, semicolon or full stop, blanks or line ends and then such a letter, a digit, `$`,
+  `(` or `“`, or the end of the source. Or a dash stands there, with a `(` behind it or
+  with blanks or line ends and then such a letter, a digit or `(`.
+* **The step.** The named rule is derived, has the dtype `Money`, cites the provision
+  itself, and holds one of the two formulas, character by character. Its formula proof
+  quotes the entry's words in a passage that stands once in the source. No other entry
+  names the rule.
+* **The two amounts.** The rule of an amount can only hand on a name if the file imports
+  it and has no rule and no input with that name. Two amounts don't hand on the same
+  result.
+* **The quotes.** Every quote in a proof of the file names the path of its text. No quote
+  that stands in the source holds a part of the entry's words, "excess", "if any" and "of"
+  or "if greater", but for the step's own, and these hold all of them. A quote with the
+  path of this source, of a text above it or of a part of it stands in the source. A quote
+  from another text that doesn't stand in the source holds neither "if any" nor "if
+  greater", and the reviewer looks whether it stands in the text that it names. The check
+  compares letters and digits; the source and the quotes hold no letters but Latin ones.
+* **Every other amount of the provision** reads the step or is read by it, itself or
+  through other rules. An amount belongs to the provision if it cites the provision or a
+  part of it, or quotes from it. A printed number, a yes or no, and a number of people
+  that a rule only hands on aren't amounts.
+* **The rules that touch the step:** the step, every rule that reads it, itself or through
+  other rules, every other amount of the provision and the rules between it and the step.
+  Each is derived, with the dtype `Money` or `Judgment` and the step's entity, period and
+  unit; a yes or no can leave out the unit. It has no fields but `name`, `kind`,
+  `entity`, `dtype`, `period`, `unit`, `label`, `description`, `source`, `source_url`,
+  `metadata` and `versions`, and one version with `effective_from`, the same day as the
+  step's, and `formula`.
+* **Their formulas** are ones that the check can parse, and hold only names, numbers, `+`,
+  `-`, `*`, `/` between two blanks, comparisons, `min`, `max` and branches. A yes or no
+  can also be `not` and one name, and the reviewer looks whether that name is a yes or no.
+  A rule that the step reads can also hold `and`, `or`, `not`, `floor` and a number looked
+  up in a table.
+* **The file.** Every rule has a version and cites in full, such as "26 U.S.C. 24(d)(1);
+  26 U.S.C. 24(d)(2)": no abbreviated list, no range, and a section number of digits with
+  up to two letters and one decimal part. The file has no top-level field but `format`,
+  `imports`, `inputs`, `module` and `rules`, and no relation of the type `sets`. The
+  step's name stands nowhere else.
+
+**What the reviewer of the module checks.** The check doesn't establish that a result of
+the file depends on the step. A formula can name the step and give the same result without
+it. The reviewer also checks that the two amounts are the page's and stand in its order,
+and whether the provision holds a condition in words that the check doesn't read. For an
+amount that a rule only hands on, the reviewer looks at the import behind the name.
+
+`reviewer_must_verify` holds the four questions of the form, word for word. The first and
+the last are the same for both forms: "Does each result that the file gives for these
+words really use the step, in every case? Name a case in which another result of the step
+changes it. The check doesn't establish this." and "Does a rule only hand on an imported
+result as one of the two amounts? Then look at the import behind the name: is it the
+page's amount?" The second asks about the page and the third about the file under review.
+The module's reviewer reads all four together with the module and its cases.
+
+* `excess_if_any`: "Which amount is taken from which, for whom (each person, each
+  activity or all together), and what does the page do with the excess: pay it, use it
+  as a limit, or take it into another step?" and "Does the file take exactly these two
+  amounts, each whole and not already limited or netted with another, for the same
+  people, and then use the excess just as the page says, with no step left out and none
+  added?"
+* `greater_of`: "Which two amounts does the page compare, and what does it work out from
+  the greater one: from all of it, or only from the part above another amount?" and
+  "Does the file compare exactly these two amounts, work out from the greater one
+  exactly what the page says, and use it nowhere else?"
+
+The author adds a question in numbers, up to what the page does with the result of the
+step. For a credit that "shall not exceed the excess (if any) of" one amount over another:
+"With 4,000 and 1,000, the limit is 3,000. Is the credit then 2,500 where paragraph (1)
+gives 2,500, and 3,000 where it gives 3,500?" The evidence page holds the cases behind the
+numbers.
+
+This kind is for five places in 26 U.S.C. 24 and 32. An entry for any other place needs a
+decision of its own. For that decision the author first works out, for the provision,
+files that take another amount and files that use the result in another way, with the
+numbers that tell each of them from the right file.
 
 ## Readings that need no entry
 

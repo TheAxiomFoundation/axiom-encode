@@ -26,7 +26,7 @@ import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -46,6 +46,9 @@ _SECONDS = 900
 _ROOTS = "AXIOM_RULESPEC_REPO_ROOTS"
 _FORMAT = 2
 PARAMETER, DERIVED, RELATION = "parameters", "derived", "relations"
+#: What somebody has to answer. No table of the program has these; the engine may list
+#: them in the file's metadata, which nothing here reads.
+INPUT = "inputs"
 
 #: What a field may hold. One that may be ``None`` may also be missing.
 _HOLDS: dict[str, Any] = {
@@ -54,7 +57,7 @@ _HOLDS: dict[str, Any] = {
     # What the reader follows: a value, a node of a formula, one that may be missing,
     # a list of them, and a name in the table that it's called after.
     **{"value": dict, "node": dict, "maybe": dict | None, "nodes": list},
-    **{PARAMETER: str, DERIVED: str, RELATION: str},
+    **{PARAMETER: str, DERIVED: str, RELATION: str, INPUT: str},
 }
 _ONE_OF: dict[str, tuple[str | None, ...]] = {
     "semantics": ("scalar", "judgment"),
@@ -89,8 +92,8 @@ _FILTER |= _SLOTS | _form(text="entity member_relation")
 _RELATED = _form(relations="relation") | _SLOTS
 _NODES = {
     "literal": _form(value="value"),
-    "input": _form(word="name"),
-    "input_or_else": _form(word="name", value="default"),
+    "input": _form(inputs="name"),
+    "input_or_else": _form(inputs="name", value="default"),
     "derived": _form(derived="name"),
     "parameter_lookup": _form(parameters="parameter", node="index"),
     **dict.fromkeys(("period_start", "period_end"), {}),
@@ -155,6 +158,12 @@ class Version:
     ends: str | None
     numbers: tuple[Number, ...]
     reads: tuple[Item, ...]
+    #: Every name that the formula reads, also what somebody has to answer, each with
+    #: the relation on whose members it's read; ``None``: on the rule's own record.
+    places: tuple[tuple[Item, str | None], ...] = ()
+    #: Each relation that the formula goes through, with the slot in which the engine
+    #: looks for the rule's own record, and the slot of the members that it finds.
+    slots: tuple[tuple[str, int, int], ...] = ()
 
     def holds(self, day: str) -> bool:
         return (self.begins or "") <= day and (self.ends is None or day <= self.ends)
@@ -249,6 +258,35 @@ def _parts(node: Any, way: tuple[str, ...] = ()) -> Iterator[Number | Item]:
             yield holds, value
 
 
+def _places(node: Any, of: str | None = None) -> Iterator[tuple[Item, str | None]]:
+    """Every name that a formula reads, with the relation on whose members it does."""
+
+    fields = _NODES[node["kind"]]
+    inner = node["relation"] if "relation" in fields else of
+    for field, holds in fields.items():
+        if (value := node.get(field)) is None:
+            continue
+        if holds in _RULES or holds == INPUT:
+            yield (holds, value), of
+        elif holds in ("node", "maybe"):
+            yield from _places(value, inner)
+        elif holds == "nodes":
+            for child in value:
+                yield from _places(child, inner)
+
+
+def _slots(node: Any) -> Iterator[tuple[str, int, int]]:
+    fields = _NODES[node["kind"]]
+    if "relation" in fields:
+        yield node["relation"], node["current_slot"], node["related_slot"]
+    for field, holds in fields.items():
+        value = node.get(field)
+        children = value if holds == "nodes" else [value]
+        if holds in ("node", "maybe", "nodes") and value is not None:
+            for child in children:
+                yield from _slots(child)
+
+
 def _cells(values: Mapping[str, Any], table: bool) -> Iterator[Number]:
     """The keys and cells of a table, or the one value of any other parameter."""
 
@@ -260,14 +298,21 @@ def _cells(values: Mapping[str, Any], table: bool) -> Iterator[Number]:
         yield from _number(values[row], (f"row {row}",) if table else ())
 
 
-def _version(dated: Mapping[str, Any], parts: Iterable[Number | Item]) -> Version:
+def _version(
+    dated: Mapping[str, Any],
+    parts: Iterable[Number | Item],
+    formula: Mapping[str, Any] | None = None,
+) -> Version:
     begins, ends = (None if day is None else _day(day) for day in map(dated.get, _DAYS))
     if ends is not None and ends < begins:
         raise CompileError(f"a version begins on {begins} and ends on {ends}")
     parts = list(parts)
     numbers = tuple(part for part in parts if isinstance(part, Number))
     reads = tuple(dict.fromkeys(p for p in parts if not isinstance(p, Number)))
-    return Version(begins, ends, numbers, reads)
+    if formula is None:
+        return Version(begins, ends, numbers, reads)
+    places, slots = (tuple(dict.fromkeys(of(formula))) for of in (_places, _slots))
+    return Version(begins, ends, numbers, reads, places, slots)
 
 
 def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
@@ -278,7 +323,8 @@ def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
             _check(filters, _FILTER, "a filter")
             source = RELATION, filters["source_relation"]
             # The engine drops the days of a filter.
-            yield _version({}, [source, *_parts(filters["predicate"], ("filter",))])
+            predicate = filters["predicate"]
+            yield _version({}, [source, *_parts(predicate, ("filter",))], predicate)
         return
     versions = rule.get("versions", [])
     for version in versions:
@@ -287,11 +333,11 @@ def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
             parts = _cells(version["values"], rule.get("indexed_by") is not None)
         else:
             parts = _parts(version["expr"])
-        yield _version(version, parts)
+        yield _version(version, parts, version.get("expr"))
     if table == PARAMETER and not versions:
         raise CompileError("it has no version")
     if table == DERIVED:
-        undated = _version({}, _parts(rule["expr"]))
+        undated = _version({}, _parts(rule["expr"]), rule["expr"])
         if not versions:
             yield undated
         elif any(rule[key] != versions[-1][key] for key in _FORMULA):
@@ -347,6 +393,11 @@ class Program:
             raise CompileError(
                 f"{name}: not the form that the engine writes: {error!r}"
             ) from error
+
+    def items(self) -> tuple[Item, ...]:
+        """Every parameter, rule and relation of the program."""
+
+        return tuple(self._rules)
 
     def output(self, name: str) -> Item:
         if name not in self._named:
@@ -410,7 +461,9 @@ class Program:
 # --- the build ---------------------------------------------------------------------
 
 
-def _run(what: str, command: Sequence[object], tree: Path, work: Path) -> None:
+def _run(
+    what: str, command: Sequence[object], tree: Path, work: Path, result: Path
+) -> None:
     try:
         done = subprocess.run(
             [str(part) for part in command],
@@ -425,7 +478,10 @@ def _run(what: str, command: Sequence[object], tree: Path, work: Path) -> None:
         raise CompileError(f"the {what} did not finish: {error}") from error
     if done.returncode:
         said = (done.stderr.strip() or done.stdout.strip()).splitlines()[-3:]
+        said = said or [f"it says nothing and returns {done.returncode}"]
         raise CompileError(f"the {what} refuses the program: {' '.join(said)[:1000]}")
+    if not result.is_file():  # Reading a pipe could wait for ever.
+        raise CompileError(f"no program came out: the {what} leaves no file")
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -439,8 +495,23 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
-def compile_program(root: Path, program_file: Path, tools: Tools) -> Program:
-    """Build ``program_file`` from the checkout ``root`` as the program build does."""
+def _fresh(work: Path) -> Path:
+    """A folder that wasn't there while any tool before ran. So what stands in it is by
+    the next one."""
+
+    return Path(tempfile.mkdtemp(dir=work))
+
+
+def compile_program(
+    root: Path,
+    program_file: Path,
+    tools: Tools,
+    check: Callable[[Path], None] = lambda composed: None,
+) -> Program:
+    """Build ``program_file`` from the checkout ``root`` as the program build does.
+
+    ``check`` gets the composed file before the engine does, and may refuse it.
+    """
 
     root, program_file = root.resolve(), program_file.resolve()
     if root in program_file.parents:
@@ -451,21 +522,25 @@ def compile_program(root: Path, program_file: Path, tools: Tools) -> Program:
             )
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        composed, compiled = work / "composed.yaml", work / "compiled.json"
         tree, spec = root, program_file
         try:
             if (joined := stage_joined_checkout(root, program_file, work)) is not None:
                 tree, spec = joined.root, joined.spec
+            composed = _fresh(work) / "composed.yaml"
             command = [tools.composer, spec, "-o", composed, "--rulespec-root", tree]
-            _run("composer", command, tree, work)
+            _run("composer", command, tree, work, composed)
+            check(composed)
             if joined is not None:
                 check_composed_program(joined, composed)
             require_each_name_once(composed, tree)
+            compiled = _fresh(work) / "compiled.json"
             command = ["compile", "--program", composed, "--output", compiled]
-            _run("engine", [tools.engine, *command], tree, work)
+            _run("engine", [tools.engine, *command], tree, work, compiled)
             return Program(json.loads(compiled.read_bytes(), object_pairs_hook=_object))
+        except CompileError:
+            raise
         except (
             *(AttributeError, OSError, RecursionError, TypeError),
-            *(UnicodeError, yaml.YAMLError),
+            *(ValueError, yaml.YAMLError),
         ) as error:
             raise CompileError(f"no program came out: {error!r}") from error

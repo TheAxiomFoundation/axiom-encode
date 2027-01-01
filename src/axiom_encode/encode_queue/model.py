@@ -49,12 +49,21 @@ LEDGER_SCHEMA = "axiom-encode/central-queue/ledger/v2"
 HOLDS_SCHEMA = "axiom-encode/central-queue/holds/v1"
 ATTEMPTS_SCHEMA = "axiom-encode/central-queue/attempts/v1"
 CLAIMS_SCHEMA = "axiom-encode/central-queue/direct-claims/v1"
+HOLDS_GUARD_SCHEMA = "axiom-encode/central-queue/holds-guard/v1"
 
 PACKAGES_DOC = "packages.json"
 HOLDS_LIST = "holds"
 ATTEMPTS_LIST = "attempts"
 # The direct claims of parties outside the packages (``claim --citation``).
 CLAIMS_LIST = "direct_claims"
+# The input of the hold list's shrink guard: per source, the holds that its
+# files named at the last publish, before a ``scope: all`` publish left out
+# the rows below a held row of the same source. Not part of the list: no
+# reader of the list opens it (readers go through ``lists/holds.json`` and
+# the shards it names), so code that does not know it is not affected. It
+# is written in the commit of the hold index and names the list it counts
+# (``list_sha256``); a guard file of another list is not used.
+HOLDS_GUARD_DOC = "lists/holds-guard.json"
 
 READY = "ready"
 RESERVED = "reserved"
@@ -128,6 +137,13 @@ HOLD_KINDS = (HOLD_QUEUE, HOLD_SIGNING)
 HOLD_MATCH_UNIT = "unit"
 HOLD_MATCH_TREE = "tree"
 HOLD_MATCHES = (HOLD_MATCH_UNIT, HOLD_MATCH_TREE)
+# The matches whose row holds everything that a row of the same match on a
+# citation below it holds (:class:`HoldIndex`): a ``unit`` row holds every
+# unit below it, and a ``tree`` row also holds the units above it. A
+# ``scope: all`` publish leaves out a row below a row of its own source
+# with such a match (``publish_holds``). A new match that is not listed
+# here drops nothing.
+HOLD_MATCHES_CLOSING_BELOW = (HOLD_MATCH_UNIT, HOLD_MATCH_TREE)
 # The category of a unit that a hold blocked after its claim. Not an attempt:
 # the unit is ready again when the hold is removed (``publish_holds``).
 HOLD_CATEGORY = "queue-hold"
@@ -142,9 +158,10 @@ MAX_HOLD_CLASS = 120
 # so a seed or build never makes it stale.
 LIST_SCOPE_ALL = "all"
 LIST_SCOPES = (LIST_SCOPE_ALL,)
-# A published list is one document, written in one commit. Over this size
-# (serialized as the store writes it) a publish is refused: the list must
-# then be split into shards, which this milestone does not build.
+# A published list, all its rows together, serialized as one document. The
+# store keeps it in shards of at most 3 MB (``shards.py``); over this total a
+# publish is refused, since every claim reads the whole list. A guard: a
+# list over it is refused whole, never cut.
 MAX_LIST_BYTES = 25_000_000
 # An attempt of machine 1 (the owner's own encode chain), as the attempt
 # list publishes it. ``candidate``: the unit is encoded there. ``refused``:
@@ -767,11 +784,16 @@ def join_hold_classes(classes: list[str]) -> str:
     return "+".join(kept) + f"+{len(unique) - len(kept)} more"
 
 
+def document_text(document: dict[str, Any]) -> str:
+    """A document as the stores write it."""
+
+    return json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
 def document_bytes(document: dict[str, Any]) -> int:
     """The size of a document as the stores write it (UTF-8 bytes)."""
 
-    text = json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
-    return len(text.encode("utf-8"))
+    return len(document_text(document).encode("utf-8"))
 
 
 def check_list_size(document: dict[str, Any], label: str) -> int:
@@ -779,12 +801,31 @@ def check_list_size(document: dict[str, Any], label: str) -> int:
 
     size = document_bytes(document)
     if size > MAX_LIST_BYTES:
-        raise QueueError(
+        over = (
             f"the {label} is {size:,} bytes serialized, over the limit of "
-            f"{MAX_LIST_BYTES:,}: one document in one commit cannot carry it. "
-            "Split the list into shards (for example one per jurisdiction; "
-            "not built yet), or publish it filtered to the queue (no --scope)"
+            f"{MAX_LIST_BYTES:,} for a whole list (stored in shards of at most "
+            "3,000,000 bytes, one jurisdiction each)"
         )
+        if document.get("scope") == LIST_SCOPE_ALL:
+            if "holds" in document:
+                keeps = (
+                    "A scope all hold list keeps every row of its files except "
+                    "a row below a held row of its own file, so make the files "
+                    "smaller: remove the rows that no longer apply, and the "
+                    "rows that a row of another file already holds (a row on "
+                    "a unit above them, or on the same citation)"
+                )
+            else:
+                keeps = (
+                    "A scope all attempt list keeps every entry of its results "
+                    "files, so make them smaller: leave out the results files "
+                    "and the entries that no longer apply"
+                )
+            raise QueueError(
+                f"{over}. Nothing was written and the list is never cut. "
+                f"{keeps}. A higher limit is a guard change"
+            )
+        raise QueueError(f"{over}; publish it filtered to the queue (no --scope)")
     return size
 
 
@@ -883,6 +924,47 @@ def validate_holds(document: Any) -> dict[str, Any]:
             raise QueueError(f"{item} repeats a citation of its source")
         seen.add(key)
     return document
+
+
+def holds_list_digest(document: dict[str, Any]) -> str:
+    """SHA-256 of a hold list as the stores write it (the whole list, header
+    and rows together, in the order of its shards)."""
+
+    return hashlib.sha256(document_text(document).encode("utf-8")).hexdigest()
+
+
+def validate_holds_guard(document: Any) -> dict[str, Any]:
+    """``lists/holds-guard.json``: the shrink guard's counts of one hold list."""
+
+    where = HOLDS_GUARD_DOC
+    _keys(document, where, {"schema": str, "list_sha256": str, "named": dict})
+    if document["schema"] != HOLDS_GUARD_SCHEMA:
+        raise QueueError(f"{where} does not have schema {HOLDS_GUARD_SCHEMA}")
+    if not _SHA256_RE.fullmatch(document["list_sha256"]):
+        raise QueueError(f"{where}.list_sha256 is not a SHA-256")
+    for label, count in document["named"].items():
+        check_hold_source(label)
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise QueueError(f"{where}.named.{label} is not a count")
+    return document
+
+
+def check_holds_guard_counts(guard: dict[str, Any], holds: dict[str, Any]) -> None:
+    """A guard file of ``holds`` names each source of it, and at least the
+    holds that the list stores of it (the drop only leaves rows out)."""
+
+    stored: dict[str, int] = dict.fromkeys(holds["sources"], 0)
+    for hold in holds["holds"]:
+        stored[hold["source"]] += 1
+    for label, count in sorted(stored.items()):
+        named = guard["named"].get(label)
+        if named is None:
+            raise QueueError(f"{HOLDS_GUARD_DOC}.named has no count of {label}")
+        if named < count:
+            raise QueueError(
+                f"{HOLDS_GUARD_DOC}.named.{label} is {named}, below the "
+                f"{count} holds that the list stores of it"
+            )
 
 
 def citation_ancestors(citation: str) -> list[str]:
@@ -1100,6 +1182,27 @@ def validate_attempts(document: Any) -> dict[str, Any]:
 # the attempted citation (the tree rule of the corpus hold format).
 ATTEMPT_MATCH_UNIT = "unit"
 ATTEMPT_MATCH_TREE = "tree"
+# Sources whose attempts block their own unit only, never the units above or
+# below it: the landed citations that only modules with zero rules name
+# (``landed_attempts.py --empty-output``). Such a module encodes nothing, so
+# the text above and below it is not encoded; its own unit stays blocked (a
+# new encode of it goes through the replacement lane). Only an entry of a
+# version-less ``blocked`` attempt that no other source names counts; every
+# other entry keeps the tree rule (fail closed). The label is a plain source
+# of kind ``local-runner``, so code without this rule reads the same list and
+# applies the tree rule to it (it blocks more, never less).
+ATTEMPT_UNIT_ONLY_SOURCES = ("rulespec-main-empty",)
+
+
+def attempt_unit_only(entry: dict[str, Any]) -> bool:
+    """The attempt blocks its own unit only (:data:`ATTEMPT_UNIT_ONLY_SOURCES`)."""
+
+    return (
+        entry["outcome"] == ATTEMPT_BLOCKED
+        and not entry["encoder_version"]
+        and bool(entry["sources"])
+        and all(label in ATTEMPT_UNIT_ONLY_SOURCES for label in entry["sources"])
+    )
 
 
 class AttemptIndex:
@@ -1108,16 +1211,22 @@ class AttemptIndex:
     An attempt applies to its own unit and, by the tree rule of the corpus
     hold format, to every unit above or below the attempted citation, for
     every outcome: the text of the units overlaps, so an encode of one is
-    an encode of the other's text (fail closed). ``None`` (no list
-    published) blocks nothing and checks nothing.
+    an encode of the other's text (fail closed). The one exception is an
+    attempt that only a source of :data:`ATTEMPT_UNIT_ONLY_SOURCES` names
+    (:func:`attempt_unit_only`): it applies to its own unit only. ``None``
+    (no list published) blocks nothing and checks nothing.
     """
 
     def __init__(self, document: dict[str, Any] | None):
         self.published = document is not None
         self.document = document or empty_attempts()
+        self._own: dict[str, list[dict[str, Any]]] = {}
         self._by: dict[str, list[dict[str, Any]]] = {}
         self._below: dict[str, list[dict[str, Any]]] = {}
         for entry in self.document["attempts"]:
+            self._own.setdefault(entry["citation"], []).append(entry)
+            if attempt_unit_only(entry):
+                continue  # its own unit only: not in the tree indexes
             self._by.setdefault(entry["citation"], []).append(entry)
             for ancestor in citation_ancestors(entry["citation"]):
                 self._below.setdefault(ancestor, []).append(entry)
@@ -1127,7 +1236,9 @@ class AttemptIndex:
         ``match``: ``unit`` (the unit itself) or ``tree`` (a unit above or
         below it). The unit's own attempts come first."""
 
-        found = [{**e, "match": ATTEMPT_MATCH_UNIT} for e in self._by.get(citation, [])]
+        found = [
+            {**e, "match": ATTEMPT_MATCH_UNIT} for e in self._own.get(citation, [])
+        ]
         tree = []
         for ancestor in citation_ancestors(citation):
             tree += self._by.get(ancestor, [])  # the unit is below the attempt

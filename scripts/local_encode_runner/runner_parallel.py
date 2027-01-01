@@ -972,7 +972,8 @@ class ParallelRunner(R.Runner):
             raise R.StartRefused(f"preflight: supervised `encode --help` failed with exit {rc}: {last} "
                                  f"(full text in {self.root}/preflight-encode-help.log; "
                                  f"--skip-help-preflight skips this check)")
-        R.refuse_missing_encode_flags(view.cfg, view.root, self.pins["engine_ref"] or "", text, self.root)
+        R.refuse_missing_encode_flags(view.cfg, view.root, self.pins["engine_ref"] or "", text, self.root,
+                                      self.any_required_imports())
 
     def foreign_pids(self) -> list[int]:
         """The serial "no other supervisor alive" rule, made exact for N workers: no supervisor process that
@@ -1642,6 +1643,9 @@ class ParallelRunner(R.Runner):
             return None, None
         if outcome == R.INFRA:
             self.consecutive_infra += 1
+            if result["infra_kind"] == "required_import":
+                return (f"the encoder refused a required import of {citation}: {result['outcome_detail']} "
+                        f"(correct the worklist)"), None
             if result["infra_kind"] == "auth":
                 return (f"auth failure on {citation}: {result['outcome_detail']} "
                         f"(operator: run `codex login`; the runner never touches credentials)"), None

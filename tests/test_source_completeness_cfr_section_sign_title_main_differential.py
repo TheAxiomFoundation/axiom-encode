@@ -26,6 +26,10 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
     RULE_PUBLIC_LAW,
     citation_and_address_spans,
 )
+from axiom_encode.harness.numeric_recall_reference_numbers import (
+    RULE_FEDERAL_CITATION,
+    reference_number_spans,
+)
 from axiom_encode.harness.validator_pipeline import (
     extract_named_scalar_occurrences,
     extract_typed_numeric_inventory_occurrences_from_text,
@@ -767,8 +771,8 @@ def test_gates_differ_from_main_by_title_numbers_only(
         float(source[start:end])
         for start, end in sc._us_cfr_section_sign_title_spans(source)
     )
-    # Later rules, `citation/public-law-number` and
-    # `citation/amendments-act-year`, drop these on their own.
+    # Later rules, `citation/public-law-number`, `citation/amendments-act-year`
+    # and `citation/federal-code-whole`, drop these on their own.
     laws = Counter(
         float(number)
         for rule, (start, end), _form in citation_and_address_spans(
@@ -777,7 +781,15 @@ def test_gates_differ_from_main_by_title_numbers_only(
         if rule in {RULE_PUBLIC_LAW, RULE_AMENDMENTS_YEAR}
         for number in re.findall(r"[0-9]+", source[start:end])
     )
-    titles += laws
+    codes = Counter(
+        float(number)
+        for rule, (start, end), _form in reference_number_spans(
+            source, corpus_citation_path=MANUAL
+        )
+        if rule == RULE_FEDERAL_CITATION
+        for number in re.findall(r"[0-9]+", source[start:end])
+    )
+    titles += laws + codes
     main_typed = [*main_typed, *TYPED_SINCE.get(source, ())]
     occurrence = _occurrence_view(source)
     typed = _typed_recall(source)

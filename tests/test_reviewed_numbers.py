@@ -10,6 +10,12 @@ import pytest
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.numeric_recall_document_labels import (
+    document_label_discharges,
+)
+from axiom_encode.harness.numeric_recall_reference_numbers import (
+    reference_number_spans,
+)
 
 extract = vp.extract_typed_numeric_inventory_occurrences_from_text
 CITE = "us/statute/99/777/a"
@@ -19,9 +25,13 @@ LAW = (
 )
 
 
+def _module(rules=(), inputs=()):
+    return json.dumps(dict(format="rulespec/v1", module={}, rules=rules, inputs=inputs))
+
+
 def _analysis(source, citation=CITE, *, rules=(), cases=None, inputs=()):
     return sc.analyze_complete_source_unit(
-        json.dumps(dict(format="rulespec/v1", module={}, rules=rules, inputs=inputs)),
+        _module(rules, inputs),
         source,
         corpus_citation_path=citation,
         test_cases=cases,
@@ -293,6 +303,7 @@ def _read_page(text, cite):
         corpus_citation_path=cite,
         extract_numeric_occurrences=extract,
         discharge_records=records,
+        rulespec_content=_module(),
     )
     analysis = _analysis(text, cite)
     names = sorted(
@@ -342,7 +353,23 @@ def _listed_values(text, spans):
     )
 
 
-def _why_uncounted(text, spans, uncounted):
+def _form_spans(text, cite):
+    """The printed places that a closed form of references releases by itself."""
+    return [
+        discharged
+        for _, discharged, _ in reference_number_spans(text, corpus_citation_path=cite)
+    ]
+
+
+def _label_spans(text, cite):
+    """The printed labels that a module may leave out: no entry is needed for them."""
+    return [
+        d.span
+        for d in document_label_discharges(text, _module(), corpus_citation_path=cite)
+    ]
+
+
+def _why_uncounted(text, spans, uncounted, released=()):
     from unicodedata import category
 
     def beside(a, b):
@@ -352,8 +379,11 @@ def _why_uncounted(text, spans, uncounted):
 
     reasons = {}
     for a, b in sorted(uncounted):
-        assert any(beside(d, a) or beside(b, c) for c, d in spans)
-        reasons[a, b] = "stands beside another listed number"
+        if any(beside(d, a) or beside(b, c) for c, d in spans):
+            reasons[a, b] = "stands beside another listed number"
+        else:
+            assert any(c <= a and b <= d for c, d in released)
+            reasons[a, b] = "a closed form of references releases it"
     return reasons
 
 
@@ -384,13 +414,14 @@ def _check_page(monkeypatch, page):
             if r["rule"] == "reviewed-number/no-amount"
         } == {s: spans[s] for s in counted}
     assert kept == still == page["stays"]
-    assert (
-        count == named == sorted(kept + list(_listed_values(text, counted).elements()))
-    )
+    # Without the entries a printed label of a module without that number is not
+    # asked for; with them the entry is applied to it, as the records above show.
+    asked = counted - set(_label_spans(text, cite))
+    assert count == named == sorted(kept + list(_listed_values(text, asked).elements()))
     assert current == clauses
     # An entry leaves every formula clause with its operands and operations.
     assert after == before
-    return _why_uncounted(text, spans, uncounted)
+    return _why_uncounted(text, spans, uncounted, _form_spans(text, cite))
 
 
 def test_uncounted_needs_a_neighbor():
@@ -403,6 +434,9 @@ def test_uncounted_needs_a_neighbor():
     for alone in (five, seven):
         with pytest.raises(AssertionError):
             _why_uncounted(text, spans, [alone])
+        assert _why_uncounted(text, spans, [alone], [alone]) == {
+            alone: "a closed form of references releases it"
+        }
 
 
 def _words(page):
@@ -415,13 +449,17 @@ def _words(page):
 
 def _passed_by(page):
     """Why a listed number under "not_counted" is not asked for, from the entries' words."""
-    text, spans = "", []
+    text, spans, released = "", [], []
     for words, (a, _, items) in zip(_words(page), page["entries"], strict=True):
-        text = text.ljust(a) + words
+        text = text.ljust(a, "x") + words  # The words between are not held.
+        released += [
+            (a + c, a + d)
+            for c, d in _form_spans(words + " Example", page["citation_path"])
+        ]
         spans += [(a + i, a + i + len(p)) for i, p, _, _ in items]
     uncounted = {(a, a + len(p)) for a, p in page.get("not_counted", [])}
     assert uncounted <= set(spans)
-    return _why_uncounted(text, spans, uncounted)
+    return _why_uncounted(text, spans, uncounted, released)
 
 
 @pytest.mark.parametrize(

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Set as AbstractSet
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -319,7 +320,8 @@ def _parser() -> argparse.ArgumentParser:
         "--repair",
         action="store_true",
         help="Publish over a stored list that fails its check, or is missing "
-        "although packages.json says the queue has one. Every such publish "
+        "although packages.json says the queue has one, or whose guard file "
+        "(lists/holds-guard.json) is damaged. Every such publish "
         "needs it, --clear too. The answer lists the blocked units it freed "
         "(repair_freed). With --clear it also removes the packages.json marker.",
     )
@@ -420,6 +422,12 @@ def _parser() -> argparse.ArgumentParser:
         "command made. Default: a temporary folder, removed at the end.",
     )
     export.add_argument("--output", type=Path, help="Write the TSV here, not stdout.")
+    export.add_argument(
+        "--person",
+        help="Who reads the export: a member of a package assigned to this "
+        "person is not a row for its assignment, as queue check --person "
+        "judges it (default: every member of an assigned package is a row).",
+    )
     check = commands.add_parser(
         "check",
         help="Print what keeps one citation from an encode: the holds, the "
@@ -587,7 +595,19 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
     for label, count in result["per_source"].items():
         print(
             f"queue: holds of {label}: {count['before']} before, "
-            f"{count['after']} after",
+            f"{count['after']} after (named by the files"
+            + (
+                ""
+                if count.get("guard", "stored") != "refused"
+                else "; the guard could not compare, repair"
+            )
+            + ")"
+            + (
+                f" ({result['covered'][label]} left out below a held row of "
+                "the same source)"
+                if result.get("covered", {}).get(label)
+                else ""
+            ),
             file=sys.stderr,
         )
     return {**result, "rows_read": read}
@@ -600,7 +620,8 @@ def _holds_text(document: dict[str, Any] | None) -> str:
         f"Hold list published at {document['published_at']} by "
         f"{document['published_by']}: {len(document['holds'])} holds "
         + (
-            "of every row (scope all)"
+            "for every citation (scope all; a row below a held row of its "
+            "own source is left out)"
             if document.get("scope") == model.LIST_SCOPE_ALL
             else "on units of the queue"
         )
@@ -684,6 +705,11 @@ RUNNER_OUTCOMES = {
 }
 # Records of results.jsonl that are not attempts: not published.
 RUNNER_NOTES = ("review_retry_not_run",)
+# The fields of a line of the landed import (landed_attempts.py), and fields
+# that only a runner writes: a file under a unit-only label needs the first
+# and refuses the second.
+LANDED_LINE_FIELDS = ("rulespec_commit", "modules")
+RUNNER_LINE_FIELDS = ("runner_version", "citing_modules")
 
 
 def _runner_time(row: dict[str, Any]) -> str | None:
@@ -739,6 +765,21 @@ def read_results_file(path: Path, label: str) -> tuple[list[dict[str, str]], dic
             counts["notes"] += 1
             continue
         version = record.get("encoder_version") or ""
+        if label in model.ATTEMPT_UNIT_ONLY_SOURCES and (
+            outcome != "already_cited_on_main"
+            or version
+            or not all(key in record for key in LANDED_LINE_FIELDS)
+            or any(key in record for key in RUNNER_LINE_FIELDS)
+        ):
+            # Its attempts block their own unit only: only the landed import
+            # of zero-rule modules writes this label (landed_attempts.py
+            # --empty-output), never a runner (a runner's skip line also says
+            # already_cited_on_main, with its own fields).
+            raise QueueError(
+                f"results file {label}: line {number} is not a landed citation "
+                f"with no version; the label {label} is only for the zero-rule "
+                "file of landed_attempts.py (--empty-output)"
+            )
         at = _runner_time(record)
         try:
             model.check_citation(citation)
@@ -887,7 +928,7 @@ def export_tsv(export: dict[str, Any]) -> str:
 
     lines = [
         "# The units of the central encode queue that machine 1 must not encode:",
-        "# claimed, encoding, candidate, refused, blocked or attempted there.",
+        "# claimed, encoding, candidate, refused, blocked, attempted or assigned there.",
         f"# schema: {EXPORT_SCHEMA}",
         f"# revision: {export['revision']}",
         f"# at: {export['at']}",
@@ -906,6 +947,8 @@ def export_tsv(export: dict[str, Any]) -> str:
             reason += f"; category {row['category']}"
         if row["candidate_pr"]:
             reason += f"; candidate pull request {row['candidate_pr']}"
+        if row.get("assigned_to"):
+            reason += f"; assigned to {row['assigned_to']}"
         lines.append(
             "\t".join(
                 _tsv_field(x)
@@ -969,7 +1012,7 @@ def _export(args: argparse.Namespace) -> str | dict[str, Any]:
         temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-export-"))
     try:
         queue = EncodeQueue(_export_store(args, temporary))
-        export = queue.central_attempts()
+        export = queue.central_attempts(person=args.person)
     finally:
         if temporary is not None:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -1177,7 +1220,7 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
             if root:
                 jurisdictions.add(root.split("/")[0])
     index = queue_build.index_corpus(args.corpus, jurisdictions)
-    modules, cited = queue_build.scan_rulespec(args.rulespec)
+    modules, cited, empty = queue_build.scan_rulespec_landed(args.rulespec)
     inputs = {
         "corpus_ref": args.corpus_ref or _git_head(args.corpus),
         "rulespec_ref": rulespec_commit,
@@ -1192,6 +1235,7 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
             corpus_index=index,
             main_modules=modules,
             main_cited=cited,
+            main_empty=empty,
             open_prs=open_prs,
             now=now,
             inputs={
@@ -1237,13 +1281,16 @@ def seed_document(
     open_prs: dict[str, int],
     now: datetime,
     inputs: dict[str, Any],
+    main_empty: AbstractSet[str] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     """The units document of a seeded package, and what the seed left out.
 
     The worklist order is the claim order. A row is left out when its
     citation is not a valid unit citation, repeats, or is on RuleSpec main
-    (the target file exists, or a module cites it, a parent or a part). A
-    row with an open pull request for its target stays, as a candidate.
+    (the target file exists, or a module cites it, or a module with rules
+    cites a parent or a part; ``main_empty`` names the cited paths that only
+    modules with zero rules name). A row with an open pull request for its
+    target stays, as a candidate.
     """
 
     sorted_cited = sorted(main_cited)
@@ -1263,7 +1310,7 @@ def seed_document(
             continue
         seen.add(citation)
         if target in main_modules or queue_build._on_main(
-            citation, main_cited, sorted_cited
+            citation, main_cited, sorted_cited, main_empty
         ):
             left_out["on_main"].append(citation)
             continue
@@ -1306,7 +1353,7 @@ def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         raise QueueError(f"package {args.package} is not in the queue; add it first")
     rulespec_commit = _rulespec_commit(args.rulespec, args.rulespec_ref)
     open_prs, warnings = _open_prs(args.open_prs)
-    modules, cited = queue_build.scan_rulespec(args.rulespec)
+    modules, cited, empty = queue_build.scan_rulespec_landed(args.rulespec)
     now = datetime.fromisoformat(status["at"].replace("Z", "+00:00"))
     document, left_out = seed_document(
         args.package,
@@ -1314,6 +1361,7 @@ def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         worklist_sha256=hashlib.sha256(raw).hexdigest(),
         main_modules=modules,
         main_cited=cited,
+        main_empty=empty,
         open_prs=open_prs,
         now=now,
         inputs={
