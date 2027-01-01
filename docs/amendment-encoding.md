@@ -58,6 +58,21 @@ requires an explicit target field. Names require at least two distinctive
 tokens in a contiguous phrase. Do not depend on a document's title or body
 mentioning the principal Act without target metadata.
 
+In the U.S. Code, one stored document is a whole title, so the document match would
+attach an act on 7 U.S.C. 2015(f) to every unit of title 7. There, a row attaches
+only to the units of the sections that hold its declared targets
+(`_amendment_names_other_us_code_sections`). The section counts, not the paragraph,
+because an act can renumber or move a paragraph that it does not declare. The row
+keeps the document match when it declares no `amendment_target`, when it has no text
+of its own, when a declared target is in words, above a section or in a section that
+the release does not have, and when its text, heading or title can speak about the
+unit's section: it prints the number of the section (not in a date, a law number or as
+a paragraph), a range around it, or a part of the Code or a whole act without a section
+number ("7 U.S.C. 2011 et seq.", "Chapter 51 is amended", "The Act of 2008 (7 U.S.C.
+2011 note) is amended") (`harness/us_code_sections.py`).
+
+So ingest must declare each amended provision of the Code.
+
 Rows sharing a `source_path` form one amendment document; discovery selects
 the shallowest matching row and retains its metadata. For a marked bodyless
 container, discovery resolves its authenticated children into composed evidence

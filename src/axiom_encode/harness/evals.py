@@ -98,6 +98,11 @@ from axiom_encode.harness.same_case_execution import (
     bind_execution_overlay_origin,
     capture_execution_git_origin,
 )
+from axiom_encode.harness.us_code_sections import (
+    SECTION_DEPTH,
+    text_names_section,
+    us_code_section,
+)
 from axiom_encode.legacy_replacement import LegacyReplacementContract
 from axiom_encode.legacy_replacement_overlay import (
     LegacyReplacementOverlayError,
@@ -2886,6 +2891,48 @@ def _amendment_targets_provision(
     )
 
 
+def _amendment_names_other_us_code_sections(
+    row: _corpus_resolver.ActiveCorpusBodyRow,
+    target_citation_path: str,
+    *,
+    release_sections: Callable[[], frozenset[tuple[str, ...]]],
+) -> bool:
+    """Whether each declared target is in another section of the U.S. Code than the unit.
+
+    A whole title of the Code is one stored document, so the document match alone
+    would attach one act on 7 U.S.C. 2015(f) to every unit of title 7. The section is
+    the smallest part that counts: Public Law 119-21, section 10102(c), declares only
+    2015(o)(7) and also renumbers 2015(o)(8). These rows keep the document match:
+
+    * a row without a provision target or without a text of its own;
+    * a target in words, above a section, or in a section that the release does not have;
+    * a text, a heading or a title that prints the number of the unit's section, a range
+      around it, or a part of the Code or a whole act without a section number.
+    """
+
+    unit_section = us_code_section(
+        _normalized_citation_path_segments(target_citation_path)
+    )
+    if (
+        unit_section is None
+        or not any(_amendment_provision_targets(row.metadata))
+        or not (row.body or "").strip()
+        or any(
+            text_names_section(str(text), unit_section[-1].replace(" ", "-"))
+            for text in (row.body, row.heading, row.metadata.get("title"))
+            if text
+        )
+    ):
+        return False
+    return all(
+        (section := us_code_section(_normalized_citation_path_segments(value)))
+        is not None
+        and section != unit_section
+        and section in release_sections()
+        for value in _amendment_target_values(row.metadata)
+    )
+
+
 def _amendment_shares_target_scope(
     metadata: Mapping[str, Any], target_citation_path: str
 ) -> bool:
@@ -3027,9 +3074,26 @@ def _discover_amendment_documents(
             )
         return resolved_evidence[row.row]
 
+    @functools.cache
+    def release_sections() -> frozenset[tuple[str, ...]]:
+        # Cut each path first: a title has thousands of rows and few sections.
+        paths = {
+            "/".join(item.row.citation_path.split("/", SECTION_DEPTH)[:SECTION_DEPTH])
+            for item in rows
+        }
+        return frozenset(
+            section
+            for path in paths
+            if (section := us_code_section(_normalized_citation_path_segments(path)))
+        )
+
     for row in rows:
         row_document_key = row.row.source_path or row.row.citation_path
         if row_document_key == target_document_key or not _is_amendment_row(row):
+            continue
+        if _amendment_names_other_us_code_sections(
+            row, target_citation_path, release_sections=release_sections
+        ):
             continue
         structured_match = _amendment_targets_provision(
             row.metadata, target_citation_path
