@@ -121,7 +121,8 @@ release objects' signatures, and from them:
      and no target lies in a range of sections named there;
    - no row that B adds stands at a section that one of these texts names, when
      the words of that section differ: 20 U.S.C. 1087e(q)(4)(A) takes its income
-     from section 62 of title 26.
+     from section 62 of title 26. The text of a signed act does not count here: it
+     quotes all of subsection (q), and a module cites it for one paragraph.
 
    Everything else that the resolver gives for the unit, with every document
    of A, must be equal. An added document without a target of its own, as a
@@ -927,7 +928,8 @@ def _is_act(row: Mapping[str, Any]) -> bool:
     """Whether a row is an act or has a field for an amendment that it makes.
 
     An act is a statute without the number of a title ("us/statute/public-law/...",
-    ".../bills/..."). Such fields are "amends", "target_act", "repeals" and
+    ".../bills/..."); the rows below ".../recovery" are copies of the Code. Such
+    fields are "amends", "target_act", "repeals" and
     "changes_other_sections". A section of the Code with a "later_amendment_note"
     is no act.
     """
@@ -945,7 +947,7 @@ def _is_act(row: Mapping[str, Any]) -> bool:
 
     metadata = row.get("metadata") or {}
     return bool(
-        re.match(r"us/statute/(?!\d)", str(row.get("citation_path")), re.I)
+        re.match(r"us/statute/(?!\d|recovery/)", str(row.get("citation_path")), re.I)
         or "amendment" in str(metadata.get("document_type")).casefold()
         or any(
             _CHANGES_A_LAW.fullmatch(field)
@@ -981,17 +983,21 @@ class _ReadNames:
     """The documents and parts that hold a text outside the Code."""
     numbers: frozenset[str]
     """The numbers of ``read`` and ``named``."""
-    named_numbers: frozenset[str]
     ranges: tuple[tuple[int, int | None], ...]
     """The ranges of sections that the texts name."""
+    named_numbers: frozenset[str]
+    named_ranges: tuple[tuple[int, int | None], ...]
+    """Those of the texts without the signed acts. An act quotes all that it adds
+    to a section, also the sections that other parts of it name."""
 
     def names(self, number: str) -> bool:
-        """Whether the texts name a section, also in a range that has an end."""
+        """Whether a text that is no signed act names a section, also in a range
+        that has an end."""
 
         plain = re.match(r"\d+(?!\.)", number)
         return number in self.named_numbers or any(
             plain and last is not None and first <= int(plain[0]) <= last
-            for first, last in self.ranges
+            for first, last in self.named_ranges
         )
 
 
@@ -1010,7 +1016,8 @@ def _new_rows_name(
     holds it. None of an act (``_is_act``) may have one of ``names.named`` or a
     range that holds one of the sections. A row that A held too counts when a
     field has a name that the same field did not have with the same words. A
-    section that the texts name counts also when B changes its words.
+    section that the texts name counts also when B changes its words, if a text
+    names it that is no signed act.
     """
 
     first_numbers = {int(re.match(r"\d+", n).group()) for n in names.numbers}
@@ -1107,7 +1114,10 @@ def _names_of_what_is_read(
     numbers: set[str] = set()
     rules: set[str] = set()
     named: set[str] = set()
+    documents = set(documents)
     paths: set[str] = set(documents)
+    named_numbers: set[str] = set()
+    named_ranges: list[tuple[int, int | None]] = []
     above: set[str] = set()
     ranges: list[tuple[int, int | None]] = []
     for path in {requested, *references}:
@@ -1126,6 +1136,9 @@ def _names_of_what_is_read(
             continue
         named |= found
         ranges += between
+        if path not in documents:
+            named_numbers |= found
+            named_ranges += between
 
     def pattern(numbers: Iterable[str], paths: Iterable[str] = ()) -> re.Pattern[str]:
         parts = [rf"(?<!\d){number}(?![0-9A-Za-z])" for number in numbers]
@@ -1138,8 +1151,9 @@ def _names_of_what_is_read(
         named=pattern(map(re.escape, named)) if named else None,
         above=frozenset(above),
         numbers=frozenset(numbers | named),
-        named_numbers=frozenset(named),
         ranges=tuple(ranges),
+        named_numbers=frozenset(named_numbers - numbers),
+        named_ranges=tuple(named_ranges),
     )
 
 

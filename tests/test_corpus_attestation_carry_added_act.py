@@ -104,7 +104,7 @@ def _verdict(
     """The unit is signed in ``old``; the new release adds ``added``."""
 
     _code(root, hidden=options.pop("hidden", None), **options.pop("texts", {}))
-    _write(root, SIGNED_ACT, _first_act())
+    _write(root, SIGNED_ACT, options.pop("first", None) or _first_act())
     if added is not None:
         _write(root, ADDED, added)
     attestation = _real_attestation(root, list(old), UNIT)
@@ -367,6 +367,45 @@ def test_how_a_text_names_a_section_with_other_words(tmp_path, words, path, coun
     texts = {UNIT: f"(3) Income {words}."}
     verdict = _verdict(tmp_path, _second_act(), old=old, new=new, texts=texts)
     assert (verdict.status is CarryStatus.CARRIED) is not counts, verdict
+
+
+@pytest.mark.parametrize(
+    "cited, words, carries",
+    [
+        ((UNIT, ACT_1), {}, True),
+        ((UNIT, ACT_1), {UNIT: "(3) Income as in section 62 of title 26."}, False),
+        ((UNIT, SECTION + "/q"), {SECTION + "/q": "As in section 62."}, False),
+    ],
+    ids=["the-act-only", "the-unit-too", "another-cited-text"],
+)
+def test_a_signed_act_names_more_than_the_module_reads(tmp_path, cited, words, carries):
+    """An act quotes the whole subsection that it adds, a module one paragraph."""
+
+    act = _first_act()
+    act[ACT_1]["body"] += " (4) Income has the meaning in section 62 of title 26."
+    held, more = ("us", "statute", "2026-01-06-held"), MORE
+    _write(tmp_path, held, {NAMED: {"body": "(a) Income."}})
+    _write(tmp_path, more, {NAMED: {"body": "(a) Other income."}})
+    old, new = (LOANS, SIGNED_ACT, held), (LOANS, SIGNED_ACT, ADDED, more)
+    verdict = _verdict(
+        tmp_path, _second_act(), old=old, new=new, cited=cited, first=act, texts=words
+    )
+    assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
+
+
+@pytest.mark.parametrize(
+    "path, carries",
+    [
+        ("us/statute/recovery/release-scope-of-2026/block-1", True),
+        ("us/statute/public-law/119-22-section-1", False),
+    ],
+)
+def test_a_copy_of_the_code_under_another_path_is_no_act(tmp_path, path, carries):
+    _write(tmp_path, MORE, {path: {"body": "Loans under section 1060 of title 20."}})
+    new = (LOANS, SIGNED_ACT, ADDED, MORE)
+    texts = {UNIT: "(3) Loans as in section 1060 of this title."}
+    verdict = _verdict(tmp_path, _second_act(), new=new, texts=texts)
+    assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
 
 
 def test_a_new_paragraph_of_a_named_section_counts_with_new_words_only(tmp_path):
