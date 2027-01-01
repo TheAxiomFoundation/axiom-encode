@@ -2381,8 +2381,9 @@ _STAMP_LABEL_IN_FRONT = re.compile(
 # "on and after", "on or after", "(on|equal to) or later than", "for months
 # beginning". On folded text, with compatibility forms ("E\ufb00ective") folded.
 _START_PHRASE = re.compile(
-    # Not glued to a word in front: "in\u00adeffective", "non-effective".
-    r"(?<![\w\u00ad\u2010-\u2015-])(?:effective|eff\.|operative|(?P<verb>takes?\s+effect"
+    # Not glued to a word in front by a hyphen: "in\u00adeffective", "non-effective".
+    # A dash (U+2012 to U+2015) in front is a head: "Rates\u2014Effective".
+    r"(?<![\w\u00ad\u2010\u2011-])(?:effective|eff\.|operative|(?P<verb>takes?\s+effect"
     r"|took\s+effect|(?:goes|go|went|came|comes?)\s+into\s+(?:effect|force))|in\s+effect"
     r"|into\s+effect|in\s+force|into\s+force|into\s+operation|beginning|starting"
     r"|commencing|as\s+of|on\s+(?:and|or)\s+after|(?:on|equal\s+to)\s+or\s+later\s+than)"
@@ -2425,6 +2426,7 @@ _LABELLED_START_IN_FRONT = re.compile(
     r"(?:\s+for\s+[^.;:\n]{1,60}?)?\s+(?:is|was|will\s+be|of)\s+(?:the\s+)?\Z"
     r"|\bpaid(?:\s+by\s+(?:the\s+)?\w+(?:\s+\w+)?)?\s+since\s+\Z"
     r"|\beffective\s+since\s+\Z"
+    r"|\bimplementation\s+date\s*:\s*\Z"
     r"|\bprogram\s+(?:began|begins|started|starts)\s+(?:on\s+)?\Z",
     re.IGNORECASE,
 )
@@ -2470,6 +2472,23 @@ _NOT_A_NOUN = re.compile(
 )
 _NOUN_PHRASE_START = re.compile(
     r"\A(?:effective|beginning|starting|commencing)\Z", re.IGNORECASE
+)
+# A value noun phrase that opens its clause, then a start word and the day, inside a
+# clause: "Standard Deduction amounts as of 10/1/2026 are ...", "Income limits
+# effective October 1, 2026 are shown below". The phrase has at most three words,
+# no verb, and ends in a noun of an amount; behind the day the clause ends or a form
+# of "be" or "apply" follows.
+_VALUE_NOUN_LAST = re.compile(
+    r"\b(?i:amounts?|standards?|rates?|limits?|allotments?|deductions?|incomes?"
+    r"|allowances?|levels?|thresholds?)\s+\Z"
+)
+_VALUE_START = re.compile(
+    r"\A(?:effective|as\s+of|beginning|starting|commencing)\Z", re.IGNORECASE
+)
+_VALUE_BEHIND_DAY = re.compile(
+    r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z)"
+    r"|,?\s*(?:is|are|will\s+be|becomes?|appl(?:y|ies))\b)",
+    re.IGNORECASE,
 )
 _DAY_ENDS_CLAUSE = re.compile(r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z))")
 _APPLIES_TO_IN_FRONT = re.compile(
@@ -2554,6 +2573,7 @@ _LABEL_HEADS_A_CELL = re.compile(
 _PERIOD_HEAD = re.compile(
     r"(?:\A|\n|[.;:]\s|\bFY\s?\d{2,4}\s*\(|\b(?i:for|during|from|of|in)\s+(?:the\s+)?)\s*\Z"
 )
+_PAGE_N_OF_N = re.compile(r"\A\s*Page\s+\d+\s+of\s+\d+\s+")
 _TITLE_LINE_IN_CAPITALS = re.compile(r"(?:\A|\n)[^a-z\n]*[A-Z]{3}[^a-z\n]*\Z")
 
 
@@ -2564,6 +2584,9 @@ def _opens_stated_period(text: str, place: int, before: str, cut: bool) -> bool:
     if day is None or not _PERIOD_GOES_ON.match(text, day.end()):
         return False
     line = text[text.rfind("\n", 0, place) + 1 : place]
+    # A title behind the page number on the same line: "Page 3 of 7 SNAP INCOME
+    # ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH ...".
+    line = _PAGE_N_OF_N.sub("", line, count=1)
     return bool(
         _PERIOD_HEAD.search(("x" if cut else "") + before)
         or _TITLE_LINE_IN_CAPITALS.search("\n" + line)
@@ -2582,13 +2605,19 @@ def _effective_date_behind(text: str, place: int, before: str) -> bool:
 
 
 def _start_word_heads_the_day(
-    clause: str, *, heading: bool = False, ends_clause: bool = False
+    clause: str,
+    *,
+    heading: bool = False,
+    ends_clause: bool = False,
+    value_behind: bool = False,
 ) -> bool:
     """Whether a start word directly in front of the day heads its clause (form 1).
 
     ``heading``: a colon follows the day, so the clause is the heading of what
     follows ("Payment levels effective January 1, 2018: ..."). ``ends_clause``: the
     day ends its clause, for the noun-phrase and applies-to shapes.
+    ``value_behind``: the clause ends or a form of "be" or "apply" follows the
+    day, for the value-noun shape.
     """
 
     phrases = list(_START_PHRASE.finditer(clause))
@@ -2611,6 +2640,13 @@ def _start_word_heads_the_day(
             ends_clause
             and _NOUN_PHRASE_START.match(last[0])
             and _NOUN_PHRASE_HEAD.match(lead)
+            and not _NOT_A_NOUN.search(lead)
+        )
+        or (
+            value_behind
+            and _VALUE_START.match(last[0])
+            and _NOUN_PHRASE_HEAD.match(lead)
+            and _VALUE_NOUN_LAST.search(lead)
             and not _NOT_A_NOUN.search(lead)
         )
         or (
@@ -2677,7 +2713,12 @@ def _in_start_form(text: str, place: int) -> bool:
     """
 
     start = max(0, place - _LABEL_WINDOW)
-    before = unicodedata.normalize("NFKC", _one_space(text[start:place]))
+    # U+019F stands for "ti" in stored text ("E\ufb00ec\u019fve"); NFKC does not fold
+    # it. The fold is only in this window, where it can only refuse less of what
+    # main already prints.
+    before = unicodedata.normalize("NFKC", _one_space(text[start:place])).replace(
+        "\u019f", "ti"
+    )
     if start:
         # The window can cut a word in two. What is left of it says nothing.
         before = re.sub(r"\A\w+", "", before)
@@ -2714,8 +2755,14 @@ def _in_start_form(text: str, place: int) -> bool:
     if front is None or front.lastgroup not in {"end", "after"}:
         heading = day is not None and text[day.end() : day.end() + 1] == ":"
         ends_clause = day is not None and bool(_DAY_ENDS_CLAUSE.match(text, day.end()))
+        value_behind = day is not None and bool(
+            _VALUE_BEHIND_DAY.match(text, day.end())
+        )
         if _start_word_heads_the_day(
-            _clause_in_front(before), heading=heading, ends_clause=ends_clause
+            _clause_in_front(before),
+            heading=heading,
+            ends_clause=ends_clause,
+            value_behind=value_behind,
         ):
             return True
     after = _START_AFTER.search(before)

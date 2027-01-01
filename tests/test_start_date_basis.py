@@ -895,7 +895,10 @@ def test_a_joined_word_or_a_long_gap_gives_no_kind():
         long_gap,
     ):
         assert _kind("2024-10-01", unit, text) == ("printed", "unclear")
-        assert _basis(date(2024, 10, 1), evidence(), text) is None
+        # In a manual a dash (U+2012 to U+2015) heads the start word, as on main; a
+        # hyphen or a soft hyphen glues it to the word in front.
+        glued = "\u2013" not in text
+        assert (_basis(date(2024, 10, 1), evidence(), text) is None) == glued
 
 
 @pytest.mark.parametrize(

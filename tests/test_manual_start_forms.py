@@ -120,6 +120,16 @@ KNOWN_BAD = [
     ("John Smith starting July 1, 2024 works", "2024-07-01"),
     ("The example covers a household beginning July 1, 2024", "2024-07-01"),
     ("The case file covers income starting March 1, 2023", "2023-03-01"),
+    # Round 5 partners: a hyphen glues the start word to a word; the colon label
+    # dates only its own cell; a title behind a page line in lower case; a verb
+    # behind the day of a value noun phrase.
+    ("non-effective October 1, 2026", "2026-10-01"),
+    ("Implementation Date: 03/01/2026 Approval Date: 02/15/2026", "2026-02-15"),
+    (
+        "Page 3 of 7 Meals served October 1, 2026, through September 30, 2027.",
+        "2026-10-01",
+    ),
+    ("Income limits effective October 1, 2026 doubled the caseload.", "2026-10-01"),
 ]
 
 # True starts that no form reads: known limits of the positive forms (#2941).
@@ -245,6 +255,20 @@ KNOWN_GOOD = [
         "New deductions effective with certifications on October 1, 2026.",
         "2026-10-01",
     ),
+    # Round 5: a dash heads the start word; a colon label; the stored North
+    # Carolina FNS 360 line ("ti" as U+019F); a title behind a page line; a value
+    # noun phrase with the start word inside its clause.
+    ("Child Care Provider Payment Rates\u2014Effective October 1, 2026", "2026-10-01"),
+    ("Implementation Date: March 1, 2026", "2026-03-01"),
+    ("E\ufb00ec\u019fve October 1, 2025", "2025-10-01"),
+    (
+        "Page 3 of 7 SNAP INCOME ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH "
+        "SEPTEMBER 30, 2027.\n\nHousehold size",
+        "2026-10-01",
+    ),
+    ("Standard Deduction amounts as of 10/1/2026 are $209.", "2026-10-01"),
+    ("Income limits effective October 1, 2026 are shown below.", "2026-10-01"),
+    ("The maximum allotments effective October 1, 2026 are:", "2026-10-01"),
     # A start word that heads its clause.
     ("Rates are effective August 1, 2026.", "2026-08-01"),
     ("Payment levels effective January 1, 2018: the table", "2018-01-01"),

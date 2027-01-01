@@ -1331,7 +1331,16 @@ Known limits of the rule:
   applies to or covers ("The COLA applies to allotments effective ...", "It covers
   services on or after ..."). Both count only where the day ends the clause: the
   line ends, or a colon or a full stop follows the day ("Her coverage effective
-  10/6/16 ended" is none).
+  10/6/16 ended" is none). Inside a clause, a start word (`effective`, `as of`,
+  `beginning`, `starting`, `commencing`) counts behind a value noun phrase of at
+  most three words with no verb that ends in an amount, standard, rate, limit,
+  allotment, deduction, income, allowance, level or threshold, where the clause
+  ends or a form of `be` or `apply` follows the day ("Standard Deduction amounts as
+  of 10/1/2026 are ..."). A dash (U+2012 to U+2015) in front of the start word
+  heads it ("Rates—Effective"); a hyphen or a soft hyphen glues it
+  ("non-effective"). "Implementation Date: <day>" is a labelled start. A title in
+  capitals behind "Page n of n" on its line states a period as form 4. The form
+  window folds U+019F to "ti" ("EﬀecƟve", North Carolina FNS 360).
   The form test folds its window with NFKC, but only to refuse more: the places
   and every other test read the stored text as on main, so the forms never give a
   start that main refuses. A sentence that opens with the day of an event is no
