@@ -84,8 +84,8 @@ release objects' signatures, and from them:
    title, no reference itself and below none, each of these rows is proven as a
    cited row is (``_successor_above``), and the lineage rows of the two files
    must be twins. It makes no difference whether the text below the title moved
-   or stays. Two such files may go to one. A file with any other row near a
-   reference gets no such proof.
+   or stays. Two such files with the same titles may go to one. A file with any
+   other row near a reference gets no such proof.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
