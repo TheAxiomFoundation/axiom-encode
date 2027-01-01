@@ -525,3 +525,46 @@ def test_a_title_opens_with_what_it_counts():
     assert _listed(f"A. Ineligible Members {item}") == ["1"]
     assert _listed(f"A. Membership Rules {item}") == ["1"]
     assert _listed(f"A. Persons who are out sign it. {item}") == ["1"]
+
+
+def test_a_missing_page_ends_the_outline():
+    base = UNIT.rsplit("/page-", 1)[0]
+    pages = {
+        3: "A. Homes With Pets 1. The home asks for it.",
+        5: "2. The home signs the form.",
+    }
+
+    def listed():
+        with document_pages_scope(lambda _path: pages):
+            return [
+                n
+                for rule, n in _found(pages[5], f"{base}/page-5")
+                if rule == "rhode-island-rule/list-label"
+            ]
+
+    assert listed() == []
+    pages[4] = "The office reads it."
+    assert listed() == ["2"]
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("one (1) month", "three (3) months"),
+        ("two (2) years", "ten (10) years"),
+        ("twelve (12) months", "twenty-four (24) months"),
+        (
+            "three hundred twenty-seven dollars ($327.00)",
+            "four hundred and forty-nine dollars ($449.00)",
+        ),
+        ("one thousand dollars ($1,000)", "two million dollars ($2,000,000)"),
+        ("thirteen (13) weeks", "ninety (90) weeks"),
+        ("five months", "eleven months"),
+    ],
+)
+def test_one_sentence_with_amounts_in_words_shows_that_the_numbers_are_keys(one, other):
+    source = "A. Time Out 1. The person is out for {}. 2. The person is out for {}."
+    assert _listed(source.format(one, other)) == []
+    assert _listed(source.format(one, f"{other} of pay")) == ["1", "2"]
+    source = "A. Time Out 1. {} are lost for good. 2. {} are lost for good."
+    assert _listed(source.format(one.capitalize(), other.capitalize())) == []

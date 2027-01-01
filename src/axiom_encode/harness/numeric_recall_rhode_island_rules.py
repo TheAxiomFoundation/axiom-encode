@@ -20,7 +20,7 @@ a part of the RICR (``218-ricr/20/00/1``). Each rule is one closed printed form:
     or opens with what a schedule counts (``Persons in the Home``), items that count
     (``1. First violation``, ``1. Person ... 2. Persons``), that open with a penalty
     (``1. Ineligible for twelve (12) months.``) or that repeat one sentence with other
-    amounts.
+    amounts, in digits or in words (``one (1) month``, ``three (3) months``).
 ``rhode-island-rule/section-heading``
     ``1.12 Quality Control Sanctions A.``: the number of the part, as the citation path
     names it, the number of the section, a title, and the first label of the section.
@@ -125,6 +125,14 @@ _CODE_CITATION = re.compile(
     rf"|R\.I\.\sGen\.\sLaws\sChapter\s[1-9][0-9]?-[1-9][0-9]?){_END}"
 )
 _NUMBER = re.compile(r"[0-9]+")
+# This code writes a value as words and digits: ``three hundred (300)``.
+_NUMBER_WORDS = re.compile(
+    r"\b(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million)"
+    r"(?:[\s-]+(?:and\s+)?|\b))+",
+    re.IGNORECASE,
+)
 _PAGE_END = "\f"
 
 
@@ -206,6 +214,12 @@ def _pages_around(corpus_citation_path: str) -> tuple[str, str]:
     return before, f"{_PAGE_END}{after}"
 
 
+def _without_amounts(sentence: str) -> str:
+    """The sentence without its number words, and with each word in the singular."""
+
+    return re.sub(r"(?<=\w\w)s\b", "", _NUMBER_WORDS.sub("0 ", sentence))
+
+
 def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
     """Whether the numbers can count the items or be the keys of a schedule."""
 
@@ -221,7 +235,9 @@ def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
         for label in run
     ]
     # `Under Pub. Law 101-201`: the text up to `Pub.` is no sentence.
-    sentences = [i.template for i in items if not i.template.endswith("Pub.")]
+    sentences = [
+        _without_amounts(i.template) for i in items if not i.template.endswith("Pub.")
+    ]
     numbered = [bool(_NUMBER_OPENS_ITEM.match(text, item.label[1])) for item in items]
     return (
         numbered[0]
