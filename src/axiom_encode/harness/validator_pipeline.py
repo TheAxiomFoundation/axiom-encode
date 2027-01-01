@@ -166,6 +166,7 @@ from axiom_encode.generalist_review_record import (
     empty_deferred_companion_test,
     review_evidence_digests,
 )
+from axiom_encode.harness.amendment_reach import amend_other_provisions_only
 from axiom_encode.harness.amendment_start_evidence import (
     amendment_starts,
     release_page_text,
@@ -41142,7 +41143,8 @@ class ValidatorPipeline:
         the start-basis rule (#2212) with the unit's corpus row metadata read
         from the bound release (``None`` when it cannot be read, which bars
         the snapshot). ``validate`` of an existing module keeps the earlier
-        rule.
+        rule. A bound text without its document can amend this unit: nothing
+        says what it amends.
         """
 
         amendment_context = bool(
@@ -41158,6 +41160,16 @@ class ValidatorPipeline:
                     replaced_module=self.replaced_module,
                 ),
                 predecessor_rulespec=self.repair_predecessor_rulespec,
+                amendments_elsewhere=(
+                    self.replaced_module is not None
+                    and set(self.amendment_source_texts)
+                    <= {item.citation_path for item in self.amendment_documents}
+                    and amend_other_provisions_only(
+                        self.amendment_documents,
+                        corpus_citation_path,
+                        self.local_corpus_release,
+                    )
+                ),
                 amendment_starts=(
                     amendment_starts(
                         self.amendment_documents,

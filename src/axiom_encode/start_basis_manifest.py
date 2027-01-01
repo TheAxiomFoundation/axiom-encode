@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from typing import Any, Final
 
@@ -215,6 +216,7 @@ def promotion_start_basis(
     source_attestation: Mapping[str, Any],
     local_corpus_release: object,
     amendment_context: bool = False,
+    amendments_elsewhere: bool = False,
     replaced_module: ReplacedModule | None = None,
 ) -> list[dict[str, str]] | None:
     """The ``start_basis`` entries of a promoted module, or ``None``.
@@ -228,7 +230,10 @@ def promotion_start_basis(
     with amendment context also raises for the starts of
     :func:`~axiom_encode.harness.start_date_evidence.unsupported_replacement_starts`:
     no label would show them. Whether a bound document supports any other start
-    of such a unit is the validator's check, not this function's.
+    of such a unit is the validator's check, not this function's. When all bound
+    documents amend other provisions (``amendments_elsewhere``), a start can be
+    ``carried``, so the entries are given; it raises if they cannot name every
+    start.
     """
 
     if amendment_context and replaced_module is None:
@@ -238,12 +243,15 @@ def promotion_start_basis(
         is not None
     ):
         return None
-    evidence: StartDateEvidence = candidate_start_date_evidence(
-        corpus_citation_path,
-        {"source_attestation": dict(source_attestation)},
-        local_corpus_release,
-        amendment_context=amendment_context,
-        replaced_module=replaced_module,
+    evidence: StartDateEvidence = replace(
+        candidate_start_date_evidence(
+            corpus_citation_path,
+            {"source_attestation": dict(source_attestation)},
+            local_corpus_release,
+            amendment_context=amendment_context,
+            replaced_module=replaced_module,
+        ),
+        amendments_elsewhere=amendments_elsewhere,
     )
     payload = yaml.safe_load(rulespec_content)
     if not isinstance(payload, Mapping):
@@ -257,5 +265,6 @@ def promotion_start_basis(
                 f"start `{record.effective_from}` of `{record.rule}` "
                 f"({record.field}) has no start basis"
             )
-        return None
+        if not any(record.basis == START_BASIS_CARRIED for record in records):
+            return None
     return start_basis_manifest_entries(records)
