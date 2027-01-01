@@ -4,6 +4,8 @@ A pair of cases can't switch an output of another module, and no case of this fi
 at a printed number that another module applies. For these two the entry names the output of
 the other module. A line that ends in "if:" holds no fact either: the items of the list below
 it do. For this one the entry names the file's own rule for each item and the file's result.
+And where an agency works out an amount once a year and prints it, the file reads the printed
+amount. For such a sentence the entry names the page, its amounts and their first and last day.
 
 The entry stands for one exact place in one exact text. The check compares only that it asks
 about this very place, that no pair of this file fits the condition there, and
@@ -12,7 +14,9 @@ about this very place, that no pair of this file fits the condition there, and
   names it;
 * or that one rule joins the rules of the items and holds no more, that nothing but a yes or
   no stands beside this list, and that cases show the result with none of the items met, with
-  each one alone and with all.
+  each one alone and with all;
+* or that one rule hands each printed amount on, that the cases state every one of them inside
+  its days, and that no rule that quotes the sentence works anything out.
 
 What the file does beyond that is for the reviewer of each version of the file. A note in the
 check's output names each entry that was used.
@@ -22,6 +26,8 @@ import calendar
 import hashlib
 import json
 import re
+from datetime import date
+from decimal import Decimal
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 
@@ -41,9 +47,9 @@ CHECK_ANSWERED_ELSEWHERE = declare_check(
     title="A reviewed entry says that this place has its answer elsewhere",
     requires="The entry's questions have written answers for this version of the file.",
     why=(
-        "The check asks here for a pair of cases, or for a case at a printed number, that"
-        " this file can't have. A reviewed entry names where the answer stands, and its"
-        " questions are for a reviewer of this file."
+        "The check asks here for a pair of cases, for a case at a printed number or for a"
+        " calculation that this file can't have. A reviewed entry names where the answer"
+        " stands, and its questions are for a reviewer of this file."
     ),
     fix=(
         "Answer each question under the entry's `reviewer_must_verify` and note the SHA-256"
@@ -58,6 +64,7 @@ CHECK_ANSWERED_ELSEWHERE = declare_check(
 
 _KEYS = {"citation_path", "output", "demand"}
 _LIST = {"items", "join", "result", "effect", "demand"}
+_PRINTED = {"citation_path", "outputs", "from", "to", "demand"}
 _HOLDS = {"holds": True, "not_holds": False}
 # The engine also takes the short names, and all four beside the name of a rule.
 _DAYS_OF_A_VERSION = {"effective_from", "effective_to", "from", "to"}
@@ -68,6 +75,11 @@ _CASES = {
 # "Paragraph (1) shall not apply if:" has one condition: these words are its result.
 _RESULT = re.compile(r"(?:shall|does)\s+not\s+apply", re.IGNORECASE)
 _BARE = re.compile(r"(?:if|unless|when)\s*[:\u2014]", re.IGNORECASE)
+# "For households greater than eight persons" and "rounded upward if necessary".
+_PERSONS = re.compile(
+    r"[\s-]+(?:persons?|people|(?:household\s+)?members?)\b", re.IGNORECASE
+)
+_NECESSARY = re.compile(r"\s+necessary\b", re.IGNORECASE)
 _WRITTEN = (
     "Answer these questions in writing for every new version of the file or of its cases."
     " The answers carry the SHA-256 of the file, its cases{other} and this entry."
@@ -116,6 +128,26 @@ _QUESTIONS = {
         " the same quantity? If nobody has written and read that file yet, the entry is wrong."
         " It needn't be on main.",
     ),
+    "printed": (
+        _WRITTEN,
+        "Open {citation_path} and quote its words for each amount: {address}. Does the page"
+        " print these very amounts, finished, for which households and places, and for the"
+        " whole time from {from} to {to}? If another page says for which time, name it.",
+        "Work the sentence out yourself for one amount of each output, as far as the law and"
+        " the agency's pages give what it needs. Where does the printed amount differ, and do"
+        " these pages say why?",
+        "Which rules read the printed amount, also through a rule that hands it on? Work out"
+        " each result for every size that the page prints, for the next one above it and for"
+        " each place. Does the file use the amount for these households and places only, and"
+        " what does it give for all others?",
+        "What does the file give on the day before {from}, on {from}, on {to} and on the day"
+        " after? Is each one right?",
+        "Does any rule of the file work this amount out itself, or compare a fact with a"
+        " number of the sentence? Look also at rules that don't quote it. Then the entry"
+        " doesn't fit the file.",
+        "Write out every other condition, person and time in the sentence. Which rule holds"
+        " each, and which two cases show it?" + _LEFT_OUT,
+    ),
     "opening": (
         _WRITTEN,
         "Count the items on the page first. Then quote the words of each beside the formula of"
@@ -144,6 +176,34 @@ def address(row):
     return f"{_module(by['citation_path'])}#{by['output']}"
 
 
+def _amounts(output):
+    """Each printed amount of an output, with the size that it stands for, or ``None``."""
+    amounts = output["amounts"]
+    if isinstance(amounts, dict):
+        return list(amounts.items())
+    return [(None, amount) for amount in amounts]
+
+
+def _printed_words(output):
+    """Each amount of an output as the page prints it, also the one for each one more."""
+    more = [output["more"]] if "more" in output else []
+    return [*(amount for _size, amount in _amounts(output)), *more]
+
+
+def _printed_there(row):
+    """Every output of the other module with its printed amounts, in one line."""
+    by, lines = row["answered_by"], []
+    for name, output in by["outputs"].items():
+        amounts = [
+            amount if size is None else f"{amount} for {output['by']} {size}"
+            for size, amount in _amounts(output)
+        ]
+        if "more" in output:
+            amounts.append(f"{output['more']} for each one more")
+        lines.append(f"{_module(by['citation_path'])}#{name} ({', '.join(amounts)})")
+    return "; ".join(lines)
+
+
 def _items(by):
     return ", ".join(f"{mark} {rule}" for mark, rule in by["items"].items())
 
@@ -156,6 +216,10 @@ def questions(row):
         words |= {"cases": _CASES[by["join"]], "other": "", "this": "the list met"}
         words |= {"met": "holds" if by["effect"] == "raises" else "doesn't hold"}
         words["these"] = f"the list, on one of its items, or on {by['result']},"
+    elif by["demand"] == "printed":
+        words = {"address": _printed_there(row), "citation_path": by["citation_path"]}
+        words |= {"from": by["from"], "to": by["to"]}
+        words |= {"other": ", the other file", "these": "the amount"}
     else:
         words = {"address": address(row), "citation_path": by["citation_path"]}
         words |= {"other": ", the other file", "this": "the output"}
@@ -189,6 +253,71 @@ def _module_at(path, field):
         return _module(path)
     except ValueError as error:
         raise ValueError(f"`{field}`") from error
+
+
+def _is_day(value):
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except (TypeError, ValueError):
+        return False
+
+
+def _stands_in(amount, words):
+    """Whether this dollar amount stands in these words, whole and as it is printed."""
+    return (
+        re.search(rf"(?<![\w$.,]){re.escape(amount)}(?![\w]|[.,]\d)", words) is not None
+    )
+
+
+def _valid_printed(by, own):
+    """Each output has its own amounts in dollars, in words of its own from the page."""
+    from .reviewed_readings import _ABOVE_ZERO
+
+    if by.keys() != _PRINTED:
+        raise ValueError(
+            "`answered_by` for a printed amount holds exactly"
+            f" {', '.join(sorted(_PRINTED))}, not {', '.join(sorted(map(str, by)))}"
+        )
+    path, outputs = by["citation_path"], by["outputs"]
+    _right(isinstance(path, str) and path.strip(" /"), "citation_path")
+    other = f"{_module_at(path, 'answered_by.citation_path')}#"
+    _right(other.casefold() != own.casefold(), "citation_path")
+    for day in ("from", "to"):
+        _right(_is_day(by[day]), day)
+    _right(by["from"] <= by["to"], "to")
+    _right(isinstance(outputs, dict) and outputs, "outputs")
+    for name, output in outputs.items():
+        field = f"outputs {name}"
+        _right(_is_address(f"{other}{name}") and isinstance(output, dict), field)
+        sizes = {"by", "more"} & output.keys()
+        _right(output.keys() == {"words", "amounts"} | sizes, field)
+        words, amounts = output["words"], output["amounts"]
+        _right(isinstance(words, str) and words.strip(), f"{field} words")
+        if "by" in output:
+            _right(
+                isinstance(output["by"], str)
+                and re.fullmatch(r"[a-z_][a-z0-9_]*", output["by"]) is not None,
+                f"{field} by",
+            )
+            _right(
+                isinstance(amounts, dict)
+                and amounts
+                and all(re.fullmatch(r"[1-9][0-9]*", size) for size in amounts),
+                f"{field} amounts",
+            )
+        else:
+            _right(
+                "more" not in output and isinstance(amounts, list) and amounts,
+                f"{field} amounts",
+            )
+        for amount in _printed_words(output):
+            _right(
+                isinstance(amount, str)
+                and re.fullmatch(_ABOVE_ZERO, amount) is not None
+                and _stands_in(amount, words),
+                f"{field} amounts",
+            )
+    return True
 
 
 def valid(row):
@@ -228,6 +357,8 @@ def valid(row):
             "result",
         )
         return True
+    if demand == "printed":
+        return _valid_printed(by, own)
     if by.keys() != _KEYS:
         raise ValueError(
             f"`answered_by` holds exactly {', '.join(sorted(_KEYS))}, not"
@@ -539,9 +670,13 @@ def _worked_out(row, payload, cases):
 
 def _imports(row, payload):
     """Whether a rule reads the entry's output, and every proof for it says the same."""
+    return _imported(address(row), row["answered_by"]["output"], payload)
+
+
+def _imported(target, name, payload):
+    """Whether a rule reads this output, and every proof for it says the same."""
     from .proof_validator import rule_proof_atoms
 
-    target, name = address(row), row["answered_by"]["output"]
     rules, imports = payload["rules"], payload.get("imports") or ()
     named = [part["name"] for part in (*rules, *(payload.get("inputs") or ()))]
     # Each proof that names this address or this output, also one that isn't read.
@@ -573,6 +708,157 @@ def _imports(row, payload):
     )
 
 
+def _works_out(rule):
+    """Whether a formula of a rule holds arithmetic or calls a function."""
+    return any(
+        kind in ("PLUS", "MINUS", "STAR", "SLASH")
+        or (kind == "IDENT" and after == "LPAREN")
+        for tokens in _tokens(rule)
+        for (kind, _word), (after, _next) in zip(tokens, tokens[1:])
+    )
+
+
+def _quotes_it(rule, row, text):
+    """Whether a proof of the rule quotes words of the entry's sentence."""
+    from . import reviewed_readings as readings
+
+    start, end = readings.span(row)
+    return any(
+        readings.related(cite, row["citation_path"])
+        and any(a < end and start < b for a, b in evidence.occurrences(text, quote))
+        for _path, cite, quote in evidence.quotes(rule)
+    )
+
+
+def _hands_on(name, output, rules, page):
+    """The one rule that reads a printed output: its formula is the output or one cell.
+
+    Its proof quotes the page with every amount that the entry names. It's an error if no
+    rule or a second one reads the output, or if this one does more.
+    """
+    (rule,) = (rule for rule in rules if name in _names(rule))
+    cell = rf"{name} ?\[ ?{output.get('by')} ?\]" if "by" in output else name
+    formulas = [_on_one_line(str(v.get("formula"))) for v in rule["versions"]]
+    quotes = [
+        quote
+        for _path, cite, quote in evidence.quotes(rule)
+        if cite.strip("/").casefold() == page.strip("/").casefold()
+    ]
+    if (
+        rule.get("kind") != "derived"
+        or rule.keys() - _FIELDS - {"unit"}
+        or not _is_dated(rule)
+        or not all(re.fullmatch(f"{name}|{cell}", formula) for formula in formulas)
+        or not all(
+            any(_stands_in(amount, quote) for quote in quotes)
+            for amount in _printed_words(output)
+        )
+    ):
+        raise ValueError("a rule that doesn't hand the printed amount on")
+    return rule["name"], all(formula != name for formula in formulas)
+
+
+def _dollars(printed):
+    return Decimal(printed.replace("$", "").replace(",", ""))
+
+
+def _size(case, name):
+    """The one whole number that a case gives for this fact, wherever it names it."""
+    from . import source_completeness as sc
+
+    given = [v for k, v in case["input"].items() if name in sc._input_key_names(k)]
+    if not given or any(type(v) is not int or v != given[0] for v in given):
+        raise ValueError("no one size")
+    return given[0]
+
+
+def _states(name, is_cell, output, rules, cases, module):
+    """Whether the cases state every printed amount of an output, each at its size.
+
+    A case leaves the rule out only if it's one cell of a table that prints no such size.
+    """
+    from . import source_completeness as sc
+
+    amounts, seen = _amounts(output), set()
+    sizes = {int(size): _dollars(a) for size, a in amounts if size is not None}
+    for case in cases:
+        # A row alone in its table is read as the check for pairs reads it.
+        case = sc._sole_row_witness_case(case, rules[name], rules) or case
+        stated = case["output"].get(f"{module}#{name}")
+        size = _size(case, output["by"]) if sizes else None
+        if stated is None and is_cell and size not in sizes:
+            continue
+        if type(stated) not in (int, float):
+            return False
+        stated = Decimal(str(stated))
+        if "more" in output and size > (last := max(sizes)):
+            size, due = "more", sizes[last] + (size - last) * _dollars(output["more"])
+        else:
+            due = sizes.get(size, stated)
+        if stated != due:
+            return False
+        seen.add(size if sizes else stated)
+    wanted = {*sizes} if sizes else {_dollars(amount) for _size, amount in amounts}
+    return wanted | ({"more"} & output.keys()) <= seen
+
+
+def _is_clause(row, text):
+    """Whether the entry's words are exactly one clause, with or without its label."""
+    from . import source_completeness as sc
+
+    cite = row["citation_path"]
+    structure = sc.recognize_source_structure(text, corpus_citation_path=cite)
+    clauses = sc._source_clause_spans(
+        text, branches=structure, corpus_citation_path=cite
+    )
+    own = _unlabeled(text, row["physical_start"], row["text"])
+    return any(_unlabeled(text, start, words) == own for start, _end, words in clauses)
+
+
+def _unlabeled(text, start, words):
+    """The place of these words without a label before them and blanks around them."""
+    from . import source_completeness as sc
+
+    end = start + len(words.rstrip())
+    return end - len(sc._strip_source_clause_marker(text[start:end])), end
+
+
+def _printed(row, text, payload, cases):
+    """Whether the file takes the amounts of the sentence from the page that prints them."""
+    by, module = row["answered_by"], _module(row["citation_path"])
+    rules = {rule["name"]: rule for rule in payload["rules"]}
+    if (
+        len(rules) != len(payload["rules"])
+        or evidence.sets_something(payload)
+        or not _is_clause(row, text)
+    ):
+        return False
+    # No rule that quotes the sentence, or uses a number named there, works anything out.
+    quoting = {name for name, rule in rules.items() if _quotes_it(rule, row, text)}
+    numbers = {name for name in quoting if rules[name].get("kind") == "parameter"}
+    if any(
+        _works_out(rule) and (name in quoting or _names(rule) & numbers)
+        for name, rule in rules.items()
+        if rule.get("kind") != "parameter"
+    ):
+        return False
+    days = [_period(case) for case in cases]
+    if not all(by["from"] <= first <= last <= by["to"] for first, last in days):
+        return False
+    page = _module(by["citation_path"])
+    return all(
+        _imported(f"{page}#{name}", name, payload)
+        and _states(
+            *_hands_on(name, output, payload["rules"], by["citation_path"]),
+            output,
+            rules,
+            cases,
+            module,
+        )
+        for name, output in by["outputs"].items()
+    )
+
+
 def shown(row, text, payload, cases):
     """Whether the file imports or names the output, or its cases show the list.
 
@@ -585,6 +871,8 @@ def shown(row, text, payload, cases):
         return bare(row["text"]) and _worked_out(row, payload, cases)
     if demand == "pair":
         return _imports(row, payload)
+    if demand == "printed":
+        return _printed(row, text, payload, cases)
     return any(address(row) in str(rule.get("description")).split() for rule in rules)
 
 
@@ -607,6 +895,17 @@ def steps(row):
             f" facts beside the list stay the same in the cases above.{row.get('found', '')}"
             f"{fits}"
         )
+    if by["demand"] == "printed":
+        return (
+            f" For `{row['text']}`, take the printed amounts from {by['citation_path']}:"
+            f" {_printed_there(row)}. Import each output and hand it on in one derived rule,"
+            " whose formula is the import alone or one cell of it. Its proof holds the import"
+            " with its hash and quotes the page with these amounts. No other rule reads the"
+            f" import. Every case lies within {by['from']} to {by['to']} and gives each of"
+            " these rules; only a cell can be left out, for a size that the page doesn't"
+            " print. Each printed amount stands in a case. No rule that quotes the sentence,"
+            " or that reads a parameter quoting it, holds arithmetic or calls a function."
+        )
     if by["demand"] == "pair":
         return (
             f" For `{row['text']}`, import {address(row)} into the proof of the rule that"
@@ -621,10 +920,11 @@ def steps(row):
 class Places:
     """The places that the entries for these demands name, and the entries that were used.
 
-    ``unmet`` holds the entries that the file doesn't meet. They free no place.
+    ``unmet`` holds the entries that the file doesn't meet. They free no place. ``also``
+    can take a demand away that none of these entries names.
     """
 
-    def __init__(self, rows, *demands, unmet=()):
+    def __init__(self, rows, *demands, unmet=(), also=None):
         def named(rows):
             return {
                 (row["physical_start"], row["physical_start"] + len(row["text"])): row
@@ -633,21 +933,26 @@ class Places:
             }
 
         self._named, self._unmet = named(rows), named(unmet)
-        self._used, self._asked = {}, []
+        self._used, self._asked, self._also = {}, [], also
 
     def __bool__(self):
-        return bool(self._named or self._unmet)
+        return bool(self._named or self._unmet or self._also)
+
+    def _own(self, rows, place):
+        """The place of the entry among these that stands for this place."""
+        return place if place in rows else None
 
     def frees(self, place, demand, *, fitted=False):
         """Whether an entry takes away this demand, which stands at exactly this place.
 
         None does for a condition that a pair of cases already fits.
         """
-        if place in self._unmet:
-            self._asked.append((demand, self._unmet[place]))
-        if fitted or place not in self._named:
-            return False
-        self._used[place] = self._named[place]
+        if (own := self._own(self._unmet, place)) is not None:
+            self._asked.append((demand, self._unmet[own]))
+        own = self._own(self._named, place)
+        if own is None or fitted:
+            return not fitted and self._also is not None and self._also(place, demand)
+        self._used[own] = self._named[own]
         return True
 
     def advice(self, demands):
@@ -678,8 +983,55 @@ class Places:
         ]
 
 
+class Printed(Places):
+    """The sentences whose amounts another page prints, and the demands on their words.
+
+    Each entry stands for one whole clause, so a place inside it belongs to the clause.
+    """
+
+    def __init__(self, rows, text, *, unmet=()):
+        super().__init__(rows, "printed", unmet=unmet)
+        self._text = text
+
+    def _own(self, rows, place):
+        if place is None:
+            return None
+        first, last = place
+        start, end = _unlabeled(self._text, first, self._text[first:last])
+        return next(
+            ((a, b) for a, b in rows if a <= start < end <= b),
+            None,
+        )
+
+    def frees_clause(self, branch):
+        """Whether the formula or the rounding of this clause is the agency's work."""
+        return self.frees((branch.start, branch.start + len(branch.text)), branch)
+
+    def frees_size(self, place, demand):
+        """Whether a number only says up to which household the page prints amounts."""
+        return (
+            place is not None
+            and _PERSONS.match(self._text, place[1]) is not None
+            and self.frees(place, demand)
+        )
+
+    def frees_condition(self, place, demand):
+        """Whether a clause holds no condition but the "if necessary" of its rounding."""
+        from . import source_completeness as sc
+
+        words = self._text[slice(*place)]
+        return all(
+            _NECESSARY.match(words, cue.end())
+            for cue in sc._source_exception_or_applicability_matches(words)
+        ) and self.frees(place, demand)
+
+
 def _where(row):
     by = row["answered_by"]
+    if by["demand"] == "printed":
+        page = _module(by["citation_path"])
+        outputs = ", ".join(f"{page}#{name}" for name in by["outputs"])
+        return f"{outputs}, printed for {by['from']} to {by['to']}"
     if by["demand"] != "opening":
         return address(row)
     met = f"when met, it {by['effect']} {by['result']}"

@@ -365,15 +365,18 @@ say. State what stays open under `not_examined`.
 
 ## A place that has its answer elsewhere
 
-At three kinds of places the check asks a file for something that it can't have:
+At four kinds of places the check asks a file for something that it can't have:
 
 * a condition that an output of another module decides. No case of this file can switch it;
 * a printed number that another module applies. "Expenses in excess of 40 percent of the income
   after all other deductions" sounds like a limit, so the check wants a case at exactly 40
   percent;
-* a line that ends in "if:" or "unless:". It holds no fact itself. The items below it do.
+* a line that ends in "if:" or "unless:". It holds no fact itself. The items below it do;
+* a sentence that tells an agency how to work out an amount once a year. The agency prints the
+  finished amount, and the file reads the printed one.
 
-An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else.
+An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else. Only
+the entry for a printed amount takes away several demands, all on its own sentence.
 `text` is the whole condition as the check cut it out, or the printed number as the check reads
 it, such as `40 percent`. An entry on a part of these words, or on more, changes nothing. An
 entry on a whole percentage changes nothing either if the page breaks it over two lines. In
@@ -460,6 +463,58 @@ list does to it when it is met.
   not in the result. Their periods can be different. The finding names two that do.
 * No rule of the file has an earlier version that is still in force when its last one ends.
 
+**Another page prints the amount.** "The book grant shall be 130 percent of the yearly book price,
+rounded to the nearest dollar." The agency does this once a year and prints a table by household
+size. The entry names the page, the outputs of its module, and the first and last day for which the
+page prints the amounts:
+
+```json
+{
+  "demand": "printed",
+  "citation_path": "us/guidance/library/grants-2027/page-1",
+  "outputs": {
+    "book_grant": {
+      "words": "Household Size Town 1 $1,040 2 $1,300 Each additional member $260",
+      "by": "household_size",
+      "amounts": {"1": "$1,040", "2": "$1,300"},
+      "more": "$260"
+    }
+  },
+  "from": "2026-10-01",
+  "to": "2027-09-30"
+}
+```
+
+Each output has its own amounts and its own `words` from the page, in which each of its amounts
+stands as it is printed. `by` names the fact for the size, and `amounts` holds the amount for each
+printed size. `more` is the printed amount for each one above the largest size, if the sentence is
+about that. An output that doesn't depend on a size has no `by`, and its `amounts` are a list.
+
+`text` is one whole sentence as the check cuts its clauses, with or without its label. An entry on
+a part of it, or on two sentences, changes nothing. For this sentence alone the entry settles
+
+* the calculation and its rounding;
+* a number right before "persons", "people" or "members", which says up to which household the page
+  prints an amount. Every other limit keeps its demand for a case;
+* the pair for "if necessary", as in "rounded upward if necessary". Every other condition in the
+  sentence, such as "if the household has moved", keeps its demand for a pair.
+
+Each number of the sentence still needs a name. The entry counts if
+
+* the file imports each output, with the proofs as for a condition above, and exactly one rule
+  reads it. This rule is derived, without rounding or another field that changes its result. Its
+  whole formula is the import, or one cell of it by the entry's fact, such as
+  `book_grant[household_size]`. Its proof quotes the page with each printed amount;
+* every case lies between the first and the last day and gives this rule, with the printed amount
+  at a printed size. So the entry doesn't count for a file with cases of the next year, and the
+  next year's amounts need a new entry. Today's date plays no part;
+* each printed amount stands in at least one case, and with `more` also one for a larger household;
+* a case leaves the rule out only if it's one cell of a table, for a size that the page doesn't
+  print. Every case then gives the one size that it's about;
+* no rule that quotes words of the sentence, or that reads a parameter quoting them, does
+  arithmetic or calls a function. If one does, the sentence is shown as without the entry;
+* the file has no `source_relation` of the type `sets` and imports no whole module.
+
 An entry for a condition counts only if no pair of cases of this file fits the words. If one
 does, the check pairs it as always, so that the pair can't go to another condition. No entry
 counts in a text that defines terms, by the same test as for `decided_elsewhere`.
@@ -467,7 +522,8 @@ counts in a text that defines terms, by the same test as for `decided_elsewhere`
 **A reviewer answers the rest in writing:** whether the file uses another module's output in
 each result and the right way round, whether the rule of an item asks what the item asks,
 whether a met list raises or lowers the result as the page says, and whether page and file hold
-the same conditions. `reviewer_must_verify` holds these questions, word for word as
+the same conditions. For a printed amount: whether the page prints it for these months, households
+and places, whether the file uses it for those only, and what the file gives outside them. `reviewer_must_verify` holds these questions, word for word as
 `answered_elsewhere.questions(row)` gives them. Each new version of the file or of its cases
 needs new answers, from a reviewer who wrote neither the file nor the entry. They stand in a
 comment on the pull request that brings the file, with the SHA-256 of the file, its cases, the
