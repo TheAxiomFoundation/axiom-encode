@@ -67,7 +67,11 @@ def test_1411_selects_income_before_tax(root, monkeypatch):
     )
     (concept,) = _resolve(root, monkeypatch, "The net investment income applies.")
     assert concept.import_target == "us:statutes/26/1411#net_investment_income"
-    assert (concept.entity, concept.period, concept.dtype) == ("TaxUnit", "Year", "Money")
+    assert (concept.entity, concept.period, concept.dtype) == (
+        "TaxUnit",
+        "Year",
+        "Money",
+    )
     assert "net_investment_income_tax" not in concept.label
 
 

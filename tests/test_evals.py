@@ -17766,9 +17766,7 @@ rules:
             in prompt
         )
         assert "individual responsibility contract" in prompt
-        assert (
-            "statutes/crs/26-2-703/12#individual_responsibility_contract" in prompt
-        )
+        assert "statutes/crs/26-2-703/12#individual_responsibility_contract" in prompt
         assert (
             "import or re-export that exact canonical concept instead of duplicating it locally"
             in prompt

@@ -92,10 +92,10 @@ TEXT = (
 )
 
 
-def _resolve(monkeypatch, root: Path, *, memo: bool):
+def _resolve(monkeypatch, root: Path, *, memo: bool, text: str = TEXT):
     monkeypatch.setenv(SCAN_CACHE_ENVIRONMENT_VARIABLE, "1" if memo else "0")
     try:
-        return resolve_canonical_concepts_from_text(TEXT, root)
+        return resolve_canonical_concepts_from_text(text, root)
     finally:
         unset_variable(monkeypatch, SCAN_CACHE_ENVIRONMENT_VARIABLE)
 
@@ -524,14 +524,19 @@ def test_identity_memo_probes_once_per_scan(monkeypatch, tmp_path):
     root = _checkout(tmp_path, git=True)
     for index in range(30):
         (root / "statutes" / f"extra-{index}.yaml").write_text(
-            _module(f"canonical extra {index} concept", f"extra_{index}")
+            _module(
+                f"canonical extra {index} concept", f"canonical_extra_{index}_concept"
+            )
         )
+    # Only a concept that the text names is resolved, and only then is Git asked.
+    text = TEXT + "".join(f" A canonical extra {index} concept." for index in range(30))
     calls = _count_git(monkeypatch)
-    unmemoized = _resolve(monkeypatch, root, memo=False)
+    unmemoized = _resolve(monkeypatch, root, memo=False, text=text)
     unmemoized_calls = len(calls)
     calls.clear()
-    memoized = _resolve(monkeypatch, root, memo=True)
+    memoized = _resolve(monkeypatch, root, memo=True, text=text)
     assert memoized == unmemoized
+    assert len(memoized) == 32
     assert unmemoized_calls >= 2 * 32
     assert len(calls) <= 6
 
