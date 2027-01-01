@@ -11,6 +11,7 @@ import functools
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.count_where_witness import _same_input
 from axiom_encode.harness.validator_pipeline import (
     _numeric_profile_for_citation_path,
     extract_named_scalar_occurrences,
@@ -765,3 +766,137 @@ OTHER = "us-az:policies/des/faa5/synthetic-other/block-1"
 def test_count_where_round_three_repros_stay_refused(label, content, cases):
     checks = _checks(content, cases)
     assert checks & {BOUNDARY, PAIR}, label
+
+
+FLAG = "household_flag"
+
+
+def _flagged(age, flag):
+    return _member(age, household_flag=flag)
+
+
+def _flag_person(name, age, flag, holds):
+    case = _person(name, age, holds)
+    case["input"][f"{PREFIX}#input.{FLAG}"] = flag
+    return case
+
+
+@pytest.mark.parametrize(
+    ("person_formula", "flag"),
+    [
+        (f"{PERSON_FORMULA} and {FLAG} == true", True),
+        (f"{PERSON_FORMULA} and true == {FLAG}", True),
+        (f"{PERSON_FORMULA} and {FLAG} == false", False),
+        (f"{PERSON_FORMULA} and {FLAG} != false", True),
+        (f"({PERSON_FORMULA} or {FLAG} == true) and {FLAG} == true", True),
+    ],
+)
+def test_a_fact_compared_with_true_or_false_is_read(person_formula, flag):
+    content = _module(person_formula=person_formula)
+    people = [
+        _flag_person("older", 60, flag, True),
+        _flag_person("older_other_flag", 60, not flag, False),
+    ]
+    households = [
+        _household("none", [_flagged(60, not flag)], False),
+        _household("one", [_flagged(60, flag)], True),
+    ]
+    assert BOUNDARY not in _checks(content, people + households)
+    # The cases must still agree with the formula, and stand at the count.
+    wrong = [
+        _flag_person("older", 60, flag, False),
+        _flag_person("older_other_flag", 60, not flag, True),
+    ]
+    assert BOUNDARY in _checks(content, wrong + households)
+    two = _household("two", [_flagged(60, flag), _flagged(61, flag)], True)
+    assert BOUNDARY in _checks(content, people + [households[0], two])
+    assert BOUNDARY in _checks(content, people + [households[1], two])
+
+
+def test_a_flag_beside_the_count_compared_with_true_is_read():
+    content = _module(f"{COUNT_FORMULA} and {FLAG} == true")
+    cases = [
+        _household("none", [_member(59)], False, household_flag=True),
+        _household("one", [_member(60)], True, household_flag=True),
+    ]
+    assert BOUNDARY not in _checks(content, PERSON_CASES + cases)
+    # The other fact also changes between the two cases, or it isn't given.
+    cases[0] = _household("none", [_member(59)], False, household_flag=False)
+    assert BOUNDARY in _checks(content, PERSON_CASES + cases)
+    cases = [
+        _household("none", [_member(59)], False),
+        _household("one", [_member(60)], True),
+    ]
+    assert BOUNDARY in _checks(content, PERSON_CASES + cases)
+
+
+def test_the_count_itself_is_not_compared_with_true():
+    content = _module(f"count_where(member_of_household, {PERSON_RULE}) >= true")
+    assert BOUNDARY in _checks(content, PERSON_CASES + HOUSEHOLD_CASES)
+
+
+@pytest.mark.parametrize("term", [FLAG, f"{FLAG} == true", f"{FLAG} != false"])
+@pytest.mark.parametrize("number", [1, 1.0])
+def test_a_number_and_true_are_two_values_of_a_fact_beside_the_count(term, number):
+    content = _module(f"{COUNT_FORMULA} and {term}")
+    one = _household("one", [_member(60)], True, household_flag=True)
+    for value, refused in ((True, False), (number, True), ("True", True)):
+        none = _household("none", [_member(59)], False, household_flag=value)
+        found = BOUNDARY in _checks(content, [*PERSON_CASES, none, one])
+        assert found is refused
+
+
+def test_a_member_with_a_number_for_a_truth_value_is_not_evaluated():
+    content = _module(person_formula=f"{PERSON_FORMULA} and {FLAG} == true")
+    people = [
+        _flag_person("older", 60, True, True),
+        _flag_person("younger", 59, True, False),
+    ]
+    none = _household("none", [_flagged(59, True)], False)
+    for value, refused in ((True, False), (1, True)):
+        one = _household("one", [_flagged(60, value)], True)
+        assert (BOUNDARY in _checks(content, [*people, none, one])) is refused
+
+
+def test_true_is_read_in_a_rule_that_the_counted_rule_reads():
+    helper = _derived("person_is_flagged", "Person", f"{FLAG} == true")
+    content = _module(
+        person_formula=f"{PERSON_FORMULA} and person_is_flagged", declare=FLAG
+    )
+    people = [
+        _flag_person("older", 60, True, True),
+        _flag_person("older_other_flag", 60, False, False),
+    ]
+    households = [
+        _household("none", [_flagged(60, False)], False),
+        _household("one", [_flagged(60, True)], True),
+    ]
+    assert BOUNDARY not in _checks(content + helper, people + households)
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        (1200, 1200.0, True),
+        ({"a": 1, "b": True}, {"b": True, "a": 1}, True),
+        ([{"a": 1}], [{"a": 1.0}], True),
+        ([{"a": 1}], [{"a": True}], False),
+        ([1], [True], False),
+        ([1], [1, 1], False),
+        ({"a": 1}, {"a": 1, "b": 1}, False),
+        ({"a": 1}, {"b": 1}, False),
+        (0, False, False),
+        (1, 2, False),
+        ("a", "b", False),
+    ],
+)
+def test_when_two_inputs_beside_the_members_are_the_same(one, other, same):
+    assert _same_input(one, other) is same
+    assert _same_input(other, one) is same
+
+
+def test_values_that_hold_themselves_are_not_the_same():
+    one, other = [], []
+    one.append(one)
+    other.append(other)
+    assert not _same_input(one, other)

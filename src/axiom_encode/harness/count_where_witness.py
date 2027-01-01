@@ -27,10 +27,11 @@ must hold:
   ``dtype: Count`` parameter whose every version is the same literal, and it
   equals the source number.
 * ``P`` is a local derived rule with ``entity: Person`` built only from
-  comparisons, ``and``, ``or``,
-  ``not``, numeric or Boolean literals, member input names, resolved
-  parameters, and other local derived rules of the same form (no cycles). No
-  number that ``P`` compares with equals the source number.
+  comparisons, ``and``, ``or``, ``not``, numeric or Boolean literals, member
+  input names, resolved parameters, and other local derived rules of the same
+  form (no cycles). No number that ``P`` compares with equals the source number.
+* ``true`` and ``false`` are truth values in the formula of every derived rule
+  that is read here.
 * Every case used is in a period whose first day is on or after the start,
   and not after the end, of every version of the covering rule,
   ``P`` (and the rules it reaches) and ``K`` is in effect.
@@ -111,13 +112,23 @@ def _parameter_value(
     return values[0]
 
 
+class _TruthWords(ast.NodeTransformer):
+    """Read ``true`` and ``false`` as RuleSpec does, not as names of inputs."""
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        if node.id not in ("true", "false"):
+            return node
+        return ast.copy_location(ast.Constant(node.id == "true"), node)
+
+
 def _single_expression(
     rule: Mapping[str, Any], parse: Callable[[str], ast.expr | None]
 ) -> ast.expr | None:
     texts = _version_texts(rule)
     if texts is None or len(set(texts)) != 1:
         return None
-    return parse(texts[0])
+    expression = parse(texts[0])
+    return None if expression is None else _TruthWords().visit(expression)
 
 
 _FLIP = {
@@ -458,6 +469,28 @@ def _member_values(
     return values
 
 
+def _same_input(one: Any, other: Any) -> bool:
+    """Equal values. In Python 1 equals True, but they are two inputs.
+
+    Values nested too deep to compare, or that hold themselves, are not equal.
+    """
+
+    try:
+        return _same_value(one, other)
+    except RecursionError:
+        return False
+
+
+def _same_value(one: Any, other: Any) -> bool:
+    if isinstance(one, dict) and isinstance(other, dict):
+        return one.keys() == other.keys() and all(
+            _same_value(value, other[key]) for key, value in one.items()
+        )
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(map(_same_value, one, other))
+    return isinstance(one, bool) is isinstance(other, bool) and bool(one == other)
+
+
 def _relation_key(case: Mapping[str, Any], relation: str) -> str | None:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -682,7 +715,7 @@ def witnesses(
                 if case_period(other) != case_period(at_case) or other_count == value:
                     continue
                 rest_other = {k: v for k, v in other["input"].items() if k != other_key}
-                if rest_other != rest_at:
+                if not _same_input(rest_other, rest_at):
                     continue
                 side = 1 if other_count > value else -1
                 at_truth, other_truth = _as_truth(at_output), _as_truth(other_output)
