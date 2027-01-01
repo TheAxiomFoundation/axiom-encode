@@ -4404,7 +4404,9 @@ def main():
         type=Path,
         help=(
             "Existing checkout-relative atomic RuleSpec that must be copied into "
-            "the generation context and directly imported by the generated target "
+            "the generation context and directly imported by the generated target. "
+            "It lies in the unit's jurisdiction or, for a State unit, in that of "
+            "its country "
             "(repeatable; intended for protected source-bundle composition)"
         ),
     )
@@ -45685,6 +45687,47 @@ def _tests_only_companion_preservation_issue(
     return None
 
 
+def _rulespec_imports_reach(
+    policy_checkout_path: Path, start: Path, goal: Path
+) -> bool:
+    """Whether the module ``start`` imports ``goal``, directly or through others.
+
+    Both paths are checkout-relative. A module that cannot be read raises a
+    ``ValueError``, so an open question never counts as "no".
+    """
+
+    waiting, seen = [start], {start}
+    while waiting:
+        current = waiting.pop()
+        try:
+            payload = yaml.safe_load(
+                (policy_checkout_path / current).read_text(encoding="utf-8")
+            )
+        except FileNotFoundError:
+            # The compile step names an import that leads to no file.
+            continue
+        except Exception as exc:  # noqa: BLE001 - any failure leaves it open
+            raise ValueError(
+                f"required import {start}: the imports of {current} cannot be read "
+                f"({type(exc).__name__})"
+            ) from None
+        imports = payload.get("imports") if isinstance(payload, dict) else None
+        for item in imports if isinstance(imports, list) else ():
+            if not isinstance(item, str):
+                continue
+            target = item if ":" in item else f"{current.parts[0]}:{item}"
+            reference = _parse_rulespec_target(target.split("#", 1)[0])
+            if reference is None:
+                continue
+            module = Path(reference.prefix) / reference.relative_path
+            if module == goal:
+                return True
+            if module not in seen:
+                seen.add(module)
+                waiting.append(module)
+    return False
+
+
 def _resolve_required_import_rulespec_paths(
     raw_paths: Sequence[Path],
     *,
@@ -45693,13 +45736,19 @@ def _resolve_required_import_rulespec_paths(
     source_citation_path: str,
     target_relative_output: Path,
 ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
-    """Resolve bounded, same-jurisdiction atomic modules required by composition."""
+    """Resolve the bounded list of atomic modules that the target must import.
+
+    A module lies in the unit's own jurisdiction or, for a State unit, in that
+    of its country (``us`` for ``us-az``). No unit may require a module of
+    another State, and a federal unit may require no State module.
+    """
 
     if len(raw_paths) > 16:
         raise ValueError("at most 16 required import RuleSpec paths are supported")
     jurisdiction = normalize_corpus_identifier(source_citation_path).split("/", 1)[0]
     if jurisdiction != policy_repo_path.name:
         raise ValueError("required import jurisdiction does not match source routing")
+    country = jurisdiction.split("-", 1)[0]
     tracked = _rulespec_migration_tracked_files(policy_checkout_path)
     roots = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
     target_checkout_relative = Path(jurisdiction) / target_relative_output
@@ -45713,13 +45762,13 @@ def _resolve_required_import_rulespec_paths(
             or not relative.parts
             or any(part in {"", ".", ".."} for part in relative.parts)
             or len(relative.parts) < 3
-            or relative.parts[0] != jurisdiction
+            or relative.parts[0] not in {jurisdiction, country}
             or not _is_protected_rulespec_yaml_path(relative, roots=roots)
             or relative.name.endswith(RULESPEC_TEST_FILE_SUFFIX)
         ):
             raise ValueError(
                 "required import must be a canonical checkout-relative atomic "
-                "RuleSpec in the requested jurisdiction"
+                f"RuleSpec in the requested jurisdiction or its country: {raw_path}"
             )
         if relative == target_checkout_relative:
             raise ValueError("required import must differ from the generated target")
@@ -45737,10 +45786,18 @@ def _resolve_required_import_rulespec_paths(
             max_bytes=16 * 1024 * 1024,
             required_mode=0o644,
         )
+        module_jurisdiction = relative.parts[0]
+        if module_jurisdiction != jurisdiction and _rulespec_imports_reach(
+            policy_checkout_path, relative, target_checkout_relative
+        ):
+            raise ValueError(
+                f"required import {relative} itself imports the generated target"
+            )
         seen_paths.add(relative)
         resolved_paths.append(absolute)
         import_targets.append(
-            f"{jurisdiction}:{relative.with_suffix('').relative_to(jurisdiction).as_posix()}"
+            f"{module_jurisdiction}:"
+            f"{relative.with_suffix('').relative_to(module_jurisdiction).as_posix()}"
         )
     return tuple(resolved_paths), tuple(import_targets)
 

@@ -2,6 +2,7 @@
 
 import json
 import random
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -179,6 +180,32 @@ def test_required_import_first_and_marked_even_when_everything_fits(context):
     ]
     assert files[0]["required_import"] is True
     assert len(files) == 3
+
+
+def test_a_state_unit_gets_the_module_of_its_country_as_a_required_import(tmp_path):
+    country = _canonical_rulespec_content_root(tmp_path, "us")
+    required = country / "regulations/7-cfr/273/10/e/1.yaml"
+    required.parent.mkdir(parents=True)
+    required.write_text("rules:\n  - name: toy_amount\n")
+    state = country.parent / "us-az"
+    neighbour = state / "policies/des/block-3.yaml"
+    neighbour.parent.mkdir(parents=True)
+    neighbour.write_text("rules:\n  - name: toy_neighbour\n")
+    workspace = evals.prepare_eval_workspace(
+        citation="us-az/manual/des/block-4",
+        runner=evals.parse_runner_spec("codex:gpt-5.5"),
+        output_root=tmp_path / "out",
+        axiom_rules_path=state,
+        mode="repo-augmented",
+        source_text="A made-up example.",
+        target_relative_output=Path("policies/des/block-4.yaml"),
+        required_import_paths=[required],
+    )
+    first, *others = json.loads(workspace.manifest_file.read_text())["context_files"]
+    assert first["source_path"] == str(required)
+    assert first["import_path"] == "us:regulations/7-cfr/273/10/e/1"
+    assert first["required_import"] is True
+    assert [item["import_path"] for item in others] == ["us-az:policies/des/block-3"]
 
 
 def test_required_import_interface_precedes_large_target(context):

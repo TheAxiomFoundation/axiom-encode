@@ -1,0 +1,1 @@
+`encode --required-import-rulespec-path` lets a State unit require a module of its country, for example `us/…` for a `us-az` unit. A module of another State, a State module for a federal unit, a module of another country, and a country module that itself imports the unit's module stay refused.
