@@ -163,6 +163,8 @@ def _about(
 
     yield "entity", _entity(rule.entity), _entity(made.get("entity"))
     yield "unit", rule.unit or None, made.get("unit")
+    # No file of a program may state one.
+    yield "rounding", None, made.get("rounding")
     if item[0] == DERIVED:  # The engine keeps no period of a parameter.
         yield "period", rule.period or None, made.get("period")
 

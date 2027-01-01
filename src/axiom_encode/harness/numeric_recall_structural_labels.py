@@ -238,6 +238,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from axiom_encode.harness.numeric_recall_california_letters import (
+    CALIFORNIA_LETTER_RULES,
+    california_letter_spans,
+)
 from axiom_encode.harness.numeric_recall_closed_forms import (
     CLOSED_FORM_RULES,
     RULE_ENGLISH_ARTICLE,
@@ -245,6 +249,18 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
     citation_and_address_spans,
     english_article_spans,
     paragraph_run_labels,
+)
+from axiom_encode.harness.numeric_recall_hawaii_rules import (
+    HAWAII_RULES,
+    hawaii_rule_spans,
+)
+from axiom_encode.harness.numeric_recall_maryland_regulations import (
+    MARYLAND_RULES,
+    maryland_regulation_spans,
+)
+from axiom_encode.harness.numeric_recall_old_amounts import (
+    OLD_AMOUNT_RULES,
+    old_amount_spans,
 )
 from axiom_encode.harness.numeric_recall_page_references import (
     PAGE_REFERENCE_RULES,
@@ -364,6 +380,10 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     **REFERENCE_NUMBER_RULES,
     **PAGE_REFERENCE_RULES,
     **RHODE_ISLAND_RULES,
+    **OLD_AMOUNT_RULES,
+    **MARYLAND_RULES,
+    **HAWAII_RULES,
+    **CALIFORNIA_LETTER_RULES,
 }
 
 
@@ -2533,6 +2553,30 @@ def structural_label_discharges(
         *(
             StructuralLabelDischarge(rule, span, matched)
             for rule, span, matched in rhode_island_rule_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in old_amount_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in maryland_regulation_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in hawaii_rule_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in california_letter_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
         ),
