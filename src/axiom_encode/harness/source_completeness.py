@@ -16015,7 +16015,10 @@ _WHOLE_UNIT_USC_REFERENCES = (
     re.compile(
         rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}{_REFERENCE_AGREEMENT}\s+"
         r"(?:under|pursuant\s+to)\s+"
-        rf"{_ACT_REFERENCE}{_REFERENCE_END}"
+        r"section\s+\d+[A-Za-z]?(?P<act_tail>(?:\([A-Za-z0-9]+\))+)\s+of\s+"
+        rf"(?:such|the\s+{_ACT_NAME_WORD}(?:\s+(?:(?:and|of|for)\s+)?{_ACT_NAME_WORD}){{0,9}})"
+        r"\s+Act(?:\s+of\s+\d{4})?\s*"
+        rf"\[\s*(?P<title>\d+)\s+U\.S\.C\.\s+{_REFERENCE_SECTION}\s*\]{_REFERENCE_END}"
     ),
 )
 

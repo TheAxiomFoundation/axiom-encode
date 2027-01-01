@@ -19,6 +19,8 @@ ACT = (
     "section 13(c)(3)(A) of the Food and Nutrition Act of 2008 "
     "[ 7 U.S.C. 2022(c)(3)(A) ]"
 )
+ROUND = ACT.replace("[", "(").replace("]", ")")
+WHOLE = "section 13 of such Act [ 7 U.S.C. 2022(c)(3)(A) ]"
 SUCH = "section 13(c)(3)(A) of such Act [ 7 U.S.C. 2022(c)(3)(A) ]"
 AGREED = (
     "the amount (if any) determined pursuant to an agreement submitted to the "
@@ -89,6 +91,8 @@ def _bound(source: str, reason: str, unit: str = "us/statute/42/503/d/2") -> boo
         (f"The{T[3:]}", DRUG),
         (T.replace("the meaning", "the same meaning"), DRUG),
         (T.replace("802 of title 21", "662(e) of this title"), LEGAL),
+        # The en dash of a section number.
+        (T.replace("802 of title 21", "300gg–91 of this title"), HEALTH),
         # Two or more terms that one provision defines.
         (PLANS, HEALTH),
         (f"(3) {PLANS}", HEALTH),
@@ -315,6 +319,9 @@ def test_a_unit_that_is_one_reference_binds(source, reason):
                 ("section 300gg–91", "section 300gg–91(b)"),
             )
         ],
+        # The form of an amount keeps its square brackets and its paragraph.
+        ("amount: round brackets", f"{AGREED}{ROUND}", SNAP),
+        ("amount: no paragraph", f"{AGREED}{WHOLE}", SNAP),
         ("terms: other Act citation", TRIBES.replace("1603", "1604"), INDIAN),
         ("terms: a paragraph of the Act", TRIBES.replace("4 of", "4(a) of"), INDIAN),
         ("terms: more", TRIBES.replace("1603 ).", "1603 ), or a member."), INDIAN),
