@@ -142,7 +142,8 @@ def load_law_file(
     _refuse_other_writing(text)
     data = yaml.load(text, Loader=_LawFile)  # noqa: S506 - a SafeLoader
     shown = _other_forms(data, target) if isinstance(data, Mapping) else ()
-    return data, tuple(dict.fromkeys(shown))
+    # An unresolved name can cite the first refusal of a file.
+    return data, tuple(sorted(set(shown)))
 
 
 def address(said: Any) -> str:

@@ -710,6 +710,13 @@ def _sets(
 GIVES = _says("delegates", LAW) | {"name": "gives"}
 
 
+def _omitted(place: str = LAW, page: str = "page") -> str:
+    return (
+        f"set {place}: {MANUAL}/{page} sets it and the program doesn't load that page"
+        " — load it or take it out of the pool"
+    )
+
+
 def _state(program: Program, *rules: dict) -> None:
     """A law that says 0, and the State's page that sets its amount."""
 
@@ -717,6 +724,182 @@ def _state(program: Program, *rules: dict) -> None:
     program.file("law", GIVES, *law)
     program.file("page", *rules, imports=("law",))
     program.map(roots=("law", "page"))
+
+
+def test_a_delegation_discovered_through_the_replaced_formula_stays_in_scope(
+    program: Program, monkeypatch
+) -> None:
+    program.file("law", _usd("allowance", "helper"), _usd("out", "allowance + 1"))
+    program.file("authority", GIVES, _usd("helper", "3"), page="us-xx/manual/law")
+    said = _sets(f"{MANUAL}/page#amount", record="authority#gives")
+    program.file("page", said, _usd("amount", "5"), imports=("law",))
+    program.map(roots=("law", "page"))
+
+    slots = pa.load_slot_map(program.slots)
+    modules, *rest = pa._load_inputs(program.root, slots)
+    result = pa.assemble(slots, modules, *rest)
+    assert result.refusals == []
+    authority = f"{MANUAL}/authority"
+    assert authority in pa.program_scope_targets(slots.program, result.spec)
+    assert authority in pa.input_modules(result, modules)
+    monkeypatch.setattr(pa, "tool_pin_issue", lambda root: None)
+    evidence = pa.SigningEvidence(
+        signed={
+            (m.path, m.sha256): ["test"] for t, m in modules.items() if t != authority
+        }
+    )
+    [failure] = pa.input_failures(modules, result, program.root, evidence)
+    assert authority in failure and "is not signed" in failure
+
+
+def test_an_unread_delegation_file_is_not_a_missing_record(program: Program) -> None:
+    program.file("law", _usd("allowance", "0"), _usd("out", "allowance + 1"))
+    authority = f"{MANUAL}/authority"
+    said = _sets(f"{MANUAL}/page#amount", record="authority#gives")
+    program.file("page", said, _usd("amount", "5"), imports=("law", "authority"))
+    roots = ("law", "page")
+    start = f"set {LAW}: {MANUAL}/page#says sets it, and rests on "
+    start += f"{authority}#gives, and "
+    program.map(roots=roots)
+    assert program.reasons()[0] == f"{start}{authority} wasn't read"
+
+    program.file("authority", GIVES)
+    for beside in ([], [authority]):
+        program.map(roots=roots, pool=[], report_unread=beside)
+        delegation, imported = program.reasons()
+        assert delegation == f"{start}{authority} isn't in the request's pool"
+        assert imported.startswith(f"form {authority}: a file imports it")
+    program.map(roots=roots)
+    assert program.reasons() == []
+
+
+@pytest.mark.parametrize(
+    ("read", "extra", "op"),
+    [
+        ("unknown", [], "open"),
+        ("late", [_since(_usd("late", "2"), "2027-01-01")], "rule"),
+        ("pay", [_usd("pay", "3", entity="Person")], "name"),
+    ],
+)
+def test_an_omitted_page_makes_no_prediction_about_its_reads(
+    program: Program, read: str, extra: list[dict], op: str
+) -> None:
+    _state(program, _sets(f"{MANUAL}/page#amount"), _usd("amount", read), *extra)
+    program.map(roots=("law",))
+    assert program.reasons() == [_omitted()]
+    program.map(roots=("law", "page"))
+    assert any(why.startswith(f"{op} {read}: ") for why in program.reasons())
+
+
+def test_the_order_of_unsupported_keys_and_rules_changes_no_refusal(
+    program: Program,
+) -> None:
+    out = _usd("out", "9")
+    keys = {"label": "Amount", "default": "0"}
+    extra = _usd("extra", "5") | {"status": "final"}
+    program.file("root", out | keys, extra)
+    first = program.reasons()
+    program.file("root", extra, out | dict(reversed(keys.items())))
+    assert len(first) == 3
+    assert program.reasons() == first
+
+
+def test_a_page_setting_two_rules_is_named_for_both(program: Program) -> None:
+    other = f"{MANUAL}/law#other"
+    gives = _says("delegates", other) | {"name": "gives_other"}
+    law = [GIVES, gives, _usd("allowance", "0"), _usd("other", "0")]
+    law.append(_usd("out", "allowance + other"))
+    a = [
+        _sets(f"{MANUAL}/a#five"),
+        _usd("five", "5"),
+        _sets(f"{MANUAL}/a#six", other, "second", "law#gives_other"),
+        _usd("six", "6"),
+    ]
+    b = [
+        _sets(f"{MANUAL}/b#seven", other, "third", "law#gives_other"),
+        _usd("seven", "7"),
+    ]
+    both = (
+        f"set {other}: the pool pages {MANUAL}/a, {MANUAL}/b set it and the program "
+        "loads none of them — load one or take them out of the pool"
+    )
+    files = [("law", law), ("a", a), ("b", b)]
+    for order in (1, -1):
+        for name, rules in files[::order]:
+            ordered = (dict(list(rule.items())[::order]) for rule in rules[::order])
+            program.file(name, *ordered)
+        pool = [f"{MANUAL}/a", f"{MANUAL}/b"][::order]
+        program.map(roots=("law",), pool=pool)
+        slots = pa.load_slot_map(program.slots)
+        modules, *rest = pa._load_inputs(program.root, slots)
+        ordered_modules = dict(list(modules.items())[::order])
+        result = pa.assemble(slots, ordered_modules, *rest)
+        assert [f"{r.op} {r.slot}: {r.reason}" for r in result.refusals] == [
+            _omitted(LAW, "a"),
+            both,
+        ]
+        program.map(roots=("law", "a")[::order], pool=pool)
+        assert program.reasons() == []
+        program.map(roots=("law", "b")[::order], pool=pool)
+        assert program.reasons() == [_omitted(LAW, "a")]
+        program.map(roots=("law", "a", "b")[::order], pool=pool)
+        [why] = program.reasons()
+        assert why.startswith(f"set {other}: ") and why.endswith("only one can")
+
+
+def test_an_unread_parameter_needs_no_page(program: Program) -> None:
+    place = f"{MANUAL}/law#cap"
+    gives = _says("delegates", place) | {"name": "gives"}
+    cap = _rule("cap", None, "Money", "5", kind="parameter")
+    program.file("law", gives, cap, _usd("out", "9"))
+    amount = _rule("amount", None, "Money", "6", kind="parameter")
+    program.file("page", _sets(f"{MANUAL}/page#amount", place), amount)
+    program.map(roots=("law",))
+    assert program.reasons() == []
+
+
+@pytest.mark.parametrize("first", ["2026-01-01", "2027-01-01"])
+def test_a_read_outside_the_request_needs_no_page(program: Program, first: str) -> None:
+    out = _usd("out", "9")
+    out["versions"] += [
+        {
+            "effective_from": "2025-01-01",
+            "effective_to": "2025-12-31",
+            "formula": "allowance",
+        },
+        {"effective_from": "2027-01-01", "formula": "allowance"},
+    ]
+    program.file("law", GIVES, _usd("allowance", "0"), out)
+    amount = _since(_usd("amount", "5"), first)
+    program.file("page", _sets(f"{MANUAL}/page#amount"), amount)
+    program.map(roots=("law",))
+    assert program.reasons() == []
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "counts"),
+    [
+        ("2025-01-01", "2025-12-31", False),
+        ("2027-01-01", None, False),
+        ("2026-01-01", "2026-06-29", False),
+        ("2026-07-01", None, False),
+        ("2026-06-30", "2026-06-30", True),
+    ],
+)
+def test_the_read_and_the_page_have_to_share_a_day(
+    program: Program, start: str, end: str | None, counts: bool
+) -> None:
+    # An older formula comes back for one day when a later version ends.
+    middle = _since(_usd("middle", "allowance"), "2025-01-01")
+    middle["versions"] += [
+        {"effective_from": "2026-01-01", "effective_to": "2026-06-29", "formula": "0"},
+        {"effective_from": "2026-07-01", "formula": "0"},
+    ]
+    program.file("law", GIVES, _usd("allowance", "0"), middle, _usd("out", "middle"))
+    amount = _since(_usd("amount", "5"), start, end)
+    program.file("page", _sets(f"{MANUAL}/page#amount"), amount)
+    program.map(roots=("law",))
+    assert program.reasons() == ([_omitted()] if counts else [])
 
 
 def test_what_a_page_sets_is_read_in_the_place_of_the_law(program: Program) -> None:
@@ -853,7 +1036,6 @@ ENCODE = (
     ("record", "law", "why"),
     [
         (None, [], "names no source_relation.basis.delegation"),
-        (f"{MANUAL}/gone#gives", [], "gone#gives, which no file that was read has"),
         (f"{MANUAL}/law#nothing", [], "law#nothing, which no file that was read has"),
         (f"{MANUAL}/law#out", [], "law#out, which isn't a source_relation of the type"),
         (
@@ -886,11 +1068,9 @@ def test_a_page_sets_only_what_the_law_leaves_to_it(
     [refused] = program.reasons()
     said_why = refused.removeprefix(f"set {LAW}: {MANUAL}/page#says sets it, and ")
     assert why in said_why and said_why.endswith(f": {ENCODE}")
-    # The page isn't recommended either. What would be refused then is said.
+    # Only loading the page checks its record.
     program.map(roots=("law",))
-    [refused] = program.reasons()
-    start = f"set {LAW}: {MANUAL}/page sets it, and {LAW} would be refused: "
-    assert refused == f"{start}{MANUAL}/page#says sets it, and {said_why}"
+    assert program.reasons() == [_omitted()]
     # The place is open for that reason, and not because no page sets it.
     rules = _usd("allowance", "amount_of_the_state"), _usd("out", "allowance + 1")
     program.file("law", GIVES, *law, *rules)
@@ -936,12 +1116,9 @@ def test_the_engine_finds_no_rule_under_the_ending_of_a_file(
         one.startswith(f"form {MANUAL}/page#says: {form} finds no rule")
         for one in program.reasons()
     )
-    # A page that can't be loaded isn't recommended, and it isn't forgotten either.
+    # The same address still identifies the omitted page.
     program.map(roots=("law",))
-    [refused] = program.reasons()
-    page = f"{MANUAL}/page"
-    start = f"set {LAW}: {page} sets it, and {page}#says would be refused: {form}"
-    assert refused.startswith(start)
+    assert program.reasons() == [_omitted()]
 
 
 @pytest.mark.parametrize("formula", ["0", "asked"])
@@ -955,23 +1132,22 @@ def test_no_page_of_the_pool_that_sets_a_rule_on_the_way_is_forgotten(
     program.file("law", GIVES, *law)
     assert program.reasons() == []
     program.map(roots=("law",))
-    load = f"set {LAW}: a page of the pool sets it: load {MANUAL}/page"
-    assert program.reasons() == [load]
-    # A page that doesn't import the law goes with the one that the program loads, and
-    # what is refused already is no reason against a page.
+    omitted = _omitted()
+    assert program.reasons() == [omitted]
+    # The page counts regardless of its imports or another refusal.
     page = _sets(f"{MANUAL}/page#amount"), _usd("amount", "5")
     program.file("page", *page)
-    assert program.reasons() == [load]
+    assert program.reasons() == [omitted]
     program.file("law", GIVES, *law, _usd("odd", "0") | {"label": "Odd"})
-    [odd] = [one for one in program.reasons() if one != load]
+    [odd] = [one for one in program.reasons() if one != omitted]
     assert odd.startswith(f"form {MANUAL}/law#odd: the key label: ")
-    assert load in program.reasons()
+    assert omitted in program.reasons()
     # Also if the record stands in a third file, which only the page brings.
     program.file("law", *law)
     program.file("authority", GIVES)
     said = _sets(f"{MANUAL}/page#amount", record="authority#gives")
     program.file("page", said, _usd("amount", "5"), imports=("law", "authority"))
-    assert program.reasons() == [load]
+    assert program.reasons() == [omitted]
     program.map(roots=("law", "page"))
     assert program.reasons() == []
     # Or if nothing brings it.
@@ -980,8 +1156,7 @@ def test_no_page_of_the_pool_that_sets_a_rule_on_the_way_is_forgotten(
     rests += f"the program doesn't load {MANUAL}/authority: load it too"
     assert program.reasons() == [f"set {LAW}: {rests}"]
     program.map(roots=("law",))
-    start = f"set {LAW}: {MANUAL}/page sets it, and {LAW} would be refused: "
-    assert program.reasons() == [start + rests]
+    assert program.reasons() == [omitted]
     # The pool says which pages count, whatever else is read.
     for beside in ({}, {"report_unread": [f"{MANUAL}/page"]}):
         program.map(roots=("law",), pool=[f"{MANUAL}/law"], **beside)
@@ -1001,7 +1176,7 @@ def test_a_page_about_another_rule_is_no_reason(program: Program) -> None:
         assert program.reasons() == []
 
 
-def test_each_rule_that_a_page_sets_has_its_own_advice(program: Program) -> None:
+def test_each_rule_has_its_own_list_of_omitted_pages(program: Program) -> None:
     other = f"{MANUAL}/law#other"
     gives = [GIVES, _says("delegates", other) | {"name": "gives_other"}]
     rules = [_usd("allowance", "asked"), _usd("other", "asked")]
@@ -1012,28 +1187,28 @@ def test_each_rule_that_a_page_sets_has_its_own_advice(program: Program) -> None
     said = _sets(f"{MANUAL}/six#six", other, "sets_six", "law#gives_other")
     program.file("six", said, amounts[1], imports=("law",))
     program.map(roots=("law",))
-    load = "a page of the pool sets it: load"
-    first, second = (
-        f"set {LAW}: {load} {MANUAL}/five",
-        f"set {other}: {load} {MANUAL}/six",
-    )
+    first, second = _omitted(LAW, "five"), _omitted(other, "six")
     assert program.reasons() == [first, second]
     program.map(roots=("law", "five"))
     assert program.reasons() == [second]
     program.map(roots=("law", "five", "six"))
     assert program.reasons() == []
-    # Two pages for one rule are a choice, and only those that can be loaded are named.
+    # Both pages count, even if one covers only part of the year.
     more = _usd("seven", "7")
     said = _sets(f"{MANUAL}/seven#seven", name="sets_seven")
     program.file("seven", said, more, imports=("law",))
     program.map(roots=("law", "six"))
-    assert program.reasons() == [f"{first} or {MANUAL}/seven"]
+    both = (
+        f"set {LAW}: the pool pages {MANUAL}/five, {MANUAL}/seven set it and the program "
+        "loads none of them — load one or take them out of the pool"
+    )
+    assert program.reasons() == [both]
     program.map(roots=("law", "six", "five"))
     assert program.reasons() == []
     late = _since(more, "2026-03-01")
     program.file("seven", said, late, imports=("law",))
     program.map(roots=("law", "six"))
-    assert program.reasons() == [first]
+    assert program.reasons() == [both]
 
 
 @pytest.mark.parametrize(
@@ -1052,7 +1227,7 @@ def test_each_rule_that_a_page_sets_has_its_own_advice(program: Program) -> None
         (
             {"rules": [_usd("amount", "5"), _usd("out", "6")]},
             "out",
-            "defined by more than one module in the program: ",
+            "defined by more than one scoped module: ",
         ),
         (
             {"rules": [_usd("amount", "5"), _usd("answer_out", "6")]},
@@ -1081,7 +1256,7 @@ def test_each_rule_that_a_page_sets_has_its_own_advice(program: Program) -> None
         ),
     ],
 )
-def test_no_page_is_recommended_that_would_be_refused(
+def test_a_page_is_checked_when_loaded(
     program: Program, change: dict, slot: str, why: str
 ) -> None:
     law = _usd("allowance", "asked"), _usd("out", "allowance + 1")
@@ -1090,12 +1265,10 @@ def test_no_page_is_recommended_that_would_be_refused(
     rules = change.pop("rules")
     program.file("page", _sets(f"{MANUAL}/page#amount"), *rules, **change)
     program.map(roots=("law",))
-    said = [one for one in program.reasons() if one.startswith(f"set {LAW}: ")]
-    start = f"set {LAW}: {MANUAL}/page sets it, and {slot} would be refused: {why}"
-    assert len(said) == 1 and said[0].startswith(start)
+    assert _omitted() in program.reasons()
     program.map(roots=("law", "page"))
     assert any(
-        one.split(" ", 1)[1].startswith(f"{slot}: ") for one in program.reasons()
+        one.split(" ", 1)[1].startswith(f"{slot}: {why}") for one in program.reasons()
     )
 
 
@@ -1110,9 +1283,10 @@ def test_a_number_of_the_law_that_a_page_sets_is_not_forgotten(
     amount = _rule("amount", None, "Money", "6", kind="parameter")
     program.file("page", said, amount, imports=("law",))
     program.map(roots=("law",))
+    assert program.reasons() == [_omitted(place)]
+    program.map(roots=("law", "page"))
     [refused] = program.reasons()
-    start = f"set {place}: {MANUAL}/page sets it, and {place} would be refused: "
-    assert refused.startswith(start) and refused.endswith("another kind of value")
+    assert refused.endswith("another kind of value")
 
 
 def test_an_open_place_without_a_page_asks_for_one_or_for_a_question(
@@ -1135,7 +1309,7 @@ def test_an_open_place_without_a_page_asks_for_one_or_for_a_question(
     program.file("page", said, _usd("amount", "5"), imports=("law", "authority"))
     program.file("authority", _says("delegates", other) | {"name": "more"})
     page, asks = program.reasons()
-    assert page == f"set {other}: a page of the pool sets it: load {MANUAL}/page"
+    assert page == _omitted(other)
     assert f"the law leaves {LAW} to a page that sets it, and no file of" in asks
     program.file("law", *two, _usd("out", "other"))
     assert program.reasons()[0] == page
@@ -1177,8 +1351,7 @@ def test_a_yes_or_no_that_three_files_import_is_set_once(program: Program) -> No
     assert set(asked) == {*names} - {"asked_of_the_page"}
     # The list has a question for the place too. It never hides a page that is there.
     program.map(outputs=("poor",))
-    load = f"set {place}: a page of the pool sets it: load {MANUAL}/page"
-    assert program.reasons() == [load]
+    assert program.reasons() == [_omitted(place)]
     # Without a page, the question answers.
     program.file("page", _yes("by_choice", "chosen"), imports=("law",))
     assert program.check() == []
