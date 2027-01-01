@@ -261,24 +261,21 @@ AREA_PATH = "nz/statute/act/public/2018/0032/schedule/3/part/2/clause/8"
             id="student-loan-scheme-110-3",
         ),
         pytest.param(
-            "2\nThe deduction is calculated from the formula—\n"
-            "(days ÷ 365) × 62.",
+            "2\nThe deduction is calculated from the formula—\n(days ÷ 365) × 62.",
             "62 * days / 365",
             "days * (62 / 365)",
             "days * 365 / 62",
             id="income-tax-dg-22-2",
         ),
         pytest.param(
-            "1\nThe share of the excess is calculated from the formula—\n"
-            "(a ÷ b) × c.",
+            "1\nThe share of the excess is calculated from the formula—\n(a ÷ b) × c.",
             "excess * own_earnings / all_earnings",
             "(excess / all_earnings) * own_earnings",
             "own_earnings * all_earnings * excess",
             id="accident-compensation-172",
         ),
         pytest.param(
-            "1\nThe interest is calculated from the formula—\n"
-            "t × r ÷ 365.",
+            "1\nThe interest is calculated from the formula—\nt × r ÷ 365.",
             "tax * (rate / 365)",
             "rate * tax / 365",
             "tax * rate * 365",
@@ -286,7 +283,9 @@ AREA_PATH = "nz/statute/act/public/2018/0032/schedule/3/part/2/clause/8"
         ),
     ],
 )
-def test_made_up_clauses_compare_printed_division_by_value(clause, first, second, wrong):
+def test_made_up_clauses_compare_printed_division_by_value(
+    clause, first, second, wrong
+):
     assert sc._whole_printed_formula(clause) is None
     assert sc._nz_printed_division(clause) is not None
     marks = operands.marks_of(clause)
