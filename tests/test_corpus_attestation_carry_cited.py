@@ -974,6 +974,38 @@ def test_a_title_above_an_import_candidate_too_carries(tmp_path):
     _assert_title_carried(verdict, (_file(STATUTES), _file(STATUTES_NEXT)))
 
 
+@pytest.mark.parametrize("how", ["cited", "import candidate"])
+@pytest.mark.parametrize("stays", [True, False], ids=["stays", "moves too"])
+def test_words_above_one_row_of_a_composed_text_refuse(tmp_path, how, stays):
+    """Paragraph b names its parent in the file of the title, and that row changed."""
+
+    chapter = "us/statute/50"
+    below = {
+        SECTION: {"body": None, "heading": "Definitions"},
+        SECTION + "/a": "(a) In general.",
+        CITED: {"body": "(b) Persons.", "parent_citation_path": chapter},
+    }
+    title = {TITLE: {"body": None, "heading": "Aliens and nationality"}}
+    _write_rows(tmp_path, MANUAL, _rows(MANUAL, {UNIT: "Use the list."}))
+    texts = {THIRD: below, THIRD_NEXT: below}
+    texts |= {SECOND: {**title, chapter: "No alien."}}
+    texts |= {SECOND_NEXT: {**title, chapter: "Any alien."}}
+    for scope, rows in texts.items():
+        _write_rows(tmp_path, scope, _rows(scope, rows))
+    cited = how == "cited"
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, [MANUAL, THIRD, SECOND], UNIT),
+        old=[MANUAL, THIRD, SECOND],
+        new=[MANUAL, THIRD if stays else THIRD_NEXT, SECOND_NEXT],
+        cited_paths=[UNIT, SECTION] if cited else [UNIT],
+        dependency_paths=[] if cited else [SECTION],
+    )
+    _assert_refused(verdict)
+    if stays:
+        assert any(chapter in reason for reason in verdict.reasons), verdict.reasons
+
+
 @pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
 @pytest.mark.parametrize(
     "changed",

@@ -957,6 +957,10 @@ def classify_attestation_carry(
         ):
             reasons.append(f"{reference} does not resolve in both releases")
             continue
+        # A reading can be cut out of a row above it or put together from others.
+        # Those rows are references too, as for the unit's own text.
+        if len(result_a.route) == 3:
+            read_rows.extend(row["citation_path"] for row in _read_rows(result_a))
         proven = successor
         cited = not may_be_absent and reference not in amendment_citations
         if cited and result_a != result_b:
@@ -974,9 +978,6 @@ def classify_attestation_carry(
                 reasons.append(found)
                 continue
             proven = found
-            # A reading can be cut out of a row above it or put together from
-            # others. Those rows are references too, as for the unit's own text.
-            read_rows.extend(row["citation_path"] for row in _read_rows(result_a))
             if found not in (successor, *cited_successors):
                 cited_successors.append(found)
         elif not _same_reading(result_a, result_b, successor):
