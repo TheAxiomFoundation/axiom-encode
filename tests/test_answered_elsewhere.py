@@ -118,7 +118,7 @@ def test_an_entry_takes_away_one_demand_and_says_so(check):
 def test_the_log_line_names_the_entry_of_a_long_place():
     row = entry() | {"text": FIRST * 20}
     places = object.__new__(answered_elsewhere.Places)
-    places._used = {(0, 1): row}
+    places._used = {(0, 1): [row]}
     (note,) = places.notes()
     line = checks.advisory_log_line(note, unit=CITATION)
     assert answered_elsewhere.digest(row) in line

@@ -493,11 +493,13 @@ about that. An output that doesn't depend on a size has no `by`, and its `amount
 `text` is one whole sentence as the check cuts its clauses, with or without its label. An entry on
 a part of it, or on two sentences, changes nothing. For this sentence alone the entry settles
 
-* the calculation and its rounding;
-* a number right before "persons", "people" or "members", which says up to which household the page
-  prints an amount. Every other limit keeps its demand for a case;
-* the pair for "if necessary", as in "rounded upward if necessary". Every other condition in the
-  sentence, such as "if the household has moved", keeps its demand for a pair.
+* the calculation and its rounding, with a limit inside it such as "but not more than $500";
+* the number in "greater than eight persons," or "more than eight members,", if every output of the
+  entry has amounts up to eight and `more`. Every other limit that the check finds keeps its demand
+  for a case, such as "less than two persons" or "more than two members who are sixty";
+* the pair for "if necessary" with nothing behind it, as in "rounded upward if necessary". Every
+  other condition that the check finds, such as "if the household has moved" or "if necessary for
+  its health", keeps its demand for a pair.
 
 Each number of the sentence still needs a name. The entry counts if
 
@@ -506,14 +508,24 @@ Each number of the sentence still needs a name. The entry counts if
   whole formula is the import, or one cell of it by the entry's fact, such as
   `book_grant[household_size]`. Its proof quotes the page with each printed amount;
 * every case lies between the first and the last day and gives this rule, with the printed amount
-  at a printed size. So the entry doesn't count for a file with cases of the next year, and the
-  next year's amounts need a new entry. Today's date plays no part;
+  at a printed size. Today's date plays no part;
 * each printed amount stands in at least one case, and with `more` also one for a larger household;
 * a case leaves the rule out only if it's one cell of a table, for a size that the page doesn't
-  print. Every case then gives the one size that it's about;
-* no rule that quotes words of the sentence, or that reads a parameter quoting them, does
-  arithmetic or calls a function. If one does, the sentence is shown as without the entry;
+  print. Every case then gives the one size that it's about. A table with several rows in one case
+  isn't read, and then the entry doesn't count;
+* no rule or parameter that quotes words of the sentence does arithmetic or calls a function, and
+  no rule that reads such a parameter. A longer quote from the text above counts too where it holds
+  such words. If one does, the sentence is shown as without the entry;
 * the file has no `source_relation` of the type `sets` and imports no whole module.
+
+**The next year's amounts get an entry of their own,** with the new page, its outputs and its days.
+It stands beside this one if the two have no day in common. Each case belongs to the entry of its
+month, and the file has to meet every entry that has a case. A case in no entry's days refuses all
+of them. A file with cases of both years imports both pages, whose outputs then need different
+names, and its rule hands each year's amount on from its first day.
+
+At a size that the entry doesn't name, and for an output without sizes, a case can also state
+another amount. The check doesn't compare it, so the reviewer does.
 
 An entry for a condition counts only if no pair of cases of this file fits the words. If one
 does, the check pairs it as always, so that the pair can't go to another condition. No entry

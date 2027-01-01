@@ -459,6 +459,7 @@ def parse(raw):
 def _parse(raw, seen):
     """``seen`` holds the entry that is being read, and nothing if no line can be read."""
     entries = {}
+    years = {}
     number_ranges = {}
     for line in raw.splitlines():
         if not line:
@@ -523,8 +524,15 @@ def _parse(raw, seen):
             require(all(end <= a or b <= start for a, b in ranges))
             ranges.append((start, end))
             key = (*key, "no_amount")
-        require(key not in entries, "physical_start (a second entry for this place)")
-        entries[key] = row
+        # Entries for the printed amounts of different years can name one place.
+        days = answered_elsewhere.days(row) if extra == "answered_by" else None
+        taken = years.setdefault(key, [])
+        require(
+            not taken or days and answered_elsewhere.apart(days, taken),
+            "physical_start (a second entry for this place)",
+        )
+        taken.append(days)
+        entries[key, days] = row
         registry._one_line(row["reason"], "reason")
         check_review(row)
         for field in ("not_examined", "reviewer_must_verify"):
@@ -1184,7 +1192,8 @@ def evaluate(
         try:
             if "answered_by" in row:
                 try:
-                    require(answered_elsewhere.shown(row, text, payload, cases or []))
+                    shown = answered_elsewhere.shown
+                    require(shown(row, text, payload, cases or [], beside=found))
                 except answered_elsewhere.Contradiction as exc:
                     # The finding for this place names the two cases.
                     row = row | {"found": str(exc)}

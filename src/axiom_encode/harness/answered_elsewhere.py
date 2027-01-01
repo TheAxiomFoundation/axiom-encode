@@ -76,10 +76,11 @@ _CASES = {
 _RESULT = re.compile(r"(?:shall|does)\s+not\s+apply", re.IGNORECASE)
 _BARE = re.compile(r"(?:if|unless|when)\s*[:\u2014]", re.IGNORECASE)
 # "For households greater than eight persons" and "rounded upward if necessary".
+_ABOVE = re.compile(r"\b(?:greater|more)\s+than\s+$", re.IGNORECASE)
 _PERSONS = re.compile(
-    r"[\s-]+(?:persons?|people|(?:household\s+)?members?)\b", re.IGNORECASE
+    r"\s+(?:persons|people|(?:household\s+)?members)\s*(?:[,.;:]|$)", re.IGNORECASE
 )
-_NECESSARY = re.compile(r"\s+necessary\b", re.IGNORECASE)
+_NECESSARY = re.compile(r"\bif\s+necessary\s*(?:[,.;:)]|$)", re.IGNORECASE)
 _WRITTEN = (
     "Answer these questions in writing for every new version of the file or of its cases."
     " The answers carry the SHA-256 of the file, its cases{other} and this entry."
@@ -137,9 +138,9 @@ _QUESTIONS = {
         " the agency's pages give what it needs. Where does the printed amount differ, and do"
         " these pages say why?",
         "Which rules read the printed amount, also through a rule that hands it on? Work out"
-        " each result for every size that the page prints, for the next one above it and for"
-        " each place. Does the file use the amount for these households and places only, and"
-        " what does it give for all others?",
+        " each result for every size or kind of household that the page prints, for the next"
+        " size above and for each place. Does the file use the amount for these households and"
+        " places only, and what does it give for all others?",
         "What does the file give on the day before {from}, on {from}, on {to} and on the day"
         " after? Is each one right?",
         "Does any rule of the file work this amount out itself, or compare a fact with a"
@@ -157,13 +158,13 @@ _QUESTIONS = {
         " result in each.",
         "The words between the items and behind the last one: is there an item among them, and"
         " which rule holds the rest?",
-        'The page joins the items by "{join}", and the cases show {result} {cases}. When the'
+        'The entry joins the items by "{join}", and the cases show {result} {cases}. When the'
         " list is met, this result {met}. Do the page's own words say the same? Quote them. Is"
         " this the file's last result for the list? Write down what else decides it. Is that on"
         " the page, is it the same in all these cases, and does it let the list show, also when"
         " two items are met at once?",
-        "Write out the words before the colon and mark every condition in them, also one"
-        ' without an "if". Which rule holds each, and which two cases show it?'
+        "Write out the words before the colon or dash and mark every condition in them, also"
+        ' one without an "if". Which rule holds each, and which two cases show it?'
         + _LEFT_OUT,
         "Which other results have to follow this list? Work out one case for each.",
         _DAYS,
@@ -267,6 +268,17 @@ def _stands_in(amount, words):
     return (
         re.search(rf"(?<![\w$.,]){re.escape(amount)}(?![\w]|[.,]\d)", words) is not None
     )
+
+
+def days(row):
+    """The first and the last day of an entry for printed amounts; none for another one."""
+    by = row["answered_by"]
+    return (by["from"], by["to"]) if by["demand"] == "printed" else None
+
+
+def apart(days, others):
+    """Whether these days and the ones of all other entries have no day in common."""
+    return all(o is not None and (days[1] < o[0] or o[1] < days[0]) for o in others)
 
 
 def _valid_printed(by, own):
@@ -724,21 +736,61 @@ def _quotes_it(rule, row, text):
 
     start, end = readings.span(row)
     return any(
-        readings.related(cite, row["citation_path"])
-        and any(a < end and start < b for a, b in evidence.occurrences(text, quote))
+        any(a < end and start < b for a, b in evidence.occurrences(text, quote))
+        or _runs_over(text, quote, start, end)
         for _path, cite, quote in evidence.quotes(rule)
+        if readings.related(cite, row["citation_path"])
     )
 
 
-def _hands_on(name, output, rules, page):
+def _runs_over(text, quote, start, end):
+    """Whether a quote from a longer text above holds words of this span and goes on.
+
+    It begins in front of this text or ends behind it, or both.
+    """
+    words, said = text.split(), quote.split()
+    first, last = len(text[:start].split()), len(text[:end].split())
+    return any(
+        said[i : i + len(words)] == words for i in range(len(said) - len(words) + 1)
+    ) or any(
+        (said[:k] == words[-k:] and len(words) - k < last)
+        or (said[-k:] == words[:k] and k > first)
+        for k in range(1, min(len(words), len(said)) + 1)
+    )
+
+
+def _handed(name, output):
+    """How a formula hands this output on: as it is, or one cell of it by its fact."""
+    return rf"{name} ?\[ ?{output['by']} ?\]|{name}" if "by" in output else name
+
+
+def _on_days(rule, first, last):
+    """The formulas of a rule from the first to the last of these days."""
+    dated = sorted(
+        (str(v["effective_from"]), str(v["formula"])) for v in rule["versions"]
+    )
+    ends = [day for day, _formula in dated[1:]] + [None]
+    return [
+        _on_one_line(formula)
+        for (day, formula), end in zip(dated, ends)
+        if day <= last and (end is None or first < end)
+    ]
+
+
+def _hands_on(name, output, rules, by, years):
     """The one rule that reads a printed output: its formula is the output or one cell.
 
-    Its proof quotes the page with every amount that the entry names. It's an error if no
-    rule or a second one reads the output, or if this one does more.
+    So it is on each of the entry's days, and on other days it hands the amount of another
+    year on. Its proof quotes the page with every amount that the entry names. It's an
+    error if no rule or a second one reads the output, or if this one does more.
     """
     (rule,) = (rule for rule in rules if name in _names(rule))
-    cell = rf"{name} ?\[ ?{output.get('by')} ?\]" if "by" in output else name
-    formulas = [_on_one_line(str(v.get("formula"))) for v in rule["versions"]]
+    page, formulas = by["citation_path"], _on_days(rule, by["from"], by["to"])
+    printed = "|".join(
+        _handed(*one)
+        for year in years
+        for one in year["answered_by"]["outputs"].items()
+    )
     quotes = [
         quote
         for _path, cite, quote in evidence.quotes(rule)
@@ -748,7 +800,12 @@ def _hands_on(name, output, rules, page):
         rule.get("kind") != "derived"
         or rule.keys() - _FIELDS - {"unit"}
         or not _is_dated(rule)
-        or not all(re.fullmatch(f"{name}|{cell}", formula) for formula in formulas)
+        or not formulas
+        or not all(re.fullmatch(_handed(name, output), each) for each in formulas)
+        or not all(
+            re.fullmatch(printed, _on_one_line(str(version["formula"])))
+            for version in rule["versions"]
+        )
         or not all(
             any(_stands_in(amount, quote) for quote in quotes)
             for amount in _printed_words(output)
@@ -823,9 +880,19 @@ def _unlabeled(text, start, words):
     return end - len(sc._strip_source_clause_marker(text[start:end])), end
 
 
-def _printed(row, text, payload, cases):
-    """Whether the file takes the amounts of the sentence from the page that prints them."""
-    by, module = row["answered_by"], _module(row["citation_path"])
+def _printed(row, text, payload, cases, beside):
+    """Whether the file takes the amounts of the sentence from the page that prints them.
+
+    ``beside`` holds the entries for this text. Each case belongs to the one of its days,
+    and each of them with a case has to fit.
+    """
+    places = {"citation_path", "physical_start", "text"}
+    years = [
+        each
+        for each in beside or [row]
+        if all(each.get(field) == row[field] for field in places)
+        and each.get("answered_by", {}).get("demand") == "printed"
+    ]
     rules = {rule["name"]: rule for rule in payload["rules"]}
     if (
         len(rules) != len(payload["rules"])
@@ -833,35 +900,43 @@ def _printed(row, text, payload, cases):
         or not _is_clause(row, text)
     ):
         return False
-    # No rule that quotes the sentence, or uses a number named there, works anything out.
+    # No rule that quotes the sentence, or uses a number named there, works anything out,
+    # and no number that quotes it is worked out either.
     quoting = {name for name, rule in rules.items() if _quotes_it(rule, row, text)}
     numbers = {name for name in quoting if rules[name].get("kind") == "parameter"}
     if any(
         _works_out(rule) and (name in quoting or _names(rule) & numbers)
         for name, rule in rules.items()
-        if rule.get("kind") != "parameter"
     ):
         return False
-    days = [_period(case) for case in cases]
-    if not all(by["from"] <= first <= last <= by["to"] for first, last in days):
-        return False
-    page = _module(by["citation_path"])
-    return all(
-        _imported(f"{page}#{name}", name, payload)
-        and _states(
-            *_hands_on(name, output, payload["rules"], by["citation_path"]),
-            output,
-            rules,
-            cases,
-            module,
-        )
-        for name, output in by["outputs"].items()
-    )
+    module, periods = _module(row["citation_path"]), [(*_period(c), c) for c in cases]
+    shared = []
+    for year in years:
+        by = year["answered_by"]
+        own = [c for a, b, c in periods if by["from"] <= a <= b <= by["to"]]
+        shared += own
+        if not own and year == row:
+            return False
+        page = _module(by["citation_path"])
+        if own and not all(
+            _imported(f"{page}#{name}", name, payload)
+            and _states(
+                *_hands_on(name, output, payload["rules"], by, years),
+                output,
+                rules,
+                own,
+                module,
+            )
+            for name, output in by["outputs"].items()
+        ):
+            return False
+    return len(shared) == len(cases)
 
 
-def shown(row, text, payload, cases):
+def shown(row, text, payload, cases, beside=()):
     """Whether the file imports or names the output, or its cases show the list.
 
+    ``beside`` holds all entries for this text, this one too.
     Two cases that contradict each other raise ``Contradiction``, a ``ValueError``.
     """
     if in_definitions(row, text):
@@ -872,7 +947,7 @@ def shown(row, text, payload, cases):
     if demand == "pair":
         return _imports(row, payload)
     if demand == "printed":
-        return _printed(row, text, payload, cases)
+        return _printed(row, text, payload, cases, beside)
     return any(address(row) in str(rule.get("description")).split() for rule in rules)
 
 
@@ -901,10 +976,12 @@ def steps(row):
             f" {_printed_there(row)}. Import each output and hand it on in one derived rule,"
             " whose formula is the import alone or one cell of it. Its proof holds the import"
             " with its hash and quotes the page with these amounts. No other rule reads the"
-            f" import. Every case lies within {by['from']} to {by['to']} and gives each of"
+            f" import. Every case lies within {by['from']} to {by['to']}, or in the days of"
+            " another entry for these words that the file meets too, and gives each of"
             " these rules; only a cell can be left out, for a size that the page doesn't"
-            " print. Each printed amount stands in a case. No rule that quotes the sentence,"
-            " or that reads a parameter quoting it, holds arithmetic or calls a function."
+            " print. Each printed amount stands in a case. No rule or parameter that quotes"
+            " the sentence, and no rule that reads such a parameter, holds arithmetic or calls"
+            " a function."
         )
     if by["demand"] == "pair":
         return (
@@ -926,11 +1003,12 @@ class Places:
 
     def __init__(self, rows, *demands, unmet=(), also=None):
         def named(rows):
-            return {
-                (row["physical_start"], row["physical_start"] + len(row["text"])): row
-                for row in rows
-                if row.get("answered_by", {}).get("demand") in demands
-            }
+            places = {}
+            for row in rows:
+                if row.get("answered_by", {}).get("demand") in demands:
+                    start = row["physical_start"]
+                    places.setdefault((start, start + len(row["text"])), []).append(row)
+            return places
 
         self._named, self._unmet = named(rows), named(unmet)
         self._used, self._asked, self._also = {}, [], also
@@ -948,7 +1026,7 @@ class Places:
         None does for a condition that a pair of cases already fits.
         """
         if (own := self._own(self._unmet, place)) is not None:
-            self._asked.append((demand, self._unmet[own]))
+            self._asked += ((demand, row) for row in self._unmet[own])
         own = self._own(self._named, place)
         if own is None or fitted:
             return not fitted and self._also is not None and self._also(place, demand)
@@ -979,7 +1057,8 @@ class Places:
                     citation=row["citation_path"], span=f"{start}:{end}"
                 ),
             )
-            for (start, end), row in sorted(self._used.items())
+            for (start, end), rows in sorted(self._used.items())
+            for row in rows
         ]
 
 
@@ -1008,9 +1087,23 @@ class Printed(Places):
         return self.frees((branch.start, branch.start + len(branch.text)), branch)
 
     def frees_size(self, place, demand):
-        """Whether a number only says up to which household the page prints amounts."""
+        """Whether a number only says up to which household the page prints amounts.
+
+        "Greater than eight persons," does if the page prints amounts up to eight and one
+        for each person above.
+        """
+        rows = self._unmet | self._named
+        if (own := self._own(rows, place)) is None:
+            return False
+        outputs = [
+            o for row in rows[own] for o in row["answered_by"]["outputs"].values()
+        ]
         return (
-            place is not None
+            all(
+                "more" in o and max(map(int, o["amounts"])) == demand.value
+                for o in outputs
+            )
+            and _ABOVE.search(self._text[own[0] : place[0]]) is not None
             and _PERSONS.match(self._text, place[1]) is not None
             and self.frees(place, demand)
         )
@@ -1021,7 +1114,7 @@ class Printed(Places):
 
         words = self._text[slice(*place)]
         return all(
-            _NECESSARY.match(words, cue.end())
+            _NECESSARY.match(words, cue.start())
             for cue in sc._source_exception_or_applicability_matches(words)
         ) and self.frees(place, demand)
 
