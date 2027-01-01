@@ -225,6 +225,7 @@ from axiom_encode.statute import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .companion_period_start import period_before_start, starts_after
+from .declared_inputs import find_declared_input_issues
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -268,6 +269,7 @@ from .proof_validator import (
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
 from .requirement_marks import find_requirement_mark_issues
+from .returning_versions import find_returning_version_issues
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -308,6 +310,7 @@ from .start_date_evidence import (
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
+from .us_code_source_labels import read_unit_source_label
 
 logger = logging.getLogger(__name__)
 
@@ -2295,7 +2298,7 @@ Review the file holistically for:
 3. **Whole-rule fidelity**: All operative branches, exceptions, and conditions from the cited text are present for the slice being encoded.
 3. **No semantic compression**: Distinct statutory branches or repeated scalar occurrences are not collapsed into a single over-generic helper.
 4. **Defined terms and imports**: Explicitly or implicitly legally defined terms are imported from their canonical source when one exists.
-5. **Fact modeling**: Factual predicates are modeled as inputs or canonical imports, not hard-coded booleans or deferred placeholders.
+5. **Fact modeling**: Factual predicates are modeled as inputs or canonical imports, not hard-coded booleans or deferred placeholders. A formula that is only `true` or `false` is right when the source states that result for every case inside the limits that the rule's name, entity and start date give, for example an unconditional prohibition written as a constant false Judgment. A fact of the case that the source only assumes, for example that a household has applied, stays an input. A constant is a blocking defect when the source makes that result depend on a condition, an exception, a class of persons or a choice that neither the name nor the formula carries.
 6. **Structured parameters**: Source-stated numeric schedules are parameter tables with `indexed_by` and versioned `values`, not derived `match` formulas with embedded policy cells.
 7. **Entity / period / dtype plausibility**: Core variables use a coherent ontology for the rule being encoded.
 8. **Tests reflect applicability**: Tests cover both applicable and inapplicable branches when the source text makes them meaningful.
@@ -26178,6 +26181,121 @@ def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
     )
 
 
+# A sentence that gives a unit a result because of one of its members, with a test of
+# that member and of nothing else: "A SNAP budgetary unit gets a standard medical
+# deduction if at least one member is 60 years or older or has a verified disability",
+# "The deduction is given to an assistance unit that has at least one eligible member
+# who is elderly or disabled". Each part is a closed form, so a word that no form names
+# keeps the refusal:
+# - the unit with its article, directly in front of its result, and the result: a
+#   deduction, credit, allowance or benefit with the words of `_ONE_MEMBER_RESULT`
+#   only, or eligible;
+# - "if", "when" or "that has", directly in front of "at least one" and a member noun;
+# - the test up to the end of the sentence: an age, a disability or the receipt of a
+#   named benefit, joined by "or".
+_ONE_MEMBER_UNIT = (
+    r"(?:snap\s+|mixed\s+|eligible\s+)?"
+    r"(?:households?|(?:budgetary|assistance)\s+units?)(?:\s?\(\w{1,3}\))?"
+)
+_ONE_MEMBER_RESULT = (
+    r"(?:(?:the|an?)\s+)?(?:(?:standard|excess|medical|shelter)\s+){0,3}"
+    r"(?:deduction|credit|allowance|benefit)"
+)
+_ONE_MEMBER_NOUN = (
+    r"at\s+least\s+one\s+(?:eligible\s+)?(?:household\s+)?"
+    r"(?:member|person|individual|participant)"
+)
+_ONE_MEMBER_TEST = (
+    r"(?:is\s+(?:age\s+)?\d{2}\s+(?:years\s+)?(?:of\s+age\s+)?or\s+older"
+    r"|(?:is\s+)?(?:elderly|disabled)(?:\s+\(\d{2}\s+years\s+of\s+age\s+or\s+older\))?"
+    r"|has\s+a\s+(?:verified\s+)?disability"
+    r"|receives\s+(?:a\s+)?(?-i:SSI|TANF|TEA)(?:\s+benefits?)?)"
+)
+_ONE_MEMBER_CONDITION = re.compile(
+    rf"\s*(?:(?:the\s+|an?\s+|any\s+)?{_ONE_MEMBER_UNIT}\s+"
+    rf"(?:gets\s+{_ONE_MEMBER_RESULT}"
+    r"|(?:is|are)\s+(?:considered\s+to\s+be\s+)?"
+    r"[\"\u201c]?(?:categorically\s+)?eligible[\"\u201d]?"
+    rf"(?:\s+for\s+{_ONE_MEMBER_RESULT})?)"
+    rf"\s+(?:if|when)\s+{_ONE_MEMBER_NOUN}\s+"
+    rf"|{_ONE_MEMBER_RESULT}\s+is\s+given\s+to\s+an?\s+"
+    rf"{_ONE_MEMBER_UNIT}\s+that\s+has\s+{_ONE_MEMBER_NOUN}\s+who\s+)"
+    rf"{_ONE_MEMBER_TEST}(?:\s+or\s+{_ONE_MEMBER_TEST}){{0,2}}"
+    # "as defined by Supplemental Nutrition Assistance Program (SNAP) policy",
+    # "as described in SNAP 1920", on one line.
+    r"(?: as (?:defined|described) (?:by|in) "
+    r"(?-i:Supplemental Nutrition Assistance Program \(SNAP\)|SNAP) (?:policy|\d+))?"
+    r"\s*(?:\.\s*)?",
+    re.IGNORECASE,
+)
+# Another excerpt beside such a sentence is one sentence and has a person with a state as its subject or
+# object: "participants who have medical expenses", "a person with a disability has".
+_STATES_A_PERSON_TEST = re.compile(
+    r"\b(?:persons?|individuals?|participants?|members?)\s+"
+    r"(?:who|with|is|are|has|have|receives?)\b",
+    re.IGNORECASE,
+)
+# What it may not hold, because it can be a test of the unit that
+# `_classify_source_scope` finds unclear.
+_CAN_TEST_THE_UNIT = re.compile(
+    r"\b(?:incomes?|earnings|resources?|assets?|limits?|poverty|combined|total|size"
+    r"|units?|aus?|bus?|hhs?|cases?|group|together)\b",
+    re.IGNORECASE,
+)
+# "At least one", as a rule about the unit writes it: the count of the members that pass
+# the judgment, and nothing between the count and the comparison.
+_COUNTS_AT_LEAST_ONE = re.compile(
+    r"\bcount_where\(\s*\w+\s*,\s*(?P<judgment>[A-Za-z_]\w*)\s*\)\s*"
+    r"(?:>\s*0\b|>=\s*(?P<least>\w+)\b)(?!\s*[.+\-*/=<>!])"
+)
+
+
+def _states_one_member_condition_only(text: str) -> bool:
+    """Whether the text is one sentence that tests a member for a result of the unit."""
+
+    return _ONE_MEMBER_CONDITION.fullmatch(text) is not None
+
+
+def _rests_on_one_member_conditions(texts: Sequence[str]) -> bool:
+    """Whether some texts are such sentences and each other one tests a person only."""
+
+    sentences = [text for text in texts if _states_one_member_condition_only(text)]
+    return bool(sentences) and all(
+        any(text.strip() in sentence for sentence in sentences)
+        or (
+            _STATES_A_PERSON_TEST.search(text)
+            and not re.search(r"[.;!?]\s+\S", text)
+            and not _ANY_UNIT_NOUN_PATTERN.search(text)
+            and not _CAN_TEST_THE_UNIT.search(text)
+        )
+        for text in texts
+    )
+
+
+def _judgments_counted_at_least_once(payload: dict[str, Any]) -> set[str]:
+    """Names that a rule about a unit counts by `count_where(relation, name) >= 1`.
+
+    The 1 may be a parameter of the same file, if each of its versions is 1.
+    """
+
+    records = _rulespec_rule_formula_rule_records(payload)
+    formulas: dict[str, set[str]] = defaultdict(set)
+    for name, kind, formula, _source, _rule in records:
+        if kind == "parameter":
+            formulas[name].add(formula.strip())
+    ones = {"1"} | {name for name, values in formulas.items() if values == {"1"}}
+    return {
+        match["judgment"]
+        for _name, kind, formula, _source, rule in records
+        if kind == "derived"
+        and str(rule.get("entity") or "").strip().lower() in _UNIT_SCOPED_ENTITY_NAMES
+        for match in _COUNTS_AT_LEAST_ONE.finditer(
+            _blank_formula_strings_and_comments(formula)
+        )
+        if match["least"] is None or match["least"] in ones
+    }
+
+
 def _person_rule_unit_scope_rests_on_person_subject_sentences(
     rule: dict[str, Any],
     fallback_source_text: str,
@@ -26401,9 +26519,11 @@ def _mask_family_expense_table_instruction(text: str) -> str:
 
 
 # In New Zealand's Income Tax Act 2007 "family" can be part of a name: "a person's
-# family scheme income", "the family tax credit". It doesn't say whom a rule is for.
+# family scheme income", "the family tax credit", "a person's family scheme activity".
+# It doesn't say whom a rule is for.
 _NZ_FAMILY_NAME_PATTERN = re.compile(
-    r"\bfamily(?=\s+(?:scheme\s+income|tax\s+credits?)\b)", re.IGNORECASE
+    r"\bfamily(?=\s+(?:scheme\s+(?:income|activity|activities)|tax\s+credits?)\b)",
+    re.IGNORECASE,
 )
 
 
@@ -26769,17 +26889,24 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     unit_relation_aggregate_helper_names = (
         _unit_relation_aggregate_helper_names_by_rule(payload, source_text)
     )
+    counted_judgments = _judgments_counted_at_least_once(payload)
     issues: list[str] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
         found = _source_scope_mismatch_issues(
-            [rule], source_text, unit_relation_aggregate_helper_names
+            [rule],
+            source_text,
+            unit_relation_aggregate_helper_names,
+            counted_judgments,
         )
         if not found and (respelled := _rule_with_usual_proof_spelling(rule)) != rule:
             # Only a second look: another spelling never releases a rule.
             found = _source_scope_mismatch_issues(
-                [respelled], source_text, unit_relation_aggregate_helper_names
+                [respelled],
+                source_text,
+                unit_relation_aggregate_helper_names,
+                counted_judgments,
             )
         issues.extend(found)
     return issues
@@ -26828,6 +26955,7 @@ def _source_scope_mismatch_issues(
     rules: list[dict[str, Any]],
     source_text: str,
     unit_relation_aggregate_helper_names: set[str],
+    counted_judgments: set[str],
 ) -> list[str]:
     issues: list[str] = []
     for rule in rules:
@@ -26877,6 +27005,16 @@ def _source_scope_mismatch_issues(
             ):
                 # The only unit reading is the object that a person subject
                 # is left out of: a person-level effect on a unit count.
+                continue
+            if (
+                name in counted_judgments
+                and str(rule.get("dtype") or "").strip().lower() == "judgment"
+                and _rests_on_one_member_conditions(
+                    _rule_proof_source_excerpts(rule) or [source_text]
+                )
+            ):
+                # "At least one member is elderly": a rule about the unit counts the
+                # members, and this judgment is the test of each member.
                 continue
             if source_unit_entity is not None:
                 issues.append(
@@ -28205,6 +28343,8 @@ def find_out_of_scope_rule_source_issues(
             _normalized_target_within(source_target, requested_target)
             for source_target in source_targets
         ):
+            continue
+        if read_unit_source_label(source, requested_source) is not None:
             continue
         name = str(rule.get("name") or f"rules[{index}]")
         issues.append(
@@ -30264,6 +30404,42 @@ def find_current_year_final_amount_table_issues(
             "recomputing a rounded current-year value."
         )
     return issues
+
+
+#: Each kind of node with which a compiled file reads an input, and the key of its name.
+_INPUT_READ_NODES = {
+    "input": "name",
+    "input_or_else": "name",
+    "role_input": "name",
+    "input_for_year": "input",
+}
+
+
+def _compiled_input_reads(payload: Any) -> list[str] | None:
+    """The inputs that the formulas of a compiled program read, as request names.
+
+    The engine writes each read as one of ``_INPUT_READ_NODES``, in the expressions of a
+    rule or in the filter of a derived relation, and it goes by the name of the file that
+    has the rule or the relation. The input catalog holds the same names and each
+    ``indexed_by`` of a table besides.
+    """
+    program = payload.get("program") if isinstance(payload, dict) else None
+    if not isinstance(program, dict):
+        return None
+    reads: set[str] = set()
+    for item in (*(program.get("derived") or ()), *(program.get("relations") or ())):
+        module, mark, _ = str(item.get("id") or item.get("name")).partition("#")
+        left = [item.get(key) for key in ("expr", "versions", "derivation")]
+        while left:
+            node = left.pop()
+            if isinstance(node, list):
+                left.extend(node)
+            elif isinstance(node, dict):
+                left.extend(node.values())
+                if (key := _INPUT_READ_NODES.get(node.get("kind"))) is not None:
+                    slot = node[key].rpartition("#input.")[2]
+                    reads.add(f"{module}#input.{slot}" if mark else slot)
+    return sorted(reads)
 
 
 def _rulespec_rule_names(payload: dict[str, Any]) -> set[str]:
@@ -42096,7 +42272,8 @@ class ValidatorPipeline:
                         metadata.get("input_catalog")
                         if isinstance(metadata, dict)
                         else None
-                    )
+                    ),
+                    "input_reads": _compiled_input_reads(payload),
                 },
             )
         except Exception as exc:
@@ -43936,6 +44113,18 @@ class ValidatorPipeline:
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
+        if compiled_payload is not None:
+            issues.extend(
+                find_returning_version_issues(
+                    compiled_payload,
+                    content,
+                    _canonical_rulespec_file_target(
+                        policy_repo_path=self.policy_repo_path,
+                        rules_file=rules_file,
+                        symbol="",
+                    ),
+                )
+            )
         issues.extend(
             find_existing_target_oracle_contract_issues(
                 content,
@@ -44101,6 +44290,26 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_synthetic_source_authorized_input_issues(content))
+        # Of a new module only: some landed modules that import others declare
+        # the inputs of the imported modules too.
+        input_prefix = _canonical_rulespec_file_target(
+            policy_repo_path=self.policy_repo_path,
+            rules_file=rules_file,
+            symbol="input.",
+        )
+        if (
+            self.require_complete_source_unit
+            and compiled_payload is not None
+            and input_prefix is not None
+        ):
+            issues.extend(
+                find_declared_input_issues(
+                    content,
+                    compiled_payload,
+                    input_prefix=input_prefix,
+                    module_path=self._compile_issue_module(rules_file),
+                )
+            )
         issues.extend(
             find_child_fragment_reencoding_issues(
                 content,
@@ -51573,8 +51782,9 @@ def static_ci_findings(
     ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
     for an untyped issue), ``subject`` and ``expected`` (the typed fields that
     a fingerprint is made of) and ``message``. The static checks of the
-    companion cases are in the list. The compile finding and the findings of
-    executed companion tests are not: this function
+    companion cases are in the list. The compile finding, the findings of
+    executed companion tests and those of ``find_returning_version_issues``, which
+    reads the compiled program, are not: this function
     runs no engine, no oracle and no model.
 
     An error of the stage is raised, never turned into a finding, so a caller

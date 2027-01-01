@@ -4,8 +4,8 @@
 positive structure shows that the number locates text: a page edge, a manual
 running header and its headings, an Illinois manual code, a citation with a
 reporter or code token, a form or release designator, an address, a
-telephone line or a numbered list label with a sibling. `Example N:` labels
-and `<t> CAR §` titles are left to main's own readings (kept cases below).
+telephone line or a numbered list label with a sibling. `<t> CAR §` titles are
+left to main's own readings (kept cases below).
 
 Each rule has one positive case (main demands the number; the rule releases
 it in both readings: typed recall and the encode eval's positional
@@ -453,9 +453,9 @@ KEPT += [
         id="car-title-mid-line",
     ),
     pytest.param(
-        "example label (left to main's example reading)",
+        "example number with a unit",
         MANUAL,
-        "Example 7: Mr. A receives $25.",
+        "For example 7 months: Mr. A receives $25.",
         7.0,
         id="example-label",
     ),
