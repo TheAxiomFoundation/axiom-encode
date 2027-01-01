@@ -1311,6 +1311,14 @@ Publisher heading of the source slice: {heading}. It stands over the slice, or o
 - NOT blocking: the heading names the subject of the slice ("Vehicles", "Proof of age"), its position in the document or its type of text ("Exceptions", "Procedures", "Part 3"). A case about another fact, item or document is no concrete case for (2). What the citation of the source already says (its State, a manual for one program) needs no other carrier. Do not ask that a name, a label or the summary repeats a word of the heading. An effective date, a revision date or a section number in the heading is by itself no condition (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading.{block}"""
 
 
+#: Asked only where another block, paragraph or page is shown. The text above a
+#: unit normally governs every case of the unit, so the point leaves it out.
+_CASES_OF_A_LIMIT = """
+- Cases of a limit. This point is about the other blocks, paragraphs and pages below, not about the text of the units that contain the slice. For each such part whose outcome the RuleSpec uses, read from its words and its heading which question it answers and for which cases. ALSO BLOCKING: the RuleSpec lets the part change the slice's result where the part does not decide that result. There are two forms. (1) Other cases: the part covers only some cases, and the RuleSpec applies its outcome to a case that it does not cover. Example: a part sets a condition for boarders, and the RuleSpec requires that condition of every household. (2) Another question: the part does not answer the question of the slice, and the RuleSpec lets it cancel or replace the slice's rule, also for people that the part mentions. Example: a part says how long a file is kept, and the RuleSpec uses it to end a right to benefits. A part that defines a word of the slice decides its result in the cases that the definition covers.
+  Your issue must quote the words that show, for (1), which cases the part covers, or, for (2), which question it answers. It must also give one concrete case, the value of the input in that case, the result by the slice and the result by the RuleSpec. Take the value from the input's name and description. An input that says that the part grants, permits or allows something (`fee_waiver_granted_under_paragraph_c`, `late_payment_permitted_under_paragraph_c`) is false in a case that the part does not cover. A test shows the value only when its name or its other inputs put the case outside the part.
+  NOT blocking under this point, at most a non-blocking note: the name leaves the value open in that case (`condition_of_paragraph_c_met`); the outcome is an import whose rule is not shown; the words that show the coverage are not shown; the slice itself makes its rule subject to the part; or the part can also be read to decide the case. A limit that the RuleSpec carries can still reach a wrong case. This point never excuses a missed limit: the blocking points above stay as they are."""
+
+
 def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:
     text = context.text
     if context.incomplete:
@@ -1370,6 +1378,7 @@ Text beside the source slice that is NOT SHOWN, because it is too long or cannot
             "the rules of those parts, or the conditions and amounts of their own items"
         )
     what, blocking = ", and ".join(whats), " Also blocking: ".join(blockings)
+    cases = _CASES_OF_A_LIMIT if context.page_blocks or context.limiting else ""
     whole = "; or ".join(wholes)
     given = f"""=== BEGIN SURROUNDING CONTEXT ===
 {text.rstrip()}
@@ -1381,7 +1390,7 @@ Text beside the source slice that is NOT SHOWN, because it is too long or cannot
 Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
-- For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
+- For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.{cases}
 - A limit is carried by an import, or by an input whose name gives the outcome and the place of the limit, or is the name that a module outside the import targets gives to that outcome. When the slice itself cites the paragraph in an exception, a name such as `paragraph_h_applies` or `credit_excepted_as_provided_in_subsection_c` carries it too. Do not ask for the facts, amounts or steps of that other rule, and do not refuse the place in the name.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
 {given}{left_out}"""

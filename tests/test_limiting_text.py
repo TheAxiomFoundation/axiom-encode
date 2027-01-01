@@ -726,6 +726,41 @@ def test_a_missed_limit_blocks_only_with_a_quote_and_a_case(tmp_path):
     assert "a duty of staff (what to ask for, record or send)" in blocking
 
 
+def test_a_limit_outside_its_own_cases_blocks_with_a_quote_and_a_case(tmp_path):
+    """Known bad: a condition for some cases was required of every case."""
+
+    line = "- Cases of a limit. "
+    above = sc.SurroundingContext(ancestors=(sc.AncestorText("a", ("Text.",)),))
+    page = sc.SurroundingContext(page_blocks=(sc.PageBlock("a", "", "Text.", False),))
+    beside = _context(tmp_path, _section(SECTION, PARAGRAPHS), UNIT_PATH)
+    for marked in (False, True):
+        given = [sc.reviewer_guidance(c, marked=marked) for c in (above, page, beside)]
+        # The text above a unit governs the unit, so it gets no such question.
+        assert [text.count(line) for text in given] == [0, 1, 1]
+    guidance = sc.reviewer_guidance(beside)
+    for words in (
+        # This unit has text above it too, and the point leaves that text out.
+        "not about the text of the units that contain the slice",
+        "ALSO BLOCKING: the RuleSpec lets the part change the slice's result where",
+        # Each form has evidence of its own.
+        "for (1), which cases the part covers, or, for (2), which question it answers",
+        "one concrete case, the value of the input in that case",
+        # An encoder tests both values, so a test alone does not clear a module.
+        "A test shows the value only when its name or its other inputs put the case",
+        "grants, permits or allows something",
+        "is false in a case that the part does not cover",
+        "A part that defines a word of the slice decides its result in the cases",
+        "cases that the definition covers.",
+        "the name leaves the value open in that case",
+        "the outcome is an import whose rule is not shown",
+        "the slice itself makes its rule subject to the part",
+        "This point never excuses a missed limit",
+    ):
+        assert words in guidance
+    # The question is the reviewer's; the encoder input stays as it is.
+    assert line not in sc.encoder_guidance(beside)
+
+
 def test_the_encoder_refers_to_a_limit_and_does_not_restate_it(tmp_path):
     """Known bad: "names the real fact, never the paragraph" gave copies of the rule."""
 
