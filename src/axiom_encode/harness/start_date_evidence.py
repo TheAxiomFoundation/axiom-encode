@@ -2351,9 +2351,9 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
 
 # The document classes whose printed day is a `printed` start only in a start form
 # (:func:`_in_start_form`, #2941). Their pages print many stamps: the day of an
-# issue, a revision, an update, a memo or a manual letter. In 48 of 53 landed files
-# that two readers read, the printed start was such a stamp. Statutes, regulations
-# and rulemaking keep the reading of :func:`_prints_start` without the forms.
+# issue, a revision, an update, a memo or a manual letter, which two readers found
+# as the printed start of landed files. Statutes, regulations and rulemaking keep
+# the reading of :func:`_prints_start` without the forms.
 PRINTED_START_FORM_CLASSES = frozenset({MANUAL_DOCUMENT_CLASS, "policy", "guidance"})
 
 
