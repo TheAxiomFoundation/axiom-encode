@@ -218,6 +218,9 @@ def test_a_new_row_on_a_section_that_the_module_cites_counts(tmp_path, cited):
         ("us/regulation/34-cfr/685/209", "34 CFR 685.209(b) is withdrawn."),
         ("us/regulation/34/685/209/a", "See us/regulation/34/685/209/a/1."),
         ("us/guidance/loans/rules", "See us/guidance/loans/rules."),
+        ("us/regulation/26/1/1401-1", "26 CFR 1.1401-1 is withdrawn."),
+        ("us/regulation/26/1/402-a-1/b", "26 CFR 1.402(a)-1(b) is withdrawn."),
+        ("us/regulation/26/1/36B-2", "26 CFR 1.36B-2 is withdrawn."),
     ],
 )
 def test_a_cited_text_outside_the_code_counts_too(tmp_path, path, words):
@@ -230,6 +233,155 @@ def test_a_cited_text_outside_the_code_counts_too(tmp_path, path, words):
             tmp_path, _second_act(), old=old, new=new, cited=(UNIT, path)
         )
         assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
+
+
+@pytest.mark.parametrize(
+    "cited, whole, counts",
+    [
+        ("us/regulation/34/685/209/a", "us/regulation/34/685/209", True),
+        ("us/regulation/34/685/209/a", "us/regulation/34/685", True),
+        ("us/regulation/34/685/209/a", "us/regulation/34", False),
+        ("us/regulation/34/685/209/a", "us/regulation/34/685/2", False),
+        ("us/guidance/ed/loans/rules/page-3", "us/guidance/ed/loans/rules/", True),
+        (
+            "us/guidance/ed/loans/rules/page-3",
+            "us/guidance/ed/loans/rules/page-4",
+            False,
+        ),
+    ],
+)
+def test_a_row_that_names_as_a_whole_what_holds_a_cited_text_counts(
+    tmp_path, cited, whole, counts
+):
+    scope = ("us", cited.split("/")[1], "2026-01-05-rules")
+    _write(tmp_path, scope, {cited: {"body": "A rule."}})
+    row = {"body": "Other words.", "metadata": {"changes_other_sections": [whole]}}
+    _write(tmp_path, MORE, {MORE_PATH: row})
+    old = (LOANS, SIGNED_ACT, scope)
+    options = {"old": old, "new": (*old, ADDED, MORE), "cited": (UNIT, cited)}
+    verdict = _verdict(tmp_path, _second_act(), **options)
+    assert (verdict.status is CarryStatus.CARRIED) is not counts, verdict
+
+
+def test_a_row_of_the_document_of_a_cited_text_does_not_count_for_its_place(tmp_path):
+    """Each page names its own document."""
+
+    book = "us/guidance/ed/loans/rules"
+    scope = ("us", "guidance", "2026-01-05-rules")
+    _write(tmp_path, scope, {f"{book}/page-3": {"body": "A rule."}})
+    page = {"body": "Other words.", "metadata": {"document": book}}
+    more = ("us", "guidance", "2026-02-04-more")
+    _write(tmp_path, more, {f"{book}/appendix/page-1": page})
+    old = (LOANS, SIGNED_ACT, scope)
+    options = {
+        "old": old,
+        "new": (*old, ADDED, more),
+        "cited": (UNIT, f"{book}/page-3"),
+    }
+    verdict = _verdict(tmp_path, _second_act(), **options)
+    assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+def test_a_row_on_an_act_that_the_unit_was_signed_with_counts(tmp_path):
+    row = {"body": "Other words.", "metadata": {"changes_other_sections": [ACT_1]}}
+    _refused(_with_row(tmp_path, row))
+
+
+@pytest.mark.parametrize(
+    "words, counts",
+    [
+        ("Sections 1071 through 1090 of title 20 are repealed.", True),
+        ("Sections 1098 through 1098j are repealed.", True),
+        ("Sections 1088 through 1090 of title 20 are repealed.", False),
+        ("The Act (20 U.S.C. 1001 et seq.) applies.", False),
+    ],
+)
+@pytest.mark.parametrize("act", [True, False])
+def test_a_range_in_a_new_act_counts(tmp_path, words, counts, act):
+    """ "et seq." has no end, so it is no range here. A manual is no act."""
+
+    place = {} if act else {"scope": STATE, "path": "us-co/manual/loans/block-1"}
+    texts = {UNIT: NAMES_ANOTHER}
+    verdict = _with_row(tmp_path, {"body": words}, texts=texts, **place)
+    carries = not (counts and act)
+    assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
+
+
+NAMED = "us/statute/26/62"
+NAMED_RULE = "us/regulation/34/685/209"
+
+
+@pytest.mark.parametrize("named", [NAMED, NAMED_RULE])
+@pytest.mark.parametrize(
+    "before, after, carries",
+    [
+        ("(a) Income. (d) Teachers.", "(a)  Income.\n(d) Teachers.", True),
+        ("(a) Income. (d) Teachers.", "(a) Income. (d) Teachers and others.", False),
+        ("no row", "(a) Income.", False),
+        (None, "(a) Income.", False),
+        ("(a) Income.", None, False),
+        (None, None, False),
+    ],
+)
+def test_a_section_that_a_text_names_counts_when_its_words_change(
+    tmp_path, named, before, after, carries
+):
+    """Section 62 of title 26 gives (q)(4)(A) its income."""
+
+    number = "62 of title 26" if named == NAMED else "685.209 of title 34"
+    texts = {UNIT: f"(3) Income has the meaning in section {number}."}
+    kind = named.split("/")[1]
+    held, more = ("us", kind, "2026-01-06-held"), ("us", kind, "2026-02-04-more")
+    title = {"body": None, "heading": "Income"}
+    old = (LOANS, SIGNED_ACT)
+    if before != "no row":
+        _write(tmp_path, held, {named: {"body": before} if before else title})
+        old = (*old, held)
+    _write(tmp_path, more, {named: {"body": after} if after else title})
+    new = (LOANS, SIGNED_ACT, ADDED, more)
+    for named_here, expected in ((texts, carries), ({}, True)):
+        verdict = _verdict(tmp_path, _second_act(), old=old, new=new, texts=named_here)
+        assert (verdict.status is CarryStatus.CARRIED) is expected, verdict
+
+
+def test_a_new_paragraph_of_a_named_section_counts_with_new_words_only(tmp_path):
+    texts = {UNIT: "(3) Income has the meaning in section 62 of title 26."}
+    whole = {"body": "(a) Income. (d) Teachers."}
+    _write(tmp_path, MORE_HELD, {NAMED: whole})
+    old = (LOANS, SIGNED_ACT, MORE_HELD)
+    cases = (("(d)  Teachers.", True), (None, True), ("(d) Nurses.", False))
+    for body, carries in cases:
+        _write(
+            tmp_path,
+            MORE,
+            {NAMED: whole, f"{NAMED}/d": {"body": body, "heading": "Rules"}},
+        )
+        new = (LOANS, SIGNED_ACT, ADDED, MORE)
+        verdict = _verdict(tmp_path, _second_act(), old=old, new=new, texts=texts)
+        assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
+
+
+def test_a_row_that_stays_in_one_set_and_comes_in_another_counts(tmp_path):
+    """The set that stays is not read: the new one adds the row."""
+
+    row = {"body": "A plan under section 1087 ends."}
+    _write(tmp_path, STATE, {"us-co/manual/loans/block-1": row})
+    more = ("us-co", "manual", "2026-02-06-loans-too")
+    _write(tmp_path, more, {"us-co/manual/loans/block-1": row})
+    old = (LOANS, SIGNED_ACT, STATE)
+    verdict = _verdict(tmp_path, _second_act(), old=old, new=(*old, ADDED))
+    assert verdict.status is CarryStatus.CARRIED, verdict
+    new = (*old, ADDED, more)
+    _refused(_verdict(tmp_path, _second_act(), old=old, new=new))
+
+
+def test_a_name_that_moves_to_another_field_counts(tmp_path):
+    held = {"body": "Other words.", "metadata": {"references_to": [UNIT]}}
+    same = _with_row(tmp_path, held, held=held)
+    assert same.status is CarryStatus.CARRIED, same
+    for name in ("repeals", "changes_other_sections"):
+        row = {**held, "metadata": {name: [UNIT]}}
+        _refused(_with_row(tmp_path, row, held=held))
 
 
 def test_a_row_that_the_old_release_held_counts_for_its_new_names_only(tmp_path):
@@ -278,6 +430,7 @@ def test_a_section_that_a_text_names_counts(tmp_path, by):
         ({"metadata": {"amendment": {"repeals": "the loan rules"}}}, True),
         ({"metadata": {"acts": [{"repeals": "the loan rules"}]}}, True),
         ({"metadata": {"changes-other-sections": []}}, True),
+        ({"metadata": {"target_act": "the loan rules"}}, True),
         ({"metadata": {"later_amendment_note": "An act ends it."}}, False),
         ({"metadata": None}, False),
     ],
@@ -315,6 +468,18 @@ def test_a_named_section_counts_in_new_acts_only(tmp_path, row, counts):
         ("20 U.S.C. 1071 et seq. applies", True),
         ("20 U.S.C. 1069, 1070 applies", False),
         ("sect. 1070 applies", False),
+        ("sections 1071 (relating to loans (new)) and 1070 apply", False),
+        ("section 1071 (as in section 1070) applies", False),
+        ("section 1071(a), (b), or (c), 1070 applies", False),
+        ("sections 1071 and/or 1070 apply", False),
+        ("sections 1071/1070 apply", False),
+        ("section 1071 of this title or 1070 of this title applies", False),
+        ("section 1071 of title 20, and section 1070 apply", False),
+        ("sections 1060 (relating to grants) through 1080 apply", False),
+        ("section 1070\u00b2 applies", False),
+        ("section\u200b1070 applies", False),
+        ("section 1071 of title 1070 applies", True),
+        ("section 1071 of this title for 1070 days applies", True),
         ("it has 1070 pages", True),
     ],
 )

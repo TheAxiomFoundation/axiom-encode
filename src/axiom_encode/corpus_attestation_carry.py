@@ -105,22 +105,28 @@ release objects' signatures, and from them:
      text prints the Code number of every target;
    - neither its text nor its metadata name one of these sections or a range
      that holds one (``amendment_reach.amend_other_provisions_only``);
-   - its text, the heading of its row and its metadata name no law besides the
-     targets and, in the heading and the metadata, the act itself
-     (``_names_more_than_its_targets``): 20 U.S.C. 1087e is also section 455 of
-     its act, and a title or an act as a whole holds it too;
+   - its text, the heading of its row and its metadata name no other law in one
+     of the forms of ``_names_more_than_its_targets``: 20 U.S.C. 1087e is also
+     section 455 of its act, and a title or an act as a whole holds it too. Its
+     metadata may hold the path of another section of the Code;
    - no row that B adds, in any set and also when discovery gives it to no unit,
-     has the number of the unit's section, that of a section of the Code or of a
-     federal rule that the module cites or looks up for imports, or the path of
-     another such text in any field (``_new_rows_name``);
+     names what the module reads in a field: the number of the unit's section,
+     that of a section of the Code or of a federal rule that the module cites or
+     looks up for imports, the path of another such text or of what holds it, or
+     the path of an act that the unit was signed with (``_new_rows_name``). A row
+     that A held counts when the field had not the same words with the name;
    - no act that B adds, this one too, has the number of a section that one of
-     these texts names, and no target lies in a range of sections named there.
+     these texts names, or a closed range that holds one of all these sections;
+     and no target lies in a range of sections named there;
+   - no row that B adds stands at a section that one of these texts names, when
+     the words of that section differ: 20 U.S.C. 1087e(q)(4)(A) takes its income
+     from section 62 of title 26.
 
    Everything else that the resolver gives for the unit, with every document
    of A, must be equal. An added document without a target of its own, as a
    commencement section is, gets no such exception. A number is read wherever it
    stands, so a year or an amount with the number of a section refuses as well.
-   An act that changes the law of the unit without one of these numbers is not
+   An act that changes the law of the unit without one of these names is not
    found. The dry run and the guard's report list what was left out, the report
    also for a manifest that names neither pin.
 
@@ -817,12 +823,28 @@ def _names_more_than_its_targets(document: Any, heading: object) -> bool:
     )
 
 
+def _number_of(path: str) -> str:
+    """The number of a section of the Code ("1098e") or of a federal rule
+    ("685.209"); no number for another text."""
+
+    code = _CODE_SECTION_PATH.fullmatch(path)
+    rule = re.fullmatch(r"us/regulation/\d+[\w-]*/(\d+)/(\d[\w-]*)(?:/.+)?", path, re.I)
+    number = code[2] if code else f"{rule[1]}.{rule[2]}" if rule else ""
+    return number.casefold()
+
+
 _NUMBER = r"\d+(?:\.\d+)*[0-9A-Za-z]*(?:-\d+[0-9A-Za-z]*)*"
-# The sections in "sections 1078, 1087e(q), or 1098e" and "20 U.S.C. 1070 to 1087".
+# The sections in "sections 1078, 1087e(q), or 1098e", "20 U.S.C. 1070 to 1087" and
+# "section 1071 of this title or 1070 of this title", without what is in brackets.
+_WORD = r"(?:and|or|through|thru|to)\b"
+_JOINT = (
+    rf"(?:\s*(?:[,;/-]|\b{_WORD})[\s,;/]*(?:{_WORD}[\s,;/]*)*(?:including\s+)?"
+    r"|\s+of\s+(?:(?:this|such|that|the)\s+(?:title|Code|Act)|title\s+\d+)"
+    rf"\s*,?\s*\b(?:{_WORD}[\s/]*)+)(?:§+\s*|sections?\s+)?"
+)
 _SECTIONS = re.compile(
     r"(?:§+|\bsec(?:tion|t)?s?\b\.?|\bU\.?\s*S\.?\s*C\.?(?:\s*A\.?)?)\s*(?:§+|sections?\b)?\s*"
-    rf"({_NUMBER}(?:\s*(?:[,;-]|\b(?:and|or|through|thru|to)\b)[\s,;]*"
-    rf"(?:(?:and|or|through|thru|to)\s+)?(?:including\s+)?(?:§+\s*|sections?\s+)?{_NUMBER})*)"
+    rf"({_NUMBER}(?:{_JOINT}{_NUMBER})*)"
     r"(\s*,?\s*et\.?\s+seq)?",
     re.I,
 )
@@ -839,6 +861,11 @@ def _shown(value: object) -> str:
     text = str(value)
     if text.isascii():
         return text
+    # A raised number ("1087²") and a space without width are no part of a word.
+    text = "".join(
+        " " if unicodedata.category(sign) == "No" or sign == "\u200b" else sign
+        for sign in text
+    )
     return "".join(
         sign
         for sign in unicodedata.normalize("NFKC", text)
@@ -855,11 +882,17 @@ def _sections_named(text: str) -> tuple[set[str], list[tuple[int, int | None]]]:
 
     from axiom_encode.harness.amendment_reach import _RANGE
 
-    text = re.sub(r"\s*\([0-9A-Za-z]{1,5}\)", "", _shown(text))
+    text = _shown(text)
     numbers = set(_LETTERED_NUMBER.findall(text))
+    # "1071(a), (b), or (c), 1070" and "1071 (relating to loans) and 1070"; what
+    # stands in the brackets is read for itself.
+    inner = text
+    while (outer := re.sub(r"\(([^()]*)\)", " ", inner)) != inner:
+        inner = outer
+    texts = [inner, *re.findall(r"\(([^()]{6,})\)", text)]
     ranges: list[tuple[int, int | None]] = []
-    for match in _SECTIONS.finditer(text):
-        found = re.findall(_NUMBER, match[1])
+    for match in (match for part in texts for match in _SECTIONS.finditer(part)):
+        found = re.findall(_NUMBER, re.sub(r"(?i)title\s+\d+", "", match[1]))
         numbers.update(found)
         for first, last in _RANGE.findall(match[1]):
             # "1060-80" ends in 1080.
@@ -873,12 +906,15 @@ _CHANGES_A_LAW = re.compile(r"(?:amend(?:s|ed|ment)|chang(?:es|ed)_|repeal)\w*",
 
 
 def _is_act(row: Mapping[str, Any]) -> bool:
-    """Whether a row is a public law or has a field for an amendment that it makes.
+    """Whether a row is an act or has a field for an amendment that it makes.
 
-    Such fields are "amends", "amendment_target", "repeals" and
+    An act is a statute without the number of a title ("us/statute/public-law/...",
+    ".../bills/..."). Such fields are "amends", "target_act", "repeals" and
     "changes_other_sections". A section of the Code with a "later_amendment_note"
     is no act.
     """
+
+    from axiom_encode.harness import evals
 
     def fields(value: object) -> Iterator[str]:
         if isinstance(value, Mapping):
@@ -890,16 +926,50 @@ def _is_act(row: Mapping[str, Any]) -> bool:
                 yield from fields(item)
 
     metadata = row.get("metadata") or {}
-    return (
-        "/public-law/" in str(row.get("citation_path")).casefold()
+    return bool(
+        re.match(r"us/statute/(?!\d)", str(row.get("citation_path")), re.I)
         or "amendment" in str(metadata.get("document_type")).casefold()
-        or any(_CHANGES_A_LAW.fullmatch(field) for field in fields(metadata))
+        or any(
+            _CHANGES_A_LAW.fullmatch(field)
+            or field.casefold() in evals._AMENDMENT_TARGET_KEYS
+            for field in fields(metadata)
+        )
     )
 
 
+def _places(value: object, place: str = "") -> Iterator[tuple[str, str]]:
+    """Each value and each key of a row, with the fields that hold it."""
+
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            yield place, _shown(key)
+            yield from _places(item, f"{place}/{key}")
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _places(item, place)
+    else:
+        yield place, _shown(value)
+
+
+@dataclass(frozen=True)
+class _ReadNames:
+    """Rule 7: how a row can name what the module reads."""
+
+    read: re.Pattern[str]
+    """The section of the unit, of each reference, and the path of other texts."""
+    named: re.Pattern[str] | None
+    """The sections that the texts of these name."""
+    above: frozenset[str]
+    """The documents and parts that hold a text outside the Code."""
+    numbers: frozenset[str]
+    """The numbers of ``read`` and ``named``."""
+    named_numbers: frozenset[str]
+    ranges: tuple[tuple[int, int | None], ...]
+    """The ranges of sections that the texts name."""
+
+
 def _new_rows_name(
-    read: re.Pattern[str],
-    named: re.Pattern[str] | None,
+    names: _ReadNames,
     old_files: Mapping[str, str],
     new_files: Mapping[str, str],
     view_a: CorpusView,
@@ -909,12 +979,20 @@ def _new_rows_name(
 
     Every row in a file that A does not hold is read, of every jurisdiction and
     also when discovery gives it to no unit. No field of any of them may have a
-    name of ``read``, and none of an act (``_is_act``) one of ``named``. A row that
-    A held too counts when it has a name in a field or in words where it had none
-    in A.
+    name of ``names.read`` or, for a text outside the Code, name as a whole what
+    holds it. None of an act (``_is_act``) may have one of ``names.named`` or a
+    range that holds one of the sections. A row that A held too counts when a
+    field has a name that the same field did not have with the same words. A
+    section that the texts name counts also when B changes its words.
     """
 
-    from axiom_encode.harness.amendment_reach import _leaves
+    first_numbers = {int(re.match(r"\d+", n).group()) for n in names.numbers}
+
+    def spans(text: str) -> bool:
+        return any(
+            last is not None and any(first <= n <= last for n in first_numbers)
+            for first, last in _sections_named(text)[1]
+        )
 
     def hits(view: CorpusView, files: Mapping[str, str], others: Mapping[str, str]):
         for path, sha256 in files.items():
@@ -923,19 +1001,50 @@ def _new_rows_name(
             for record in view.row_records(path):
                 row = dict(record)
                 _relocate_row(row, path, sha256)
-                texts = {_shown(value) for _, value in _leaves(row, frozenset())}
-                found = {text for text in texts if read.search(text)}
-                if named is not None and _is_act(row):
-                    found |= {text for text in texts if named.search(text)}
-                if found:
-                    yield row.get("citation_path"), found
+                own = f"{row.get('citation_path')}/".casefold()
+                above = {name for name in names.above if not own.startswith(f"{name}/")}
+                act = _is_act(row)
+                found = {
+                    (place, text)
+                    for place, text in set(_places(row))
+                    if names.read.search(text)
+                    or text.casefold().rstrip("/") in above
+                    or act
+                    and (names.named and names.named.search(text) or spans(text))
+                }
+                yield row, found
 
-    added = list(hits(view_b, new_files, old_files))
+    def words(text: object) -> str:
+        return re.sub(r"\s+", "", _shown(text))
+
+    def changed(citation: str, body: object) -> bool:
+        """Whether B has other words in this section, or this row has others.
+
+        A section that one of the releases cannot give raises a ValueError.
+        """
+
+        depth = 4 if _CODE_SECTION_PATH.fullmatch(citation) else 5
+        section = "/".join(citation.split("/")[:depth])
+        if section not in texts:
+            texts[section] = tuple(words(v.text(section)) for v in (view_a, view_b))
+        before, after = texts[section]
+        return before != after or words(body or "") not in after
+
+    texts: dict[str, tuple[str, ...]] = {}
+    added = []
+    for row, found in hits(view_b, new_files, old_files):
+        citation = str(row.get("citation_path"))
+        if _number_of(citation) in names.named_numbers and changed(
+            citation, row.get("body")
+        ):
+            return True
+        if found:
+            added.append((citation, found))
     if not added:
         return False
-    held: dict[object, set[str]] = {}
-    for citation, found in hits(view_a, old_files, new_files):
-        held.setdefault(citation, set()).update(found)
+    held: dict[str, set[tuple[str, str]]] = {}
+    for row, found in hits(view_a, old_files, new_files):
+        held.setdefault(str(row.get("citation_path")), set()).update(found)
     return any(found - held.get(citation, set()) for citation, found in added)
 
 
@@ -954,30 +1063,33 @@ def _target_numbers(document: Any) -> list[int]:
 
 
 def _names_of_what_is_read(
-    requested: str, references: Iterable[str], view: CorpusView
-) -> tuple[re.Pattern[str], re.Pattern[str] | None, list[tuple[int, int | None]]]:
-    """Rule 7: how a row can name what the module reads.
+    requested: str,
+    references: Iterable[str],
+    view: CorpusView,
+    documents: Iterable[str] = (),
+) -> _ReadNames:
+    """The names of the unit, its references and its signed ``documents``.
 
-    First the section of the unit and of each reference, by the number of the
-    section, or by its path when it is no section of the Code. Then the sections
-    that the texts of these name, and the ranges of sections there.
+    A section of the Code has its number, every other text its path; a federal rule
+    has also its number ("685.209", "1.402(a)-1").
     """
 
     numbers: set[str] = set()
+    rules: set[str] = set()
     named: set[str] = set()
-    paths: set[str] = set()
+    paths: set[str] = set(documents)
+    above: set[str] = set()
     ranges: list[tuple[int, int | None]] = []
     for path in {requested, *references}:
-        code = _CODE_SECTION_PATH.fullmatch(path)
-        rule = re.fullmatch(
-            r"us/regulation/\d+[\w-]*/(\d+)/(\d\w*)(?:/.+)?", path, re.I
-        )
-        if code:
-            numbers.add(code[2].casefold())
+        number = _number_of(path)
+        if _CODE_SECTION_PATH.fullmatch(path):
+            numbers.add(number)
         else:
             paths.add(path)
-            if rule:
-                numbers.add(f"{rule[1]}.{rule[2]}".casefold())
+            parts = path.casefold().split("/")
+            above |= {"/".join(parts[:n]) for n in range(4, len(parts))}
+            if number:
+                rules.add(re.escape(number).replace(r"\-", r"[-()\s]*"))
         try:
             found, between = _sections_named(view.text(path))
         except CitationNotFound:
@@ -985,13 +1097,20 @@ def _names_of_what_is_read(
         named |= found
         ranges += between
 
-    def pattern(numbers: set[str], paths: set[str]) -> re.Pattern[str]:
-        parts = [rf"(?<!\d){re.escape(number)}(?![0-9A-Za-z])" for number in numbers]
+    def pattern(numbers: Iterable[str], paths: Iterable[str] = ()) -> re.Pattern[str]:
+        parts = [rf"(?<!\d){number}(?![0-9A-Za-z])" for number in numbers]
         parts += [rf"{re.escape(path)}(?![\w-])" for path in paths]
         return re.compile("|".join(sorted(parts)), re.I)
 
     named -= numbers
-    return pattern(numbers, paths), pattern(named, set()) if named else None, ranges
+    return _ReadNames(
+        read=pattern([*map(re.escape, numbers), *rules], paths),
+        named=pattern(map(re.escape, named)) if named else None,
+        above=frozenset(above),
+        numbers=frozenset(numbers | named),
+        named_numbers=frozenset(named),
+        ranges=tuple(ranges),
+    )
 
 
 def _without_added_acts(
@@ -1044,7 +1163,12 @@ def _without_added_acts(
     if not all(view_b.amend_others_only(added, path) for path in sorted(sections)):
         return None
     try:
-        read, named, ranges = _names_of_what_is_read(requested, references, view_a)
+        names = _names_of_what_is_read(
+            requested,
+            references,
+            view_a,
+            [document.citation_path for document in unit_a.amendment_documents],
+        )
         for document in added:
             # One row, or a ValueError: the heading is not in the document.
             [(path, _sha256)] = view_b.citation(document.citation_path).files
@@ -1058,10 +1182,10 @@ def _without_added_acts(
             if any(
                 first <= number and (last is None or number <= last)
                 for number in _target_numbers(document)
-                for first, last in ranges
+                for first, last in names.ranges
             ):
                 return None
-        if _new_rows_name(read, named, old_files, new_files, view_a, view_b):
+        if _new_rows_name(names, old_files, new_files, view_a, view_b):
             return None
     except (OSError, ValueError):
         return None

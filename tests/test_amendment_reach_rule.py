@@ -101,6 +101,7 @@ REACHING = [
         {"amendment_target": OTHER, "amends": [f"{UNIT}/2"]}, id="amends-below"
     ),
     pytest.param({"amendment_targets": [OTHER, None]}, id="empty-target"),
+    pytest.param({"amendment_target": {OTHER: f"{OTHER}x"}}, id="in-a-mapping"),
     pytest.param({"amendment_target": OTHER, "repeals": UNIT}, id="another-field"),
     pytest.param({"amendment_target": OTHER, "repeals": TITLE}, id="field-title"),
     pytest.param({"amendment_target": OTHER, "section": 2017}, id="field-number"),
