@@ -53,7 +53,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from tests import workflow_shell
-from tests.environment_assertions import Names
+from tests.environment_assertions import Names, environment_variable
 from tests.workflow_shell import Command, UnanalyzableScript
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1865,8 +1865,7 @@ def _locked_installs() -> dict[str, list[dict]]:
 
 def test_ci_installs_the_locked_set_in_three_tries_with_a_limit():
     # A clone of axiom-oracles that hangs held one shard for 57 minutes. Exact,
-    # with no other key and no second install, so that no step can pass without
-    # a finished one.
+    # with no other key, so that no step can pass without a finished install.
     matrix = "${{ matrix.python-version }}"
     assert _locked_installs() == {
         job_name: [
@@ -1886,6 +1885,16 @@ def test_ci_installs_the_locked_set_in_three_tries_with_a_limit():
     }
 
 
+def test_each_ci_job_installs_the_locked_set_once():
+    # Read by the command reader, so that an option before `sync` hides nothing.
+    jobs = [
+        where.partition("[")[0]
+        for where, invocation in _uv_invocations()
+        if where.startswith("ci.yml:") and invocation.subcommand == "sync"
+    ]
+    assert sorted(jobs) == sorted(f"ci.yml:{job}" for job in _locked_installs())
+
+
 def test_a_job_that_installs_leaves_time_for_the_third_try():
     # Two tries of five minutes, then a third that works, and the job's own work.
     jobs = dict(_workflows())["ci.yml"]["jobs"]
@@ -1895,7 +1904,7 @@ def test_a_job_that_installs_leaves_time_for_the_third_try():
 
 HANGS = "sleep 900"
 # Ends only with the KILL that follows an ignored TERM.
-IGNORES_TERM = "trap '' TERM; while true; do sleep 1; done"
+IGNORES_TERM = "trap '' TERM; touch ignores-term; while true; do sleep 1; done"
 
 
 @pytest.mark.skipif(shutil.which("timeout") is None, reason="needs GNU timeout")
@@ -1922,9 +1931,10 @@ IGNORES_TERM = "trap '' TERM; while true; do sleep 1; done"
 )
 def test_a_locked_install_that_fails_or_hangs_is_tried_again(tmp_path, tries, status):
     # Each try knows itself by its limit, and only one that hangs has a short
-    # one. So a busy machine can't change what a try does.
+    # one. So a busy machine can't change what a try does. The one that ignores
+    # TERM gets longer, to set its trap.
     limits = [
-        f"{3 if command in (HANGS, IGNORES_TERM) else 300}.{number}s"
+        f"{ {HANGS: 3, IGNORES_TERM: 15}.get(command, 300) }.{number}s"
         for number, command in enumerate((tries + ["exit 9"] * 2)[:3], 1)
     ]
     for limit, command in zip(limits, tries):
@@ -1939,7 +1949,7 @@ def test_a_locked_install_that_fails_or_hangs_is_tried_again(tmp_path, tries, st
     result = subprocess.run(
         ["bash", "-e", "-c", f"export limit\n{script}"],
         cwd=tmp_path,
-        env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        env=Names({"PATH": f"{tmp_path}{os.pathsep}{environment_variable('PATH')}"}),
         capture_output=True,
         text=True,
         timeout=300,
@@ -1947,6 +1957,7 @@ def test_a_locked_install_that_fails_or_hangs_is_tried_again(tmp_path, tries, st
     assert result.returncode == status, result.stderr
     assert result.stdout.count("::warning::") == len(tries) - (status == 0)
     assert "LEFTOVER" not in result.stdout
+    assert (tmp_path / "ignores-term").exists() == (IGNORES_TERM in tries)
     # A failed install leaves nothing, a finished one its .venv.
     assert (tmp_path / ".venv").exists() == (status == 0)
 
