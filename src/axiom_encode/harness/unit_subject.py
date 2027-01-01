@@ -79,11 +79,11 @@ _MANY = (
     r"ABAWD|boarder|caretaker|citizen|claimant|convict|dependent|father|felon|fugitive"
 )
 _PERSON_WORD = re.compile(
-    rf"\b(?:(?P<own>(?:any|every|some|no)(?:one|body)|whoever|no\s+one|one\s+who|(?:he/|s/)?s?he|those\s+who)"
+    rf"\b(?:non-?)?(?:(?P<own>(?:any|every|some|no)(?:one|body)|whoever|no\s+one|one\s+who|(?:he/|s/)?s?he|those\s+who)"
     rf"|{_PERSON_NOUN}|(?:{_MANY}|(?:grand|step)parent|stepchild|guardian|inmate|mother|refugee|relative"
-    r"|roomer|sibling|sponsor|youth)s?)(?:\(s\))?"
+    r"|roomer|sibling|sponsor|youth)s?)(?:\(s\))?(?:/[\w-]+)*"
     # Not "the member's income" or "the striker household".
-    rf"(?!['’/-]|\s+(?:{_UNIT}))\b",
+    rf"(?!['’-]|\s+(?:{_UNIT}))\b",
     re.IGNORECASE,
 )
 _CONDITION = (
@@ -101,13 +101,13 @@ _DETERMINER = (
 _BEFORE_THE_NOUN = re.compile(
     rf"(?:^|(?P<front>\S+)\s+|[—(\[\"“])(?P<first>{_DETERMINER})\s+"
     rf"(?:{_DETERMINER}\s+)*"
-    rf"(?:(?!(?:{_CONDITION}|{_DESCRIBES}|{_DETERMINER})\b)[\w.-]+\s+){{0,5}}$",
+    rf"(?:(?!(?:{_CONDITION}|{_DESCRIBES}|{_DETERMINER})\b)[\w.()-]+\s+){{0,5}}$",
     re.IGNORECASE,
 )
 # "Members are ineligible", "and disabled members are ineligible".
 _STARTS_A_CLAUSE = re.compile(
-    rf"(?:^(?:{_MARK}){{1,3}}|[,;:—]\s*|\b(?:and|but|then|or)\s+)"
-    rf"(?:(?!(?:{_CONDITION}|{_DESCRIBES})\b)[\w.-]+\s+){{0,4}}$",
+    rf"(?:^(?:{_MARK}){{1,3}}|[,;:—–]\s*|\b(?:and|but|then|or)\s+)"
+    rf"(?:(?!(?:{_CONDITION}|{_DESCRIBES})\b)[\w.()-]+\s+){{0,4}}$",
     re.IGNORECASE,
 )
 _HOLDS_THE_PERSON = re.compile(rf"\W*(?:{_CONDITION}|{_DESCRIBES})", re.IGNORECASE)
@@ -121,24 +121,30 @@ _RELATIVE = re.compile(
 )
 _RESULT_OF_A_PERSON = re.compile(
     r"\b(?:(?P<own>qualifies|(?:fails?|ceases?)\s+to\s+(?:qualify|be\s+eligible)"
-    r"|(?:loses?|lost)\s+(?:\w+\s+){0,3}eligibility)"
+    r"|(?:loses?|lost|regains?)\s+(?:\w+\s+){0,3}eligibility)"
     r"|(?:in)?eligible|disqualified|qualif(?:y|ied)|excluded|barred"
+    r"|subject\s+to\s+(?:\w+\s+)?disqualification"
     r"|(?P<part>participat(?:e|ing)|take\s+part))\b",
     re.IGNORECASE,
 )
 _AUXILIARY = re.compile(
     r"\b(?:is|are|was|were|will|would|shall|should|may|might|must|can|cannot"
-    r"|could|does|do|did|has|have|becomes?|remains?|stays?)\b",
+    r"|could|does|do|did|has|have|becomes?|remains?|stays?|continues?"
+    r"|\w+n['’]t)\b",
     re.IGNORECASE,
 )
 # "All members have the right to participate" takes nothing from a person.
 _NOT = re.compile(
-    r"\b(?:no|nobody|not|never|cannot|unable|prohibited|denied)\b", re.IGNORECASE
+    r"\b(?:no|nobody|not|never|cannot|unable|prohibited|denied|\w+n['’]t)\b",
+    re.IGNORECASE,
 )
-# ", the AU is", "when the AU is": another subject takes over.
+# ", the AU is", "when the AU is": another subject takes over, but not in "a member of
+# that household is" or "a person who applies for the household is".
 _UNIT_TAKES_OVER = re.compile(
-    rf"(?:,|\b(?:{_CONDITION}|that|but|then))\s+"
-    rf"{_UNIT}(?:{_DESCRIPTION})?,?\s+\w",
+    rf"[,;:]\s+(?:{_MARK}){{0,2}}(?:(?:and|or|but|then)\s+)?{_UNIT}"
+    rf"(?:{_DESCRIPTION})?,?\s+\w"
+    rf"|\b(?!(?:as|for|than)\b)(?:{_CONDITION}|(?<!of )(?<!in )(?<!from )that|but|then)"
+    rf"\s+{_UNIT_AND_ITS_VERB}",
     re.IGNORECASE,
 )
 _UNIT_RESULT_IN_FRONT = re.compile(
@@ -150,9 +156,18 @@ _STARTS_WITH_A_CONDITION = re.compile(
 _THEN_THE_UNIT = re.compile(
     rf"[^,;:]*,\s+(?:then\s+)?{_UNIT}(?:{_DESCRIPTION})?,?\s+\w", re.IGNORECASE
 )
+# "To be eligible, a person must ..." makes the person eligible or not.
+_TO_BE_ELIGIBLE = re.compile(
+    rf"(?:^(?:{_MARK}){{1,3}}|[,;:—]\s*|\border\s+"
+    rf"|\bfor\s+(?:(?!{_DESCRIBES}\b)[\w-]+\s+){{0,4}}{_PERSON_NOUN}\s+)to\s+"
+    r"(?:(?:be|become|remain|stay)\s+(?:\w+\s+){0,2}eligible|qualify|participate)\b"
+    r"[^,;:]*,\s+$",
+    re.IGNORECASE,
+)
 _DISQUALIFY = re.compile(
-    rf"\bdisqualif(?:y|ies)\s+(?:{_DETERMINER}\s+)?(?:[\w-]+\s+){{0,3}}?{_PERSON_NOUN}\b"
-    r"(?!['’])",
+    rf"\b(?:disqualif(?:y|ies)|(?P<object>considers?))\s+(?:{_DETERMINER}\s+)?"
+    rf"(?:(?!{_DESCRIBES}\b)[\w-]+\s+){{0,3}}?{_PERSON_NOUN}\b(?!['’])"
+    r"(?(object)\s+(?:as\s+)?(?:\w+\s+)?(?:in)?eligible)",
     re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"(?<=[.;!?])\s+(?=[A-Z(\"“•])|\n[ \t]*\n")
@@ -207,7 +222,8 @@ def _decides_on_a_person(sentence: str) -> bool:
         if _HOLDS_THE_PERSON.fullmatch(front[0]):
             continue
         after = sentence[person.end() : person.end() + 600]
-        after = re.split(r"[;:!?]", after, maxsplit=1)[0]
+        if _TO_BE_ELIGIBLE.search(before):
+            return True
         takes_over = _UNIT_TAKES_OVER.search(after)
         reach = after[: takes_over.start()] if takes_over else after
         relative = _RELATIVE.match(reach)
@@ -224,7 +240,10 @@ def _decides_on_a_person(sentence: str) -> bool:
             if not _is_in_a_condition(before, after[result.end() :]):
                 return True
     return any(
-        not _is_in_a_condition(sentence[: match.start()], sentence[match.end() :])
+        not _is_in_a_condition(
+            sentence[max(0, match.start() - 400) : match.start()],
+            sentence[match.end() : match.end() + 400],
+        )
         for match in _DISQUALIFY.finditer(sentence)
     )
 
