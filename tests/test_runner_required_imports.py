@@ -14,6 +14,7 @@ import pytest
 
 from axiom_encode import cli
 from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS
+from axiom_encode.harness import evals
 
 FOLDER = Path(__file__).parents[1] / "scripts" / "local_encode_runner"
 CITATION = "us-zz/manual/agency/chapter-1/block-2"
@@ -96,12 +97,21 @@ def _serial(runner, tmp_path, policy, rows, **cfg):
 def started(runner, monkeypatch):
     """The encoder commands that a run started. Each one ends at once with exit 2."""
 
-    commands, real = [], subprocess.Popen
+    class Commands(list):
+        console = b""
+
+        def before_start(self, argv):
+            """What another program does when the encoder starts."""
+
+    commands, real = Commands(), subprocess.Popen
 
     def popen(argv, *args, **kwargs):
-        if argv[0] == "/usr/bin/git":
+        if argv[0].startswith("/usr/bin/"):
             return real(argv, *args, **kwargs)
         commands.append(argv)
+        commands.before_start(argv)
+        kwargs["stdout"].write(commands.console)
+        kwargs["stdout"].flush()
         return types.SimpleNamespace(wait=lambda timeout=None: 2, returncode=2)
 
     for name in runner.forbidden_env_names(os.environ):
@@ -112,6 +122,11 @@ def started(runner, monkeypatch):
         runner.Runner, "auth_check", lambda *_args: {"ok": True, "problems": []}
     )
     return commands
+
+
+def _records(tmp_path):
+    lines = (tmp_path / "out" / "results.jsonl").read_text().splitlines()
+    return [json.loads(line) for line in lines]
 
 
 def _passed(argv):
@@ -136,14 +151,12 @@ def test_the_list_reaches_the_encoder_and_the_record(runner, tmp_path, policy, s
         {"path": path, "sha256": sha256((policy / path).read_bytes()).hexdigest()}
         for path in (INCOME, SPACED)
     ]
-    rows = (tmp_path / "out" / "results.jsonl").read_text().splitlines()
-    assert json.loads(rows[0])["required_imports_used"] == expected
+    assert _records(tmp_path)[0]["required_imports_used"] == expected
 
 
 def test_a_record_without_a_list_is_empty(runner, tmp_path, policy, started):
     _serial(runner, tmp_path, policy, [_row()]).run()
-    rows = (tmp_path / "out" / "results.jsonl").read_text().splitlines()
-    assert json.loads(rows[0])["required_imports_used"] == []
+    assert _records(tmp_path)[0]["required_imports_used"] == []
     assert _passed(started[0]) == []
 
 
@@ -200,7 +213,7 @@ FINDINGS = {
     # text of the findings file -> does the run start, for a unit that lists INCOME
     f"Use the income rule.\nRequired import: {INCOME}\n": True,
     f"The unit must not import {SPACED}.\n": True,
-    f"Required imports per unit: see {SPACED}.\n": True,
+    f"The imports that it requires are in {SPACED}.\n": True,
     f"Required import: {SPACED}\n": False,
     f"Required import: {INCOME}\nRequired import: {SPACED}\n": False,
     f"Required import: {INCOME}\nRequired import: {INCOME}\n": False,
@@ -208,6 +221,13 @@ FINDINGS = {
     f"required import: {INCOME}\n": False,
     f"**Required imports:** {INCOME}\n": False,
     "Required import:\n": False,
+    f"Required import(s): {SPACED}\n": False,
+    f"Required imports for this unit: {SPACED}\n": False,
+    f"**Required** import: {SPACED}\n": False,
+    f"Required `import`: {SPACED}\n": False,
+    f"_Required_ import {SPACED}\n": False,
+    f"Note: Required import: {SPACED}\n": False,
+    f"| Required import | {SPACED} |\n": False,
 }
 
 
@@ -288,6 +308,7 @@ def test_a_runtime_without_the_flag_is_refused_only_for_a_list(
     else:
         controller = run
     controller.fake = None
+    controller.state_for = lambda _unit: {"terminal": False}
     controller.args.skip_help_preflight = False
     controller.pins = {"engine_ref": "0" * 40}
     monkeypatch.setattr(
@@ -304,22 +325,180 @@ def test_a_runtime_without_the_flag_is_refused_only_for_a_list(
         controller.help_preflight()
 
 
-def test_a_parallel_worker_passes_and_records_the_list(
-    runner, parallel, tmp_path, policy, started
+def test_a_findings_file_of_the_feedback_folder_is_checked(
+    runner, tmp_path, policy, started
 ):
-    """A worker runs the serial attempt on its own worktree of the policy repo."""
+    folder = policy / "feedback"
+    folder.mkdir()
+    (folder / f"{runner.slugify(CITATION)}.md").write_text(
+        f"Required import: {SPACED}\n"
+    )
+    run = _serial(runner, tmp_path, policy, [_row(INCOME)], feedback_dir=str(folder))
+    with pytest.raises(runner.StartRefused, match="findings file"):
+        run.run()
+    assert started == []
 
-    base = _serial(runner, tmp_path, policy, [_row(INCOME)])
-    base.unit_info = {CITATION: runner.main_module_info(_row(INCOME), str(policy))}
-    base.pins = {"engine_ref": "0" * 40}
-    base.augment_row = lambda _view, _row: None
-    view = parallel.WorkerView(base, 1, base.cfg)
-    view.root.mkdir()
-    result = parallel.R.Runner.run_attempt(view, _row(INCOME))
+
+def test_a_finished_unit_does_not_need_its_list(runner, tmp_path, policy, monkeypatch):
+    """Its module can be gone, and the runtime can lack the flag."""
+
+    rows = [_row("us-zz/policies/agency/gone.yaml")]
+    run = _serial(runner, tmp_path, policy, rows)
+    run.units = rows
+    monkeypatch.setattr(run, "log", lambda _line: None)
+    assert run.any_required_imports() is True
+    with pytest.raises(runner.StartRefused, match="0644 file at HEAD"):
+        run.preflight(report_only=False)
+    run.rows = [{"citation": CITATION, "attempt": 1, "outcome": runner.CLEAN}]
+    assert run.any_required_imports() is False
+    run.preflight(report_only=False)
+
+
+def test_the_hash_is_that_of_the_file_before_the_start(
+    runner, tmp_path, policy, started
+):
+    before = sha256((policy / INCOME).read_bytes()).hexdigest()
+    started.before_start = lambda _argv: (policy / INCOME).write_text("changed\n")
+    _serial(runner, tmp_path, policy, [_row(INCOME)]).run()
+    record = _records(tmp_path)[0]
+    assert record["required_imports_used"] == [{"path": INCOME, "sha256": before}]
+
+
+def test_a_reviewer_message_sets_no_list(
+    runner, tmp_path, policy, started, monkeypatch
+):
+    """An attempt with the runner's own feedback file starts with the unit's list."""
+
+    run = _serial(runner, tmp_path, policy, [_row(INCOME)])
+    run.pins = {"engine_ref": "0" * 40}
+    run.unit_info = {CITATION: runner.main_module_info(_row(INCOME), str(policy))}
+    run.root.mkdir()
+    content = f"Required import: {SPACED}\n"
+    feedback = {
+        "content": content,
+        "sha256": sha256(content.encode()).hexdigest(),
+        "source_attempt": 1,
+        "finding_ids": [],
+    }
+    monkeypatch.setattr(
+        run, "state_for", lambda _unit: {"model_attempts": 1, "feedback": feedback}
+    )
+    run.run_attempt(_row(INCOME))
     assert _passed(started[0]) == [INCOME]
-    assert [used["path"] for used in result["required_imports_used"]] == [INCOME]
-    (policy / "findings.md").write_text(f"Required import: {SPACED}\n")
-    base.cfg["review_findings"] = [str(policy / "findings.md")]
-    with pytest.raises(runner.RequiredImportsError, match="findings file"):
-        parallel.R.Runner.run_attempt(view, _row(INCOME))
-    assert len(started) == 1
+
+
+def test_a_near_column_name_is_refused(runner, tmp_path, policy, started):
+    row = {**_row(), "required import": INCOME}
+    with pytest.raises(runner.StartRefused, match="must be named"):
+        _serial(runner, tmp_path, policy, [row]).run()
+    assert started == []
+
+
+REFUSALS = [
+    f"ValueError: Unavailable required import: {INCOME}: contains the source",
+    "ValueError: Unavailable required import: us-zz/statutes/401.yaml: x",
+    "ValueError: Cannot fit required import us-zz/statutes/429.yaml (9 chars)",
+    f"required import is not a tracked regular 0644 RuleSpec: {INCOME}",
+]
+
+
+@pytest.mark.parametrize("message", REFUSALS)
+def test_a_refusal_by_the_encoder_aborts_with_its_message(
+    runner, tmp_path, policy, started, message
+):
+    started.console = f"Traceback (most recent call last):\n{message}\n".encode()
+    run = _serial(runner, tmp_path, policy, [_row(INCOME)])
+    assert run.run() == runner.EXIT_ABORTED
+    record = _records(tmp_path)[0]
+    assert (record["outcome"], record["infra_kind"]) == (
+        "infra_error",
+        "required_import",
+    )
+    reason = (tmp_path / "out" / "ABORTED").read_text()
+    assert message.removeprefix("ValueError: ") in reason and len(started) == 1
+
+
+def test_a_login_error_stays_a_login_error(runner, tmp_path, policy, started):
+    started.console = b"401 Unauthorized\n"
+    _serial(runner, tmp_path, policy, [_row(INCOME)]).run()
+    record = _records(tmp_path)[0]
+    assert record["infra_kind"] == "auth"
+
+
+def test_the_messages_are_those_of_the_encoder(runner):
+    source = Path(evals.__file__).read_text(encoding="utf-8")
+    for words in ("Unavailable required import: ", "Cannot fit required import "):
+        assert f'f"{words}{{' in source
+        assert runner.required_import_refusal(f"ValueError: {words}x\n", 1)
+
+
+@pytest.fixture
+def parallel_run(runner, parallel, tmp_path, policy, started, monkeypatch):
+    """Start a parallel run in this process. It looks at no other process."""
+
+    monkeypatch.setattr(parallel, "user_tmp_base", lambda: str(tmp_path / "user-tmp"))
+    monkeypatch.setattr(parallel, "process_table", dict)
+    monkeypatch.setattr(parallel.ParallelRunner, "layout_problems", lambda _self: [])
+
+    def start(rows, workers=1, **cfg):
+        config = _serial(runner, tmp_path, policy, rows, **cfg).cfg
+        args = parallel.parse_args(
+            ["--fake-encoder", "fake", "--gap-seconds", "0", "--workers", str(workers)]
+        )
+        return parallel.ParallelRunner(config, args)
+
+    return start
+
+
+def _commit(policy, path, text):
+    (policy / path).parent.mkdir(parents=True, exist_ok=True)
+    (policy / path).write_text(text)
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    git = ["/usr/bin/git", "-C", str(policy)]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, *identity, "commit", "-q", "-m", "y"], check=True)
+
+
+def test_a_parallel_worker_uses_its_own_worktree(
+    tmp_path, policy, started, parallel_run
+):
+    """The file in the main checkout changes after the start; the worker's does not."""
+
+    _commit(policy, INCOME, "format: rulespec/v1\nrules: []\n")
+    digest = sha256((policy / INCOME).read_bytes()).hexdigest()
+    run = parallel_run([_row(INCOME)])
+    run.help_preflight = lambda: (policy / INCOME).write_text("changed\n")
+    run.run()
+    assert _passed(started[0]) == [INCOME]
+    record = _records(tmp_path)[0]
+    assert record["required_imports_used"] == [{"path": INCOME, "sha256": digest}]
+
+
+def test_a_parallel_run_aborts_on_a_refusal_by_the_encoder(
+    runner, tmp_path, policy, started, parallel_run
+):
+    _commit(policy, INCOME, "format: rulespec/v1\nrules: []\n")
+    started.console = f"{REFUSALS[1]}\n".encode()
+    assert parallel_run([_row(INCOME)]).run() == runner.EXIT_ABORTED
+    reason = (tmp_path / "out" / "ABORTED").read_text()
+    assert "refused a required import" in reason and len(started) == 1
+
+
+def test_a_parallel_run_aborts_when_a_findings_file_changes(
+    runner, tmp_path, policy, started, parallel_run
+):
+    _commit(policy, "findings.md", "Use the income rule.\n")
+    other = CITATION.replace("block-2", "block-3")
+    rows = [
+        _row(INCOME),
+        _row(INCOME, citation_path=other, target_path=TARGET.replace("-2", "-3")),
+    ]
+    run = parallel_run(rows, review_findings=[str(policy / "findings.md")])
+    run.help_preflight = lambda: (policy / "findings.md").write_text(
+        f"Required import: {SPACED}\n"
+    )
+    assert run.run() == runner.EXIT_ABORTED
+    assert started == []
+    assert "findings file" in (tmp_path / "out" / "ABORTED").read_text()
+    assert run.cleanup_report["sibling_overlay_files_left"] == []
+    assert all(item["removed"] for item in run.cleanup_report["worktrees"])

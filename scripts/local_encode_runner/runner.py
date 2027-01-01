@@ -722,6 +722,9 @@ def load_worklist(path: str) -> list[dict]:
         rows = list(csv.DictReader(handle))
     if not rows or "citation_path" not in rows[0]:
         raise StartRefused(f"worklist {path} has no 'citation_path' column")
+    for column in rows[0]:
+        if column and column != "required_imports" and re.fullmatch(r"\W*required[\s_-]*imports?\W*", column, re.I):
+            raise StartRefused(f"worklist {path}: column {column!r} must be named 'required_imports'")
     return rows
 
 
@@ -764,14 +767,20 @@ def select_units(rows: list[dict], selection: dict, only: list[str] | None) -> l
 
 
 # Required imports of a unit. The worklist column `required_imports` holds checkout-relative module paths,
-# separated by ";". The encoder checks the same rules again (`encode --required-import-rulespec-path`); the runner checks them
-# first, so that a wrong list stops the run before a model call.
+# separated by ";". The encoder (`encode --required-import-rulespec-path`) checks the list too. The runner
+# checks it first, so that a wrong list stops the run at the start.
 MAX_REQUIRED_IMPORTS = 16
 ATOMIC_MODULE_ROOTS = ("legislation", "policies", "regulations", "statutes")
-# The one form in which a findings file names a required import. A line that is almost this form is an error:
-# a findings file must never ask for an import that the encoder does not get.
+# The one form in which a findings file names a required import. Any other line with the words "required import"
+# (any case, one or more, with Markdown marks) is an error, because it could ask for an import that the encoder
+# does not get. Other words for the same wish are not found.
 REQUIRED_IMPORT_LINE_RX = re.compile(r"Required import: (\S(?:.*\S)?)")
-REQUIRED_IMPORT_LIKE_RX = re.compile(r"[^A-Za-z]*required[\s_-]+imports?[^A-Za-z:]*:", re.I)
+REQUIRED_IMPORT_WORDS_RX = re.compile(r"\brequired[\s_-]+import", re.I)
+MARKDOWN_MARKS_RX = re.compile(r"[*`|]+|(?<!\w)_+|_+(?!\w)")
+# The encoder's own refusal of a listed module, before a model call. It knows more rules than the runner (for
+# example a module that contains the unit's source, or that does not fit the context budget).
+REQUIRED_IMPORT_REFUSAL_RX = re.compile(r"^(?:\w+: )?(.*\brequired import\b.*)$", re.M)
+REQUIRED_IMPORT_REFUSED = "required_import"  # `infra_kind` of such an attempt; the run aborts
 
 
 def parse_required_imports(row: dict) -> tuple[list[str], list[str]]:
@@ -805,6 +814,14 @@ def parse_required_imports(row: dict) -> tuple[list[str], list[str]]:
     if len(good) > MAX_REQUIRED_IMPORTS:
         problems.append(f"{citation}: {len(good)} required imports (at most {MAX_REQUIRED_IMPORTS})")
     return good, problems
+
+
+def required_import_refusal(console_text: str, exit_code: int | None) -> str | None:
+    """The encoder's message when it refused a listed module. Such a refusal ends before the run id is printed."""
+    if not exit_code or parse_console(console_text)["run_id"]:
+        return None
+    found = REQUIRED_IMPORT_REFUSAL_RX.findall(console_text)
+    return found[-1].strip()[:300] if found else None
 
 
 def untracked_required_imports(citation: str, imports: list[str], policy_repo: str) -> list[str]:
@@ -842,11 +859,11 @@ def findings_import_problems(citation: str, imports: list[str], files: list[str]
             match = REQUIRED_IMPORT_LINE_RX.fullmatch(line.rstrip())
             if match:
                 named.append(match.group(1))
-            elif REQUIRED_IMPORT_LIKE_RX.match(line):
+            elif REQUIRED_IMPORT_WORDS_RX.search(MARKDOWN_MARKS_RX.sub("", line)):
                 wrong_form.append(number)
         if wrong_form:
-            problems.append(f"{citation}: findings file {path}: line(s) {wrong_form} must have the form "
-                            f"'Required import: <path>'")
+            problems.append(f"{citation}: findings file {path}: line(s) {wrong_form} have the words "
+                            f"'required import' but not the exact form 'Required import: <path>'")
         if named and sorted(named) != sorted(imports):
             problems.append(f"{citation}: findings file {path} names the required imports {sorted(named)}, but the "
                             f"worklist column 'required_imports' has {sorted(imports)}")
@@ -949,7 +966,7 @@ def refuse_missing_encode_flags(cfg: dict, root: Path, engine_ref: str, help_tex
                                 required_imports: bool = False) -> None:
     """Refuse a start when the runtime's `encode --help` lacks a flag that build_command passes.
 
-    `required_imports`: a selected unit has a list of required imports, so its flag is needed too.
+    `required_imports`: a pending unit has a list of required imports, so its flag is needed too.
 
     Both runners call this after a successful `encode --help`. A flag that the encode parser hides
     (`help=argparse.SUPPRESS`) and that build_command passes would refuse every start; a test runs
@@ -1526,7 +1543,8 @@ class Runner:
 
     # -- required imports
     def any_required_imports(self) -> bool:
-        return any(parse_required_imports(row)[0] for row in self.units)
+        return any(parse_required_imports(row)[0] for row in self.units
+                   if not self.state_for(row["citation_path"])["terminal"])
 
     def required_import_problems(self, row: dict, files: list[str] | None = None) -> list[str]:
         """Problems of the unit's list and of the findings files that a person gave. `files` = the files of one
@@ -1830,6 +1848,10 @@ class Runner:
         tail = expected_candidate_tail(row)
         verdict = classify(timed_out=timed_out, interrupted=interrupted, exit_code=exit_code,
                            console_text=console_text, db_row=db_row, issues=issues, attempt_dir=attempt_dir, tail=tail)
+        refusal = required_import_refusal(console_text, exit_code) if plan["required_imports"] else None
+        if refusal and db_row is None and not interrupted and not timed_out:
+            # Before the other infrastructure patterns: a module path such as 401.yaml is no login error.
+            verdict.update(outcome=INFRA, infra_kind=REQUIRED_IMPORT_REFUSED, outcome_detail=refusal)
         evidence = self.copy_evidence(attempt_dir, verdict, tail)
         candidate = Path(verdict["candidate_file"]) if verdict["candidate_file"] else None
         tests = Path(verdict["tests_file"]) if verdict["tests_file"] else None
@@ -1883,7 +1905,7 @@ class Runner:
             "attempt_dir": str(attempt_dir), "console_log_path": str(attempt_dir / "console.log"),
             "review_findings_used": [{"path": path, "sha256": sha256_file(Path(path))}
                                      for path in plan["review_findings"]],
-            # The modules that the encoder got as required imports, with their bytes before the start.
+            # The modules that the command named as required imports, with their bytes before the start.
             "required_imports_used": required_imports_used,
             "feedback_source_attempt": feedback["source_attempt"] if feedback else None,
             "feedback_finding_ids": feedback["finding_ids"] if feedback else None,
@@ -2471,6 +2493,9 @@ class Runner:
                                       f"{result['outcome_detail']}")
                 if outcome in (INFRA, RATE_LIMITED):
                     consecutive_infra += 1
+                    if result["infra_kind"] == REQUIRED_IMPORT_REFUSED:
+                        return self.abort(f"the encoder refused a required import of {citation}: "
+                                          f"{result['outcome_detail']} (correct the worklist)")
                     if result["infra_kind"] == "auth":
                         return self.abort(f"auth failure on {citation}: {result['outcome_detail']} "
                                           f"(operator: run `codex login`; the runner never touches credentials)")
