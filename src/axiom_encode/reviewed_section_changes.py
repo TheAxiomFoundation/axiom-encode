@@ -1,8 +1,8 @@
 """Sections whose words differ between two corpus copies of the same law.
 
 The attestation carry stops a signed file when a section that its texts name has
-other words in the new release. An entry here says that two people read one such
-pair of texts and that the law is the same, so the file carries. Each entry holds
+other words in the new release. An entry here says that two independent readers
+compared one such pair of texts and that the law is the same, so the file carries. Each entry holds
 for exactly these two texts: any other word in either of them, and it no longer
 applies. Words that the new text adds can be new law, so there is no entry by kind
 of change, only by pair.

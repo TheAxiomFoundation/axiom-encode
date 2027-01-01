@@ -716,7 +716,8 @@ _SECTIONS = re.compile(
 # The title before a number ("42 U.S.C. 5304", "7 CFR § 273.2"), the paragraph
 # behind it ("273.2(i)(4)(iii)") or the list of them ("273.2(j)(2)(v) and
 # (4)(iii)(A)-(B)"), and the title behind both ("of title 42"). With a second
-# paragraph in other words ("273.2(i) and paragraph (j)") the whole section counts.
+# paragraph in other words ("273.2(i) and paragraph (j)", "273.2(a), (b) and all of
+# (c)") the whole section counts.
 # A section of a public law ("Pub. L. 103-286, § 1(a)") is none of the Code. "As
 # amended by Public Law 117-2, section 62 of the Internal Revenue Code" is, and a
 # public law has no section "273.2" or "1396a".
@@ -732,7 +733,8 @@ _NEXT = r"(?:\s*(?:[,;/&-]|\b(?:and|n?or|through|thru|to)\b))+\s*"
 _PARAGRAPH = (
     rf"(?:\s?({_STEPS}(?:{_NEXT}{_STEPS})*)"
     r"(?!(?:[,;/&\s-]|and|n?or|through|thru|to|of\s+this\s+title"
-    r"|(?:sub)*(?:section|paragraph|clause)s?)*\())?"
+    r"|(?:sub)*(?:section|paragraph|clause)s?)*\()"
+    rf"(?!{_NEXT}(?:[\w-]+\s+){{1,6}}\(\w{{1,5}}\)))?"
 )
 # "of title 4 of the Example Act" and "of title 4, Example Act" are no title of the
 # Code; "of title 42, United States Code" is.
@@ -1024,7 +1026,7 @@ class _ReplacedSections:
             ):
                 return whole
             if mark == "-":
-                if len(places) > 1 or places[0][:-1] != path[:-1]:
+                if places[0][:-1] != path[:-1]:
                     return whole
                 listed.discard("".join(f"/{step}" for step in path))
                 listed.add("".join(f"/{step}" for step in path[:-1]))
@@ -1097,49 +1099,46 @@ class _ReplacedSections:
         except ValueError:
             return False
         return is_reviewed_change(section, old, new) and all(
-            words in _words(text)
-            for text, rows in zip((old, new), self._all_rows(section), strict=True)
+            words in text
+            for text, rows in zip(
+                (_words(old), _words(new)), self._all_rows(section), strict=True
+            )
             for words in rows.values()
         )
 
     def _stands_in_the_older_text(self, section: str, paragraph: str) -> bool:
         """Whether an older release that holds the section as one text only has the
-        same words in the same place: the paragraph once, behind the words that lead
-        to it on each level, and each of these between the same words as in the new
-        text. So nothing stood before or behind it that is gone.
+        same words in the same place: the same words that lead to the first paragraph,
+        and the same words from the start of the subsection to the end of the
+        paragraph, once and between the same neighbors. Each text must begin with its
+        own mark, so that a paragraph which moved is not taken for the one before.
         """
 
         if {*self._all_rows(section)[0]} != {section}:
             return False
         old_view, new_view = self._views
+        steps = paragraph.split("/")[1:]
         try:
             old, new = _words(old_view.text(section)), _words(new_view.text(section))
-            leads = [*_leads(new_view, section, paragraph)]
-            steps = paragraph.split("/")[1:]
+            lead = next(_leads(new_view, section, paragraph))
             texts = [
                 _words(new_view.text("/".join([section, *steps[:level]])))
-                for level in range(len(steps) + 1)
+                for level in range(1, len(steps) + 1)
             ]
         except ValueError:
             return False
-        start, end, behind = 0, len(new), 0
-        for level, text in enumerate(texts):
-            if new.count(text, start, end) != 1:
+        start, end, starts = 0, len(new), []
+        for step, text in zip(steps, texts, strict=True):
+            if not text.startswith(f"({step})") or new.count(text, start, end) != 1:
                 return False
             start = new.index(text, start, end)
             end = start + len(text)
-            part = leads[level] if level < len(leads) else text
-            if not part:
-                continue
-            if not text.startswith(part):
-                return False
-            if level == len(leads) and old.count(part) != 1:
-                return False
-            found = _places(old, new, start, start + len(part))
-            if len(found) != 1 or found[0] < behind:
-                return False
-            behind = found[0] + len(part)
-        return True
+            starts.append(start)
+        return (
+            _places(old, new, 0, len(lead)) == [0]
+            and old.count(new[starts[0] : end]) == 1
+            and len(_places(old, new, starts[0], end)) == 1
+        )
 
     def _all_rows(self, section: str) -> tuple[dict[str, str], dict[str, str]]:
         """The rows of a section in every file of each release."""

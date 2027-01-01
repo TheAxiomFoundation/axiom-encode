@@ -944,7 +944,11 @@ def test_a_section_of_a_public_law_is_no_section_of_the_code(tmp_path):
         ("Income as in 26 U.S.C. 62(a) & (b).", False),
         ("Income as in 26 U.S.C. 62(b) and (c).", False),
         ("Income as in 26 U.S.C. 62(a)-(c).", False),
+        ("Income as in 26 U.S.C. 62(a)(1)-(2).", True),
+        ("Income as in 26 U.S.C. 62(b)(1)-(2).", False),
         ("Income as in 26 U.S.C. 62(a) and paragraph (c).", False),
+        ("Income as in 26 U.S.C. 62(a) and all of (c).", False),
+        ("Income as in 26 U.S.C. 62(a), (c), and the table in (b).", False),
         ("Income as in sections 62(a) and (c) of title 42.", True),
         ("Income as in sections 62(a) and (b) of title 42.", True),
     ],
@@ -1050,6 +1054,7 @@ PARTS = {
         ("/a/1", WHOLE.replace("each household", "no household"), False),
         ("/a/1", WHOLE.replace("(a) General", "(a) No general"), False),
         ("/a/1", "Not in force. " + WHOLE, False),
+        ("/b", "Not in force. " + WHOLE, False),
         ("/a/1", WHOLE.replace(LEAD, ""), False),
         # Another place, or two places.
         ("/a/1", WHOLE.replace(f"{ONE} {TWO}", f"{TWO} {ONE}"), False),
@@ -1061,6 +1066,70 @@ PARTS = {
 def test_a_paragraph_in_the_older_text_of_the_whole_section(paragraph, old, stands):
     step = _section_with(PARTS, {RULE: old})
     assert step._stands_in_the_older_text(RULE, paragraph) is stands
+
+
+def test_words_that_lead_to_a_paragraph_can_stand_in_another_one_too():
+    other = f"(b) The other rule is: (a) {LEAD}"
+    parts = {**PARTS, RULE: f"(a) {LEAD} {ONE} {TWO} {other}", f"{RULE}/b": other}
+    step = _section_with(parts, {RULE: parts[RULE]})
+    assert step._stands_in_the_older_text(RULE, "/a/1")
+
+
+def test_a_paragraph_stands_behind_the_words_that_lead_to_it():
+    first = (
+        "Terms of this part, which hold for each office and for each month in a year."
+    )
+    lead = "(a) The office reads each paper that a household sends, under this rule:"
+    one = "(1) A paper on pay counts only when a person at the office has signed it."
+    two = "(2) A paper on rent counts only when the owner of the house has signed it."
+    new = {
+        RULE: f"{first} {lead} {one} {two}",
+        f"{RULE}/a": f"{lead} {one} {two}",
+        f"{RULE}/a/1": one,
+    }
+    # In the older text the paragraph follows the end of these words, which are
+    # those of another paragraph, and the words themselves come later.
+    old = (
+        f"{first} {lead[:55]} no form, {lead[12:]} {one} {two} (b) {first} "
+        f"{lead} {one[:60]}"
+    )
+    for text, stands in ((new[RULE], True), (old, False)):
+        step = _section_with(new, {RULE: text})
+        assert step._stands_in_the_older_text(RULE, "/a/1") is stands
+
+
+TEST = "must meet these tests: (1) The income of the household is below the limit; and"
+
+
+@pytest.mark.parametrize("old_amount, stands", [("$3,000", True), ("$2,000", False)])
+def test_a_paragraph_of_another_parent_is_not_the_same_one(old_amount, stands):
+    def section(first, second=None):
+        parts = {f"{RULE}/a": f"(a) Households with no elderly member {TEST}"}
+        parts[f"{RULE}/a/2"] = (
+            f"(2) the resources of the household are at or below {first}."
+        )
+        parts[f"{RULE}/a"] += " " + parts[f"{RULE}/a/2"]
+        other = f"(b) Households with an elderly member {TEST} "
+        other += f"(2) the resources of the household are at or below {second}."
+        return {RULE: " ".join([parts[f"{RULE}/a"], *([other] if second else [])])} | (
+            parts
+        )
+
+    old = {
+        RULE: section(old_amount, "$3,000" if old_amount != "$3,000" else None)[RULE]
+    }
+    step = _section_with(section("$3,000"), old)
+    assert step._stands_in_the_older_text(RULE, "/a/2") is stands
+
+
+def test_a_text_without_its_mark_has_no_sure_place():
+    new = {
+        path: text.replace("(a)", "").replace("(1)", "") for path, text in PARTS.items()
+    }
+    step = _section_with(new, {RULE: new[RULE]})
+    assert not step._stands_in_the_older_text(RULE, "/a")
+    assert not step._stands_in_the_older_text(RULE, "/a/1")
+    assert step._stands_in_the_older_text(RULE, "/b")
 
 
 def test_an_older_release_with_rows_below_the_section_is_not_one_text():
