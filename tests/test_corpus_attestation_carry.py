@@ -392,6 +392,7 @@ def _view(unit=None, citations=None, row_scopes=None) -> CorpusView:
         row_scopes=lambda path: frozenset((row_scopes or {}).get(path, ())),
         row_records=lambda path: (),
         text=lambda path: "",
+        surrounding=lambda path: (),
     )
 
 
