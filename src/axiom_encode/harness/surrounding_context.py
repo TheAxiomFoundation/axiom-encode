@@ -1217,8 +1217,26 @@ _NAME_OF_ONE_ITEM = """\
 """
 
 
-def encoder_guidance(context: SurroundingContext | None) -> str:
-    """The encoder prompt section; empty when there is nothing to say."""
+_PAGE_LINE_USE = """\
+- One line of this text gives a start: `{line}` under
+  `{path}`. The start-date rule of this prompt names its
+  date and its proof atom. For that line only, it decides over the two rules
+  above that this text gives no `effective_from` and that a quote of it does not
+  support a start date.
+"""
+
+
+def encoder_guidance(
+    context: SurroundingContext | None,
+    *,
+    page_line: tuple[str, str] | None = None,
+) -> str:
+    """The encoder prompt section; empty when there is nothing to say.
+
+    ``page_line`` is ``(path of the page's last block, line)`` when the last
+    line of the unit's Arizona manual page gives its start
+    (``start_date_evidence.PageLine``). Without it the section is unchanged.
+    """
 
     if context is not None and context.incomplete:
         return f"""
@@ -1260,6 +1278,9 @@ It can limit this unit. Do not state that no such limit exists.
         owners.append("part")
     what, owner = ", and then ".join(whats), " or ".join(owners)
     use = "\n".join(uses)
+    line_use = (
+        _PAGE_LINE_USE.format(path=page_line[0], line=page_line[1]) if page_line else ""
+    )
     return f"""
 Surrounding context (`./{SURROUNDING_CONTEXT_FILE_NAME}`): {what}.
 Each part stands under its corpus citation path. It is authoritative for how this
@@ -1283,7 +1304,7 @@ unit applies.
   `else: 0`. Do not defer a rule only because its direction, its condition or its
   limit is printed here and not in `./source.txt`: import when the context has the
   output, otherwise use the input.
-=== BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
+{line_use}=== BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
 {text.rstrip()}
 === END {SURROUNDING_CONTEXT_FILE_NAME} ===
 {left_out}"""
