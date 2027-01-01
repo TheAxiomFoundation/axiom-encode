@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import date
 
 import pytest
@@ -101,6 +102,16 @@ KNOWN_BAD = [
     ("She has lived there since 7-1-92.", "1992-07-01"),
     ("Forms of 6/15/84 and later are kept.", "1984-06-15"),
     ("The person began July 1, 2008 to work.", "2008-07-01"),
+    # The new shapes without their grant, or with a word that takes the start back.
+    ("The rates were rolled back to 10/01/2024.", "2024-10-01"),
+    ("Look back to January 1, 2020 for the income.", "2020-01-01"),
+    ("Benefits paid in error since 7-1-92 are claimed.", "1992-07-01"),
+    ("Read the log from 1/1/2020 forward.", "2020-01-01"),
+    (
+        "The program began July 1, 2008 as a pilot and ended June 30, 2010.",
+        "2008-07-01",
+    ),
+    ("The original implementation date of June 1, 2012 was delayed.", "2012-06-01"),
 ]
 
 # True starts that no form reads: known limits of the positive forms (#2941).
@@ -117,6 +128,16 @@ LOST_TRUE_STARTS = [
     (
         "Households that do not report are certified effective October 1, 2026.",
         "2026-10-01",
+    ),
+    # "Retroactively to" and "from ... forward" without an approval, an eligibility
+    # or a coverage in front.
+    ("Apply this disregard retroactively to January 1, 1989.", "1989-01-01"),
+    ("No cost sharing for services from July 1, 2024 forward.", "2024-07-01"),
+    # North Carolina Section 227: a change stamp and "pending as of".
+    (
+        "Section 227 Change #1-2026 February 1, 2026\nApplication filed prior to "
+        "02/01/2026 and pending as of 2/1/2026",
+        "2026-02-01",
     ),
 ]
 
@@ -202,12 +223,20 @@ KNOWN_GOOD = [
     ("The State anticipates an implementation date of June 1, 2012.", "2012-06-01"),
     ("The amendment has an effective date(s) of January 01, 2019.", "2019-01-01"),
     ("Effective date for Amendment 1 is January 5, 1999.", "1999-01-05"),
-    ("Apply this disregard retroactively to January 1, 1989.", "1989-01-01"),
     ("Payments were approved back to 12/1/2001.", "2001-12-01"),
-    ("No cost sharing for services from July 1, 2024 forward.", "2024-07-01"),
+    ("Coverage is approved from July 1, 2024 forward.", "2024-07-01"),
     ("Medical assistance paid by the agency since 7-1-92 is claimed.", "1992-07-01"),
     ("Claims paid 6/15/84 and later count.", "1984-06-15"),
     ("The Partnership program began July 1, 2008.", "2008-07-01"),
+    # A noun phrase with no verb in front of the start word, or what a rule applies
+    # to or covers.
+    ("Rates effective August 1, 2026.", "2026-08-01"),
+    ("Income limits effective October 1, 2026", "2026-10-01"),
+    ("The COLA applies to allotments effective October 1, 2026.", "2026-10-01"),
+    (
+        "New deductions effective with certifications on October 1, 2026.",
+        "2026-10-01",
+    ),
     # A start word that heads its clause.
     ("Rates are effective August 1, 2026.", "2026-08-01"),
     ("Payment levels effective January 1, 2018: the table", "2018-01-01"),
@@ -364,3 +393,224 @@ def test_the_count_reads_only_the_release_files(tmp_path):
     assert result["by_class"]["none"]["rows"] == 1
     path.write_text("changed\n", "utf-8")
     assert report(tmp_path, name, digest, examples=2, workers=1)["file_problems"]
+
+
+# Each word of each refusal list inside the forms, with a text that the word alone
+# keeps out of every start form: (list, word as written in the pattern, text, day).
+LIST_WORDS = [
+    # An older document in the clause in front of the start word.
+    (
+        "_CLAUSE_OLDER_DOCUMENT",
+        r"supersed\w*",
+        "Supersedes Chapter 7, Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    (
+        "_CLAUSE_OLDER_DOCUMENT",
+        r"repeal\w*",
+        "[Repealed] Effective 10/1/2026",
+        "2026-10-01",
+    ),
+    (
+        "_CLAUSE_OLDER_DOCUMENT",
+        r"rescind\w*",
+        "Rescinds Transmittal 12, Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    # A negation, an older rule or a change of the page next to the start word.
+    (
+        "_NEGATION_NEXT_TO_START",
+        "not",
+        "Rates - Not Yet Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        r"no\s+longer",
+        "Table 2 - No longer Fully Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "never",
+        "Never Again Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "cannot",
+        "Cannot Now Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "prior",
+        "Prior Effective Date: 10/01/2025",
+        "2025-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "previous",
+        "Previous Effective October 1, 2025",
+        "2025-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "former",
+        "Former Effective October 1, 2025",
+        "2025-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        r"replac\w*",
+        "Replaced Effective October 1, 2025",
+        "2025-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "updated",
+        "Page Updated Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "revised",
+        "Page Revised Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "changed",
+        "Page Changed Effective October 1, 2026",
+        "2026-10-01",
+    ),
+    # A clause that opens with a change of the page.
+    (
+        "_CHANGE_LOG_CLAUSE",
+        "updated",
+        "Updated the income limits, effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    (
+        "_CHANGE_LOG_CLAUSE",
+        "revised",
+        "Revised the income limits, effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    (
+        "_CHANGE_LOG_CLAUSE",
+        "changed",
+        "Changed the income limits, effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    # Another date label or "Approved" in front of a day with "effective date" behind.
+    (
+        "_DATE_LABEL_IN_FRONT",
+        r"[A-Za-z]+\s+date",
+        "Approval Date 05/03/2024, the effective date of the plan",
+        "2024-05-03",
+    ),
+    (
+        "_DATE_LABEL_IN_FRONT",
+        "approved",
+        "Approved 05/03/2024, the effective date of the plan",
+        "2024-05-03",
+    ),
+    # An older head in front of an "Effective Date" column.
+    ("_OLDER_HEAD", "prior", "Prior Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("_OLDER_HEAD", "previous", "Previous Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("_OLDER_HEAD", "former", "Former Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("_OLDER_HEAD", "old", "Old Effective Date\n$405 11/01/11", "2011-11-01"),
+    (
+        "_OLDER_HEAD",
+        r"supersed\w*",
+        "Superseded Effective Date\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    (
+        "_OLDER_HEAD",
+        r"repeal\w*",
+        "Repealed Effective Date\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    (
+        "_OLDER_HEAD",
+        r"rescind\w*",
+        "Rescinded Effective Date\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    # Round 4: a word behind the day that takes a labelled start back.
+    (
+        "_PROGRAM_ENDS_BEHIND",
+        "ended",
+        "The program began July 1, 2008 as a pilot and ended June 30, 2010.",
+        "2008-07-01",
+    ),
+    (
+        "_PROGRAM_ENDS_BEHIND",
+        "until",
+        "The program began July 1, 2008 until the grant ran out.",
+        "2008-07-01",
+    ),
+    (
+        "_PROGRAM_ENDS_BEHIND",
+        "through",
+        "The program began July 1, 2008 and ran through June 30, 2010.",
+        "2008-07-01",
+    ),
+    (
+        "_START_PUT_OFF_BEHIND",
+        "delayed",
+        "The original implementation date of June 1, 2012 was delayed.",
+        "2012-06-01",
+    ),
+    (
+        "_START_PUT_OFF_BEHIND",
+        "postponed",
+        "The original implementation date of June 1, 2012 was postponed.",
+        "2012-06-01",
+    ),
+]
+
+
+def _without(pattern, word):
+    for old, new in (
+        (f"(?:{word}|", "(?:"),
+        (f"|{word})", ")"),
+        (f"|{word}|", "|"),
+        (f"(?:{word})", "(?:)"),
+    ):
+        if old in pattern:
+            return pattern.replace(old, new, 1)
+    raise AssertionError(f"{word!r} is no alternative of {pattern!r}")
+
+
+def _has_form(text, start):
+    places = sde._printed_date_starts(text, date.fromisoformat(start))
+    return any(sde._in_start_form(text, place) for place in places)
+
+
+def test_every_word_of_the_refusal_lists_has_a_case():
+    lists = {name for name, *_ in LIST_WORDS}
+    for name in lists:
+        pattern = getattr(sde, name).pattern
+        words = [word for listed, word, *_ in LIST_WORDS if listed == name]
+        rest = pattern
+        for word in words:
+            rest = _without(rest, word)
+        # Only the empty group is left: no word of the list is without a case.
+        assert "(?:)" in rest, (name, rest)
+
+
+@pytest.mark.parametrize(("name", "word", "text", "start"), LIST_WORDS)
+def test_each_refusal_word_keeps_its_case_out_of_the_forms(
+    monkeypatch, name, word, text, start
+):
+    assert sde.needs_printed_start_form((MANUAL,))
+    assert not _has_form(text, start)
+    assert basis(text, start) is None
+    regex = getattr(sde, name)
+    monkeypatch.setattr(
+        sde, name, re.compile(_without(regex.pattern, word), regex.flags)
+    )
+    assert _has_form(text, start)

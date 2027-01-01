@@ -555,8 +555,7 @@ def test_snapshot_basis_when_nothing_states_a_date():
 
 
 def test_basis_order_prefers_printed_over_metadata_and_snapshot():
-    # A start word that heads its clause (test_manual_start_forms.py).
-    text = "Rates are effective August 1, 2026."
+    text = "Rates effective August 1, 2026."
     stated = evidence(
         stated_metadata=metadata_start_dates({"effective_date": "2026-08-01"})
     )

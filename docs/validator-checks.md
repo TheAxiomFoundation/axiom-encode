@@ -1316,10 +1316,20 @@ Known limits of the rule:
      THROUGH SEPTEMBER 30, 2027"), or behind `for`, `during`, `from`, `of`, `in` or
      `FY 2027 (`; not inside brackets behind a name ("Vietnam era (Aug. 5, 1964 -
      May 7, 1975)") or behind a verb ("served July 1, 2022 through ...");
-  5. a labelled start: "implementation date of <day>", "effective date(s) of
-     <day>", "Effective date for ... is <day>", "retroactively to <day>", "back to
-     <day>", "paid ... since <day>", "program began <day>", "from <day> forward",
-     "paid <day> and later".
+  5. a labelled start: "implementation date of <day>" (not when "was delayed" or
+     "was postponed" follows), "effective date(s) of <day>", "Effective date for
+     ... is <day>", "paid since <day>" or "paid by <payer> since <day>", "program
+     began <day>" (not when "ended", "until" or "through" follows in the clause),
+     "paid <day> and later"; "retroactively to <day>", "back to <day>" and "from
+     <day> forward" only behind an approval, an eligibility or a coverage
+     (`approved`, `eligible`, `covered`, `coverage`, `benefits`, `date of
+     service`).
+  Form 1 also counts a start word (`effective`, `beginning`, `starting`,
+  `commencing`) behind a noun phrase of at most four words that opens its line or
+  sentence and has no verb ("Rates effective August 1, 2026", "Income limits
+  effective October 1, 2026"), and a start word behind what a rule applies to or
+  covers ("The COLA applies to allotments effective ...", "It covers services on
+  or after ...").
   The form test folds its window with NFKC, but only to refuse more: the places
   and every other test read the stored text as on main, so the forms never give a
   start that main refuses. A sentence that opens with the day of an event is no

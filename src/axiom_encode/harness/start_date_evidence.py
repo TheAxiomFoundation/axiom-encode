@@ -2404,7 +2404,9 @@ _START_PHRASE = re.compile(
 # So a start word inside a description is none: "coverage effective 10/6/16",
 # "the income level as of", "AFDC program in effect on", "born on or after".
 _PHRASE_TO_DAY = re.compile(
-    r"\s*(?:dates?\b)?\s*[:,]?\s*(?:(?:on|with|from|in)\s+)?(?:the\s+(?:month\s+of\s+)?)?\Z",
+    r"\s*(?:dates?\b)?\s*[:,]?\s*(?:(?:on|with|from|in)\s+"
+    r"|with\s+[a-z]+(?:\s+[a-z]+)?\s+(?:on|of|in)\s+)?"
+    r"(?:the\s+(?:month\s+of\s+)?)?\Z",
     re.IGNORECASE,
 )
 _HEADS_CLAUSE = re.compile(
@@ -2414,21 +2416,61 @@ _HEADS_CLAUSE = re.compile(
 )
 # New positive shapes for a start beside a day (#2941), each with the words on both
 # sides: "the implementation date of June 1, 2012", "Effective date for Amendment 1
-# is January 5, 1999", "from July 1, 2024 forward", "retroactively to January 1,
-# 1989", "approved back to 12/1/2001", "paid ... since 7-1-92", "effective 6/15/84
-# and later", "the program began July 1, 2008".
+# is January 5, 1999", "the program began July 1, 2008", "paid by the agency since
+# 7-1-92", "effective 6/15/84 and later". "Retroactively to", "back to" and "from
+# <day> forward" count only behind an approval, an eligibility or a coverage
+# ("approved back to 12/1/2001", "coverage from July 1, 2024 forward").
 _LABELLED_START_IN_FRONT = re.compile(
     r"\b(?:implementation|effective)\s+dates?(?:\s*\(s\))?"
     r"(?:\s+for\s+[^.;:\n]{1,60}?)?\s+(?:is|was|will\s+be|of)\s+(?:the\s+)?\Z"
-    r"|\b(?:retroactive(?:ly)?|back)\s+to\s+(?:the\s+)?\Z"
-    r"|\b(?:paid|effective)\b[^.;:\n]{0,30}\bsince\s+\Z"
+    r"|\bpaid(?:\s+by\s+(?:the\s+)?\w+(?:\s+\w+)?)?\s+since\s+\Z"
+    r"|\beffective\s+since\s+\Z"
     r"|\bprogram\s+(?:began|begins|started|starts)\s+(?:on\s+)?\Z",
     re.IGNORECASE,
 )
-_FROM_DAY_FORWARD = re.compile(r"\bfrom\s+\Z", re.IGNORECASE)
+_GRANT_WORD = (
+    r"\b(?:approv(?:ed|al)|eligib(?:le|ility)|covered|coverage|benefits?"
+    r"|dates?\s+of\s+service)\b[^.;:\n]{0,40}?"
+)
+_GRANTED_BACK_TO = re.compile(
+    _GRANT_WORD + r"\b(?:retroactive(?:ly)?|back)\s+to\s+(?:the\s+)?\Z",
+    re.IGNORECASE,
+)
+_FROM_DAY_FORWARD = re.compile(_GRANT_WORD + r"\bfrom\s+\Z", re.IGNORECASE)
 _FORWARD_BEHIND_DAY = re.compile(r"\s+(?:forward|onward)\b", re.IGNORECASE)
 _LATER_BEHIND_DAY = re.compile(r"\s+and\s+(?:later|after)\b", re.IGNORECASE)
 _PAID_IN_FRONT = re.compile(r"\b(?:paid|effective)\s+\Z", re.IGNORECASE)
+# Behind the day of a labelled start, a word in the same clause that takes the start
+# back: "the program began July 1, 2008 as a pilot and ended ...", "The original
+# implementation date of June 1, 2012 was delayed".
+_PROGRAM_BEGAN = re.compile(r"\bprogram\s+\w+\s+(?:on\s+)?\Z", re.IGNORECASE)
+_PROGRAM_ENDS_BEHIND = re.compile(
+    r"[^.;\n]*?\b(?:ended|until|through)\b", re.IGNORECASE
+)
+_IMPLEMENTATION_OF = re.compile(r"\bimplementation\s+dates?\s+of\s+(?:the\s+)?\Z", re.I)
+_START_PUT_OFF_BEHIND = re.compile(
+    r",?\s+(?:was|were|is|has\s+been|had\s+been)\s+(?:delayed|postponed)\b",
+    re.IGNORECASE,
+)
+# A noun phrase that opens its line or sentence, then a start word (form 1): "Rates
+# effective August 1, 2026", "Income limits effective October 1, 2026", "Limits
+# beginning July 1, 2024". The phrase has at most four words and no verb: no form of
+# "be", "have", "do" or a modal, no word that ends in "-ed", and no subject pronoun. Also a rule that applies to or covers
+# what the start word dates: "The COLA applies to allotments effective", "It covers
+# services on or after".
+_NOUN_PHRASE_HEAD = re.compile(
+    r"\A\s*[A-Z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){0,3}\s+\Z"
+)
+_NOT_A_NOUN = re.compile(
+    r"\b(?i:is|are|was|were|be|been|being|has|have|had|do|does|did|will|would"
+    r"|shall|should|may|might|can|could|must|it|he|she|they|we|you|i|\w+ed)\b"
+)
+_NOUN_PHRASE_START = re.compile(
+    r"\A(?:effective|beginning|starting|commencing)\Z", re.IGNORECASE
+)
+_APPLIES_TO_IN_FRONT = re.compile(
+    r"\b(?:appl(?:y|ies)\s+to|covers?)\s+[^.;:,\n]{1,40}?\s+\Z", re.IGNORECASE
+)
 # "For months beginning after September 30, 2008": the period opens behind the day.
 _START_AFTER = re.compile(
     r"\b(?:beginning|starting|commencing|on\s+(?:and|or))\s+after\s+(?:the\s+)?\Z",
@@ -2558,6 +2600,12 @@ def _start_word_heads_the_day(clause: str, *, heading: bool = False) -> bool:
         or last["verb"]
         or last[0][0].isupper()
         or any(_HEADS_CLAUSE.search(clause[: p.start()]) for p in phrases)
+        or (
+            _NOUN_PHRASE_START.match(last[0])
+            and _NOUN_PHRASE_HEAD.match(lead)
+            and not _NOT_A_NOUN.search(lead)
+        )
+        or _APPLIES_TO_IN_FRONT.search(lead)
     )
 
 
@@ -2609,8 +2657,9 @@ def _in_start_form(text: str, place: int) -> bool:
     "Effective (Date)" label in front of the day, also as the head of a table
     column whose cell holds the day; (4) the day opens a period that heads a rule
     (:func:`_opens_stated_period`); (5) a labelled start ("implementation date of",
-    "effective date for ... is", "retroactively to", "back to", "paid ... since",
-    "program began"), "from <day> forward" and "paid <day> and later". A stamp
+    "effective date for ... is", "paid by ... since", "program began"), "paid <day>
+    and later", and behind an approval, an eligibility or a coverage
+    "retroactively to", "back to" and "from <day> forward". A stamp
     label directly in front ("Revised", "Rev.", "Updated", "Reissued", "Issued",
     "Issue date") makes no form. Any other place makes none.
     """
@@ -2622,13 +2671,25 @@ def _in_start_form(text: str, place: int) -> bool:
         before = re.sub(r"\A\w+", "", before)
     if _STAMP_LABEL_IN_FRONT.search(before):
         return False
+    day = _DATE_ON_LINE.match(text, place)
+    if _NOT_BEFORE_DAY.search(before) or _effective_date_behind(text, place, before):
+        return True
     if (
-        _NOT_BEFORE_DAY.search(before)
-        or _effective_date_behind(text, place, before)
-        or _LABELLED_START_IN_FRONT.search(before)
+        _LABELLED_START_IN_FRONT.search(before) or _GRANTED_BACK_TO.search(before)
+    ) and not (
+        day is not None
+        and (
+            (
+                _PROGRAM_BEGAN.search(before)
+                and _PROGRAM_ENDS_BEHIND.match(text, day.end())
+            )
+            or (
+                _IMPLEMENTATION_OF.search(before)
+                and _START_PUT_OFF_BEHIND.match(text, day.end())
+            )
+        )
     ):
         return True
-    day = _DATE_ON_LINE.match(text, place)
     if day is not None and (
         (
             _FROM_DAY_FORWARD.search(before)
@@ -2643,7 +2704,8 @@ def _in_start_form(text: str, place: int) -> bool:
         if _start_word_heads_the_day(_clause_in_front(before), heading=heading):
             return True
     after = _START_AFTER.search(before)
-    if after and not _HEADS_CLAUSE.search(_clause_in_front(before[: after.start()])):
+    lead = after and _clause_in_front(before[: after.start()])
+    if after and not (_HEADS_CLAUSE.search(lead) or _APPLIES_TO_IN_FRONT.search(lead)):
         # "For months beginning after September 30, 2008": the period opens behind
         # the day, and "for" heads it.
         after = re.search(r"\bfor\s+(?:\w+\s+){0,3}\Z", before[: after.start()], re.I)
