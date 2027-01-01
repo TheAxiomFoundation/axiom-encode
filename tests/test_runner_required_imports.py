@@ -2,6 +2,7 @@
 
 import csv
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -435,7 +436,7 @@ def test_a_login_error_stays_a_login_error(runner, tmp_path, policy, started):
 
 
 def test_the_messages_are_those_of_the_encoder(runner):
-    """Each `raise ValueError` of the encoder about a required import is read as a refusal."""
+    """Each message of the encoder about a listed module is read as a refusal."""
 
     found = []
     for module in (evals, cli):
@@ -444,8 +445,21 @@ def test_the_messages_are_those_of_the_encoder(runner):
             r'raise ValueError\(\s*f?"([^"]*required import[^"]*)"', source
         )
     assert len(found) >= 8
+    # The reader of a listed file puts this label into its own messages.
+    label = "required import RuleSpec us-zz/statutes/401.yaml"
+    assert 'label=f"required import RuleSpec {relative' in inspect.getsource(cli)
+    reader = inspect.getsource(cli.read_bounded_regular_file)
+    opened = re.findall(r'f"([^"]*\{label\}[^"]*)"', reader)
+    assert len(opened) >= 7
+    found += [message.replace("{label}", label) for message in opened]
     for message in found:
-        assert runner.required_import_refusal(f"ValueError: {message}x\n", 1), message
+        # A placeholder stands for a path.
+        line = re.sub(r"\{[^}]*\}", "us-zz/statutes/401.yaml", message)
+        for name in (
+            "ValueError",
+            "axiom_encode.corpus_resolver.UnsafeCorpusPathError",
+        ):
+            assert runner.required_import_refusal(f"{name}: {line}x\n", 1), message
 
 
 @pytest.mark.parametrize(
@@ -472,6 +486,16 @@ def test_a_unit_without_a_list_has_no_import_refusal(runner, tmp_path, policy, s
     started.console = f"{REFUSALS[0]}\n".encode()
     _serial(runner, tmp_path, policy, [_row()]).run()
     assert _records(tmp_path)[0]["infra_kind"] == "setup"
+
+
+def test_an_attempt_with_a_database_row_is_no_import_refusal(
+    runner, tmp_path, policy, started, monkeypatch
+):
+    started.console = f"{REFUSALS[0]}\n".encode()
+    run = _serial(runner, tmp_path, policy, [_row(INCOME)])
+    monkeypatch.setattr(runner, "read_db_row", lambda *_args: {"outcome": {}})
+    run.run()
+    assert _records(tmp_path)[0]["infra_kind"] != "required_import"
 
 
 @pytest.mark.parametrize("cause", ["timeout", "interrupt"])
@@ -525,11 +549,18 @@ def _worklist(tmp_path, text):
 def test_a_row_with_too_many_cells_is_refused(runner, tmp_path):
     header = "citation_path,required_imports\n"
     text = f"{header}{CITATION},{INCOME}\n{CITATION}x,{INCOME},{SPACED}\n"
-    with pytest.raises(runner.StartRefused, match="line 3: 3 cells for 2 columns"):
+    with pytest.raises(runner.StartRefused, match="line 3 has 3 cells for 2 columns"):
         runner.load_worklist(_worklist(tmp_path, text))
     quoted = f'{header}{CITATION},"{INCOME},{SPACED}"\n'
     rows = runner.load_worklist(_worklist(tmp_path, quoted))
     assert rows[0]["required_imports"] == f"{INCOME},{SPACED}"
+    assert runner.load_worklist(_worklist(tmp_path, f"{header}{CITATION},{INCOME},\n"))
+
+
+def test_a_worklist_without_the_citation_column_is_refused(runner, tmp_path):
+    for text in ("", "\nx,y\n", "a,b\nx,y,z\n"):
+        with pytest.raises(runner.StartRefused, match="no 'citation_path' column"):
+            runner.load_worklist(_worklist(tmp_path, text))
 
 
 def test_a_column_twice_in_the_header_is_refused(runner, tmp_path):
