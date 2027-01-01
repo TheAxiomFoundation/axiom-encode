@@ -196,6 +196,16 @@ def test_the_outline_proves_a_list_label(source, listed):
         "A. Prior Violations 1. Loss of benefits for a month. 2. Loss of benefits for a "
         "while. 3. The case is closed for good.",
         "A. Prior Violations. It is so: 1. The home waits for a while.",
+        "A. Persons in the Home 1. The limit is $1,696 a month. 2. Income may not exceed "
+        "$2,292 a month.",
+        "A. People in the Home 1. The limit is $1,696 a month. 2. Income may not exceed $2,292 "
+        "a month.",
+        "A. Members of the Home 1. The limit is $1,696 a month. 2. Income may not exceed "
+        "$2,292 a month.",
+        "A. Months of Work 1. The office disregards $170 and half the rest. 2. The office "
+        "disregards $90 of the earnings.",
+        "A. Years of Work 1. The office disregards $170 and half the rest. 2. The office "
+        "disregards $90 of the earnings.",
         "A. Home Members 1. The limit is $1,696 a month. 2. The limit is $2,292 a month. "
         "3. For each other member, the office adds $596.",
         "A. Allotments 1. Person in the home gets it. 2. Persons get more. 3. Persons in "
@@ -479,3 +489,16 @@ def test_a_long_text_is_read_in_time(part):
             start = time.perf_counter()
             list(forms.rhode_island_rule_spans(text, corpus_citation_path=UNIT))
             assert time.perf_counter() - start < 3
+
+
+@pytest.mark.parametrize("width", [1, 11, 12, 13, 40])
+def test_a_wide_gap_is_no_end_of_a_sentence(width):
+    gap = " " * width
+    assert _listed(f"{ONE}The limit is{gap}2. The home must ask for it.") == ["1"]
+
+
+def test_a_title_opens_with_what_it_counts():
+    item = "1. The home signs the form."
+    assert _listed(f"A. Ineligible Members {item}") == ["1"]
+    assert _listed(f"A. Membership Rules {item}") == ["1"]
+    assert _listed(f"A. Persons who are out sign it. {item}") == ["1"]

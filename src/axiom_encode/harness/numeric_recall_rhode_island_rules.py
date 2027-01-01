@@ -88,6 +88,8 @@ _SMALL_WORDS = frozenset(
 )
 # Words in front of a list that count, measure or name what the numbers stand for.
 _COUNTS = re.compile(r"\b(?:number|size|count|how many|times)\b", re.IGNORECASE)
+# A heading that opens with what a schedule counts: ``Persons in the Home``.
+_COUNTED = re.compile(r"(?:Persons|People|Members|Months|Years)\b")
 _KEYED = re.compile(
     r"\b(?:by|per|for\s(?:each|every))\s(?:[a-z]+\s){0,3}(?:persons?|members?|homes?|households?"
     r"|child|children|adults?|bedrooms?|violations?|offenses?|occurrences?|months?|years?)\b",
@@ -142,11 +144,12 @@ def _labels(text: str) -> list[re.Match[str]]:
 
     found: list[re.Match[str]] = []
     for match in _LABEL.finditer(text):
-        before = text[max(0, match.start() - 12) : match.start()]
-        opens_a_page = before[-1:] in ("", _PAGE_END)
-        if (_ITEM_END.search(before) and not _ABBREVIATION.search(before)) or (
-            match["section"] and opens_a_page
-        ):
+        # Bounds in place of a slice: a wide gap is no start of the text.
+        window = max(0, match.start() - 12), match.start()
+        opens_a_page = text[window[0] : window[1]][-1:] in ("", _PAGE_END)
+        if (
+            _ITEM_END.search(text, *window) and not _ABBREVIATION.search(text, *window)
+        ) or (match["section"] and opens_a_page):
             found.append(match)
         elif found and (
             match["number"] == "1"
@@ -226,7 +229,8 @@ def _list_labels(text: str, labels: list[re.Match[str]]) -> Iterator[re.Match[st
             fits = not (
                 _COUNTS.search(lead)
                 or _KEYED.search(lead)
-                or (_is_a_heading(title) and _NAMES_A_SCHEDULE_KEY.search(title))
+                or _is_a_heading(title)
+                and (_COUNTED.match(title) or _NAMES_A_SCHEDULE_KEY.search(title))
             )
             runs.append(run)
         else:
