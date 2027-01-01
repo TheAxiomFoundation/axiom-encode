@@ -168,6 +168,7 @@ def test_the_entry_and_its_evidence():
     assert "more than $25" in renewal and "no reason to reject" in renewal
     assert "already gets the $160" in renewal
     assert "At $35 or less the list says that nothing must be verified." in renewal
+    assert "expenses that the household had already reported, unless" in renewal
     assert sum("more than $25" in point for point in row["not_examined"]) == 1
 
 
