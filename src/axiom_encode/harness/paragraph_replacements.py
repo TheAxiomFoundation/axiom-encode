@@ -5,7 +5,7 @@ paragraphs are signed one after the other. Until the old file goes, both say the
 same things, and two checks would refuse the old file:
 
 * ``find_child_fragment_reencoding_issues``: a file below it asks the same question
-  or has the same number;
+  or, in a statute, has the same number;
 * ``find_upstream_placement_issues``: a file below it has a rule of the same name
   with the same formula and the same days.
 
@@ -21,8 +21,8 @@ The checkout names such files in ``.axiom/paragraph-replacements.yaml``::
 
 The two checks leave out a pair of an old and a new file only if the old file has
 exactly this digest, the new file stands under it by its path and lies below it, and
-neither of the two imports the other. So an entry ends by itself when the old file goes
-or changes. A new file may stand there before it exists.
+neither of the two imports the other, also not through a third file. So an entry counts
+only while the old file has this digest. A new file may stand there before it exists.
 
 A list that is missing or has any other form leaves out nothing.
 See docs/paragraph-replacements.md.
@@ -38,7 +38,7 @@ from typing import Any
 
 import yaml
 
-from axiom_encode.harness.unique_key_yaml import safe_load_unique_keys
+from axiom_encode.harness.unique_key_yaml import safe_load_unique_keys_with_position
 from axiom_encode.repo_routing import find_policy_repo_root
 
 PARAGRAPH_REPLACEMENTS = ".axiom/paragraph-replacements.yaml"
@@ -52,6 +52,10 @@ _ENTRY = {
 #: The path of a law file from the root of the checkout. None of its parts begins
 #: with a dot.
 _MODULE = re.compile(r"[a-z0-9_-]+(?:/(?!\.)[\w.-]+)+(?<!\.test)\.yaml", re.ASCII)
+
+
+class ReplacementsError(ValueError):
+    """What is wrong with a list, in one sentence."""
 
 
 def _is(pattern: re.Pattern[str], value: object) -> bool:
@@ -75,20 +79,39 @@ def _is_entry(old: object, entry: object) -> bool:
     )
 
 
-def _entries(checkout: Path) -> Mapping[str, Any]:
-    """The entries by the path of the old file. None if the list has another form."""
+def read_replacements(text: bytes) -> Mapping[str, Any]:
+    """The entries of a list by the path of the old file, or a ``ReplacementsError``."""
 
     try:
-        text = (checkout / PARAGRAPH_REPLACEMENTS).read_bytes().decode("utf-8")
-        content = safe_load_unique_keys(text)
-    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        content = safe_load_unique_keys_with_position(text.decode("utf-8"))
+    except (ValueError, yaml.YAMLError, RecursionError) as error:
+        raise ReplacementsError(
+            f"{PARAGRAPH_REPLACEMENTS} can't be read: {error}"
+        ) from error
+    whole = isinstance(content, Mapping) and set(content) == {"format", "replacements"}
+    entries = content["replacements"] if whole else None
+    if not isinstance(entries, Mapping) or content["format"] != _FORMAT:
+        raise ReplacementsError(
+            f"{PARAGRAPH_REPLACEMENTS} needs format: {_FORMAT} and a mapping under "
+            "replacements, and nothing else"
+        )
+    for old, entry in entries.items():
+        if not _is_entry(old, entry):
+            raise ReplacementsError(
+                f"{PARAGRAPH_REPLACEMENTS}: {old!r} needs the path of a law file, with "
+                "its sha256, the address of an issue, and under paragraphs the paths of "
+                "files below it, each once"
+            )
+    return entries
+
+
+def _entries(checkout: Path) -> Mapping[str, Any]:
+    """The entries of the checkout's list. None if it is missing or has another form."""
+
+    try:
+        return read_replacements((checkout / PARAGRAPH_REPLACEMENTS).read_bytes())
+    except (OSError, ReplacementsError):
         return {}
-    if not isinstance(content, Mapping) or set(content) != {"format", "replacements"}:
-        return {}
-    entries = content["replacements"]
-    if content["format"] != _FORMAT or not isinstance(entries, Mapping):
-        return {}
-    return entries if all(map(_is_entry, entries, entries.values())) else {}
 
 
 def listed_paragraphs(content: str, rules_file: Path) -> frozenset[Path]:

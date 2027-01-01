@@ -311,6 +311,7 @@ from .start_date_evidence import (
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
+from .unique_key_yaml import safe_load_unique_keys_with_position
 from .us_code_source_labels import read_unit_source_label
 
 logger = logging.getLogger(__name__)
@@ -35338,35 +35339,57 @@ def _paragraphs_that_replace(content: str, rules_file: Path) -> frozenset[Path]:
     """The files below ``rules_file`` that the checkout lists as its replacement.
 
     ``listed_paragraphs`` says when an entry counts. A file that imports the old one,
-    or that the old one imports, is none of them: whoever loads one loads both.
+    or that the old one imports, is none of them, also if it goes through other files:
+    whoever loads one loads both.
     """
 
+    listed = listed_paragraphs(content, rules_file)
+    behind_old = _imported_files(content, rules_file) if listed else None
+    if behind_old is None:
+        return frozenset()
     replacing = set()
-    for path in listed_paragraphs(content, rules_file):
+    for path in listed - behind_old:
         try:
             new = path.read_text()
         except (OSError, ValueError):  # It isn't there yet, or nobody can read it.
             continue
-        if not (_names_as_import(content, path) or _names_as_import(new, rules_file)):
+        behind_new = _imported_files(new, path)
+        if behind_new is not None and rules_file.resolve() not in behind_new:
             replacing.add(path)
     return frozenset(replacing)
 
 
-def _names_as_import(content: str, other: Path) -> bool:
-    """Whether a file with ``content`` may import ``other``, in any form that YAML has."""
+def _imported_files(content: str, rules_file: Path) -> set[Path] | None:
+    """Every file that a file with ``content`` imports, itself or through other files.
 
-    root, payload = find_policy_repo_root(other), _rulespec_payload(content)
-    if root is None or payload is None:
-        return True
-    imports = payload.get("imports") or []
-    if not isinstance(imports, list) or not all(isinstance(i, str) for i in imports):
-        return True
-    target = other.resolve().relative_to(root).with_suffix("").as_posix()
-    return any(
-        _rulespec_import_path_aliases_static(target)
-        & _rulespec_import_path_aliases_static(item)
-        for item in (*imports, *_extract_import_items_from_content(content))
-    )
+    None if that can't be said, because one of them can't be read or found, or has
+    something else than names under ``imports``.
+    """
+
+    found: set[Path] = set()
+    waiting = [(content, rules_file)]
+    while waiting:
+        text, file = waiting.pop()
+        try:
+            payload = safe_load_unique_keys_with_position(text)
+            home = find_policy_repo_root(file)
+            if not isinstance(payload, dict) or "extends" in payload or home is None:
+                return None
+            imports = payload.get("imports") or []
+            if not isinstance(imports, list):
+                return None
+            for item in imports:
+                target = isinstance(item, str) and _resolve_rulespec_import_file_static(
+                    item, rules_file=file, policy_repo_path=home
+                )
+                if not target:
+                    return None
+                if (target := target.resolve()) not in found:
+                    found.add(target)
+                    waiting.append((target.read_text(), target))
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
+            return None
+    return found
 
 
 def find_child_fragment_reencoding_issues(

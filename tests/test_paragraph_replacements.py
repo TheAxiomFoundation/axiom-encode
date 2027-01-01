@@ -14,7 +14,9 @@ import yaml
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.paragraph_replacements import (
     PARAGRAPH_REPLACEMENTS,
+    ReplacementsError,
     listed_paragraphs,
+    read_replacements,
 )
 from axiom_encode.harness.validator_pipeline import (
     find_child_fragment_reencoding_issues,
@@ -139,8 +141,10 @@ def test_a_paragraph_that_is_not_listed_is_reported(checkout: Checkout) -> None:
 
 def test_a_file_below_a_listed_one_is_not_listed(checkout: Checkout) -> None:
     checkout.list(NEW)
+    checkout.new()
     checkout.new(NEW.replace("a.yaml", "a/1.yaml"))
-    assert _kinds(checkout.says()) == ALL
+    issues = checkout.says()
+    assert _kinds(issues) == ALL and all("9001/a/1" in issue for issue in issues)
 
 
 def test_the_entry_ends_when_the_old_file_changes(checkout: Checkout) -> None:
@@ -157,6 +161,8 @@ def test_the_entry_ends_when_the_old_file_changes(checkout: Checkout) -> None:
         "imports:\n  - us:statutes/7/9001#works_enough\n",
         "imports: [us:statutes/7/9001]\n",
         "imports: us:statutes/7/9001\n",
+        "imports:\n  - path: us:statutes/7/9001\n",
+        "extends: us:statutes/7/9001\n",
     ],
 )
 def test_a_paragraph_that_imports_the_old_file_is_reported(
@@ -173,6 +179,87 @@ def test_a_paragraph_that_the_old_file_imports_is_reported(checkout: Checkout) -
     checkout.list(NEW)
     checkout.new()
     assert _kinds(checkout.says()) == ALL[1:]
+
+
+THIRD = "us/statutes/7/9500.yaml"
+_TO = {path: f"imports: [us:{path[3:-5]}]\n" for path in (OLD, NEW, NEXT, THIRD)}
+
+
+@pytest.mark.parametrize("through", [NEXT, THIRD])
+def test_a_paragraph_that_imports_the_old_file_through_another_is_reported(
+    checkout: Checkout, through: str
+) -> None:
+    other = _rule("other", "1", kind="parameter", dtype="Count")
+    checkout.law(through, other)
+    checkout.list(NEW, NEXT)
+    checkout.new(imports=_TO[through])
+    assert checkout.says() == []
+    checkout.law(through, other, imports=_TO[OLD])
+    assert _kinds(checkout.says()) == ALL
+
+
+def test_a_paragraph_that_the_old_file_imports_through_another_is_reported(
+    checkout: Checkout,
+) -> None:
+    other = _rule("other", "1", kind="parameter", dtype="Count")
+    checkout.law(THIRD, other)
+    works = _yes("works_enough", "weekly_hours >= hours_needed")
+    checkout.law(OLD, _limit(), works, imports=_TO[THIRD])
+    checkout.list(NEW)
+    checkout.new()
+    assert checkout.says() == []
+    checkout.law(THIRD, other, imports=_TO[NEW])
+    assert _kinds(checkout.says()) == ALL
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        b"\xff",
+        "[a list]",
+        "rules: [",
+        "a: !!bool tru",
+        "imports: 5",
+        "imports: [5]",
+        "imports: [us:statutes/7/9999]",
+        "imports: ['../9001']",
+        "[" * 2000,
+    ],
+)
+def test_a_file_on_the_way_that_cannot_be_read_counts_as_an_import(
+    checkout: Checkout, text: str | bytes | None
+) -> None:
+    other = checkout.root / THIRD
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text("format: rulespec/v1\n", encoding="utf-8")
+    checkout.list(NEW)
+    checkout.new(imports=_TO[THIRD])
+    assert checkout.says() == []
+    if text is None:
+        other.unlink()
+    else:
+        other.write_bytes(text.encode() if isinstance(text, str) else text)
+    assert _kinds(checkout.says()) == ALL
+
+
+def test_an_old_file_with_an_import_that_is_not_found_is_reported(
+    checkout: Checkout,
+) -> None:
+    works = _yes("works_enough", "weekly_hours >= hours_needed")
+    checkout.law(OLD, _limit(), works, imports=_TO[THIRD])
+    checkout.list(NEW)
+    checkout.new()
+    assert _kinds(checkout.says()) == ALL
+
+
+def test_files_that_import_each_other_are_followed_once(checkout: Checkout) -> None:
+    other = _rule("other", "1", kind="parameter", dtype="Count")
+    checkout.law(THIRD, other, imports=_TO[NEXT])
+    checkout.law(NEXT, other, imports=_TO[THIRD])
+    checkout.list(NEW)
+    checkout.new(imports=_TO[THIRD])
+    assert checkout.says() == []
 
 
 def test_a_paragraph_may_import_its_neighbor(checkout: Checkout) -> None:
@@ -230,6 +317,7 @@ def _without(key: str) -> Callable[[dict[str, Any]], Any]:
         lambda content: [content],
         lambda content: content["replacements"].update({"statutes/7": None}),
         lambda content: content["replacements"].update({5: None}),
+        lambda content: content["replacements"].update({OLD: [5]}),
         _with(note="a word"),
         _with(sha256="0" * 63),
         _with(sha256=None),
@@ -257,6 +345,8 @@ def test_a_list_of_another_form_leaves_out_nothing(
     changed = edit(content)
     checkout.write(yaml.safe_dump(content if changed is None else changed))
     assert _kinds(checkout.says()) == ALL
+    with pytest.raises(ReplacementsError, match=" needs "):
+        read_replacements((checkout.root / PARAGRAPH_REPLACEMENTS).read_bytes())
 
 
 @pytest.mark.parametrize(
@@ -266,6 +356,11 @@ def test_a_list_of_another_form_leaves_out_nothing(
         lambda text: "",
         lambda text: text + "a: [",
         lambda text: b"\xff" + text.encode(),
+        lambda text: text + "note: !!bool tru\n",
+        lambda text: text + "note: !!timestamp x\n",
+        lambda text: text + "note: !!int ''\n",
+        lambda text: text + "? [a]\n: b\n",
+        lambda text: text + "note: " + "[" * 2000,
     ],
 )
 def test_a_list_that_nobody_can_read_leaves_out_nothing(
@@ -274,6 +369,8 @@ def test_a_list_that_nobody_can_read_leaves_out_nothing(
     checkout.new()
     checkout.write(edit(yaml.safe_dump(checkout.content(NEW))))
     assert _kinds(checkout.says()) == ALL
+    with pytest.raises(ReplacementsError, match=f"^{PARAGRAPH_REPLACEMENTS} "):
+        read_replacements((checkout.root / PARAGRAPH_REPLACEMENTS).read_bytes())
 
 
 def test_only_a_file_of_a_rules_repository_has_a_list(tmp_path: Path) -> None:
