@@ -704,14 +704,16 @@ _DATE = re.compile(
 )
 
 
-def _legible(text: str) -> str:
-    """A text without the characters that can hide a word or a number in it."""
+def _has_hidden_signs(text: str) -> bool:
+    """Whether a text has a sign that does not show, or another form of a plain one.
 
-    from axiom_encode.harness.amendment_reach import _DASHES
+    A soft hyphen can part a word, and a full-width letter is not read as one.
+    """
 
-    text = unicodedata.normalize("NFKC", text).translate(_DASHES)
-    shown = (sign for sign in text if unicodedata.category(sign) != "Cf")
-    return " ".join("".join(shown).split())
+    signs = "".join(text.split())
+    return unicodedata.normalize("NFKC", signs) != signs or any(
+        unicodedata.category(sign) == "Cf" for sign in signs
+    )
 
 
 def _names_more_than_its_targets(document: Any) -> bool:
@@ -722,13 +724,14 @@ def _names_more_than_its_targets(document: Any) -> bool:
     U.S.C. 1070a(b)(1))"), a date and the mark of a list. In the metadata, these
     are also the act's own number and section, a target's Code number, an address
     and a path of a section of the Code, which ``amendment_reach`` reads. Any
-    other number, and any other word for a law or a part of one, counts as a yes.
+    other number, any other word for a law or a part of one, and any hidden sign
+    counts as a yes.
     A name without such a word ("the loan program") is not seen, nor is the
     heading of a row whose metadata give a title; the encoder does not get that
     heading either.
     """
 
-    from axiom_encode.harness.amendment_reach import _leaves
+    from axiom_encode.harness.amendment_reach import _DASHES, _leaves
     from axiom_encode.harness.evals import _AMENDMENT_TARGET_KEYS
 
     # Volume and pages of the act in print are numbers of no law.
@@ -741,9 +744,12 @@ def _names_more_than_its_targets(document: Any) -> bool:
         or not printed.fullmatch(str(dict(sorted(value.items()))))
     }
     leaves = [
-        (declared, _legible(str(value)))
+        (declared, " ".join(str(value).translate(_DASHES).split()))
         for declared, value in _leaves(fields, _AMENDMENT_TARGET_KEYS)
     ]
+    body = " ".join(document.body.translate(_DASHES).split())
+    if any(map(_has_hidden_signs, [body, *(text for _, text in leaves)])):
+        return True
     targets = [_CODE_SECTION_PATH.fullmatch(text) for is_one, text in leaves if is_one]
     if not targets or None in targets:
         return True
@@ -767,7 +773,7 @@ def _names_more_than_its_targets(document: Any) -> bool:
             re.search(r"\d", text) or _LAW_WORD.search(text) or _LAW_WORD.search(joined)
         )
 
-    if speaks(section_of_act.sub(cut, _legible(document.body))):
+    if speaks(section_of_act.sub(cut, body)):
         return True
     act = re.fullmatch(
         r"(us/statute/public-law/(\d+-\d+))-section-(\w+)(?:/\w+)*",

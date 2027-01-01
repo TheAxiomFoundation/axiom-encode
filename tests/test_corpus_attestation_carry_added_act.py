@@ -217,6 +217,9 @@ def test_a_target_that_is_not_surely_another_section_refuses(tmp_path, target):
         "Ti\u200btle IV is repealed.",
         "\uff34\uff49\uff54\uff4c\uff45 IV is repealed.",
         "HEA \u2074\u2075\u2075(q) ends.",
+        "Title\u200bIV is repealed.",
+        "The Act\u2122 ends.",
+        "The plan \uff0845\uff09 ends.",
     ],
 )
 def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
@@ -237,6 +240,8 @@ def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
         {"act_section": "455"},
         {"act_section": 455},
         {"scope_note": "Title"},
+        {"references_to": ["us/statute/20/10\u200b87/q"]},
+        {"references_to": ["us/statute/20/10\uff18\uff17/q"]},
         {"statutes_at_large": "Section 455(q) is struck."},
         {"statutes_at_large": {"pages": [350], "volume": "139, section 455(q)"}},
         {"statutes_at_large": {"pages": [350], "volume": 139, "note": "Title IV"}},
