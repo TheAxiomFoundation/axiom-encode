@@ -1149,6 +1149,7 @@ def _complete_source_obligations(module, complete_source_module, outline):
             "rules_without_stray_numbers",
             "module_rules",
             "rules_without_stray_readers",
+            "clause_rules",
         ):
             branch[names] = sorted(branch.get(names, ()))
     # The first numeric-recall issue carries a repair-context suffix (source
