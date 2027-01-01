@@ -58699,6 +58699,29 @@ def test_a_state_unit_may_require_a_module_of_its_country(tmp_path: Path, unit):
     ) == ("us:regulations/7-cfr/273/10/e/1",)
 
 
+def test_a_state_unit_may_require_a_state_module_that_imports_a_federal_one(
+    tmp_path: Path,
+):
+    """Only the State module is required; its federal import is its own matter."""
+
+    targets = _resolve_required_import_of(
+        tmp_path,
+        "us-az/policies/des/block-3.yaml",
+        modules={
+            "us-az/policies/des/block-3.yaml": (
+                "imports:\n  - us:regulations/7-cfr/273/10/e/1#allotment\n"
+            ),
+            "us/regulations/7-cfr/273/10/e/1.yaml": "rules: []\n",
+        },
+    )
+    assert targets == ("us-az:policies/des/block-3",)
+    finished = tmp_path / "block-4.yaml"
+    finished.write_text("imports:\n  - us-az:policies/des/block-3#amount\n")
+    assert _required_generated_import_issues(finished, targets) == []
+    finished.write_text("imports:\n  - us:regulations/7-cfr/273/10/e/1#allotment\n")
+    assert len(_required_generated_import_issues(finished, targets)) == 1
+
+
 def test_a_state_module_imports_the_module_of_its_country(tmp_path: Path):
     """The finished file of a State unit counts only with the `us:` import path."""
 

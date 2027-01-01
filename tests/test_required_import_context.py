@@ -208,6 +208,49 @@ def test_a_state_unit_gets_the_module_of_its_country_as_a_required_import(tmp_pa
     assert [item["import_path"] for item in others] == ["us-az:policies/des/block-3"]
 
 
+@pytest.mark.parametrize(
+    ("required_by", "brought"),
+    [
+        # A State module brings the federal module that it imports, as an
+        # ordinary context file: the unit need not import that one.
+        ("us-az", [("us:regulations/7-cfr/273/10/e/1", None)]),
+        # A federal module for a State unit comes without its own imports.
+        ("us", []),
+    ],
+)
+def test_what_a_required_import_brings_of_its_own_imports(
+    tmp_path, required_by, brought
+):
+
+    country = _canonical_rulespec_content_root(tmp_path, "us")
+    state = country.parent / "us-az"
+    state.mkdir()
+    required = country.parent / required_by / "policies/a/required.yaml"
+    imported = country / "regulations/7-cfr/273/10/e/1.yaml"
+    for module in (required, imported):
+        module.parent.mkdir(parents=True, exist_ok=True)
+    required.write_text(
+        "imports:\n  - us:regulations/7-cfr/273/10/e/1#toy_amount\n"
+        "rules:\n  - name: toy_result\n"
+    )
+    imported.write_text("rules:\n  - name: toy_amount\n")
+    workspace = evals.prepare_eval_workspace(
+        citation="us-az/manual/des/block-4",
+        runner=evals.parse_runner_spec("codex:gpt-5.5"),
+        output_root=tmp_path / "out",
+        axiom_rules_path=state,
+        mode="repo-augmented",
+        source_text="A made-up example.",
+        target_relative_output=Path("policies/des/block-4.yaml"),
+        required_import_paths=[required],
+    )
+    files = json.loads(workspace.manifest_file.read_text())["context_files"]
+    assert [(item["import_path"], item.get("required_import")) for item in files] == [
+        (f"{required_by}:policies/a/required", True),
+        *brought,
+    ]
+
+
 def test_required_import_interface_precedes_large_target(context):
     module, prepare = context
     target = module(1, 75000)
