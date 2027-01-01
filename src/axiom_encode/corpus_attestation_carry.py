@@ -112,9 +112,9 @@ release objects' signatures, and from them:
    - no row that B adds, in any set and also when discovery gives it to no unit,
      names what the module reads in a field: the number of the unit's section,
      that of a section of the Code or of a federal rule that the module cites or
-     looks up for imports, the path of another such text or of what holds it, or
-     the path of an act that the unit was signed with (``_new_rows_name``). A row
-     that A held counts when the field had not the same words with the name;
+     looks up for imports, the path of another such text or, as a value of its
+     own, of what holds it, or the path of an act that the unit was signed with
+     (``_new_rows_name``). A page may name its own document. A row that A held counts when the field had not the same words with the name;
    - no act that B adds, this one too, has the number of a section that one of
      these texts names, or a closed range that holds one of all these sections;
      and no target lies in a range of sections named there;
@@ -827,6 +827,7 @@ def _number_of(path: str) -> str:
     """The number of a section of the Code ("1098e") or of a federal rule
     ("685.209"); no number for another text."""
 
+    path = _shown(path)
     code = _CODE_SECTION_PATH.fullmatch(path)
     rule = re.fullmatch(r"us/regulation/\d+[\w-]*/(\d+)/(\d[\w-]*)(?:/.+)?", path, re.I)
     number = code[2] if code else f"{rule[1]}.{rule[2]}" if rule else ""
@@ -836,15 +837,17 @@ def _number_of(path: str) -> str:
 _NUMBER = r"\d+(?:\.\d+)*[0-9A-Za-z]*(?:-\d+[0-9A-Za-z]*)*"
 # The sections in "sections 1078, 1087e(q), or 1098e", "20 U.S.C. 1070 to 1087" and
 # "section 1071 of this title or 1070 of this title", without what is in brackets.
-_WORD = r"(?:and|or|through|thru|to)\b"
+_TO = r"(?:through|thru|to)\b"
 _JOINT = (
-    rf"(?:\s*(?:[,;/-]|\b{_WORD})[\s,;/]*(?:{_WORD}[\s,;/]*)*(?:including\s+)?"
+    r"(?:\s+notes?\b)?(?:"
+    rf"(?:\s*(?:[,;/&-]|\b(?:and|n?or|but\s+not|including)\b|\b{_TO}))+"
     r"|\s+of\s+(?:(?:this|such|that|the)\s+(?:title|Code|Act)|title\s+\d+)"
-    rf"\s*,?\s*\b(?:{_WORD}[\s/]*)+)(?:§+\s*|sections?\s+)?"
+    rf"(?:\s*,?\s*\b(?:and/or\b|n?or\b|and\b|{_TO})|\s*,(?=\s*\d[\w-]*\s+of\b))"
+    r")\s*(?:§+\s*|sections?\s+)?"
 )
 _SECTIONS = re.compile(
-    r"(?:§+|\bsec(?:tion|t)?s?\b\.?|\bU\.?\s*S\.?\s*C\.?(?:\s*A\.?)?)\s*(?:§+|sections?\b)?\s*"
-    rf"({_NUMBER}(?:{_JOINT}{_NUMBER})*)"
+    r"(?:§+|\bsec(?:tion|t)?s?\b\.?|\bU\.?\s*S\.?\s*(?:Code\b|C\.?(?:\s*A\.?)?))"
+    rf"\s*(?:§+|sections?\b)?\s*({_NUMBER}(?:{_JOINT}{_NUMBER})*)"
     r"(\s*,?\s*et\.?\s+seq)?",
     re.I,
 )
@@ -884,16 +887,28 @@ def _sections_named(text: str) -> tuple[set[str], list[tuple[int, int | None]]]:
 
     text = _shown(text)
     numbers = set(_LETTERED_NUMBER.findall(text))
-    # "1071(a), (b), or (c), 1070" and "1071 (relating to loans) and 1070"; what
-    # stands in the brackets is read for itself.
-    inner = text
-    while (outer := re.sub(r"\(([^()]*)\)", " ", inner)) != inner:
-        inner = outer
-    texts = [inner, *re.findall(r"\(([^()]{6,})\)", text)]
+    # "1071(a), (b), or (c), 1070" and "1071 (relating to loans) and 1070" are read
+    # without what is in the brackets, and each bracket for itself without those in
+    # it: "(as defined in section 62(a))". Then "1071 (or 1070)" without the signs.
+    texts = [re.sub(r"[()]", " ", text)]
+    while True:
+        texts += re.findall(r"\(([^()]*)\)", text)
+        outer = re.sub(r"\([^()]*\)", " ", text)
+        if outer == text:
+            break
+        text = outer
+    texts.append(text)
     ranges: list[tuple[int, int | None]] = []
     for match in (match for part in texts for match in _SECTIONS.finditer(part)):
-        found = re.findall(_NUMBER, re.sub(r"(?i)title\s+\d+", "", match[1]))
+        listed = re.sub(r"(?i)title\s+\d+", "", match[1])
+        found = re.findall(_NUMBER, listed)
         numbers.update(found)
+        for first, gap, last in zip(
+            found, re.split(_NUMBER, listed)[1:], found[1:], strict=False
+        ):
+            if re.search(rf"-|\b{_TO}", gap, re.I):
+                ends = (int(re.match(r"\d+", n).group()) for n in (first, last))
+                ranges.append(tuple(ends))
         for first, last in _RANGE.findall(match[1]):
             # "1060-80" ends in 1080.
             ranges.append((int(first), int(first[: -len(last)] + last)))
@@ -967,6 +982,15 @@ class _ReadNames:
     ranges: tuple[tuple[int, int | None], ...]
     """The ranges of sections that the texts name."""
 
+    def names(self, number: str) -> bool:
+        """Whether the texts name a section, also in a range that has an end."""
+
+        plain = re.match(r"\d+(?!\.)", number)
+        return number in self.named_numbers or any(
+            plain and last is not None and first <= int(plain[0]) <= last
+            for first, last in self.ranges
+        )
+
 
 def _new_rows_name(
     names: _ReadNames,
@@ -1002,8 +1026,13 @@ def _new_rows_name(
                 row = dict(record)
                 _relocate_row(row, path, sha256)
                 own = f"{row.get('citation_path')}/".casefold()
-                above = {name for name in names.above if not own.startswith(f"{name}/")}
                 act = _is_act(row)
+                # A page names its own document, but an act on it changes it.
+                above = {
+                    name
+                    for name in names.above
+                    if act or not own.startswith(f"{name}/")
+                }
                 found = {
                     (place, text)
                     for place, text in set(_places(row))
@@ -1034,9 +1063,7 @@ def _new_rows_name(
     added = []
     for row, found in hits(view_b, new_files, old_files):
         citation = str(row.get("citation_path"))
-        if _number_of(citation) in names.named_numbers and changed(
-            citation, row.get("body")
-        ):
+        if names.names(_number_of(citation)) and changed(citation, row.get("body")):
             return True
         if found:
             added.append((citation, found))

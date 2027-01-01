@@ -263,13 +263,16 @@ def test_a_row_that_names_as_a_whole_what_holds_a_cited_text_counts(
     assert (verdict.status is CarryStatus.CARRIED) is not counts, verdict
 
 
-def test_a_row_of_the_document_of_a_cited_text_does_not_count_for_its_place(tmp_path):
-    """Each page names its own document."""
+@pytest.mark.parametrize("field, carries", [("document", True), ("repeals", False)])
+def test_a_row_in_the_document_of_a_cited_text_counts_as_an_act_only(
+    tmp_path, field, carries
+):
+    """Each page names its own document, and an act on it changes it."""
 
     book = "us/guidance/ed/loans/rules"
     scope = ("us", "guidance", "2026-01-05-rules")
     _write(tmp_path, scope, {f"{book}/page-3": {"body": "A rule."}})
-    page = {"body": "Other words.", "metadata": {"document": book}}
+    page = {"body": "Other words.", "metadata": {field: book}}
     more = ("us", "guidance", "2026-02-04-more")
     _write(tmp_path, more, {f"{book}/appendix/page-1": page})
     old = (LOANS, SIGNED_ACT, scope)
@@ -279,7 +282,7 @@ def test_a_row_of_the_document_of_a_cited_text_does_not_count_for_its_place(tmp_
         "cited": (UNIT, f"{book}/page-3"),
     }
     verdict = _verdict(tmp_path, _second_act(), **options)
-    assert verdict.status is CarryStatus.CARRIED, verdict
+    assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
 
 
 def test_a_row_on_an_act_that_the_unit_was_signed_with_counts(tmp_path):
@@ -342,6 +345,28 @@ def test_a_section_that_a_text_names_counts_when_its_words_change(
     for named_here, expected in ((texts, carries), ({}, True)):
         verdict = _verdict(tmp_path, _second_act(), old=old, new=new, texts=named_here)
         assert (verdict.status is CarryStatus.CARRIED) is expected, verdict
+
+
+@pytest.mark.parametrize(
+    "words, path, counts",
+    [
+        ("section 62(a) of title 26", "us/statute/26/62", True),
+        ("(as defined in section 62(a) of title 26)", "us/statute/26/62", True),
+        ("sections 60 through 65 of title 26", "us/statute/26/62", True),
+        ("sections 60 through 65 of title 26", "us/statute/26/66", False),
+        ("section 1396u-1 of title 42", "us/statute/42/1396u\u20131", True),
+        ("sections 600 through 700", "us/regulation/34/685/209", False),
+    ],
+)
+def test_how_a_text_names_a_section_with_other_words(tmp_path, words, path, counts):
+    kind = path.split("/")[1]
+    held, more = ("us", kind, "2026-01-06-held"), ("us", kind, "2026-02-04-more")
+    _write(tmp_path, held, {path: {"body": "(a) Income."}})
+    _write(tmp_path, more, {path: {"body": "(a) Other income."}})
+    old, new = (LOANS, SIGNED_ACT, held), (LOANS, SIGNED_ACT, ADDED, more)
+    texts = {UNIT: f"(3) Income {words}."}
+    verdict = _verdict(tmp_path, _second_act(), old=old, new=new, texts=texts)
+    assert (verdict.status is CarryStatus.CARRIED) is not counts, verdict
 
 
 def test_a_new_paragraph_of_a_named_section_counts_with_new_words_only(tmp_path):
@@ -478,6 +503,19 @@ def test_a_named_section_counts_in_new_acts_only(tmp_path, row, counts):
         ("sections 1060 (relating to grants) through 1080 apply", False),
         ("section 1070\u00b2 applies", False),
         ("section\u200b1070 applies", False),
+        ("the plan (as defined in section 1070(b)) applies", False),
+        ("the plan (20 U.S.C. 1070(b)(1)) applies", False),
+        ("the plan (relating to (new) sections 1060 through 1080(b)) applies", False),
+        ("section 1071 of this title, 1072 of this title, and 1070 applies", False),
+        ("section 1071 of this title, 1070 of this title, applies", False),
+        ("section 1071 (or 1070) applies", False),
+        ("sections 1071 & 1070 apply", False),
+        ("neither section 1071 nor 1070 applies", False),
+        ("section 1071, but not 1070, applies", False),
+        ("section 1071 note and 1070 apply", False),
+        ("sections 1060 to, and including, 1080 apply", False),
+        ("20 U.S. Code 1070 applies", False),
+        ("section 1071 of title 20, 1070 days later, applies", True),
         ("section 1071 of title 1070 applies", True),
         ("section 1071 of this title for 1070 days applies", True),
         ("it has 1070 pages", True),
