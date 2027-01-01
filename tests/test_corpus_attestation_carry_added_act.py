@@ -211,6 +211,12 @@ def test_a_target_that_is_not_surely_another_section_refuses(tmp_path, target):
         "Title- IV is repealed.",
         "Pub. L. 89-329 is repealed.",
         "20 U.S.C. is amended.",
+        "HEA (455)(q) ends.",
+        "The plan (Act) ends.",
+        "Ti\u00adtle IV is repealed.",
+        "Ti\u200btle IV is repealed.",
+        "\uff34\uff49\uff54\uff4c\uff45 IV is repealed.",
+        "HEA \u2074\u2075\u2075(q) ends.",
     ],
 )
 def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
@@ -231,6 +237,9 @@ def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
         {"act_section": "455"},
         {"act_section": 455},
         {"scope_note": "Title"},
+        {"statutes_at_large": "Section 455(q) is struck."},
+        {"statutes_at_large": {"pages": [350], "volume": "139, section 455(q)"}},
+        {"statutes_at_large": {"pages": [350], "volume": 139, "note": "Title IV"}},
         {"repeals": "us/statute/public-law/89-329-section-455"},
         {"repeals": "us/statute/public-law/89-329/section-455/q"},
         {"repeals": "us/statute/public-law/119-99-section-455"},
@@ -273,7 +282,8 @@ def test_the_act_can_name_its_own_section(tmp_path):
     act = _second_act(
         title="Public Law 119-99, § 2(a)",
         note="Section 2(b) says that it starts on July 1, 2026.",
-        public_law="119-99",
+        body=f"(b)(2) {AMENDS} (A) (ii) It starts on July 1, 2026.",
+        public_law="119\u201399",
         section="2",
         commencement_date="2026-07-01",
         commencement_citation_path=ACT_2 + "/a",
@@ -293,10 +303,10 @@ def test_an_act_whose_own_number_is_that_of_a_section_refuses(tmp_path, number):
 
 
 def test_a_long_text_is_read_in_a_short_time(tmp_path):
-    body = AMENDS + " section 1 of the " * 10_000
-    started = time.monotonic()
-    _refused(_verdict(tmp_path, _second_act(body=body)))
-    assert time.monotonic() - started < 10
+    for filler in (" section 1 of the " * 10_000, " " * 160_000 + "1"):
+        started = time.monotonic()
+        _refused(_verdict(tmp_path, _second_act(body=AMENDS + filler)))
+        assert time.monotonic() - started < 10
 
 
 def test_an_act_in_the_scope_of_the_unit_that_names_its_target_in_words_refuses(

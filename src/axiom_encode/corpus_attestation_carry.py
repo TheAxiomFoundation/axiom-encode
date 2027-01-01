@@ -153,6 +153,7 @@ import os
 import re
 import sys
 import tomllib
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -694,13 +695,23 @@ _LAW_WORD = re.compile(
     r"|art(?:icle)?|act|code|law|statute|u\.?\s*s\.?\s*c)s?\b",
     re.I,
 )
-_LIST_MARK = r"(?:\s*\(\w{1,5}\))"
+_LIST_MARK = r"(?:\s*\((?:\d{1,2}|[a-z]{1,2}|[ivxl]{1,6})\))"
 _DATE = re.compile(
     r"\b(?:January|February|March|April|May|June|July|August|September|October"
     r"|November|December)\s+\d{1,2},\s+\d{4}\b"
     r"|\b(?:fiscal|calendar|academic|award)\s+years?\s+\d{4}\b|\b\d{4}-\d\d-\d\d\b",
     re.I,
 )
+
+
+def _legible(text: str) -> str:
+    """A text without the characters that can hide a word or a number in it."""
+
+    from axiom_encode.harness.amendment_reach import _DASHES
+
+    text = unicodedata.normalize("NFKC", text).translate(_DASHES)
+    shown = (sign for sign in text if unicodedata.category(sign) != "Cf")
+    return " ".join("".join(shown).split())
 
 
 def _names_more_than_its_targets(document: Any) -> bool:
@@ -712,19 +723,25 @@ def _names_more_than_its_targets(document: Any) -> bool:
     are also the act's own number and section, a target's Code number, an address
     and a path of a section of the Code, which ``amendment_reach`` reads. Any
     other number, and any other word for a law or a part of one, counts as a yes.
+    A name without such a word ("the loan program") is not seen, nor is the
+    heading of a row whose metadata give a title; the encoder does not get that
+    heading either.
     """
 
-    from axiom_encode.harness.amendment_reach import _DASHES, _leaves
+    from axiom_encode.harness.amendment_reach import _leaves
     from axiom_encode.harness.evals import _AMENDMENT_TARGET_KEYS
 
     # Volume and pages of the act in print are numbers of no law.
+    printed = re.compile(r"\{'pages': \[[\d, ]*\], 'volume': \d+\}")
     fields = {
         key: value
         for key, value in document.metadata.items()
         if key != "statutes_at_large"
+        or not isinstance(value, dict)
+        or not printed.fullmatch(str(dict(sorted(value.items()))))
     }
     leaves = [
-        (declared, str(value).translate(_DASHES).strip())
+        (declared, _legible(str(value)))
         for declared, value in _leaves(fields, _AMENDMENT_TARGET_KEYS)
     ]
     targets = [_CODE_SECTION_PATH.fullmatch(text) for is_one, text in leaves if is_one]
@@ -750,7 +767,7 @@ def _names_more_than_its_targets(document: Any) -> bool:
             re.search(r"\d", text) or _LAW_WORD.search(text) or _LAW_WORD.search(joined)
         )
 
-    if speaks(section_of_act.sub(cut, document.body.translate(_DASHES))):
+    if speaks(section_of_act.sub(cut, _legible(document.body))):
         return True
     act = re.fullmatch(
         r"(us/statute/public-law/(\d+-\d+))-section-(\w+)(?:/\w+)*",
