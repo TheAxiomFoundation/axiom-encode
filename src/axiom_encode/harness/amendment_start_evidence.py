@@ -3,7 +3,7 @@
 A run that binds amendment documents can date a rule by them, so its starts may
 come from outside the unit. Before this module such a run accepted every date
 but the scaffold. Now a start that has no basis of its own
-(``start_date_evidence.start_basis``) needs one of two supports:
+(``start_date_evidence.start_basis``) needs one of these supports:
 
 - the ``commencement_date`` of a bound document that targets the unit by its
   citation, or of the commencement section that it names (authenticated row
@@ -15,6 +15,9 @@ but the scaffold. Now a start that has no basis of its own
   this unit and that no ``commencement_date`` speaks for, the quote may instead
   be a whole commencement sentence of the act, in English, German or Danish
   (:func:`prints_commencement`).
+- for 26 U.S.C., two proof atoms of one version. One quotes the sentence
+  applying the amendment to taxable years beginning after December 31. The
+  other quotes words it inserts. They support the following January 1.
 
 Known limits: the code sees that the page dates something by that day, not that
 the day belongs to this rule, or that it is a start ("The waiver ended. Effective
@@ -26,7 +29,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -126,6 +129,9 @@ class AmendmentStarts:
     # a row below them, or for a document that names them (or a row below them) as
     # its commencement section.
     sentence_paths: frozenset[str] = frozenset()
+    # For "this section", pairs of the commencement row and the amending row
+    # that names it. For "this subsection" the sentence is on the amendment itself.
+    commencement_amendments: frozenset[tuple[str, str]] = frozenset()
 
     def text_of(self, citation_path: str, unit_paths: Sequence[str]) -> str | None:
         """The text that a proof may quote for a start, or ``None``.
@@ -180,6 +186,7 @@ def amendment_starts(
     commencement: list[date] = []
     required_paths: set[str] = set()
     dated_paths: set[str] = set()
+    commencement_amendments: set[tuple[str, str]] = set()
     for document in documents:
         path = str(getattr(document, "citation_path", "") or "").strip(" /")
         body = getattr(document, "body", None)
@@ -198,9 +205,14 @@ def amendment_starts(
             and getattr(document, "match_tier", None) != "name"
         ):
             required_paths.add(path)
-            if value:
-                section = str(metadata.get("commencement_citation_path") or "")
-                dated_paths |= {path, section.strip(" /")}
+            if isinstance(metadata, Mapping):
+                citation = metadata.get("commencement_citation_path")
+                section = str(citation or "").strip(" /")
+                if value:
+                    dated_paths |= {path, section}
+                parent = path.rpartition("/")[0]
+                if parent and section != path and section.rpartition("/")[0] == parent:
+                    commencement_amendments.add((section, path))
         if isinstance(value, date):
             value = value.isoformat()
         if isinstance(value, str) and _ISO_DATE.fullmatch(value.strip()):
@@ -217,6 +229,7 @@ def amendment_starts(
             for path in required_paths
             if not any(f"{dated}/".startswith(f"{path}/") for dated in dated_paths)
         ),
+        frozenset(commencement_amendments),
     )
 
 
@@ -337,6 +350,134 @@ def prints_commencement(
     )
 
 
+_TAXABLE_YEARS = re.compile(
+    r"The amendments? made by this (?:(?P<subsection>subsection)|section"
+    r"(?: \(other than the amendments? made by subsection \((?P<excluded>[a-z])\)\))?)"
+    r" shall apply to taxable years beginning after December 31, (?P<year>[0-9]{4})\."
+)
+_EFFECTIVE_PARAGRAPH = "(2) Effective date.—"
+_OTHER_TIMING = re.compile(
+    r"\b(?:taxable|effective|apply|applies|beginning|ending|until)\b"
+    r"|\b(?:after|before)\b(?! …)",
+    re.IGNORECASE,
+)
+_INSERTION = re.compile(
+    r"\b(?:inserting|by adding at the end(?: the following(?: new)?(?: \w+)?)?"
+    r"|to read as follows)(?: |[:—] ?)$"
+)
+
+
+def _amendment_paragraph(text: str) -> bool:
+    """Paragraph (1) names what is amended and gives no timing of its own."""
+
+    if not text.startswith("(1) "):
+        return False
+    body = text.removeprefix("(1) ")
+    heading, _, change = body.partition(".—")
+    return bool(
+        heading
+        and re.match(r".+ (?:is|are) amended\b", change)
+        and not re.search(r"\([0-9]+\)", body)
+        and not _OTHER_TIMING.search(body)
+    )
+
+
+def _taxable_year_sentence(text: str) -> re.Match[str] | None:
+    """The whole commencement row, or paragraph (2) of the amendment itself."""
+
+    # Reserve the ellipsis for a quotation, as in 'inserting … after …'.
+    page = _without_quotations(_fold(text).replace("…", "..."))
+    if page is None:
+        return None
+    first, label, sentence = page.partition(" " + _EFFECTIVE_PARAGRAPH)
+    if label and not _amendment_paragraph(first):
+        return None
+    match = _TAXABLE_YEARS.fullmatch(sentence if label else page)
+    if match is None or bool(match["subsection"]) != bool(label):
+        return None
+    return match
+
+
+def _taxable_year_amendments(
+    starts: AmendmentStarts, path: str, page: str, value: date, quotes: Sequence[str]
+) -> set[str]:
+    """The amendments that the quoted sentence starts on this January 1."""
+
+    if value.month != 1 or value.day != 1:
+        return set()
+    match = _taxable_year_sentence(page)
+    if match is None or int(match["year"]) + 1 != value.year:
+        return set()
+    sentence = match.group()
+    forms = {sentence, "(2) " + sentence, _EFFECTIVE_PARAGRAPH + sentence}
+    if not any(_fold(quote) in forms for quote in quotes):
+        return set()
+    if match["subsection"]:
+        return {path}
+    return {
+        amendment
+        for section, amendment in starts.commencement_amendments
+        if section == path
+        and amendment in starts.sentence_paths
+        and amendment.rpartition("/")[2] != match["excluded"]
+    }
+
+
+def _insertions(text: str) -> Iterator[str]:
+    """Yield each outer quotation introduced by words that add text to the law."""
+
+    if _without_quotations(text) is None:
+        return
+    # Keep the spans of the outer quotations so a direction inside struck
+    # text cannot introduce an insertion.
+    closing: list[str] = []
+    opening = outside = 0
+    for index, char in enumerate(text):
+        if closing and char in closing[-1]:
+            closing.pop()
+            if not closing:
+                if (
+                    _INSERTION.search(text, outside, opening)
+                    and text[opening + 1 : index].strip()
+                ):
+                    yield text[opening : index + 1]
+                outside = index + 1
+        elif char in _QUOTES:
+            if not closing:
+                opening = index
+            closing.append(_QUOTES[char])
+
+
+def _quotes_inserted_words(
+    starts: AmendmentStarts,
+    rule: Mapping[str, Any],
+    field: str,
+    unit_paths: Sequence[str],
+    amendments: set[str],
+) -> bool:
+    """A second atom of this version quotes the words or a passage containing them."""
+
+    for atom in rule_proof_atoms(rule):
+        kind = str(atom.get("kind") or "").strip()
+        if not kind or kind == _ATOM_KIND or not _names_version(atom, rule, field):
+            continue
+        source = atom.get("source")
+        if not isinstance(source, Mapping):
+            continue
+        path = str(source.get("corpus_citation_path") or "").strip()
+        if path not in amendments:
+            continue
+        text = _fold(starts.text_of(path, unit_paths) or "")
+        quotes = [_fold(quote) for _, quote in proof_source_evidence_texts(source)]
+        if any(
+            quote in insertion[1:-1] or (insertion in quote and quote in text)
+            for insertion in _insertions(text)
+            for quote in quotes
+        ):
+            return True
+    return False
+
+
 def _year_window(phrase: str, value: date) -> bool:
     """A two-digit year ("3/1/26") is a year of this window, of no other century."""
 
@@ -397,6 +538,18 @@ def amendment_start_supported(
             return True
         if path in starts.sentence_paths and prints_commencement(
             page, value, quotes=quotes
+        ):
+            return True
+        if (
+            unit_paths
+            and unit_paths[0].startswith("us/statute/26/")
+            and path in starts.sentence_paths
+            and (
+                amendments := _taxable_year_amendments(
+                    starts, path, page, value, quotes
+                )
+            )
+            and _quotes_inserted_words(starts, rule, field, unit_paths, amendments)
         ):
             return True
     return False

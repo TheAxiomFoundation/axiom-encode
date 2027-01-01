@@ -5948,7 +5948,10 @@ def available_start_bases_text(
             '"Effective" and the date (or prints "is effective" and the date); '
             "or quotes a complete commencement sentence, to its full stop, of "
             'a required bound document ("Section 9 takes effect on ...", '
-            '"Artikel 2 tritt am ... in Kraft", "§ 3 træder i kraft den ..."). '
+            '"Artikel 2 tritt am ... in Kraft", "§ 3 træder i kraft den ...", '
+            '"The amendments made by this section shall apply to taxable years '
+            'beginning after December 31, 2026." for a start on January 1, 2027 '
+            "of a rule of 26 U.S.C.). "
             "It names the numbered provision that starts, unless the document "
             "holds nothing but that sentence and its heading"
         )

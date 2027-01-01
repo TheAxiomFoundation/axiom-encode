@@ -1,0 +1,1 @@
+For 26 U.S.C., the encoder accepts January 1 as a version start when its proof quotes both the amendment’s rule for taxable years beginning after the preceding December 31 and words the amendment inserts.

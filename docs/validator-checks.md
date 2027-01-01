@@ -620,6 +620,17 @@ repeal of 42 U.S.C. Section 9 takes effect on …”).
 træder …” count only when the document holds nothing but that sentence and its
 heading. Any further text can start a provision on another day.
 
+For 26 U.S.C., “The amendments made by this section shall apply to taxable years
+beginning after December 31, 2026.” supports only January 1, 2027, and likewise
+for other years. The sentence must fill the row a required amendment names in
+the same section. It may exclude one other subsection by a single lowercase
+letter. With “this subsection” the required amendment must have just two
+paragraphs, a headed change with no timing of its own in (1) and “(2) Effective
+date.—” followed by the sentence. Both forms allow “amendment” or “amendments”.
+A name match alone never counts, and a `commencement_date` takes precedence.
+For the same version, an `effective_period` atom quotes the whole sentence
+and an atom of another kind quotes words the amendment inserts.
+
 A document is not read for such sentences if a `commencement_date` speaks for it:
 one in its own metadata or in that of a row below it, or one of a document that
 names it as its commencement section. There the date in the metadata counts.
