@@ -681,8 +681,8 @@ _CODEX_DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 # was 12,268 tokens (source 2,812 characters). 7 CFR 273.1 (13,770
 # characters, predicted about 31,000 tokens or about 690 s) was stopped twice
 # by the 300 s idle limit while the model wrote its answer (2026-12-01).
-# The threshold was 4,000 first. Stored first tries of the same model, December
-# 2026: of 676 with 2,500 to 3,999 source characters 31 lost the first call to
+# The threshold was 4,000 first. Stored attempts of the same model, 2026-11-29 to
+# 2026-12-31: of 676 with 2,500 to 3,999 source characters 31 lost the first call to
 # the 300 s limit and 7 gave no answer; of 7,813 shorter ones 10 lost it; of 55
 # longer ones, with 900 s, none did, and 19 answered after more than 330 s. A
 # source of 3,543 characters with a findings file lost both calls.
