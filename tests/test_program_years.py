@@ -168,8 +168,8 @@ def test_a_pages_years_are_joined_only_when_loaded(program: Program) -> None:
     imports = ("root", "table-one", "table-three")
     program.file("page", sets, _usd("amount", "part"), imports=imports[:2])
     omitted = (
-        f"set {place}: {MANUAL}/page sets it and the program doesn't load that page"
-        " — load it or take it out of the pool"
+        f"set {place}: {MANUAL}/page sets it, and the program doesn't load that page: "
+        "load it"
     )
     assert program.reasons() == [omitted]
     program.file("page", sets, _usd("amount", "part"), imports=imports)
@@ -268,8 +268,11 @@ def test_repeated_setters_compare_the_address_of_the_delegation(
         program.file(table, sets, _since(_usd("part", "5"), *days))
     if first != second:
         why = f"{MANUAL}/table-one#sets differs in basis ({later} against {earlier})"
-        # Without the join the two setters also compete for the same rule.
-        assert program.reasons()[:1] == [_relation_refusal("sets", why)]
+        # Without the join the two setters also compete for the same rule. Both pages are
+        # loaded, so neither counts as left out.
+        refused, *others = program.reasons()
+        assert refused == _relation_refusal("sets", why)
+        assert not any("sets it too" in other for other in others)
         return
     result = program.assemble()
     assert result.refusals == []

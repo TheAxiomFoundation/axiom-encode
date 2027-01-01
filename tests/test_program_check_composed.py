@@ -180,6 +180,8 @@ def test_the_tools_find_the_rules_by_the_repositorys_name(repo, monkeypatch) -> 
         *(FACTS, PINS, ".axiom/dated-rule-series.json", "us-xx/policies/a.test.yaml"),
         *("tools/extend_program_years.py", "tests/test_guard.py", "README.txt"),
         *(".github/workflows/checks.yml", ".axiom/encoding-manifests/us-xx/new.json"),
+        # Where requests wait, but no request.
+        *(WAITS.replace(".request.yaml", ".txt"), WAITS.replace("2026", "2027")),
     ],
 )
 def test_nothing_else_comes_with_the_program(repo, path) -> None:
@@ -233,7 +235,7 @@ def test_a_page_that_sets_a_rule_comes_into_the_program(repo) -> None:
     _sign(repo.root)
     repo.write({PINS: _pinned()})
     repo.commit("two more pages")
-    reason = f"{page} sets it and the program doesn't load that page"
+    reason = f"{page} sets it, and the program doesn't load that page"
     assert reason in repo.refused(repo.built)[0]
     repo.again()
     request = repo.request.replace("roots:\n", f"roots:\n- {page}\n")
@@ -308,6 +310,10 @@ def test_the_whole_change_may_be_taken_back(repo) -> None:
     repo.land()
     back = {PROGRAM_FILE: None, STANDS: None, WAITS: repo.request, OLDER: BY_HAND}
     assert repo.refused(back) == []
+    # The one by hand doesn't come back beside the new one.
+    repo.again()
+    said = one(repo.refused({OLDER: BY_HAND}))
+    assert said.startswith(f"{OLDER}: {PROGRAM_FILE} has the same name (us-xx-snap)")
 
 
 def test_a_program_by_hand_comes_back_to_the_same_place(repo) -> None:
@@ -332,6 +338,18 @@ def test_a_program_by_hand_comes_back_to_the_same_place(repo) -> None:
     assert one(repo.refused(back)) == said
 
 
+def test_a_program_by_hand_comes_back_with_its_record(repo) -> None:
+    record = ".axiom/program-years/us-xx/snap/fy-2026.json"
+    repo.write({PROGRAM_FILE: BY_HAND, record: "{}"})
+    repo.commit("a program by hand and its record")
+    assert repo.refused({**repo.built, record: None}) == []
+    repo.land()
+    back = {PROGRAM_FILE: BY_HAND, STANDS: None}
+    assert one(repo.refused(back)).endswith("is gone, or no ordinary file")
+    repo.again()
+    assert repo.refused({**back, record: "{}"}) == []
+
+
 def test_an_older_request_comes_back_with_its_program(repo) -> None:
     repo.refused(repo.built)
     repo.land()
@@ -352,12 +370,19 @@ def test_an_older_request_comes_back_with_its_program(repo) -> None:
     said = one(repo.refused({**back, PROGRAM_FILE: f"{repo.program}# more\n"}))
     assert "the committed bytes differ" in said
     # A request that never stood there, or stood there before that, has to wait.
+    waits = f"its request {STANDS} doesn't wait on main, at {WAITS}"
     repo.again()
     said = one(repo.refused({**back, STANDS: f"{repo.request}# more\n"}))
-    assert said.endswith(f"its request {STANDS} doesn't wait on main, at {WAITS}")
+    assert said.endswith(waits)
     repo.again()
     repo.writer = None
     assert "are needed to write it again" in one(repo.refused(back))
+    repo.writer = WRITER
+    repo.git("switch", "-q", "main")
+    latest = f"{repo.request}# the latest\n"
+    repo.write({STANDS: latest, PROGRAM_FILE: repo.write_again(latest)})
+    repo.commit("one more change of main")
+    assert one(repo.refused(back)).endswith(waits)
 
 
 def test_what_main_had_from_the_start_was_not_changed(repo) -> None:
@@ -470,12 +495,12 @@ def test_an_expired_or_executable_list_does_not_come_with_it(repo) -> None:
 RELIEF = PROGRAM_FILE.replace("/snap/", "/relief/")
 
 
-@pytest.mark.parametrize("name", ["us-xx/snap", "us-xx/food/snap"])
+@pytest.mark.parametrize("name", ["us-xx/snap", "us-xx/food/snap", "us/xx-snap"])
 def test_no_two_programs_have_one_name(repo, name) -> None:
     repo.write({OLDER: BY_HAND.replace("us-xx/snap", name)})
     repo.commit("a program by hand")
     said = one(repo.refused(repo.built))
-    assert said.startswith(f"{PROGRAM_FILE}: {OLDER} has the same name (us-xx/snap)")
+    assert said.startswith(f"{PROGRAM_FILE}: {OLDER} has the same name (us-xx-snap)")
     repo.again()
     assert repo.refused({**repo.built, OLDER: None}) == []
     # Two parts make the name.
@@ -483,6 +508,22 @@ def test_no_two_programs_have_one_name(repo, name) -> None:
     repo.write({OLDER: BY_HAND.replace("us-xx/snap", "us-xx/snap/relief")})
     repo.commit("another program by hand")
     assert repo.refused(repo.built) == []
+
+
+def test_two_new_programs_of_one_name_are_refused(repo) -> None:
+    later = {path: path.replace("2026", "2027") for path in repo.built}
+    request = repo.request.replace("fy-2026.yaml", "fy-2027.yaml")
+    repo.write({later[WAITS]: request})
+    repo.commit("a second request")
+    second = {later[WAITS]: None, later[STANDS]: request}
+    said = repo.refused({**repo.built, **second, later[PROGRAM_FILE]: repo.program})
+    assert [one.partition(",")[0] for one in said] == [
+        f"{new}: {other} has the same name (us-xx-snap)"
+        for new, other in (
+            (PROGRAM_FILE, later[PROGRAM_FILE]),
+            (later[PROGRAM_FILE], PROGRAM_FILE),
+        )
+    ]
 
 
 def _two(repo: Repo) -> dict[str, str | None]:
@@ -503,6 +544,10 @@ def test_each_of_two_programs_is_written_again(repo) -> None:
         both = {**repo.built, **second}
         said = one(repo.refused({**both, changed: f"{both[changed]}# more\n"}))
         assert said.startswith(f"{changed}: the committed bytes differ")
+    repo.again()
+    said = one(repo.refused({**repo.built, **second, "README.txt": "More\n"}))
+    programs = ", ".join(sorted([PROGRAM_FILE, RELIEF]))
+    assert said.startswith(f"{programs}: README.txt can't change together with")
 
 
 @pytest.mark.parametrize("path", [PROGRAM_FILE, STANDS])
@@ -641,7 +686,8 @@ def test_the_command_gives_the_script_its_tools(repo, monkeypatch, capsys) -> No
         lambda self, *_: names.append(self.repository) or iter(()),
     )
     assert _command(repo, head, *SHELL) == 0
-    assert names == [repo.root.name]
+    assert _command(repo, head, *SHELL, "--repository", "another-name") == 0
+    assert names == [repo.root.name, "another-name"]
     monkeypatch.undo()
     monkeypatch.delenv(command.KEY, raising=False)
     assert _command(repo, head, *SHELL, "--repository", "rulespec-us") == 1

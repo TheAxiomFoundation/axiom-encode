@@ -111,8 +111,8 @@ def problems(change: Change, writer: composed.Writer | None = None) -> list[str]
                 asked.append(unit)
         except CheckError as error:
             found.append(f"{unit}: {error}")
-    found += _taken_names(change, requests)
-    known = _own(changed) | elsewhere.keys()
+    found += _taken_names(change)
+    known = _own(change, changed) | elsewhere.keys()
     if requests and (others := composed.beside(change, known)):
         found.append(
             f"{', '.join(requests)}: {', '.join(others)} can't change together with a "
@@ -125,30 +125,32 @@ def problems(change: Change, writer: composed.Writer | None = None) -> list[str]
     return [*found, *_later_years(change, asked, allowed)]
 
 
-def _taken_names(change: Change, requests: Iterable[str]) -> Iterator[str]:
-    """Two programs of one name stop the build of every program."""
-    if not requests:
-        return
+def _taken_names(change: Change) -> Iterator[str]:
+    """Two programs of one name stop the build of every program. So each program file
+    that the change brings or changes has a name of its own, whoever wrote it."""
     files = [p for p in change.after.entries if is_program_path(p) and is_yaml(p)]
+    changed = [path for path in files if path in change.changed]
+    if not changed:
+        return
     change.after.fetch(files)
     names = {}
     for path in files:
         document = _document(change.after, path)
         if isinstance(document, dict) and "program" in document:
             names[path] = composed.artifact(document["program"])
-    for program in requests:
+    for program in changed:
         for other, name in names.items():
             if other != program and name == names.get(program):
                 yield (
-                    f"{program}: {other} has the same name ({'/'.join(name)}), and the "
-                    "build makes one artifact for each name. The older one goes in the "
-                    "same change"
+                    f"{program}: {other} has the same name ({name}), and the build "
+                    "makes one artifact for each name. The other one goes in the same "
+                    "change"
                 )
 
 
-def _own(paths: Iterable[str]) -> set[str]:
+def _own(change: Change, paths: Iterable[str]) -> set[str]:
     """Those of the paths that are a program file, a record or a request."""
-    return {path for path in paths if _unit(path) or path.startswith(composed.WAITING)}
+    return {path for path in paths if _unit(path) or composed.waits(change, path)}
 
 
 def _written_again(

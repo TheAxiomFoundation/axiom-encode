@@ -87,6 +87,17 @@ def places(content: bytes) -> tuple[str, str]:
     return place, f"{WAITING}{inside}.request.yaml"
 
 
+def waits(change: Change, path: str) -> bool:
+    """Whether a request waits at this path after the change, or waited there before."""
+    if not path.startswith(WAITING):
+        return False
+    there = change.after if path in change.after.entries else change.before
+    try:
+        return places(there.read(path) or b"")[1] == path
+    except CheckError:
+        return False
+
+
 def request_of(change: Change, program: str) -> str | None:
     """The request that stands for a program, after the change or before it."""
     if not (program.startswith("programs/") and program.endswith(".yaml")):
@@ -163,11 +174,11 @@ def waiver_begins(change: Change) -> bool:
     return fits and not corpus_release_repin_transition_issues(before, after)
 
 
-def artifact(program: object) -> tuple[str, str]:
-    """What the build names a program's artifact after: the first and the last part of
-    ``program``, as in ``us-xx/snap``."""
+def artifact(program: object) -> str:
+    """The name that the build gives a program's artifact: the first and the last part
+    of ``program``, as in ``us-xx-snap`` for ``us-xx/snap``."""
     parts = [part for part in str(program).split("/") if part] or [""]
-    return parts[0], parts[-1]
+    return f"{parts[0]}-{parts[-1]}"
 
 
 def pins(commit: Commit) -> dict[str, str]:

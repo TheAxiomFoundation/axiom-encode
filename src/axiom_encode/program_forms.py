@@ -65,6 +65,8 @@ SOURCES = {
     "restates": frozenset({"value"}),
     "sets": frozenset({"value", "basis"}),
 }
+#: What the ``basis`` of a ``sets`` may say.
+BASIS = frozenset({"delegation"})
 VERSION = frozenset("effective_from effective_to formula values".split())
 _BODY = ("formula", "values")
 #: What the assembler reads as text.
@@ -227,11 +229,22 @@ def _of_a_rule(rule: Mapping[Any, Any], own: Collection[str]) -> Iterator[str]:
                 "the address of one, or leave the key out"
             )
         for key in ("target", "value") if said == "sets" else ():
-            if str(body.get(key)).strip() != address(body.get(key)):
+            if not address(body.get(key)):
+                yield f"a source_relation of the type sets without a {key}"
+            elif str(body[key]).strip() != address(body[key]):
                 yield (
                     f"a source_relation.{key} with the .yaml of its file, under which "
                     "the engine finds no rule"
                 )
+        basis = body.get("basis", {})
+        if said == "sets" and not isinstance(basis, Mapping):
+            yield "a source_relation.basis that isn't a mapping"
+        elif said == "sets":
+            yield from (
+                f"the key source_relation.basis.{key}"
+                for key in basis
+                if key not in BASIS
+            )
     yield from (f"the key {kind}.{key}" for key in body if key not in keys)
     pair = body.get("arguments", [])
     if not isinstance(pair, list) or not all(isinstance(one, str) for one in pair):

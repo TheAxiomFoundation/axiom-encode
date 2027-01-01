@@ -86,6 +86,18 @@ class Years:
                 return True
         return False
 
+    def copies(self, rule: str) -> set[str]:
+        """The addresses of ``rule`` in its own year and in the other declared ones."""
+
+        file, sign, name = rule.partition("#")
+        found = {rule}
+        for item in self.series:
+            years = [set(period.modules) for period in item.periods]
+            if any(file in year for year in years):
+                others = set().union(*(year for year in years if file not in year))
+                found |= {f"{other}{sign}{name}" for other in others}
+        return found
+
     def join(self, scope: Sequence[str]) -> Join | None:
         """The rules of the years that ``scope`` loads; ``None`` for one year."""
 

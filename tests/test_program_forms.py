@@ -160,7 +160,16 @@ def test_an_address_with_the_ending_of_its_file_is_the_same(program: Program) ->
 
 @pytest.mark.parametrize(
     "value",
-    [f"{MANUAL}/other#cap", f"{MANUAL}/root#gone", f"{MANUAL}/root#out", "cap", 5, []],
+    [
+        f"{MANUAL}/other#cap",
+        f"{MANUAL}/other.yaml#cap",
+        f"{MANUAL}/root#gone",
+        f"{MANUAL}/root.yaml#gone",
+        f"{MANUAL}/root#out",
+        "cap",
+        5,
+        [],
+    ],
 )
 def test_such_a_value_names_a_parameter_of_its_own_file(
     program: Program, value: object
@@ -713,8 +722,22 @@ GIVES = _says("delegates", LAW) | {"name": "gives"}
 
 def _omitted(place: str = LAW, page: str = "page") -> str:
     return (
-        f"set {place}: {MANUAL}/{page} sets it and the program doesn't load that page"
-        " — load it or take it out of the pool"
+        f"set {place}: {MANUAL}/{page} sets it, and the program doesn't load that page: "
+        "load it"
+    )
+
+
+#: How a request names a page that it leaves out.
+LEFT_OUT = (
+    "under unfilled, with this rule as the slot, the page as the unit and the reason as "
+    "the note"
+)
+
+
+def _too(place: str = LAW, page: str = "page") -> str:
+    return (
+        f"set {place}: {MANUAL}/{page} sets it too, and the program loads another page "
+        f"for it: name it {LEFT_OUT}, if that other page is the right one"
     )
 
 
@@ -821,8 +844,8 @@ def test_a_page_setting_two_rules_is_named_for_both(program: Program) -> None:
         _usd("seven", "7"),
     ]
     both = (
-        f"set {other}: the pool pages {MANUAL}/a, {MANUAL}/b set it and the program "
-        "loads none of them — load one or take them out of the pool"
+        f"set {other}: {MANUAL}/a and {MANUAL}/b set it, and the program loads none of "
+        f"them: load one, and name each other one {LEFT_OUT}"
     )
     files = [("law", law), ("a", a), ("b", b)]
     for order in (1, -1):
@@ -840,12 +863,14 @@ def test_a_page_setting_two_rules_is_named_for_both(program: Program) -> None:
             both,
         ]
         program.map(roots=("law", "a")[::order], pool=pool)
-        assert program.reasons() == []
+        assert program.reasons() == [_too(other, "b")]
         program.map(roots=("law", "b")[::order], pool=pool)
-        assert program.reasons() == [_omitted(LAW, "a")]
+        assert program.reasons() == [_omitted(LAW, "a"), _too(other, "a")]
         program.map(roots=("law", "a", "b")[::order], pool=pool)
-        [why] = program.reasons()
-        assert why.startswith(f"set {other}: ") and why.endswith("only one can")
+        assert program.reasons() == [
+            f"set {other}: {MANUAL}/a#second and {MANUAL}/b#third set it, and only one "
+            f"can: load one of these pages, and name each other one {LEFT_OUT}"
+        ]
 
 
 def test_an_unread_parameter_needs_no_page(program: Program) -> None:
@@ -908,7 +933,7 @@ def test_what_a_page_sets_is_read_in_the_place_of_the_law(program: Program) -> N
     assert program.check() == []
     assert program.slot("asked")["read_by"] == ["amount"]
     [note] = program.assemble().report["notes"]
-    assert note.startswith(f"{LAW} is set by the page's amount, whose own days")
+    assert note.startswith(f"{LAW} is set by {MANUAL}/page#amount, whose own days")
     # Before it, the law's own 0 asked for nothing.
     _state(program, _usd("amount", "asked * 2"))
     assert program.assemble().report["unfilled_slots"] == []
@@ -959,7 +984,7 @@ def test_a_gap_in_the_pages_days_is_refused_with_the_day(
 ) -> None:
     amount = _since(_usd("amount", "5"), first, last)
     _state(program, _sets(f"{MANUAL}/page#amount"), amount)
-    refused = f"set {LAW}: the page's amount has no amount on {day}"
+    refused = f"set {LAW}: {MANUAL}/page#amount sets it and has no amount on {day}"
     assert refused in program.reasons()
 
 
@@ -975,7 +1000,7 @@ def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
     # From July on, the engine would take the amount of 2024 again.
     third["effective_to"] = "2026-06-30"
     _state(program, _sets(f"{MANUAL}/page#amount"), amount)
-    refused = f"set {LAW}: the page's amount has no amount on 2026-07-01"
+    refused = f"set {LAW}: {MANUAL}/page#amount sets it and has no amount on 2026-07-01"
     assert refused in program.reasons()
 
 
@@ -1002,6 +1027,8 @@ def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
         ([_sets(f"{MANUAL}/page#person")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#year")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#count")], "another kind of value"),
+        ([_sets(f"{MANUAL}/page#euros")], "another kind of value"),
+        ([_sets(f"{MANUAL}/page#share")], "another kind of value"),
         ([_sets(f"{MANUAL}/page#twice")], "two versions of that begin on one day"),
     ],
 )
@@ -1016,6 +1043,8 @@ def test_no_other_set_is_carried_out(
         _usd("person", "5", entity="Person"),
         _usd("year", "5", period="Year"),
         _rule("count", "Household", "Integer", "5"),
+        _rule("euros", "Household", "Money", "5", unit="EUR"),
+        _rule("share", "Household", "Rate", "5", unit="USD"),
         _usd("twice", "5"),
     ]
     [older] = amounts[-1]["versions"]
@@ -1028,8 +1057,8 @@ def test_no_other_set_is_carried_out(
 
 
 ENCODE = (
-    "have the page encoded so that its source_relation.basis.delegation is the "
-    f"delegates record of the law for {LAW}"
+    "have the page encoded so that its source_relation.basis.delegation is "
+    f"{MANUAL}/law#gives, the delegates record of the law for {LAW}"
 )
 
 
@@ -1090,10 +1119,12 @@ def test_a_basis_of_another_shape_names_no_record(
     said = _sets(f"{MANUAL}/page#amount")
     said["source_relation"]["basis"] = basis
     _state(program, said, _usd("amount", "5"))
-    [refused] = program.reasons()
+    refused, *form = program.reasons()
     assert (
         f"sets it, and names no source_relation.basis.delegation: {ENCODE}" in refused
     )
+    why = f"form {MANUAL}/page#says: a source_relation.basis that isn't a mapping: "
+    assert [one.startswith(why) for one in form] == [True] * (type(basis) is not dict)
 
 
 def test_a_record_of_the_law_may_write_the_ending_of_a_file(program: Program) -> None:
@@ -1158,10 +1189,10 @@ def test_no_page_of_the_pool_that_sets_a_rule_on_the_way_is_forgotten(
     assert program.reasons() == [f"set {LAW}: {rests}"]
     program.map(roots=("law",))
     assert program.reasons() == [omitted]
-    # The pool says which pages count, whatever else is read.
+    # The pool doesn't say which pages count.
     for beside in ({}, {"report_unread": [f"{MANUAL}/page"]}):
         program.map(roots=("law",), pool=[f"{MANUAL}/law"], **beside)
-        assert program.reasons() == []
+        assert program.reasons() == [omitted]
 
 
 def test_a_page_about_another_rule_is_no_reason(program: Program) -> None:
@@ -1200,12 +1231,12 @@ def test_each_rule_has_its_own_list_of_omitted_pages(program: Program) -> None:
     program.file("seven", said, more, imports=("law",))
     program.map(roots=("law", "six"))
     both = (
-        f"set {LAW}: the pool pages {MANUAL}/five, {MANUAL}/seven set it and the program "
-        "loads none of them — load one or take them out of the pool"
+        f"set {LAW}: {MANUAL}/five and {MANUAL}/seven set it, and the program loads none "
+        f"of them: load one, and name each other one {LEFT_OUT}"
     )
     assert program.reasons() == [both]
     program.map(roots=("law", "six", "five"))
-    assert program.reasons() == []
+    assert program.reasons() == [_too(LAW, "seven")]
     late = _since(more, "2026-03-01")
     program.file("seven", said, late, imports=("law",))
     program.map(roots=("law", "six"))
@@ -1218,7 +1249,7 @@ def test_each_rule_has_its_own_list_of_omitted_pages(program: Program) -> None:
         (
             {"rules": [_since(_usd("amount", "5"), "2026-03-01")]},
             LAW,
-            "the page's amount has no amount on 2026-01-01",
+            f"{MANUAL}/page#amount sets it and has no amount on 2026-01-01",
         ),
         (
             {"rules": [_usd("amount", "5") | {"label": "Amount"}]},
