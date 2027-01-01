@@ -1284,38 +1284,48 @@ Known limits of the rule:
 - In a manual, policy or guidance unit (`PRINTED_START_FORM_CLASSES`, from the
   document class of a unit citation path) a printed day is a `printed` start only
   where one place that prints it stands in a start form and is no last day
-  (`_in_start_form`, #2941). The list is closed; on folded text:
-  1. a start word in front of the day in the same clause: `effective`, `eff.`,
-     `operative`, `takes effect`, `in effect`, `in force`, `beginning`, `starting`,
-     `commencing`, `as of`, `on and after`, `on or after`, `on or later than`
-     (`_START_PHRASE`). Refused: an older document anywhere in the clause in front
-     of the word (`supersedes`, `repealed`, `rescinded`); a negation, an older rule
-     or a change of the page in the two words directly in front of it (`not`, `no
-     longer`, `prior`, `previous`, `replacing`, `updated`, `revised`, `changed`:
-     "This section has been updated effective October 1, 2026, to reflect ...");
-     a clause that opens with `Updated`, `Revised` or `Changed` ("Updated to show
-     waivers in effect as of October 1, 2025"). Farther away such a word belongs to
-     something else ("The revised income standards are effective"). A full stop of
-     an abbreviation ends no clause (a single letter, a word in capitals, a month:
-     "i.e.", "Oct."), and days joined by `and`, `or` or `again on` share the start
-     word in front of the first ("beginning Oct. 1, 2025 and again on Oct. 1,
-     2026"). Also "not ... before" the day and "beginning after" it. The
-     form test folds its window with NFKC, but only to refuse more: the places and
-     every other test read the stored text as on main, so the forms never give a
-     start that main refuses (a stored ligature "E\ufb00ective" stays refused);
-  2. `effective date` behind the day (`_EFFECTIVE_DATE_BEHIND`);
+  (`_in_start_form`, #2941). The list is closed, and each form is a positive
+  shape; on folded text:
+  1. a start word directly in front of the day (only `on`, `with`, `from`, `in`,
+     `the month of`, `Date` or a colon between): `effective`, `eff.`, `operative`,
+     `takes effect`, `in effect`, `in force`, `beginning`, `starting`, `commencing`,
+     `as of`, `on and after`, `on or after` (`_START_PHRASE`), that heads the clause
+     of the rule: the clause opens with it, or it stands behind a dash, a colon, a
+     bracket, a comma or a list mark, behind a form of `be`, `apply`, `effective`
+     or a history verb (`amended`, `adopted`), it is a label with a capital
+     (`Monthly Deductions Effective`, `AS OF`), a colon behind the day makes the
+     clause a heading (`Payment levels effective January 1, 2018:`), another start
+     word heads the same clause, or it is a verb that says the rule starts (`takes
+     effect`). A start word inside a description is none ("coverage effective
+     10/6/16", "the income level as of", "AFDC program in effect on", "born on or
+     after", "filed on or after"). Refused as well: an older document in the
+     clause (`supersedes`, `repealed`), a negation or a change of the page in the
+     two words in front (`not`, `prior`, `replacing`, `updated`, `revised`), and a
+     clause that opens with `Updated`. Days joined by `and` or `or` share the word
+     in front of the first. Also "not ... before" the day and "for ... beginning
+     after" it;
+  2. `effective date` behind the day, where the day is no cell of another date
+     label: no "<word> Date" label or `Approved` in front of it, and no day or
+     `N/A` behind the label;
   3. an `Effective (Date)` label in front of the day, also the head of a table
-     column whose cell holds the day (the Nebraska deduction tables, "Amount
-     Effective Date $405 11/01/11 $419 10/01/12": no sentence and no other date
-     head between the head and the cell, and directly in front of the cell the head
-     itself, a cell border, a `$` amount, a percentage or another day; a bare number
-     can be a section number);
-  4. the day opens a period that the text states ("October 1, 2026 through
-     September 30, 2027", "FY 2027 (October 1, 2026 - September 30, 2027)", also in
-     capitals with a comma: "OCTOBER 1, 2026, THROUGH SEPTEMBER 30, 2027");
-  5. a sentence of a rule opens with the day, also behind "On", "Beginning",
-     "Starting", "As of" or "Effective", with a comma and a word behind the day ("On
-     10/28/98, P.L. 105-306 changed the rules", "Beginning January 1, 2011, we").
+     column whose cell holds the day (Nebraska "Amount Effective Date $405
+     11/01/11 $419 10/01/12": no sentence and no other date head between, and in
+     front of the cell the head, a border, a `$` amount, a percentage or a day);
+  4. the day opens a period that heads a rule: the period opens its line or
+     clause, stands in a title line in capitals ("... STANDARDS OCTOBER 1, 2026,
+     THROUGH SEPTEMBER 30, 2027"), or behind `for`, `during`, `from`, `of`, `in` or
+     `FY 2027 (`; not inside brackets behind a name ("Vietnam era (Aug. 5, 1964 -
+     May 7, 1975)") or behind a verb ("served July 1, 2022 through ...");
+  5. a labelled start: "implementation date of <day>", "effective date(s) of
+     <day>", "Effective date for ... is <day>", "retroactively to <day>", "back to
+     <day>", "paid ... since <day>", "program began <day>", "from <day> forward",
+     "paid <day> and later".
+  The form test folds its window with NFKC, but only to refuse more: the places
+  and every other test read the stored text as on main, so the forms never give a
+  start that main refuses. A sentence that opens with the day of an event is no
+  form ("On March 28, 2025, the State sent notice"), also where a law changed the
+  rule on it ("On 10/28/98, P.L. 105-306 changed ..."): such a start needs another
+  basis.
   A stamp label directly in front of the day makes no form: `Revised`, `Rev.`,
   `Updated`, `Reissued`, `Issued`, `Issue Date`, `Revision Date`, `last revised`.
   Any other place (a bare day of a memo, a manual letter, a page head or foot, a
@@ -1329,9 +1339,10 @@ Known limits of the rule:
   row whose `manual_revision_date` is the printed revision day keeps the
   `revision` basis (the Iowa pages), and a row with `effective_start` keeps the
   `metadata` basis: this rule alone does not refuse them.
-  Limits: a start word far in front of the day in the same clause counts ("effective
-  for households on July 1, 2024"), and a sentence that opens with the day of an
-  event ("On 5/16/80, the alien entered") counts unless the words deny it.
+  Limits: a true start inside a description gets no form ("Applications filed on
+  or after July 1, 2024", "certified effective October 1, 2026"), nor does "convicted
+  after", "between <day> and <day>", a bare date column, or "Updated <period>" in a
+  title; a start word that heads the clause of a made-up example still counts.
 - In every document class a date is no printed start when each place that prints it
   makes it the last day of something (`_prints_last_days_only`): "through September
   30, 2009", or an end verb with the last day of a month ("shall expire not later than

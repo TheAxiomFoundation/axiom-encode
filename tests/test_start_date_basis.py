@@ -555,7 +555,8 @@ def test_snapshot_basis_when_nothing_states_a_date():
 
 
 def test_basis_order_prefers_printed_over_metadata_and_snapshot():
-    text = "Rates effective August 1, 2026."
+    # A start word that heads its clause (test_manual_start_forms.py).
+    text = "Rates are effective August 1, 2026."
     stated = evidence(
         stated_metadata=metadata_start_dates({"effective_date": "2026-08-01"})
     )
@@ -3996,7 +3997,12 @@ def _versions_module(*starts: str) -> dict:
 )
 def test_the_day_after_a_printed_period_has_no_basis(text, starts, derived):
     derived = (derived,) if isinstance(derived, str) else derived
-    assert found(_versions_module(*starts), evidence(), text=text) == [
+    # Read on a regulation: in a manual a period counts only where it heads a rule
+    # (test_manual_start_forms.py).
+    ruled = evidence(unit_citation_paths=(REGULATION,))
+    if derived == ("2025-01-01", "2026-01-01"):
+        ruled = evidence()
+    assert found(_versions_module(*starts), ruled, text=text) == [
         (WITHOUT, day) for day in derived
     ]
 

@@ -72,6 +72,52 @@ KNOWN_BAD = [
     ("EFFECTIVE DATE OF CHANGES\n\nSection 1234 07/01/2002 applies.", "2002-07-01"),
     ("[1] Revised 3-13-12", "2012-03-13"),
     ("Prior Policy\n\nlast revised 04/06/2026", "2026-04-06"),
+    # Form 2 only where the day is no cell of another date label.
+    ("Approval Date 05/03/2024 Effective Date 07/01/2024", "2024-05-03"),
+    ("Initial Submission Date 6/29/2022 Effective Date N/A", "2022-06-29"),
+    ("Approved July 15, 2003 Effective Date November 1, 2008", "2003-07-15"),
+    # No form for a sentence that opens with the day of an event.
+    ("On March 28, 2025, the State sent public notice.", "2025-03-28"),
+    ("On July 4, 2025, the President signed the Act.", "2025-07-04"),
+    # A period only where it heads a rule.
+    ("Vietnam era (Aug. 5, 1964 - May 7, 1975)", "1964-08-05"),
+    ("Meals served July 1, 2022 through June 30, 2023 were counted.", "2022-07-01"),
+    # A start word inside a description is none.
+    ("It uses the effective income level as of December 31, 2013.", "2013-12-31"),
+    (
+        "They are no more restrictive than those applied as of June 1, 1997.",
+        "1997-06-01",
+    ),
+    ("It follows the AFDC program in effect on 7-16-96.", "1996-07-16"),
+    ("This group was sunset as of 8/1/2024.", "2024-08-01"),
+    ("Example: coverage effective 10/6/16 for the blood test.", "2016-10-06"),
+    ("He is disqualified for 24 months starting January 1, 2008.", "2008-01-01"),
+    ("Persons born on or after January 17, 1917 qualify.", "1917-01-17"),
+    ("PM 15-07-02: Change of Beginning Month - 03/01/07", "2007-03-01"),
+    # Partners of the new shapes: the same words without the start.
+    ("The State names a submission date of June 1, 2012.", "2012-06-01"),
+    ("Apply this disregard to January 1, 1989 income.", "1989-01-01"),
+    ("The data from July 1, 2024 are final.", "2024-07-01"),
+    ("She has lived there since 7-1-92.", "1992-07-01"),
+    ("Forms of 6/15/84 and later are kept.", "1984-06-15"),
+    ("The person began July 1, 2008 to work.", "2008-07-01"),
+]
+
+# True starts that no form reads: known limits of the positive forms (#2941).
+LOST_TRUE_STARTS = [
+    # SSA POMS: a sentence that opens with the day a law changed the rule.
+    (
+        "On 10/28/98, P.L. 105-306, the Noncitizen Benefit Clarification Act, "
+        "changed the SSI alien eligibility rules.",
+        "1998-10-28",
+    ),
+    ("October 1, 2026, the standard deduction is $209.", "2026-10-01"),
+    ("Applications filed on or after July 1, 2024 use the new form.", "2024-07-01"),
+    ("The limits in force as of July 1, 2024 are these.", "2024-07-01"),
+    (
+        "Households that do not report are certified effective October 1, 2026.",
+        "2026-10-01",
+    ),
 ]
 
 # Refused on main already (a title or notice line, a manual stamp): guards that the
@@ -124,30 +170,18 @@ KNOWN_GOOD = [
     ),
     # SSA POMS.
     ("The amount is $500, beginning December 1, 1999.", "1999-12-01"),
-    (
-        "On 10/28/98, P.L. 105-306, the Noncitizen Benefit Clarification Act, "
-        "changed the SSI alien eligibility rules.",
-        "1998-10-28",
-    ),
     ("Beginning January 1, 2011, we are making several changes.", "2011-01-01"),
     # Other forms of the closed list.
     ("Effective Date: 10/01/2026", "2026-10-01"),
     ("eff. 10/01/2026", "2026-10-01"),
     ("The rule takes effect on July 1, 2024.", "2024-07-01"),
-    ("Applications filed on or after July 1, 2024 use the new form.", "2024-07-01"),
-    ("The limits in force as of July 1, 2024 are these.", "2024-07-01"),
     ("For months beginning after September 30, 2008, it is $10.", "2008-09-30"),
     ("Prior to 7/1/2024, the effective date, count it.", "2024-07-01"),
     ("The period of October 1, 2026 through September 30, 2027.", "2026-10-01"),
     ("FY 2027 (October 1, 2026 - September 30, 2027)", "2026-10-01"),
-    ("October 1, 2026, the standard deduction is $209.", "2026-10-01"),
     ("Coverage may not start prior to January 1, 2014.", "2014-01-01"),
     # A change or a negation that is not next to the start word.
     ("The revised income standards are effective October 1, 2026.", "2026-10-01"),
-    (
-        "Households that do not report are certified effective October 1, 2026.",
-        "2026-10-01",
-    ),
     (
         "Replacing the prior table, the new table is effective October 1, 2026.",
         "2026-10-01",
@@ -163,6 +197,21 @@ KNOWN_GOOD = [
         "2026, by the COLA.",
         "2026-10-01",
     ),
+    # New shapes, each with a partner in KNOWN_BAD.
+    ("Implementation date for RI-22-0006 is March 11, 2021.", "2021-03-11"),
+    ("The State anticipates an implementation date of June 1, 2012.", "2012-06-01"),
+    ("The amendment has an effective date(s) of January 01, 2019.", "2019-01-01"),
+    ("Effective date for Amendment 1 is January 5, 1999.", "1999-01-05"),
+    ("Apply this disregard retroactively to January 1, 1989.", "1989-01-01"),
+    ("Payments were approved back to 12/1/2001.", "2001-12-01"),
+    ("No cost sharing for services from July 1, 2024 forward.", "2024-07-01"),
+    ("Medical assistance paid by the agency since 7-1-92 is claimed.", "1992-07-01"),
+    ("Claims paid 6/15/84 and later count.", "1984-06-15"),
+    ("The Partnership program began July 1, 2008.", "2008-07-01"),
+    # A start word that heads its clause.
+    ("Rates are effective August 1, 2026.", "2026-08-01"),
+    ("Payment levels effective January 1, 2018: the table", "2018-01-01"),
+    ("Amended effective March 1, 2026.", "2026-03-01"),
     # A stamp and a start form for the same day: the form counts.
     ("Revised 10/01/2025\n\nThe limits are effective October 1, 2025.", "2025-10-01"),
 ]
@@ -177,6 +226,12 @@ def test_a_bare_stamp_is_no_printed_start(text, start, path):
     reader = {"prefixes": (), "manual": path == MANUAL}
     assert sde._prints_start(text, day, **reader)
     assert not sde._prints_start(text, day, forms=True, **reader)
+
+
+@pytest.mark.parametrize(("text", "start"), LOST_TRUE_STARTS)
+@pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
+def test_a_known_limit_gives_no_printed_start(text, start, path):
+    assert basis(text, start, path) is None
 
 
 @pytest.mark.parametrize(("text", "start"), REGRESSION_GUARDS)
@@ -242,7 +297,8 @@ def test_a_folded_text_gets_the_result_of_main(text, start, path):
 
 
 @pytest.mark.parametrize(
-    ("text", "start"), KNOWN_BAD + REGRESSION_GUARDS + KNOWN_GOOD + AS_ON_MAIN
+    ("text", "start"),
+    KNOWN_BAD + REGRESSION_GUARDS + KNOWN_GOOD + AS_ON_MAIN + LOST_TRUE_STARTS,
 )
 @pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
 def test_the_forms_never_give_a_start_that_main_refuses(text, start, path):

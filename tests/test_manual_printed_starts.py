@@ -69,12 +69,8 @@ def test_the_three_pages_of_the_issue(text, start):
         # stored text). The revision stamps of Pennsylvania, Alabama and Arizona
         # are in no start form (test_manual_start_forms.py).
         ("E\ufb00ective Date: 12/01/2022 Date of Next Review", "2022-12-01"),
-        # The stamp or the word "effective" beside the old rule (North Carolina).
-        (
-            "Section 227 Change #1-2026 February 1, 2026\nApplication filed prior to "
-            "02/01/2026 and pending as of 2/1/2026",
-            "2026-02-01",
-        ),
+        # The word "effective" beside the old rule (North Carolina). "pending as of"
+        # inside a description is no start form (test_manual_start_forms.py).
         (
             "Effective February 1, 2026, apply the new criteria. For applications "
             "received before February 1, 2026 but processed on or after February 1, "
@@ -155,7 +151,10 @@ def test_an_end_or_a_negated_beginning_denies_the_start(front):
 
 @pytest.mark.parametrize("since", ["beginning", "starting", "commencing"])
 def test_an_event_and_a_status_since_then_deny_the_start(since):
-    assert basis(f"Limits {since} July 1, 2024") == "printed"
+    # The start word heads its clause behind a comma; inside a description it is
+    # no start form (test_manual_start_forms.py).
+    assert basis(f"Limits, {since} July 1, 2024") == "printed"
+    assert basis(f"Limits {since} July 1, 2024") is None
     assert basis(f"She entered on July 1, 2024, eligible {since} July 1, 2024") is None
     for word in ("on", "with", "from the"):
         text = f"She entered on July 1, 2024, eligible {since} {word} 1 July 2024"
@@ -180,8 +179,8 @@ def test_an_event_and_a_status_since_then_deny_the_start(since):
             "1996-08-22",
         ),
         (
-            "On March 1, 2005, Texas implemented the program. It covers services on "
-            "or after March 1, 2005.",
+            "On March 1, 2005, Texas implemented the program. On or after March 1, "
+            "2005, it covers services.",
             "2005-03-01",
         ),
         # Shortened from the Medicare claims manual, chapter 4, 20.6.16.
