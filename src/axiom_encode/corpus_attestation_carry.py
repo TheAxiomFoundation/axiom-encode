@@ -78,13 +78,8 @@ release objects' signatures, and from them:
    texts of one file that went to two, or of two files that went to one, refuse.
    Amendment documents, import candidates and probe paths get no such proof of
    their own.
-   A cited text that moved may have a title above it in a file of its own: a row
-   with a heading and no text, as that of a code whose sections stand in other
-   files. When that file left B too, and every row that it holds near a reference
-   is such a title above cited texts that moved and above no other reference,
-   each of these rows is proven as a cited row is (``_successor_above``), and the
-   lineage rows of the two files must be twins. A file with any other row near a
-   reference gets no such proof, nor does one above a text whose own file stays.
+   A replaced file that holds no cited text gets no proof either: with a row
+   above or below one, it is refused (rule 3).
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -325,9 +320,8 @@ class CarryVerdict:
     # The new release's provisions file when the unit carried from a
     # successor file (rule 5); None for a same-file carry or a refusal.
     successor_file: str | None = None
-    # (attested file, successor file) of every citation, and of every file with
-    # rows above a cited text, that carried from a successor of its own file
-    # (rule 5); empty for a refusal.
+    # (attested file, successor file) of every citation that carried from a
+    # successor of its own file (rule 5); empty for a refusal.
     cited_successor_files: tuple[tuple[str, str], ...] = ()
 
 
@@ -920,21 +914,6 @@ def classify_attestation_carry(
     unverifiable: list[str] = []
     cited_successors: list[_SuccessorPair] = []
     read_rows: list[str] = []
-    # The unit's own text, and the cited texts that carry from another file.
-    own = [
-        path
-        for path in (
-            requested,
-            attestation.get("resolved_corpus_citation_path"),
-            *(
-                row.get("citation_path")
-                for row in attestation.get("component_rows") or []
-                if isinstance(row, Mapping)
-            ),
-        )
-        if isinstance(path, str)
-    ]
-    moved: set[str] = set()
     references = [
         (path, False) for path in sorted(set(cited_paths) | set(amendment_citations))
     ]
@@ -976,9 +955,7 @@ def classify_attestation_carry(
             proven = found
             # A reading can be cut out of a row above it or put together from
             # others. Those rows are references too, as for the unit's own text.
-            taken = [row["citation_path"] for row in _read_rows(result_a)]
-            read_rows.extend(taken)
-            moved.update((reference, *taken))
+            read_rows.extend(row["citation_path"] for row in _read_rows(result_a))
             if found not in (successor, *cited_successors):
                 cited_successors.append(found)
         elif not _same_reading(result_a, result_b, successor):
@@ -996,7 +973,17 @@ def classify_attestation_carry(
                     "which is not byte-identical in both releases"
                 )
     lineage_references = (
-        *own,
+        requested,
+        *(
+            value
+            for value in (attestation.get("resolved_corpus_citation_path"),)
+            if isinstance(value, str)
+        ),
+        *(
+            row.get("citation_path")
+            for row in attestation.get("component_rows") or []
+            if isinstance(row, Mapping) and isinstance(row.get("citation_path"), str)
+        ),
         *cited_paths,
         *dependency_paths,
         *amendment_citations,
@@ -1017,25 +1004,6 @@ def classify_attestation_carry(
                 continue
             for row, rows_above in found_links.items():
                 links.setdefault(row, set()).update(rows_above)
-    for path in sorted(replaced_a):
-        if path in new_files:
-            continue
-        above = _successor_above(
-            (path, old_files[path]),
-            references=lineage_references,
-            moved=moved.difference(own),
-            attested=attested,
-            target=target,
-            old_files=old_files,
-            new_files=new_files,
-            view_a=view_a,
-            view_b=view_b,
-            links=links,
-        )
-        if isinstance(above, str):
-            reasons.append(above)
-        elif above is not None:
-            cited_successors.append(above)
     pairs = [pair for pair in (successor, *cited_successors) if pair is not None]
     for pair in pairs:
         # The attested file and its successor are compared row by row on
@@ -1324,93 +1292,6 @@ def _cited_successor(
     return pair
 
 
-def _successor_above(
-    a_file: tuple[str, str],
-    *,
-    references: Sequence[str],
-    moved: Iterable[str],
-    attested: Any,
-    target: Any,
-    old_files: Mapping[str, str],
-    new_files: Mapping[str, str],
-    view_a: CorpusView,
-    view_b: CorpusView,
-    links: Mapping[str, Iterable[str]],
-) -> _SuccessorPair | str | None:
-    """Rule 5 for a file that left B and holds only titles above a text that moved.
-
-    A title is a row with a heading and no text of its own. ``moved`` are the
-    cited texts that carry from another file, with the rows that their readings
-    take. No reading takes a row from this file, so ``_cited_successor`` never
-    sees it. Each of its rows near a reference is proven against its counterpart
-    as ``_successor_pair`` proves the attested unit's row. Returns the pair, the
-    reason for a refusal, or None when the file is not of this kind, for example
-    with a title above a reference that did not move: then
-    ``_replaced_file_reasons`` decides. The caller compares the lineage rows.
-    """
-
-    path, _digest = a_file
-    lineage = _Lineage(references, links)
-    others = _Lineage({*references} - {*moved}, links)
-    if view_a.row_records is None or view_b.row_records is None:
-        return None
-    pair: _SuccessorPair | None = None
-    try:
-        near = [
-            row
-            for row in view_a.row_records(path)
-            if row.get("citation_path") in lineage
-        ]
-        if not all(
-            _is_title(row)
-            and row["citation_path"] not in others
-            and not lineage.under(row["citation_path"])
-            for row in near
-        ):
-            return None
-        for row in near:
-            citation = row["citation_path"]
-            holders = [
-                (file in old_files, file, counterpart)
-                for file in new_files
-                if _scope_pair(file) == _scope_pair(path)
-                for counterpart in view_b.row_records(file)
-                if counterpart.get("citation_path") == citation
-            ]
-            if not holders:
-                return _successor_reason(
-                    SuccessorRefusal.LINEAGE_ROWS_DIFFER,
-                    f"{citation}, above a cited text, is in no file of the new release",
-                )
-            # A file that A did not hold comes first; _successor_pair refuses
-            # any other one, and a second holder.
-            _held, file, counterpart = min(holders, key=lambda holder: holder[:2])
-            b_file = (file, new_files[file])
-            found = _successor_pair(
-                _row_evidence(_located(row, a_file)),
-                _row_evidence(_located(counterpart, b_file)),
-                attested=attested,
-                target=target,
-                old_files=old_files,
-                new_files=new_files,
-                view_b=view_b,
-                unit_file=a_file,
-            )
-            if isinstance(found, tuple):
-                return str(found[1])
-            pair = found
-    except (OSError, ValueError):
-        return None
-    return pair
-
-
-def _is_title(row: Mapping[str, Any]) -> bool:
-    """Whether a row has a heading and no text of its own."""
-
-    heading, body = row.get("heading"), row.get("body")
-    return isinstance(heading, str) and heading.strip() != "" and body in (None, "")
-
-
 _PATH_NUMBER = re.compile(r"[0-9]+(\.[0-9]+)*", re.ASCII)
 
 
@@ -1506,12 +1387,6 @@ class _Lineage:
 
     def __contains__(self, row: object) -> bool:
         return isinstance(row, str) and (row in self._over or self.under(row))
-
-
-def _located(row: Mapping[str, Any], file: tuple[str, str]) -> dict[str, Any]:
-    """A row of a provisions file with the file that it was read from."""
-
-    return {**row, "provision_file": file[0], "provision_file_sha256": file[1]}
 
 
 def _read_rows(result: ResolvedCitationEvidence) -> list[Mapping[str, Any]]:
