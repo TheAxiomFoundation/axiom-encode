@@ -34911,7 +34911,11 @@ def _companion_test_issues(
             ),
         )
         if boundary_witnesses() or (
-            (stated := amounts_of_imports()) and boundary_witnesses(stated=stated)
+            (stated := amounts_of_imports())
+            and boundary_witnesses(
+                stated=stated,
+                imported_input_reads=stated.reads(imported_input_reads),
+            )
         ):
             continue
         if execution_evidence is not None and partnership_content is not None:

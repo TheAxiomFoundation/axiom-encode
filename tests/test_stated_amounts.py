@@ -21,6 +21,7 @@ MODULE = "us:policies/fns/synthetic-handbook/page-9"
 PROVIDER = "us:policies/fns/synthetic-handbook/page-8"
 BEHIND = "us:policies/fns/synthetic-handbook/page-7"
 THIRD = "us:policies/fns/synthetic-handbook/page-6"
+FOURTH = "us:policies/fns/synthetic-handbook/page-5"
 SHARE = (
     "The household's allotment for the initial month is its monthly allotment "
     "multiplied by the days left in the month and divided by 30."
@@ -485,19 +486,28 @@ def test_the_file_itself_has_no_such_record_or_relation(more):
     assert LIMIT in checks(context, payload=payload)
 
 
-def beside_an_exemption(rule_name, condition, how, *, exempt=False, imports=()):
-    """The limit and an exemption in one rule, and a household that gets $10."""
+def beside_an_exemption(
+    rule_name,
+    condition,
+    how,
+    *,
+    exempt=False,
+    exemption="has_exemption",
+    facts=(),
+    imports=(),
+):
+    """A rule that reads an exemption, and a household that gets $10."""
     flag = {"name": "has_exemption", **MONTHLY, "dtype": "Boolean"}
-    exemption = rule("household_is_exempt", "has_exemption", **YES_OR_NO)
-    context = files() | {THIRD: text(file([exemption], [flag], imports))}
+    exempts = rule("household_is_exempt", exemption, **YES_OR_NO)
+    third = file([exempts], [flag, *map(fact, facts)], imports)
+    context = files() | {THIRD: text(third)}
     payload = unit(context)
     cases = yaml.safe_load(text([BELOW, NEARLY, AT_TEN, ABOVE]))
     if rule_name == "allotment_issued":
-        payload["rules"].pop(3)
+        if "allotment_is_too_small" not in condition:
+            without_the_yes_or_no_rule(payload, cases)
         condition = f"if {condition}: 0 else: allotment_by_days"
-        for found in cases:
-            del found["output"][f"{MODULE}#allotment_is_too_small"]
-    decides = payload["rules"][3]
+    decides = next(r for r in payload["rules"] if r["name"] == rule_name)
     stated_fact = f"{THIRD}#input.has_exemption"
     target = f"{THIRD}#household_is_exempt"
     if how == "a fact of the file":
@@ -508,7 +518,7 @@ def beside_an_exemption(rule_name, condition, how, *, exempt=False, imports=()):
     if how == "an import":
         atoms = decides["metadata"]["proof"]["atoms"]
         atoms.append(import_atom(context[THIRD], target))
-    if how == "a rule that hands it on":
+    if how == HANDED_ON:
         own = hands_on(context[THIRD], "exempt_here", target, **YES_OR_NO)
         payload["rules"].append(own)
         condition = condition.replace("household_is_exempt", "exempt_here")
@@ -516,21 +526,30 @@ def beside_an_exemption(rule_name, condition, how, *, exempt=False, imports=()):
     for found in cases:
         known = exempt and found["name"] == AT_TEN["name"]
         found["input"][stated_fact] = known
-        if how == "a rule that hands it on":
+        if how == HANDED_ON:
             answer = "holds" if known else "not_holds"
             found["output"][f"{MODULE}#exempt_here"] = answer
     return context, cases, payload
 
 
-EXEMPTIONS = ["a fact of the file", "an import", "a rule that hands it on"]
+def without_the_yes_or_no_rule(payload, cases):
+    payload["rules"].pop(3)
+    for found in cases:
+        del found["output"][f"{MODULE}#allotment_is_too_small"]
+
+
+HANDED_ON = "a rule that hands it on"
+EXEMPTIONS = ["a fact of the file", "an import", HANDED_ON]
+LESS_THAN_TEN = "allotment_by_days < least_allotment"
+WITHOUT_EXEMPTION = f"{LESS_THAN_TEN} and not household_is_exempt"
 with_an_exemption = pytest.mark.parametrize(
     ("rule_name", "condition"),
     [
         (rule_name, condition)
         for rule_name in ("allotment_is_too_small", "allotment_issued")
         for condition in (
-            "allotment_by_days < least_allotment and not household_is_exempt",
-            "not household_is_exempt and allotment_by_days < least_allotment",
+            WITHOUT_EXEMPTION,
+            f"not household_is_exempt and {LESS_THAN_TEN}",
         )
     ],
 )
@@ -550,12 +569,150 @@ def test_the_limit_decides_if_the_exemption_is_known(rule_name, condition, how):
     assert (LIMIT in found) is (how == "an import")
 
 
-def test_a_yes_or_no_from_a_file_with_imports_is_not_known():
-    condition = "allotment_by_days < least_allotment and not household_is_exempt"
-    how = "a rule that hands it on"
-    others = [f"{BEHIND}#extra_amount"]
-    found = beside_an_exemption("allotment_issued", condition, how, imports=others)
+@pytest.mark.parametrize("how", EXEMPTIONS)
+def test_the_exemption_may_stand_in_another_rule_than_the_comparison(how):
+    condition = "allotment_is_too_small and not household_is_exempt"
+    found = beside_an_exemption("allotment_issued", condition, how, exempt=True)
+    assert LIMIT not in checks(*found)
+
+
+@pytest.mark.parametrize(
+    ("condition", "more", "known"),
+    [
+        ("amount_issued > 50", {"facts": ["amount_issued"]}, True),
+        ("amount_issued > 50", {}, False),
+        (
+            "amount_issued > 50",
+            {"facts": ["amount_issued"], "imports": [f"{BEHIND}#extra_amount"]},
+            False,
+        ),
+        ("max(amount_issued, 0) > 50", {"facts": ["amount_issued"]}, False),
+        ("days_left_in_month > 40", {"facts": ["days_left_in_month"]}, False),
+    ],
+    ids=[
+        "a listed fact",
+        "a fact that isn't listed",
+        "a file with imports",
+        "a function",
+        "the changed fact",
+    ],
+)
+def test_what_an_imported_yes_or_no_reads_has_to_be_known(condition, more, known):
+    exemption = f"has_exemption and {condition}"
+    found = beside_an_exemption(
+        "allotment_issued", WITHOUT_EXEMPTION, HANDED_ON, exemption=exemption, **more
+    )
+    assert (LIMIT not in checks(*found)) is known
+
+
+def test_the_case_has_to_state_the_yes_or_no_that_is_handed_on():
+    found = beside_an_exemption("allotment_issued", WITHOUT_EXEMPTION, HANDED_ON)
+    _context, cases, _payload = found
+    del cases[2]["output"][f"{MODULE}#exempt_here"]
     assert LIMIT in checks(*found)
+
+
+def reads_a_fact(name, more=(), address=FOURTH):
+    """The checks if the exemption reads this fact, and a file also has these rules."""
+    context, cases, payload = beside_an_exemption(
+        "allotment_is_too_small",
+        WITHOUT_EXEMPTION,
+        HANDED_ON,
+        exemption=f"has_exemption and {name} <= 9",
+        facts=[name],
+    )
+    if address == MODULE:
+        payload["rules"].extend(more)
+    else:
+        payload["imports"].append(f"{FOURTH}#other")
+        context[FOURTH] = text(file([rule("other", "1"), *more]))
+    return checks(context, cases, payload)
+
+
+def test_an_imported_yes_or_no_reads_no_rule_of_the_file():
+    """The engine reads all files with one list of names."""
+    assert LIMIT in reads_a_fact("allotment_by_days")
+    assert LIMIT not in reads_a_fact("amount_issued")
+
+
+@pytest.mark.parametrize("address", [MODULE, FOURTH], ids=["the file", "another file"])
+@pytest.mark.parametrize(
+    ("given", "unused"),
+    [
+        (rule("amount_issued", "days_left_in_month"), rule("prize", "1")),
+        (record(f"{THIRD}#input.amount_issued"), record(f"{FOURTH}#other_rule")),
+        (record(f"{THIRD}#household_is_exempt"), record(f"{FOURTH}#input.other")),
+        (record(f"{MODULE}#exempt_here"), record(f"{MODULE}#exempt_there")),
+        (second_name("amount_issued"), second_name("others")),
+    ],
+    ids=[
+        "a rule",
+        "a record on a fact",
+        "a record on the import",
+        "a record on the rule that hands it on",
+        "a second name",
+    ],
+)
+def test_only_its_file_gives_the_names_of_an_imported_yes_or_no(given, unused, address):
+    assert LIMIT in reads_a_fact("amount_issued", [given], address)
+    assert LIMIT not in reads_a_fact("amount_issued", [unused], address)
+
+
+def test_no_record_names_one_of_two_rules_that_hand_a_yes_or_no_on():
+    found = beside_an_exemption("allotment_issued", WITHOUT_EXEMPTION, HANDED_ON)
+    context, _cases, payload = found
+    target = f"{THIRD}#household_is_exempt"
+    second = hands_on(context[THIRD], "exempt_there", target, **YES_OR_NO)
+    payload["rules"].append(second)
+    assert LIMIT not in checks(*found)
+    payload["rules"].append(record(f"{MODULE}#exempt_here"))
+    assert LIMIT in checks(*found)
+
+
+@pytest.mark.parametrize(
+    ("at_ten", "formula", "shown"),
+    [
+        (AT_TEN, f"if {LESS_THAN_TEN}: 0 else: allotment_by_days", True),
+        (TEN_DOLLARS, f"if {LESS_THAN_TEN}: 0 else: allotment_by_days", False),
+        (
+            AT_TEN,
+            f"if {LESS_THAN_TEN} or {LESS_THAN_TEN}: 0 else: allotment_by_days",
+            False,
+        ),
+    ],
+    ids=["three days", "one day", "the same comparison twice"],
+)
+def test_a_changed_fact_has_to_turn_the_comparison_round(at_ten, formula, shown):
+    """After $10 for one day, no days give $0 with the limit and without it."""
+    context = files()
+    payload = unit(context)
+    cases = yaml.safe_load(text([BELOW, NEARLY, at_ten, ABOVE]))
+    without_the_yes_or_no_rule(payload, cases)
+    payload["rules"][3]["versions"][0]["formula"] = formula
+    assert (LIMIT not in checks(context, cases, payload)) is shown
+
+
+@pytest.mark.parametrize("imported", [False, True])
+def test_no_fact_of_the_file_changes_an_amount_of_imports_alone(imported):
+    """The same file with the amount as a fact of its own shows the limit."""
+    payload = unit(files())
+    limit, handed_on, _by_days, small, issued = payload["rules"]
+    small["versions"][0]["formula"] = "monthly_allotment_here < least_allotment"
+    issued["versions"][0]["formula"] = (
+        "if allotment_is_too_small: 0 else: monthly_allotment_here"
+    )
+    cases = [case(monthly, 30) for monthly in (5, 9, 10, 330)]
+    for found in cases:
+        del found["output"][f"{MODULE}#allotment_by_days"]
+    payload["rules"] = [limit, handed_on, small, issued]
+    if not imported:
+        payload["rules"].remove(handed_on)
+        payload["imports"] = []
+        payload["inputs"] = [fact("monthly_allotment_here")]
+        for found in cases:
+            amount = found["output"].pop(f"{MODULE}#monthly_allotment_here")
+            found["input"] = {f"{MODULE}#input.monthly_allotment_here": amount}
+    assert (LIMIT in checks(cases=cases, payload=payload)) is imported
 
 
 @pytest.mark.parametrize(
@@ -595,7 +752,7 @@ def test_only_the_limit_changes(monkeypatch):
     few = [TEN_DOLLARS, ABOVE]
     formula = "complete-source-unit:tests/formula-branch-unwitnessed"
     assert checks(cases=few) == {formula}
-    monkeypatch.setattr(stated, "_stated", lambda *_: {})
+    monkeypatch.setattr(stated, "_stated", lambda *_: None)
     assert checks(cases=few) == {formula, LIMIT}
     assert checks() == {LIMIT}
 

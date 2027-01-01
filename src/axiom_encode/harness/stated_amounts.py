@@ -8,7 +8,8 @@ settled by names, since the engine reads a file and all its imports with one lis
 In no file behind the import stands the fact's name, or a name that this file or a file
 that isn't behind the import gives: the name of a rule, the target of a record and the
 `member_relation` of a derived relation. The imported file itself has the rule that the
-import names, and no record names the rule that hands it on.
+import names, and no record names the rule that hands it on. An imported yes or no stays
+beside such an amount only if its names are settled in the same way.
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ from .imported_judgment_resolution import _VERSION_FIELDS, PLAIN_RULE_FIELDS
 #: as the path is the file under test, and ``None`` as the answer is a missing file.
 FindImport = Callable[[str, str | None], tuple[str, str] | None]
 
+#: The target, the name and the hash of an import in a proof.
+_Import = tuple[str, str, str]
+
 _FIND: contextvars.ContextVar[FindImport | None] = contextvars.ContextVar(
     "find_import", default=None
 )
@@ -48,6 +52,8 @@ class StatedAmounts:
     """Each rule that hands a stated import on, with every word behind the import."""
 
     words: Mapping[str, frozenset[str]]
+    #: Each imported yes or no with settled names, as the proof names it.
+    judgments: frozenset[_Import] = frozenset()
 
     def kept(self, changed: set[str], values: Mapping[str, Any]) -> dict[str, Any]:
         """The values that a change of this one fact, or of none, leaves as they are."""
@@ -59,6 +65,15 @@ class StatedAmounts:
             rule: values[rule]
             for rule, words in self.words.items()
             if rule in values and not names & words
+        }
+
+    def reads(
+        self, known: Mapping[_Import, frozenset[str]] | None
+    ) -> dict[_Import, frozenset[str]]:
+        """The facts that each imported yes or no with settled names reads."""
+
+        return {
+            key: facts for key, facts in (known or {}).items() if key in self.judgments
         }
 
 
@@ -166,11 +181,15 @@ def _read(text: str) -> _File:
 
 
 class _Program:
-    """The files that a list of imports leads to, at any depth."""
+    """A file's own rules and the files that its imports lead to, at any depth."""
 
-    def __init__(self, find: FindImport):
+    def __init__(
+        self, rules: Sequence[object], imports: Sequence[str], find: FindImport
+    ):
         self._find = find
         self.files: dict[str, _File] = {}
+        self._here = _given(SafeRepresenter().represent_data(rules).value)
+        self._everything = self.paths(imports)
 
     def paths(self, items: Sequence[str]) -> list[str]:
         """The path of each of these imports and of everything behind them."""
@@ -189,6 +208,23 @@ class _Program:
                 self.files[path] = _read(text)
             queue += [(other, path) for other in self.files[path].imports]
         return found
+
+    def words(self, rule: str, target: str, digest: str) -> frozenset[str] | None:
+        """Every word behind the import that a rule hands on, if that's settled."""
+
+        behind = self.paths([target])
+        imported = self.files[behind[0]]
+        words = frozenset().union(*(self.files[path].words for path in behind))
+        others = [path for path in self._everything if path not in behind]
+        given = [self._here, *(self.files[path].gives for path in others)]
+        if (
+            imported.digest == digest
+            and _name(target) in imported.gives.rules
+            and not any(rule in names.others for names in given)
+            and not any(words & (names.rules | names.others) for names in given)
+        ):
+            return words
+        return None
 
 
 def _handed_on(
@@ -230,7 +266,9 @@ def _states(case: object, rule: str) -> bool:
 
 def _stated(
     payload: Mapping[str, Any], cases: Sequence[object], find: FindImport
-) -> dict[str, frozenset[str]]:
+) -> StatedAmounts | None:
+    from .source_completeness import _rule_external_imports
+
     rules, imports = payload.get("rules") or [], payload.get("imports") or []
     handing = {
         str(rule["name"]): found
@@ -244,24 +282,27 @@ def _stated(
         if uses[target] == 1 and cases and all(_states(case, name) for case in cases)
     }
     if not handing:
-        return {}
-    program = _Program(find)
-    everything = program.paths(imports)
-    here = _given(SafeRepresenter().represent_data(rules).value)
-    settled = {}
-    for name, (target, digest) in handing.items():
-        behind = program.paths([target])
-        imported = program.files[behind[0]]
-        words = frozenset().union(*(program.files[path].words for path in behind))
-        given = [here, *(program.files[p].gives for p in everything if p not in behind)]
-        if (
-            imported.digest == digest
-            and _name(target) in imported.gives.rules
-            and not any(name in names.others for names in given)
-            and not any(words & (names.rules | names.others) for names in given)
-        ):
-            settled[name] = words
-    return settled
+        return None
+    program = _Program(rules, imports, find)
+    settled = {
+        name: words
+        for name, (target, digest) in handing.items()
+        if (words := program.words(name, target, digest)) is not None
+    }
+    judgments = [
+        (str(rule["name"]), key)
+        for rule in rules
+        if rule.get("dtype") == "Judgment"
+        for key in set().union(*_rule_external_imports(rule).values())
+    ]
+    open_names = {
+        key
+        for name, key in judgments
+        if program.words(name, target=key[0], digest=key[2]) is None
+    }
+    return StatedAmounts(
+        settled, frozenset(key for _name, key in judgments) - open_names
+    )
 
 
 def stated_amounts(
@@ -282,6 +323,6 @@ def stated_amounts(
         AttributeError,
         RecursionError,
     ):
-        if words := _stated(payload, cases, find):
-            return StatedAmounts(words)
+        if (found := _stated(payload, cases, find)) and found.words:
+            return found
     return None

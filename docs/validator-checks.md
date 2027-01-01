@@ -2624,8 +2624,19 @@ holds:
   the changed case the result is known, and it would be another one if the comparison alone
   came out the other way. A rule that reads an imported yes or no beside the comparison
   doesn't show that, in either order. It can if a rule of its own hands the yes or no on,
-  the case states it, and the file that it comes from has no imports. A cap such as
-  `min(amount, limit)` doesn't show it either: at the limit both sides give the same amount.
+  the case states it, and the file that it comes from has no imports, lists the facts that
+  the yes or no reads, the changed one not among them, and uses no function in it. Its names
+  are checked as in the point before: this file and every other one give none that stands in
+  it, and no record names the rule that hands the yes or no on.
+
+So the finding also stays for:
+
+- a cap such as `min(amount, limit)`: at the limit both sides give the same amount;
+- $10 for the last day of the month, if the comparison stands in the rule of the amount: a
+  day later the amount is $0 with the limit and without it. A case with $10 for several days
+  shows the limit, or a yes-or-no rule of its own;
+- a limit on an amount that is made of imports alone, because no fact of the file changes it;
+- the same comparison twice in one formula.
 
 If a file behind any import of this file is missing, is a composition, or has a name twice
 or a merged key at its top, in `module`, in a rule, in a `source_relation` or in a
