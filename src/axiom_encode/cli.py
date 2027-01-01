@@ -55139,12 +55139,9 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
             setting_target.target,
         )
         if existing_relation is not None:
-            if renamed := _correct_the_delegation_of_a_setting(
-                existing_relation,
-                setting_target.target,
-                policy_repo_path=policy_repo_path,
-            ):
-                repaired.append(renamed)
+            repaired += _correct_the_delegations_of_a_setting(
+                rules, setting_target.target, policy_repo_path=policy_repo_path
+            )
             existing_repair = _repair_delegated_setting_relation_value_kind(
                 existing_relation,
                 rules,
@@ -55782,16 +55779,20 @@ def _only_delegation_of(target: str, *, policy_repo_path: Path | None) -> str | 
 def _delegates_exactly(
     record: object, target: str, *, policy_repo_path: Path | None
 ) -> bool:
-    """Whether this record leaves exactly this target to the State, whatever its name."""
+    """Whether this federal record leaves exactly this target to the State.
 
-    place = _normalize_source_relation_target_ref(target)
-    records = _delegated_places(record, policy_repo_path=policy_repo_path)
+    Its name doesn't count, and neither does a record in a State's file.
+    """
+
     name = _normalize_source_relation_target_ref(record) or ""
-    return records.get(name) == [place]
+    if not name.startswith("us:"):
+        return False
+    records = _delegated_places(record, policy_repo_path=policy_repo_path)
+    return records.get(name) == [_normalize_source_relation_target_ref(target)]
 
 
 #: A federal file without a record for each utility allowance has this one for all of
-#: them. It delegates what the three come to.
+#: them. It delegates what the three come to, and no other record does.
 _ALL_UTILITY_ALLOWANCES = (
     "us:regulations/7-cfr/273/9#snap_state_standard_utility_allowance_delegation",
     "us:regulations/7-cfr/273/9#snap_utility_allowance_for_shelter_costs",
@@ -55820,32 +55821,36 @@ def _delegation_of_a_setting(
         _normalize_source_relation_target_ref(setting.target) in delegated
         for setting in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS
     )
-    return record if records.get(record) == [place] and not of_its_own else None
+    shared = records.get(record) == [place] and delegated.count(place) == 1
+    return record if shared and not of_its_own else None
 
 
-def _correct_the_delegation_of_a_setting(
-    rule: dict[str, Any], target: str, *, policy_repo_path: Path | None
-) -> str | None:
-    """Name the record for this allowance if the page names one for another, or none.
+def _correct_the_delegations_of_a_setting(
+    rules: list[Any], target: str, *, policy_repo_path: Path | None
+) -> list[str]:
+    """Name the record for this allowance wherever a `sets` record names none or another.
 
-    A record that leaves exactly this allowance to the State stays, whatever its name.
-    Returns the name of the changed rule.
+    A federal record that leaves exactly this allowance to the State stays, whatever its
+    name. Returns the names of the changed rules.
     """
 
-    relation = rule.get("source_relation")
-    if not isinstance(relation, dict):
-        return None
-    basis = relation.get("basis")
-    written = basis.get("delegation") if isinstance(basis, dict) else None
-    if _delegates_exactly(written, target, policy_repo_path=policy_repo_path):
-        return None
     record = _only_delegation_of(target, policy_repo_path=policy_repo_path)
     if record is None:
-        return None
-    relation["basis"] = (basis if isinstance(basis, dict) else {}) | {
-        "delegation": record
-    }
-    return str(rule.get("name") or target)
+        return []
+    changed = []
+    for rule in rules:
+        if _generated_source_relation_for_target([rule], target) is None:
+            continue
+        relation = rule["source_relation"]
+        basis = relation.get("basis")
+        basis = basis if isinstance(basis, dict) else {}
+        if _delegates_exactly(
+            basis.get("delegation"), target, policy_repo_path=policy_repo_path
+        ):
+            continue
+        relation["basis"] = basis | {"delegation": record}
+        changed.append(str(rule.get("name") or target))
+    return changed
 
 
 def _delegated_setting_target_for_value_name(
