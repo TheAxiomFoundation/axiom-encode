@@ -1,0 +1,1 @@
+The source scope check accepts a rule on a household, family or assistance unit when a sentence of its proof text states the result for that unit, for example "An EU with a member who is disqualified for trafficking cannot be eligible". It asked for a rule on a person, because the sentence also names one.
