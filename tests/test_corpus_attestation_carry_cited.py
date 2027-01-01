@@ -457,6 +457,24 @@ def test_a_second_file_that_holds_the_cited_text_refuses(tmp_path):
     _assert_refused(verdict, SuccessorRefusal.AMBIGUOUS)
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["in both releases", "new"])
+def test_a_file_of_another_class_is_no_second_holder(tmp_path, held):
+    """A path is looked up in the files of its own jurisdiction and class."""
+
+    guidance = ("us", "guidance", "2026-01-01-guidance")
+    attestation = _world(tmp_path)
+    _write_rows(tmp_path, guidance, _rows(guidance, {CITED: "The same path."}))
+    old = [MANUAL, STATUTES, *([guidance] if held else [])]
+    verdict = _classify(
+        tmp_path,
+        _real_attestation(tmp_path, old, UNIT) if held else attestation,
+        old=old,
+        new=[MANUAL, STATUTES_NEXT, guidance],
+    )
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+    assert verdict.cited_successor_files == ((_file(STATUTES), _file(STATUTES_NEXT)),)
+
+
 def test_a_cited_file_that_the_new_release_still_holds_refuses(tmp_path):
     verdict = _classify_picking(
         tmp_path,
