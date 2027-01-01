@@ -12,7 +12,11 @@ import functools
 import pytest
 import yaml
 
+from axiom_encode.harness import numeric_recall_california_letters as california_letters
 from axiom_encode.harness import numeric_recall_closed_forms as closed_forms
+from axiom_encode.harness import numeric_recall_hawaii_rules as hawaii_rules
+from axiom_encode.harness import numeric_recall_maryland_regulations as maryland_rules
+from axiom_encode.harness import numeric_recall_old_amounts as old_amounts
 from axiom_encode.harness import numeric_recall_page_references as page_references
 from axiom_encode.harness import numeric_recall_reference_numbers as reference_numbers
 from axiom_encode.harness import numeric_recall_structural_labels as labels
@@ -200,6 +204,10 @@ def test_every_rule_is_registered():
         *closed_forms.CLOSED_FORM_RULES,
         *reference_numbers.REFERENCE_NUMBER_RULES,
         *page_references.PAGE_REFERENCE_RULES,
+        *old_amounts.OLD_AMOUNT_RULES,
+        *maryland_rules.MARYLAND_RULES,
+        *hawaii_rules.HAWAII_RULES,
+        *california_letters.CALIFORNIA_LETTER_RULES,
     }
     assert set(closed_forms.CLOSED_FORM_RULES) == {
         "unit-reading/english-article-an",

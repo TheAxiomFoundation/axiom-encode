@@ -456,6 +456,27 @@ later version, a `match` arm or an `else` that skips the deductions. It doesn't
 ask whether another rule reads the net amount. A clause with any other wording
 keeps the usual formula checks.
 
+## The old amount of an increase
+
+`complete-source-unit:old-amount/stated` refuses a rule that states the old amount of a
+printed increase
+([`harness/old_amount_check.py`](../src/axiom_encode/harness/old_amount_check.py)). "The
+SUA amount increased from $A to $B" gives $B. It prints no period for $A, so a version
+that holds $A has a wrong start or pays an amount that has ended. This holds for a rule
+without `versions` too. A version for $A that another document dates is also refused:
+that period belongs in the module of its own notice.
+
+Numeric recall does not ask for $A in this sentence
+([`harness/numeric_recall_old_amounts.py`](../src/axiom_encode/harness/numeric_recall_old_amounts.py)).
+It asks for $B. When recall asks for the number of $A at another place of the unit, this
+check says nothing about it. A number beside `*` or `/` is a factor and is not read.
+
+The form is closed. The whole unit must consist of such sentences and of three known
+sentences about who gets a utility allowance. The name of the amount comes from a short
+list (utility, shelter and minimum benefit amounts), and $B is higher. Any other text in
+the unit, for example a date, a heading or a sentence about some households, keeps the
+demand for both amounts, and this check says nothing.
+
 ## A percentage as an amount of money
 
 `complete-source-unit:formula/rate-as-amount` refuses a formula that uses a printed

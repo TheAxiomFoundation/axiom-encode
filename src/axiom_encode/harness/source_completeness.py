@@ -135,6 +135,7 @@ from axiom_encode.harness.nz_formula_shapes import (
     formula_shape,
     formula_states_shape,
 )
+from axiom_encode.harness.old_amount_check import old_amount_issues
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -12535,6 +12536,15 @@ def _analyze_rulespec_payload(
             )
         )
 
+    issues.extend(
+        old_amount_issues(
+            content,
+            source_text,
+            applied_discharges,
+            (occurrence.value for occurrence in source_occurrences),
+            corpus_citation_path=corpus_citation_path,
+        )
+    )
     issues.extend(companion_issues)
     reviewed_readings.explain(issues, reading_failures)
 
