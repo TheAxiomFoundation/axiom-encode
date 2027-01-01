@@ -1,0 +1,1 @@
+A validation retry keeps usable companion tests when the RuleSpec cannot serve as a base, and keeps usable rules when the tests cannot. The next prompt asks for the whole of each file that cannot. New rules in place of unusable ones carry `module.proof_validation.required: true`, and new tests keep or explicitly remove each case name that can be read in the file they replace.

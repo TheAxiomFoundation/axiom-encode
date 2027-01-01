@@ -45467,7 +45467,7 @@ def _encode_validation_retry_context(
         def named_items(content: str, *, tests: bool) -> set[str]:
             try:
                 payload = yaml.safe_load(content)
-            except (yaml.YAMLError, RecursionError):
+            except (yaml.YAMLError, ValueError, RecursionError):
                 return set()
             if tests:
                 items = payload.get("cases") if isinstance(payload, dict) else payload

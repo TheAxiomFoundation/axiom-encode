@@ -685,6 +685,7 @@ def reconstruct_postimage(
             target,
             artifact_root=root,
             candidate=ValidationRetryCandidate(rulespec.decode(), tests.decode()),
+            require_whole_base=True,
         )
         after_rules, after_tests = target.read_bytes(), companion.read_bytes()
     after_rule = strict_yaml(after_rules, tests=False)
