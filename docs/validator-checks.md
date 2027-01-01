@@ -2041,6 +2041,43 @@ and limit of the list, the printed formula can stand in a rule without branches 
 quotes the formula and the list, and the rule with the condition reads that rule. It
 still needs a case of its own for each clause that it is evidence for.
 
+## Formulas on a line of their own
+
+Where the official page prints a formula as a picture, the stored text gives it as a line:
+"Formula (ER25SE06.014, verified official image): full month's benefits * (31 - date of
+application) / 30 = allotment" (7 CFR 273.10(a)(1)(iii)(A)). The formula check
+(`complete-source-unit:tests/formula-branch-unwitnessed`) reads such a line whole, from the
+colon to the equals sign, and the words between two signs are one name. So the file's formula
+needs each step of the line in its place, with the printed numbers. "Number of days in month",
+printed twice, is one name at both places. The checks on rounding (`tests/rounding-unwitnessed`)
+and on amounts below zero (`tests/negative-clamp-unwitnessed`) compare a formula with the clause
+in the same way. A sentence on rounding beside the line keeps its own demand
+(`tests/rounding-formula-absent`).
+
+The formula stands in one rule without `min`, `max` or `if` inside the steps; an outer `floor`
+or `ceil` is no step. If the page says more about one of the amounts, such as "the date of
+application for someone applying on the 31st of a month is the 30th", a rule of its own holds
+that amount, and the formula reads it.
+
+The page can print the general formula right above: "X = (a * b) / c". It asks for nothing
+of its own if all of this holds:
+
+- It stands directly above the line with words, in the same clause, and no other formula line
+  does.
+- Its operands are different single letters, joined only by multiplication and division, in
+  the same order as in the line with words. There, a bracket such as "(31 - date of
+  application)" is one operand.
+- Nothing in the whole text explains a letter: no line that begins with "where", no "a is
+  the full fee", no "a = …" and no letter in quotes.
+
+The clause is read like any other sentence if the line goes on behind the result, has one
+letter as a name, a step in words ("half of the fee"), a percent sign, a comma in a number
+or a sign other than `+ - * / ( )`, or only one operation. The same goes for a clause with
+two such lines in words, or with more arithmetic beside the line.
+
+The check doesn't compare the file's names with the printed ones. Whether `season_fee` is the
+"full month's benefits" is for the reviewer.
+
 ## Counts of rows
 
 A rule can count related rows, for example the days on which something holds:
