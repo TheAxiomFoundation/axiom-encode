@@ -24,6 +24,7 @@ from . import (
 )
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
+from .publisher_spans import marked_nz_row
 from .reviewed_alternative_lists import text_sha256
 
 logger = logging.getLogger(__name__)
@@ -702,12 +703,14 @@ def _outline_text(text, cite):
     return mask_bare_labels(text, corpus_citation_path=cite)
 
 
-def local(branch, text, spans, *, cite=""):
-    """Map spans only where the branch preserves the source or blanks its labels."""
+def local(branch, text, spans, *, cite="", publisher_spans=None):
+    """Only a marked NZ row can also match through blanked outline labels."""
     limit = branch.start + len(branch.text)
     if branch.start < 0 or limit > min(branch.end, len(text)):
         return
     if not text.startswith(branch.text, branch.start):
+        if not marked_nz_row(cite, publisher_spans, text=text):
+            return
         masked = _outline_text(text, cite)
         if not masked.startswith(branch.text, branch.start) and any(
             char != text[i] and not (char == " " and masked[i] == " ")
@@ -724,7 +727,15 @@ def annotate(branch, text, rows, extract):
 
     if not rows:
         return branch
-    spans = list(local(branch, text, numeric(rows), cite=rows[0]["citation_path"]))
+    spans = list(
+        local(
+            branch,
+            text,
+            numeric(rows),
+            cite=rows[0]["citation_path"],
+            publisher_spans=branch.publisher_spans,
+        )
+    )
     if not spans:
         return branch
     numbers = tuple(
@@ -737,7 +748,7 @@ def annotate(branch, text, rows, extract):
     )
 
 
-def residual(branch, text, rows):
+def residual(branch, text, rows, *, publisher_spans=None):
     value = branch.text
     if not rows:
         return value
@@ -750,6 +761,7 @@ def residual(branch, text, rows):
             if r["reading"] in ("arithmetic_step", "hypothetical", "joint_condition")
         ],
         cite=rows[0]["citation_path"],
+        publisher_spans=publisher_spans,
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -1136,6 +1148,8 @@ def evaluate(
     failures,
     bindings,
     extract,
+    *,
+    publisher_spans=None,
 ):
     from . import source_completeness as sc
 
@@ -1150,7 +1164,9 @@ def evaluate(
             continue
 
         def holds(b):
-            return bool(list(local(b, text, [span(row)], cite=cite)))
+            return any(
+                local(b, text, [span(row)], cite=cite, publisher_spans=publisher_spans)
+            )
 
         containing = [b for b in branches if holds(b)]
         if numeric([row]):
@@ -1345,7 +1361,7 @@ def inventory_positions(cite, text):
     return {i for a, b in numeric(lookup(cite, text)) for i in range(a, b)}
 
 
-def needs_pair(branch, text, rows):
+def needs_pair(branch, text, rows, *, publisher_spans=None):
     from . import source_completeness as sc
 
     if not rows:
@@ -1359,7 +1375,7 @@ def needs_pair(branch, text, rows):
         # and no other result that a pair could show, or with a pair for each output
         # that a reviewer named for it.
         return False
-    remaining = residual(branch, text, rows)
+    remaining = residual(branch, text, rows, publisher_spans=publisher_spans)
     return (
         remaining == branch.text
         or arithmetic_step.leaves_more(rows, text, branch.start, branch.text)

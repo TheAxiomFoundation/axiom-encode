@@ -267,7 +267,7 @@ from .proof_validator import (
     validate_rulespec_proofs,
 )
 from .publisher_history_notes import corpus_publisher_history_notes
-from .publisher_spans import corpus_publisher_spans
+from .publisher_spans import NZ_INCOME_TAX_ACT, corpus_publisher_spans, marked_nz_row
 from .requirement_marks import find_requirement_mark_issues
 from .returning_versions import find_returning_version_issues
 from .same_case_execution import (
@@ -26543,8 +26543,14 @@ def _classify_cited_source_scope(
         and str(rule.get("entity") or "").strip().lower() == "person"
         and (citation_path or "").startswith("nz/")
     ):
-        if citation_path.startswith("nz/statute/act/public/2007/0097/"):
-            text = _NZ_ITA_FAMILY_SCHEME.sub(" ", text)
+        if citation_path.startswith(NZ_INCOME_TAX_ACT) and _NZ_ITA_FAMILY_SCHEME.search(
+            text
+        ):
+            marks = corpus_publisher_spans(
+                citation_path, _AUTHORITATIVE_CORPUS_RELEASE.get()
+            )
+            if marked_nz_row(citation_path, marks):
+                text = _NZ_ITA_FAMILY_SCHEME.sub(" ", text)
         if _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope:
             return None
     return scope

@@ -16,6 +16,8 @@ from axiom_encode.corpus_resolver import (
 
 logger = logging.getLogger(__name__)
 
+NZ_INCOME_TAX_ACT = "nz/statute/act/public/2007/0097/"
+
 _DISCHARGING_KINDS = {"label", "citation", "extref", "intref", "leg-title"}
 _LINE_BREAK_THEN_AN = re.compile(r"[\r\n]\s*an", re.IGNORECASE)
 _REFERENCE_WITH_AN = re.compile(r"(?P<number>\d+)(?: +| *(?:\r\n?|\n) *)[aA]n\b")
@@ -119,6 +121,7 @@ class PublisherSpans:
         return (
             match is not None
             and match.end() == end
+            and marked_nz_row(self.citation_path, self, text=source_text)
             and any(
                 left <= start and right == match.end("number")
                 for left, right in self.references
@@ -169,6 +172,24 @@ class PublisherSpans:
             reason = "body mismatch"
         logger.warning("Refused publisher_spans for %s: %s", citation_path, reason)
         return False
+
+
+def marked_nz_row(
+    citation_path: str, marks: PublisherSpans | None, *, text: str | None = None
+) -> bool:
+    """The path starts with nz/ and the same row has at least one publisher mark.
+
+    The corpus reader binds the stored body before stripping it. Readers with
+    the whole stripped text can also check it here. A checked empty list is
+    useful to the existing outline and recall readers but supplies no mark.
+    """
+    return (
+        citation_path.startswith("nz/")
+        and marks is not None
+        and marks.citation_path == citation_path
+        and bool(marks.ranges or marks.headings)
+        and (text is None or marks.body.strip() == text)
+    )
 
 
 def marked_outline(marks: PublisherSpans) -> MarkedOutline:

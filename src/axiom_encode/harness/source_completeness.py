@@ -148,8 +148,10 @@ from axiom_encode.harness.publisher_history_notes import (
     as_at_start_issues,
 )
 from axiom_encode.harness.publisher_spans import (
+    NZ_INCOME_TAX_ACT,
     MarkedPart,
     PublisherSpans,
+    marked_nz_row,
     marked_outline,
 )
 from axiom_encode.harness.rate_as_amount import rate_as_amount_issues
@@ -3709,8 +3711,10 @@ def _nz_section_title_spans(
 ) -> tuple[tuple[int, int], ...]:
     """Titles immediately following marked section references in the Income Tax Act."""
 
-    if not marks or not marks.citation_path.startswith(
-        "nz/statute/act/public/2007/0097/"
+    if (
+        not marks
+        or not marked_nz_row(marks.citation_path, marks)
+        or not marks.citation_path.startswith(NZ_INCOME_TAX_ACT)
     ):
         return ()
     text = marks.body.strip()
@@ -4069,10 +4073,9 @@ def complete_source_numeric_recall_occurrences(
 
     ``publisher_spans``, when given for exactly this New Zealand unit and
     stored body, selects `_publisher_recall_view` instead: the raw body's
-    numbers less what the marks, reviewed number entries and text evidence
-    for references, titles, examples and prefaces excuse.
-    `analyze_complete_source_unit` demands the
-    same occurrences, except that it takes no ``exempt_source_spans``. Without
+    numbers less what the marks and text evidence for references, examples
+    and prefaces excuse. With at least one mark, reviewed number entries
+    and cited Income Tax Act titles can also excuse occurrences. Without
     marks this function demands the numbers of a worked example, and
     `analyze_complete_source_unit` does not.
     """
@@ -4097,6 +4100,8 @@ def complete_source_numeric_recall_occurrences(
                 for item in kept
                 if not all(i in exempt for i in range(item.start, item.end))
             )
+        if not marked_nz_row(corpus_citation_path, publisher_spans, text=source_text):
+            reviewed = ()
         return _counted_source_occurrences(
             source_text, kept, reviewed, [], discharge_records
         )
@@ -12124,6 +12129,7 @@ def _analyze_rulespec_payload(
         reading_failures,
         imported_export_bindings,
         extract_numeric_occurrences,
+        publisher_spans=publisher_spans,
     )
     # A condition that other modules decide says nothing about a formula.
     if any(
@@ -35419,7 +35425,9 @@ def _companion_test_issues(
             and branch not in child_exception_branches
             and branch not in retirement_exception_branches
             and branch not in reserved_signed_branches
-            and reviewed_readings.needs_pair(branch, source_text, readings)
+            and reviewed_readings.needs_pair(
+                branch, source_text, readings, publisher_spans=publisher_spans
+            )
         )
         list_feedback: dict[SourceStructureBranch, str] = {}
         unpaired_branches: set[SourceStructureBranch] = set()
@@ -41916,19 +41924,39 @@ def _formula_execution_matches_source_branch(
             operation_text,
         ):
             return False
+    nz = marked_nz_row(corpus_citation_path, branch.publisher_spans, text=source_text)
+    printed_text = _without_manual_typography_operators(
+        authoritative_numeric_recall_text(
+            _without_proven_running_header_line(operation_text)
+        )
+    )
     if not _formula_has_printed_arithmetic_shape(
         operative_leaf,
         binding_environment,
-        printed_text=_without_manual_typography_operators(
-            authoritative_numeric_recall_text(
-                _without_proven_running_header_line(operation_text)
-            )
-        ),
+        printed_text=printed_text,
         raw_text=operation_text,
         source_text=source_text or operation_text,
-        nz=corpus_citation_path.startswith("nz/"),
+        nz=nz,
     ):
         return False
+    # Grounding reads the word “zero” too. In “b is,— i if ..., zero;”
+    # it is a result for b. The calculation uses b itself.
+    # Only its exact position in this reading can leave the operand check.
+    if (
+        nz
+        and printed_text == branch.text
+        and "zero" in printed_text
+        and (division := _nz_printed_division(printed_text))
+        and division.conditional_zero is not None
+        and _whole_printed_formula(printed_text) is None
+    ):
+        numeric_branch = replace(
+            numeric_branch,
+            structural_numeric_spans=(
+                *numeric_branch.structural_numeric_spans,
+                division.conditional_zero,
+            ),
+        )
     artifact_operations = _formula_ast_operation_kinds(
         operative_leaf,
         environment=execution_environment,
@@ -42236,30 +42264,70 @@ def _formula_operation_kinds(text: str) -> set[str]:
     return operations
 
 
+_NZ_LETTER_DEFINITION = re.compile(
+    r"(?P<letter>[A-Za-z])\s+(?:is|means)(?P<list>,[ \t]*—\s+i)?\s+"
+    r"(?P<meaning>[^\s;][^;\r\n]*)(?:[;\r\n]\s*|\Z)"
+)
+
+
+@dataclass(frozen=True)
+class _NZPrintedDivision:
+    expression: str
+    conditional_zero: tuple[int, int] | None = None
+
+
+@functools.lru_cache(maxsize=4096)
+def _nz_printed_division(text: str) -> _NZPrintedDivision | None:
+    """Read a complete expression, optionally followed by its own definitions."""
+
+    if "÷" not in text:
+        return None
+    divided = _largest_source_arithmetic_expression(text.replace("÷", "/"))
+    if divided is None:
+        return None
+    _, start, end, expression = divided
+    lead, tail = text[:start], text[end:]
+    if "÷" not in text[start:end] or (
+        lead.strip() and not re.search(r"\bformula[ \t]*[:—][ \t]*\r?\n[ \t]*\Z", lead)
+    ):
+        return None
+    if re.fullmatch(r"\s*[.;]?\s*", tail):
+        return _NZPrintedDivision(expression)
+    where = re.match(r"\s+where[ \t]*[—:]?\s+(?=\S)", tail)
+    if not where:
+        return None
+    # The clause can end at the first semicolon of an “is,— / i” list.
+    # Every definition here must belong to the expression. The remaining
+    # letters may be defined in later clauses.
+    letters = set(re.findall(r"\b[A-Za-z]\b", expression))
+    position = end + where.end()
+    conditional_zero = None
+    while position < len(text):
+        definition = _NZ_LETTER_DEFINITION.match(text, position)
+        if not definition or definition["letter"] not in letters:
+            return None
+        letters.remove(definition["letter"])
+        position = definition.end()
+        if definition["list"] and position == len(text):
+            meaning = definition["meaning"]
+            if meaning.startswith("if ") and meaning.endswith(", zero"):
+                stop = definition.end("meaning")
+                conditional_zero = (stop - len("zero"), stop)
+    return _NZPrintedDivision(expression, conditional_zero)
+
+
 @functools.lru_cache(maxsize=4096)
 def _explicit_source_arithmetic_topology(text: str, *, nz: bool = False) -> Any | None:
     """Parse the largest complete symbolic expression, including grouping.
 
-    For New Zealand, read ÷ only if the expression fills the text or the
-    formula introduced on the preceding line. Otherwise a partial name can
-    turn a fragment such as “rate × weeks ÷ 52” into a separate demand.
+    On a marked NZ row the expression can end before its own definitions.
+    It must still fill the text or the formula introduced on the preceding
+    line, so a partial name cannot make a fragment a separate demand.
     """
 
+    if nz and (division := _nz_printed_division(text)):
+        return _formula_arithmetic_topology(division.expression, environment={})
     largest = _largest_source_arithmetic_expression(text)
-    if nz and "÷" in text:
-        divided = _largest_source_arithmetic_expression(text.replace("÷", "/"))
-        if divided is not None:
-            _, start, end, _ = divided
-            lead = text[:start]
-            if (
-                "÷" in text[start:end]
-                and (
-                    not lead.strip()
-                    or re.search(r"\bformula[ \t]*[:—][ \t]*\r?\n[ \t]*\Z", lead)
-                )
-                and re.fullmatch(r"\s*[.;]?\s*", text[end:])
-            ):
-                largest = divided
     if largest is None:
         return None
     return _formula_arithmetic_topology(largest[3], environment={})

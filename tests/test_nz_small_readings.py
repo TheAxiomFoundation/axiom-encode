@@ -20,15 +20,19 @@ from tests.test_reviewed_numbers import entry, install
 ITA = "nz/statute/act/public/2007/0097/section/"
 SSA = "nz/statute/act/public/2018/0032/section/"
 EXTRACT = vp.extract_typed_numeric_inventory_occurrences_from_text
+FIXTURES = Path(__file__).parent / "fixtures/nz_small_readings"
+OTHER = "uk/statute/example/1"
 
 
 def section(number):
-    path = (
-        Path(__file__).parent
-        / "fixtures/nz_small_readings"
-        / f"ssa-section-{number}.json"
-    )
+    path = FIXTURES / f"ssa-section-{number}.json"
     return json.loads(path.read_text(encoding="utf8"))
+
+
+def stored_text(name):
+    # nz-law-check-1223/law, without the heading, date line or history notes.
+    # These body exports omit metadata. Tests supply the relevant marks.
+    return (FIXTURES / f"{name}.txt").read_text(encoding="utf8").strip()
 
 
 def marked(text, path, reference, kind="citation"):
@@ -74,16 +78,35 @@ CLAUSE = (
 MA7 = ITA + "ma-7"
 
 
-@pytest.mark.parametrize("publisher", [True, False])
-def test_reviewed_label_leaves_both_inventories(monkeypatch, publisher):
-    marks = marked(CLAUSE, MA7, "clause 54 or 55") if publisher else None
+@pytest.mark.parametrize("path,publisher", [(MA7, True), (MA7, False), (OTHER, True)])
+def test_reviewed_label_leaves_both_inventories(monkeypatch, path, publisher):
+    # The old text-only reader already applies the entry, including abroad.
+    marks = marked(CLAUSE, path, "clause 54 or 55") if publisher else None
     install(monkeypatch)
-    before, _ = demands(CLAUSE, MA7, marks)
+    before, _ = demands(CLAUSE, path, marks)
     assert 4 in [n.value for n in before]
-    install(monkeypatch, entry(CLAUSE, "4", kind="label") | {"citation_path": MA7})
-    after, records = demands(CLAUSE, MA7, marks)
+    if path == OTHER:
+        assert before == demands(CLAUSE, path, None)[0]
+    install(monkeypatch, entry(CLAUSE, "4", kind="label") | {"citation_path": path})
+    after, records = demands(CLAUSE, path, marks)
     assert after == tuple(n for n in before if n.value != 4)
-    assert records == [rr.number_discharges(MA7, CLAUSE)[0].record(CLAUSE)]
+    assert records == [rr.number_discharges(path, CLAUSE)[0].record(CLAUSE)]
+
+
+def test_rd_20b_review_of_part_four_keeps_four_income_years(monkeypatch):
+    text, path = stored_text("ita-section-rd-20b"), ITA + "rd-20b"
+    marks = marked(text, path, "clause 67")
+    label = text.index("4, clause 67")
+    years = text.index("4 income years")
+    install(monkeypatch)
+    before, _ = demands(text, path, marks, value=4)
+    assert {label, years} <= {n.start for n in before}
+    reading = entry(text, "4", kind="label") | {"citation_path": path}
+    assert reading["numbers"][0]["at"] == label
+    install(monkeypatch, reading)
+    after, records = demands(text, path, marks, value=4)
+    assert after == tuple(n for n in before if n.start != label)
+    assert records == [rr.number_discharges(path, text)[0].record(text)]
 
 
 def test_reviewed_label_needs_the_same_body(monkeypatch):
@@ -133,6 +156,21 @@ def test_order_under_marked_section_has_no_year_duration():
     assert not demands(text, path, marks, value=380 * 12)[0]
 
 
+@pytest.mark.parametrize(
+    "path,publisher,expected",
+    [
+        (SSA + "16", True, []),
+        (SSA + "16", False, ["20 an"]),
+        (OTHER, True, ["20 an"]),
+    ],
+)
+def test_reference_with_an_needs_a_marked_nz_row(path, publisher, expected):
+    # A bare number keeps the older textual section reader out of this test.
+    text = "Under notice 20 an order applies."
+    marks = marked(text, path, "20") if publisher else None
+    assert [n.raw for n in demands(text, path, marks, value=240)[0]] == expected
+
+
 @pytest.mark.parametrize("gap", [" ", "  ", "\n", " \r\n  ", " \n "])
 @pytest.mark.parametrize("word", ["an", "An"])
 def test_only_marked_reference_is_excused(gap, word):
@@ -175,35 +213,45 @@ def test_pay_per_hour_keeps_the_number_read_with_an(other_mark):
     assert demands(text, path, marks, value=240)[0]
 
 
-def test_family_scheme_names_a_scheme_for_a_person():
+@pytest.mark.parametrize(
+    "path,publisher,expected",
+    [
+        (ITA + "mb-7", True, None),
+        (ITA + "mb-7", False, "unit"),
+        (OTHER, True, "unit"),
+        (SSA + "16", True, "unit"),
+    ],
+)
+def test_family_scheme_names_a_scheme_for_a_person(
+    monkeypatch, path, publisher, expected
+):
     rule = {"entity": "Person"}
-    path = ITA + "mb-7"
-    entitlement = "The family scheme entitlement determines eligibility for the credit."
-    for text in ("First formula: family scheme income", entitlement):
-        assert vp._classify_cited_source_scope(text, path, rule) is None
-        assert (
-            vp._classify_cited_source_scope(text, "be/statute/example/1", rule)
-            == "unit"
-        )
-    assert vp._classify_cited_source_scope(entitlement, SSA + "16", rule) == "unit"
-    assert (
-        vp._classify_cited_source_scope(
-            "A family with children is eligible.", path, rule
-        )
-        == "unit"
+    entitlement = "The entitlement under the family scheme determines eligibility."
+    family = "A family with children is eligible under the family scheme."
+    body = f"1\n{entitlement}\n2\n{family}"
+    marks = marked(body, path, "1", "label") if publisher else None
+    monkeypatch.setattr(
+        vp, "corpus_publisher_spans", lambda cite, _: marks if cite == path else None
+    )
+    assert vp._classify_cited_source_scope(entitlement, path, rule) == expected
+    assert vp._classify_cited_source_scope(family, path, rule) == "unit"
+    # The older reading of the longer name needs no marks.
+    income = "First formula: family scheme income"
+    assert vp._classify_cited_source_scope(income, path, rule) == (
+        None if path.startswith("nz/") else "unit"
     )
 
 
-AREA = (
-    "in any other case, the amount calculated in accordance with the following formula:\n"
-    "a × (1 − ((b + c + d) ÷ e))"
-)
+AREA_BODY = stored_text("ssa-schedule-3-clause-8")
+AREA = AREA_BODY[
+    AREA_BODY.index("b\nin any other case") : AREA_BODY.index("\nwhere—")
+]
 RIGHT = "a * (1 - ((b + c + d) / e))"
 WRONG = "a * (1 - (b + c + d)) / e"
 AREA_PATH = "nz/statute/act/public/2018/0032/schedule/3/part/2/clause/8"
 
 
-def test_division_shape_depends_on_the_citation():
+def test_division_shape_needs_a_marked_nz_row():
     shape = sc._explicit_source_arithmetic_topology
     add = sc._formula_arithmetic_topology("b + c + d", environment={})
     assert shape(AREA) == add
@@ -212,20 +260,14 @@ def test_division_shape_depends_on_the_citation():
     )
     assert shape(AREA, nz=False) == add
 
-    def matches(path):
-        return sc._formula_execution_matches_source_branch(
-            sc._FormulaExecution((), RIGHT, None, False, {}),
-            sc.SourceStructureBranch((), "formula-clause", "area", AREA, 0, len(AREA)),
-            interval=None,
-            formula_environment={},
-            source_text=AREA,
-            corpus_citation_path=path,
-            extract_numeric_occurrences=EXTRACT,
-            numeric_value_is_grounded=vp.numeric_value_is_grounded,
-        )
-
-    assert matches(AREA_PATH)
-    assert not matches("be/statute/example/1")
+    marks = marked(AREA, AREA_PATH, "b", "label")
+    assert labels.matches(AREA, RIGHT, path=AREA_PATH, marks=marks)
+    assert not labels.matches(AREA, RIGHT, path=AREA_PATH)
+    assert not labels.matches(
+        AREA, RIGHT, path=OTHER, marks=replace(marks, citation_path=OTHER)
+    )
+    stale = replace(marks, body=AREA + " More.")
+    assert not labels.matches(AREA, RIGHT, path=AREA_PATH, marks=stale)
 
 
 @pytest.mark.parametrize(
@@ -233,8 +275,72 @@ def test_division_shape_depends_on_the_citation():
 )
 def test_area_formula_requires_the_printed_grouping(formula, value, refused):
     inputs = dict(a=100, b=1, c=2, d=3, e=10)
-    findings = analyse(AREA, formula, [(inputs, value)], None, {})
+    findings = analyse(AREA, formula, [(inputs, value)], operands.marks_of(AREA), {})
     assert ("formula" in findings) is refused
+
+
+@pytest.mark.parametrize(
+    "extract", [EXTRACT, vp.extract_typed_numeric_occurrences_from_text]
+)
+@pytest.mark.parametrize("formula,expected", [(RIGHT, True), (WRONG, False)])
+def test_schedule_3_clause_8_grouping_before_where(extract, formula, expected):
+    start, end, clause = next(
+        cut
+        for cut in sc._source_clause_spans(
+            AREA_BODY, branches=(), corpus_citation_path=AREA_PATH
+        )
+        if "÷" in cut[2]
+    )
+    assert "\nwhere—\na\nis the person’s accommodation costs" in clause
+    assert clause.endswith("during the period, zero;")
+    branch = sc.SourceStructureBranch(
+        (),
+        "formula-clause",
+        "area",
+        clause,
+        start,
+        end,
+        publisher_spans=marked(AREA_BODY, AREA_PATH, "1", "label"),
+    )
+    matches = sc._formula_execution_matches_source_branch(
+        sc._FormulaExecution((), formula, None, False, {}),
+        branch,
+        interval=None,
+        formula_environment={},
+        source_text=AREA_BODY,
+        corpus_citation_path=AREA_PATH,
+        extract_numeric_occurrences=extract,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    assert matches is expected
+
+
+def test_letter_definition_keeps_its_limit_and_other_amounts():
+    definition = "\nwhere—\nb\nis,—\ni\nif the area exceeds 20, zero;"
+    text = AREA + definition
+    marks = marked(text, AREA_PATH, "b", "label")
+    assert not labels.matches(text, RIGHT, path=AREA_PATH, marks=marks)
+    start = text.index("zero")
+    assert sc._nz_printed_division(text).conditional_zero == (start, start + 4)
+    changed = text.replace(", zero;", ", 50;")
+    assert sc._nz_printed_division(changed).conditional_zero is None
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "where—",
+        "where a person lives.",
+        "where—\nz\nis the cost.",
+        "where—\na\nis the cost\nz\nis the area.",
+        "where a is the cost; z is the area.",
+        "where a is the cost\nThe limit is $50.",
+    ],
+)
+def test_where_needs_definitions_of_the_formulas_own_letters(tail):
+    text = AREA + "\n" + tail
+    shape = sc._explicit_source_arithmetic_topology
+    assert shape(text, nz=True) == shape(text)
 
 
 PRORATION = (
@@ -333,16 +439,19 @@ UNIT_FACTOR = "The levy is A × 1 ÷ days."
 )
 def test_nz_division_compares_the_complete_formula(monkeypatch, text, rule):
     path = AREA_PATH if text == AREA else operands.NZ
-    marks = None
     constants = printed.CONSTANTS if text.endswith(printed.VALUES) else {}
     if rule.endswith("/ year"):
         constants = {"year": 52}
-    if text in (operands.LEVY, operands.UNSHAPED_LEVY):
+    if text == AREA:
+        marks = marked(text, path, "b", "label")
+    elif text in (operands.LEVY, operands.UNSHAPED_LEVY):
         marks = operands.marks_of(text, operands.CITED)
     elif text == PRORATION:
         marks = operands.marks_of(text, "subsection (3)", "section MK 2")
     elif text.startswith("1\n"):
         marks = operands.marks_of(text)
+    else:
+        marks = marked(text, path, text.split()[0], "heading")
 
     def matches():
         return labels.matches(text, rule, path=path, marks=marks, inputs=constants)
@@ -465,6 +574,17 @@ def test_period_directly_after_the_title_is_an_operand():
     assert all(start == text.rindex("1 year") for start in boundaries)
 
 
+def test_gb_52_keeps_the_two_year_limit_after_the_title():
+    text, path = stored_text("ita-section-gb-52"), ITA + "gb-52"
+    marks = marked(text, path, "section CB 6A(1)")
+    title = text.index("2 years")
+    limit = text.index("2 years", title + 1)
+    kept, _ = demands(text, path, marks, value=2)
+    starts = {n.start for n in kept}
+    assert title not in starts
+    assert limit in starts
+
+
 @pytest.mark.parametrize(
     "path,reference,kind",
     [
@@ -472,6 +592,7 @@ def test_period_directly_after_the_title_is_an_operand():
         (ITA + "md-14", REFERENCE, "label"),
         (ITA + "md-14", "Schedule 2", "citation"),
         (SSA + "16", REFERENCE, "citation"),
+        (OTHER, REFERENCE, "citation"),
     ],
 )
 def test_parentheses_need_a_marked_income_tax_section(path, reference, kind):
@@ -513,6 +634,9 @@ def test_joint_condition_needs_a_pair_for_its_clause(
 ):
     row = section(number)
     text, path = row["body"], row["citation_path"]
+    marks = parse_publisher_spans(
+        row["metadata"]["publisher_spans"], body=text, citation_path=path
+    )
     branches = sc.recognize_source_structure(text, corpus_citation_path=path)
     branch = next(b for b in branches if b.path == (label,))
     assert branch.text[0] == " " and text[branch.start] == label
@@ -538,6 +662,7 @@ def test_joint_condition_needs_a_pair_for_its_clause(
             json.dumps(module),
             text,
             corpus_citation_path=path,
+            publisher_spans=marks,
             test_cases=cases,
             extract_numeric_occurrences=EXTRACT,
             extract_named_scalars=vp.extract_named_scalar_occurrences,
@@ -550,10 +675,77 @@ def test_joint_condition_needs_a_pair_for_its_clause(
 
     assert needs_pair([pair[0], pair[1] | {"output": {"award": 0}}])
     assert not needs_pair(pair)
-    assert phrase not in rr.residual(branch, text, [reading])
+    assert phrase not in rr.residual(branch, text, [reading], publisher_spans=marks)
     changed = replace(branch, text=branch.text.replace("e", "x", 1))
     assert changed.text != branch.text
-    assert rr.residual(changed, text, [reading]) == changed.text
+    assert rr.residual(changed, text, [reading], publisher_spans=marks) == changed.text
+
+
+@pytest.mark.parametrize("publisher", [False, True])
+def test_blanked_label_requires_both_nz_and_marks(publisher):
+    row = section(53)
+    text = row["body"]
+    path = OTHER if publisher else row["citation_path"]
+    marks = (
+        parse_publisher_spans(
+            row["metadata"]["publisher_spans"], body=text, citation_path=path
+        )
+        if publisher
+        else None
+    )
+    branch = next(
+        b
+        for b in sc.recognize_source_structure(text, corpus_citation_path=path)
+        if b.path == ("c",)
+    )
+    assert branch.text.startswith(" ") and PARTNER in branch.text
+    start = text.index(PARTNER)
+    spans = [(start, start + len(PARTNER))]
+    assert not list(rr.local(branch, text, spans, cite=path, publisher_spans=marks))
+
+
+@pytest.mark.parametrize("target", [("a", "i"), ("b",)])
+def test_ssa_16_only_the_reviewed_residence_clause_changes(target):
+    row = section(16)
+    body, path = row["body"], row["citation_path"]
+    # Use (2)'s own list, with the publisher's positions relative to its start.
+    start = body.index("A person ( P ) meets")
+    end = body.index("\n3\n", start)
+    text = body[start:end]
+    marks = parse_publisher_spans(
+        [
+            [a - start, b - start, kind]
+            for a, b, kind in row["metadata"]["publisher_spans"]
+            if start <= a < b <= end
+        ],
+        body=text,
+        citation_path=path,
+    )
+    phrase = "resided continuously in New Zealand for a period of at least 2 years"
+    assert text.count(phrase) == 2
+    offset = text.index(phrase) if target == ("a", "i") else text.rindex(phrase)
+    reading = dict(
+        reading="joint_condition",
+        citation_path=path,
+        physical_start=offset,
+        text=phrase,
+    )
+    branches = {
+        b.path: b
+        for b in sc.recognize_source_structure(text, corpus_citation_path=path)
+    }
+    for key in (("a", "i"), ("b",)):
+        branch = branches[key]
+        assert branch.text.startswith(" ") and phrase in branch.text
+        expected = branch.text
+        if key == target:
+            expected = expected.replace(phrase, " " * len(phrase))
+        assert rr.residual(branch, text, [reading], publisher_spans=marks) == expected
+
+
+def test_empty_publisher_list_supplies_no_mark():
+    marks = parse_publisher_spans([], body=AREA, citation_path=AREA_PATH)
+    assert not labels.matches(AREA, RIGHT, path=AREA_PATH, marks=marks)
 
 
 def test_local_spans_require_exact_text_without_bare_labels():

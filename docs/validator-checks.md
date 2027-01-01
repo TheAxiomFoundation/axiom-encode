@@ -2114,8 +2114,11 @@ A formula that takes the number of days as an input is unchanged.
 The source scope check reads whom a rule is for from its proof excerpts. When a
 rule about a person cites a `nz/` path, the check rereads a unit excerpt without
 "family" in "family scheme income", "family scheme activity" and "family tax credit".
-For the Income Tax Act 2007 it also treats "family scheme" itself as a name, as
-in "family scheme entitlement". An independent reference to a unit still counts.
+These longer names need no marks. The check also treats “family scheme” itself
+as a name in “entitlement under the family scheme” when the cited path starts
+with `nz/statute/act/public/2007/0097/` (Income Tax Act 2007) and the same
+row has at least one publisher mark in the bound corpus release.
+An independent reference to a unit still counts.
 For example, "the household is eligible for the family tax credit" is about a
 household. Otherwise the excerpt counts as unclear, never as one about a person. That
 includes "the family scheme income of the household", since "the scheme income of the
@@ -2315,9 +2318,23 @@ its references to other provisions. Number recall leaves marked numbers out.
 Both recall and the check of a calculation also set aside the unqualified 1 in
 "1 of the following" when the sentence runs without a full stop or semicolon
 to a line ending in a colon or dash and a marked label comes next.
-The checks below read the same marks. A row without marks, and every other
-jurisdiction, is read as before. Each result that a test case asserts counts
-for one clause only.
+Each result that a test case asserts counts for one clause only.
+
+The six readings below share one condition (`marked_nz_row`). The path starts
+with `nz/` and the same row has at least one publisher mark. An empty list
+supplies no mark. Rows without marks and all other jurisdictions are read as
+before. The two Income Tax Act readings also require the path to start with
+`nz/statute/act/public/2007/0097/`.
+
+**Reviewed numbers.** A reviewed `no_amount` entry also counts where the
+encoder counts numbers itself, once the marks have been read. Its span has to
+cover the complete number, as in the complete-source check. If the value is
+printed twice, the other place stays demanded.
+
+**Blanked labels.** A reviewed entry can still apply in a branch where the
+outline reader blanked a proven label. Every other character must match the
+stored text at its original position. The entry still needs evidence from
+the covering rule and its cases. See [Reviewed readings](reviewed-readings.md).
 
 **Numbers read with “an”.** Numeric recall can read “380 an” in “under section
 380 an order” as a duration. It sets that reading aside when a single reference
@@ -2336,12 +2353,26 @@ parentheses starting with “if”, “unless”, “other than”, “except”
 parenthesis in its own place.
 
 **Printed division.** A whole printed formula uses the comparison of names,
-values and operations. When that reader cannot parse the formula, the New
-Zealand arithmetic check can read “÷” as division if the largest expression
-fills the text or follows a line ending in “formula:” or “formula—” and runs
-to the end. A final stop or semicolon is allowed. This lets the check compare
-the grouping of `a × (1 − ((b + c + d) ÷ e))`. It does not ask for the shape
-of `weeks × rate ÷ weeks` inside `weeks × rate ÷ weeks in the year`.
+values and operations. When that reader cannot parse the formula, the
+arithmetic check can read “÷” as division if the largest expression fills
+the text or follows a line ending in “formula:” or “formula—”. It can end
+with a stop or semicolon, or before “where” introducing definitions of its
+own letters. In Schedule 3, Part 2, clause 8(2)(b) of the Social Security Act
+2018 the first semicolon falls inside the definition of `b`. Each definition
+present must start with a different letter from the formula and “is” or
+“means”. In a definition ending “is,— i if …, zero” the zero is a possible
+value of that letter. The formula need not repeat it as a literal. Other
+numbers and the condition keep their checks. This fallback compares
+the grouping of `a × (1 − ((b + c + d) ÷ e))` without binding the names.
+It does not ask for the shape of `weeks × rate ÷ weeks` inside
+`weeks × rate ÷ weeks in the year`.
+
+**Family scheme.** For a rule about a person, the Income Tax Act name
+“family scheme” alone gives no evidence that the rule applies to a family.
+An independent reference to a unit still counts. See [Names that hold
+“family”](#names-that-hold-family).
+
+### Other formula and condition checks
 
 **Numbers in conditions.** The check follows an asserted yes-or-no rule that
 decides a formula branch and quotes the clause, even if it quotes only words.
