@@ -105,6 +105,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.returning_versions",
     "axiom_encode.harness.answered_elsewhere",
     "axiom_encode.harness.start_date_evidence",
+    "axiom_encode.harness.last_day_of_text",
     "axiom_encode.harness.publisher_history_notes",
     "axiom_encode.harness.proof_validator",
     "axiom_encode.harness.importer_interface",

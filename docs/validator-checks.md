@@ -1733,6 +1733,49 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## Last day of the text
+
+`complete-source-unit:effective-date/no-last-day` and
+`complete-source-unit:effective-date/other-last-day`
+([`harness/last_day_of_text.py`](../src/axiom_encode/harness/last_day_of_text.py))
+read the `effective_start` and the `effective_end` of the unit's own corpus row.
+They run on a new candidate only, as the start basis does. When the row states
+both days:
+
+- each version of each rule has an `effective_to`;
+- no version ends after `effective_end`;
+- the newest version of a rule ends on `effective_end`. A version that ran and
+  ended before `effective_start` is an amount that the page prints again, and it
+  stays.
+
+The text isn't read, so an age or a ratio on a page for one year gets the last day
+too. After it the rule has no answer until the next edition is encoded. An amount
+that the page itself ends on an earlier day is refused, so such a page can't pass yet.
+
+A plan for one year whose row states both days is read as any other text for one
+year. A row with only one of the two days asks for nothing.
+
+`apply-reviewed-repair` is not a new encode. A version of the signed module that the
+repair leaves with the same start and the same end isn't read. A version that the
+repair adds or changes is.
+
+No proof atom is asked for a last day that only the row states, and the check of
+[poverty tables](#printed-last-days-in-poverty-tables) takes it as an end.
+
+A rule may have no `effective_to` if a dated series
+(`.axiom/dated-rule-series.json`) carries it on because the next year's document
+doesn't define it. All of these must hold:
+
+- the file is in the module's own repository, and it is valid as a whole;
+- a period of a series lists this module, at the place where it is validated;
+- that period ends on `effective_end` of the corpus row;
+- the period names the rule under `carried_forward`, with its reason;
+- the module has one rule of that name, only its newest version is open, and that
+  version starts on or before `effective_end`.
+
+The module's other rules still end on the last day. The check doesn't read the
+reason, and it doesn't ask whether the old amount is still right.
+
 ## Start on an as-at date
 
 `complete-source-unit:effective-date/start-is-as-at-date`
@@ -2818,8 +2861,13 @@ that a row prints. For a row marked `1/1/25 - 12/31/25`:
 - a test case on the last day counts. A case after it doesn't, if the rules
   state an end.
 
-Refused: any other end, an end on the largest size or the rate, and an end for a
-row that prints none. If the rules state an end, the check also refuses a table
+If the corpus row states the first and the last day of the whole text (see
+[Last day of the text](#last-day-of-the-text)), a table row that prints no end runs
+to the day before the next row, and the newest one to that last day. The largest
+size and the rate may end on that last day too, if no row prints a later one.
+
+Refused: any other end, any other end on the largest size or the rate, and, without
+those two days, an end for a row that prints none. If the rules state an end, the check also refuses a table
 with overlapping or repeated rows, or with a printed end that isn't one
 readable date, such as `12/31/26*` or `9/31/26`.
 

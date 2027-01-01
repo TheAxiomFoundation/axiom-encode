@@ -230,6 +230,18 @@
     },
     {
       "category": "complete-source-unit:effective-date",
+      "cause": "encoder_output",
+      "fix": "Set `effective_to` of the version to the `effective_end` of the unit's row. Do this for each rule of the module, also for one that looks lasting, such as an age or a ratio: the day holds for the whole text.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/no-last-day",
+      "requires": "In a new candidate whose corpus row states `effective_start` and `effective_end`, each version of each rule has an `effective_to`. The newest version of a rule may be open if the checkout's file of dated series lists the rule as carried forward from this module on that last day. A version that a reviewed repair doesn't change is left alone.",
+      "severity": "important",
+      "site": "axiom_encode/harness/last_day_of_text.py:last_day_issues",
+      "title": "A version has no last day, and the corpus states one for its text",
+      "why": "The engine runs a version until its `effective_to`. A version that goes on after the last day of its text answers with an old amount, and nothing says so."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
       "cause": "source_corpus",
       "fix": "Repair the row in the corpus and pin a release that holds it. No change to the encoding resolves this finding.",
       "gate": "ci",
@@ -239,6 +251,18 @@
       "site": "axiom_encode/harness/publisher_history_notes.py:as_at_start_issues",
       "title": "The publisher's amendment notes in the corpus can't be read",
       "why": "Without the notes neither the drafter nor the check can tell a start date from the as-at date of the document."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
+      "cause": "encoder_output",
+      "fix": "Set `effective_to` of the version to the `effective_end` of the unit's row. Do this for each rule of the module, also for one that looks lasting, such as an age or a ratio: the day holds for the whole text.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/other-last-day",
+      "requires": "In a new candidate whose corpus row states `effective_start` and `effective_end`, no version ends after `effective_end`, and the newest version of a rule ends on that day. A rule whose versions all ended before `effective_start` is left alone, and so is a version that a reviewed repair doesn't change.",
+      "severity": "important",
+      "site": "axiom_encode/harness/last_day_of_text.py:last_day_issues",
+      "title": "A rule ends on another day than its text",
+      "why": "The engine runs a version until its `effective_to`. A version that goes on after the last day of its text answers with an old amount, and nothing says so."
     },
     {
       "category": "complete-source-unit:effective-date",

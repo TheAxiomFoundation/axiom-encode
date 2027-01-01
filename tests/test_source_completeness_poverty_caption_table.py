@@ -284,7 +284,7 @@ def _cases(amounts=AMOUNTS) -> list[dict]:
     ]
 
 
-def _checks(content: str, cases: list[dict], source: str) -> set[str]:
+def _checks(content: str, cases: list[dict], source: str, **more) -> set[str]:
     profile = _numeric_profile_for_citation_path(CITATION)
     bindings = sc.collect_artifact_numeric_bindings(
         content,
@@ -306,6 +306,7 @@ def _checks(content: str, cases: list[dict], source: str) -> set[str]:
         numeric_value_is_grounded=numeric_value_is_grounded,
         artifact_numeric_values=tuple(value for _name, value in bindings),
         artifact_numeric_bindings=bindings,
+        **more,
     )
     return {issue.check for issue in analysis.issues}
 
