@@ -68,9 +68,8 @@ from axiom_encode.checks import (
 )
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
-from axiom_encode.harness import answered_elsewhere, reviewed_readings
+from axiom_encode.harness import answered_elsewhere, clause_readings, reviewed_readings
 from axiom_encode.harness import bracket_schedule_rows as brackets
-from axiom_encode.harness import clause_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
