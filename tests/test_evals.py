@@ -9562,9 +9562,9 @@ def test_codex_prompt_timeouts_use_long_limits_for_large_source(tmp_path):
 
 @pytest.mark.parametrize(
     ("source_chars", "expected"),
-    [(3_999, (600, 300)), (4_000, (1800, 900)), (13_770, (1800, 900))],
+    [(2_499, (600, 300)), (2_500, (1800, 900)), (13_770, (1800, 900))],
 )
-def test_codex_prompt_timeouts_switch_to_long_limits_at_4000_chars(
+def test_codex_prompt_timeouts_switch_to_long_limits_at_2500_chars(
     tmp_path, source_chars, expected
 ):
     # 7 CFR 273.1 (13,770 characters) was stopped twice by the 300 s idle
@@ -9577,6 +9577,30 @@ def test_codex_prompt_timeouts_switch_to_long_limits_at_4000_chars(
         axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
         mode="cold",
         extra_context_paths=[],
+    )
+
+    assert _codex_prompt_timeouts(workspace) == expected
+
+
+@pytest.mark.parametrize(
+    ("findings_chars", "expected"), [(499, (600, 300)), (500, (1800, 900))]
+)
+def test_codex_prompt_timeouts_count_the_review_findings(
+    tmp_path, findings_chars, expected
+):
+    # A source of 3,543 characters with a findings file lost both calls to the
+    # 300 s idle limit.
+    findings = tmp_path / "findings.md"
+    findings.write_text("y" * findings_chars)
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=parse_runner_spec("codex:gpt-5.4"),
+        output_root=tmp_path / "out",
+        source_text="x" * 2_000,
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+        review_findings_paths=[findings],
     )
 
     assert _codex_prompt_timeouts(workspace) == expected
@@ -21963,7 +21987,7 @@ cases:
                     "wall_seconds": 2345,
                     "idle_seconds": 678,
                 },
-                "long_source_char_threshold": 4_000,
+                "long_source_char_threshold": 2_500,
             },
             "openai": {
                 "request_connect_seconds": 30,
