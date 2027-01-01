@@ -113,6 +113,21 @@ def test_a_listed_paragraph_is_left_out_of_both_checks(checkout: Checkout) -> No
     assert _kinds(checkout.says()) == ALL
 
 
+def test_without_the_listed_files_the_index_reports_every_copy(
+    checkout: Checkout,
+) -> None:
+    checkout.list(NEW)
+    checkout.new()
+    assert checkout.says() == []
+    file = checkout.root / OLD
+    issues = validator_pipeline._find_duplicate_upstream_executable_issues(
+        rules=yaml.safe_load(file.read_text(encoding="utf-8"))["rules"],
+        rules_file=file,
+        rulespec_dependency_roots=None,
+    )
+    assert _kinds(issues) == ALL[2:]
+
+
 def test_a_paragraph_that_is_not_listed_is_reported(checkout: Checkout) -> None:
     checkout.list(NEW)
     checkout.new()

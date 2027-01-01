@@ -23734,10 +23734,14 @@ def find_upstream_placement_issues(
     issues.extend(_find_restatement_executable_copy_issues(rules, source_metadata))
     issues.extend(
         _find_duplicate_upstream_executable_issues(
-            content=content,
             rules=rules,
             rules_file=rules_file,
             rulespec_dependency_roots=rulespec_dependency_roots,
+            replacing=(
+                _paragraphs_that_replace(content, rules_file)
+                if rules_file is not None
+                else frozenset()
+            ),
         )
     )
     return issues
@@ -23974,12 +23978,15 @@ class _IndexedExecutableRule:
 
 def _find_duplicate_upstream_executable_issues(
     *,
-    content: str,
     rules: list[Any],
     rules_file: Path | None,
     rulespec_dependency_roots: Iterable[Path] | None,
+    replacing: frozenset[Path] = frozenset(),
 ) -> list[str]:
-    """Reject copied executable rules when an upstream RuleSpec target exists."""
+    """Reject copied executable rules when an upstream RuleSpec target exists.
+
+    A copy in one of the files ``replacing`` this one doesn't count.
+    """
     if rules_file is None:
         return []
 
@@ -24000,7 +24007,6 @@ def _find_duplicate_upstream_executable_issues(
     )
     if not index:
         return []
-    replacing = _paragraphs_that_replace(content, current_file)
 
     issues: list[str] = []
     for rule in rules:
