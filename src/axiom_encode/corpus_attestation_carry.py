@@ -99,16 +99,16 @@ release objects' signatures, and from them:
    cite ("section 62 of title 26", "7 CFR 273.2(i)", "sections 1071 through
    1078"). Each such section in a file that only one of the two releases has is
    read in both, and its words must be the same; white space and headings do not
-   count. A section whose rows rest on publisher's files with the same signed
-   bytes in both releases is the same law. The paragraph, with the words that lead to it, is compared when the
-   text names one and both releases give it, the whole section otherwise; a
-   number without a title counts in every title, and a section of a public law in
-   none. Of a section that A has in part,
-   every row that A has must have its words in B; of one that A has but does not
-   give as one text, B must have no new words either. A name in the text of an
-   amending act counts when the unit's own section does not print the same
-   section and title too: the act prints all that it adds to the section, and the
-   unit reads its own part.
+   count. A section is the same law when its rows rest on publisher's files with
+   the same signed bytes in both releases, and a row that B adds on the file of
+   the nearest row above it. The paragraph, with the words that lead to it, is
+   compared when the text names one and both releases give it, the whole section
+   otherwise; a number without a title counts in every title, and a section of a
+   public law in none. Of a section that A has in part, every row that A has must
+   have its words in B; of one that A has but does not give as one text, B must
+   have no new words either. A name in the text of an amending act counts when the
+   unit's own section does not print the same section and title too: the act
+   prints all that it adds to the section, and the unit reads its own part.
 
 Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
 (the guard accepts nothing else). Without both corpora the classifier checks
@@ -698,7 +698,7 @@ _JOINT = (
 )
 # "7 CFR 273.2 and 42 U.S.C. 1396a" has no section 42, "§ 1(a), 108 Stat. 1450" no
 # section 108.
-_NO_TITLE = r"(?!\d+\s*(?:U\.?\s*S\.?\s*C|C\.?\s*F\.?\s*R|Stat\.))"
+_NO_TITLE = r"(?!\d+\s*(?:U\.?\s*S\.?\s*C(?:ode)?(?![A-Za-z])|C\.?\s*F\.?\s*R(?![A-Za-z])|Stat\.))"
 _SECTIONS = re.compile(
     r"(?:§+|\bsec(?:tion|t)?s?(?![A-Za-z])\.?"
     r"|(?<![A-Za-z])(?:U\.?\s*S\.?\s*(?:Code\b|C\.?(?:\s*A\.?)?)"
@@ -709,12 +709,16 @@ _SECTIONS = re.compile(
 # The title before a number ("42 U.S.C. 5304", "7 CFR § 273.2"), the paragraph
 # behind it ("273.2(i)(4)(iii)") and the title behind both ("of title 42"). With a
 # second paragraph ("273.2(i) and (j)") the whole section counts.
-# A section of a public law ("Pub. L. 103-286, § 1(a)") is none of the Code.
+# A section of a public law ("Pub. L. 103-286, § 1(a)") is none of the Code. "As
+# amended by Public Law 117-2, section 62 of the Internal Revenue Code" is, and a
+# public law has no section "273.2" or "1396a".
 _LAW = r"Pub(?:lic|\.)\s*L(?:aw|\.)\s*(?:No\.\s*)?\d+-\d+"
 _TITLE_BEFORE = (
     r"(?:\b(\d+)\s*(?:U\.?\s*S\.?\s*C|C\.?\s*F\.?\s*R)\b\.?\s*(?:§+\s*)?"
     rf"|\b({_LAW}),?\s*(?:(?:div(?:ision|\.)|title)\s+\w+,?\s*)*"
-    r"(?:§+|sec(?:tion|\.))\s*)?"
+    r"(?:§+|sec(?:tion|\.))\s*(?=\d+(?![\w-]|\.\d)"
+    r"(?!(?:\s?\(\w{1,5}\))*\s+of\s+(?:this\s+title|(?:the|such|that|this)\b[^.;]{0,60}?"
+    r"\bCode)\b)))?"
 )
 _PARAGRAPH = (
     r"(?:\s?((?:\(\w{1,5}\))+)"
@@ -752,15 +756,8 @@ def _section_and_number(path: str) -> tuple[str, str] | None:
 
 
 def _shown(text: str) -> str:
-    """A text without signs that do not show, and with plain letters and dashes.
+    """A text without signs that do not show, and with plain letters and dashes."""
 
-    A letter of a number that is printed in italics can stand apart: "1396 o".
-    """
-
-    return _LETTER_APART.sub(r"\1\2", _plain_signs(text))
-
-
-def _plain_signs(text: str) -> str:
     if text.isascii():
         return text
     # A raised number ("1087²") and a space without width are no part of a word.
@@ -793,10 +790,23 @@ def _sections_named(
     "law" for a section of a public law.
 
     A number with a letter ("1098e") or with a dot ("273.2") counts wherever it
-    stands, a plain one only after a word or a sign for a section.
+    stands, a plain one only after a word or a sign for a section. A letter that is
+    printed in italics can stand apart: "1396 o" counts as "1396o" and as "1396".
     """
 
-    shown = text = _shown(text)
+    shown = _shown(text)
+    named, ranges = _sections_printed(shown)
+    joined = _LETTER_APART.sub(r"\1\2", shown)
+    if joined != shown:
+        more, between = _sections_printed(joined)
+        named, ranges = named | more, ranges | between
+    return named, ranges
+
+
+def _sections_printed(
+    shown: str,
+) -> tuple[frozenset[tuple[str, str, str]], frozenset[tuple[tuple[int, ...], ...]]]:
+    text = shown
     numbers = set(_OWN_FORM.findall(text))
     # "1071(a), (b), or (c), 1070" and "1071 (relating to loans) and 1070" are read
     # without what is in the brackets, and each bracket for itself without those in
@@ -859,7 +869,9 @@ class _ReplacedSections:
         view_b: CorpusView,
     ) -> None:
         self._kept_files = tuple(kept)
-        self._kept: dict[str, dict[str, str]] | None = None
+        self._kept: dict[str, tuple[dict[str, str], dict[str, str | None]]] | None = (
+            None
+        )
         self._views = (view_a, view_b)
         self._rows: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
         # The signed publisher's file that each of these rows rests on.
@@ -879,11 +891,7 @@ class _ReplacedSections:
                     rows = self._rows.setdefault(section, ({}, {}))
                     rows[side][row["citation_path"]] = _words(row.get("body") or "")
                     sources = self._sources.setdefault(section, ({}, {}))
-                    sources[side][row["citation_path"]] = (
-                        view.source_sha256(row.get("source_path"))
-                        if view.source_sha256
-                        else None
-                    )
+                    sources[side][row["citation_path"]] = self._source(view, row)
 
     def named(
         self,
@@ -928,11 +936,18 @@ class _ReplacedSections:
         both releases: the law is the same, only the copy of it can differ."""
 
         before, after = self._sources[section]
-        return (
-            None not in before.values()
-            and set(before.values()) == set(after.values())
-            and all(after.get(row, sha256) == sha256 for row, sha256 in before.items())
-        )
+        if None in before.values() or set(before.values()) != set(after.values()):
+            return False
+        known = {**self._kept_rows(section)[1], **before}
+
+        def old(row: str) -> str | None:
+            # A section can rest on several files: a row that is new in B must come
+            # from the file of the nearest row above it.
+            while row not in known and "/" in row:
+                row = row.rpartition("/")[0]
+            return known.get(row)
+
+        return all(old(row) == sha256 for row, sha256 in after.items())
 
     def _compare(self, section: str, paragraph: str) -> str | None:
         path = section + paragraph
@@ -981,21 +996,44 @@ class _ReplacedSections:
     def _all_rows(self, section: str) -> tuple[dict[str, str], dict[str, str]]:
         """The rows of a section in every file of each release."""
 
+        kept = self._kept_rows(section)[0]
+        before, after = self._rows[section]
+        return {**kept, **before}, {**kept, **after}
+
+    def _kept_rows(self, section: str) -> tuple[dict[str, str], dict[str, str | None]]:
+        """The words and the sources of the rows in the files of both releases."""
+
         if self._kept is None:
             self._kept = {}
             for path in self._kept_files:
                 for row in self._views[0].row_records(path):
                     found = _section_and_number(str(row.get("citation_path")))
                     if found is not None and found[0] in self._rows:
-                        rows = self._kept.setdefault(found[0], {})
-                        rows[row["citation_path"]] = _words(row.get("body") or "")
-        kept = self._kept.get(section, {})
-        before, after = self._rows[section]
-        return {**kept, **before}, {**kept, **after}
+                        words, sources = self._kept.setdefault(found[0], ({}, {}))
+                        words[row["citation_path"]] = _words(row.get("body") or "")
+                        sources[row["citation_path"]] = self._source(
+                            self._views[0], row
+                        )
+        return self._kept.get(section, ({}, {}))
+
+    @staticmethod
+    def _source(view: CorpusView, row: Mapping[str, Any]) -> str | None:
+        if view.source_sha256 is None:
+            return None
+        return view.source_sha256(row.get("source_path"))
 
 
 def _words(text: str) -> str:
     return re.sub(r"\s+", "", text)
+
+
+# The first paragraph of a level, and not the name of one ("section 7(a)",
+# "paragraph (i)(4)", "(1) of this section").
+_FIRST_PARAGRAPH = re.compile(
+    r"(?<![\w)])(?<!graph )(?<!graphs )(?<!section )(?<!sections )(?<!clause )"
+    r"(?<!clauses )\((?:a|1|i|A)\)(?!(?:\s?\(\w{1,5}\))*\s+(?:of|and|or|through)\b)",
+    re.I,
+)
 
 
 def _leads(view: CorpusView, section: str, paragraph: str) -> Iterator[str]:
@@ -1004,11 +1042,11 @@ def _leads(view: CorpusView, section: str, paragraph: str) -> Iterator[str]:
 
     path = section
     for step in paragraph.split("/")[1:]:
-        text = _words(view.text(path))
+        text = " ".join(view.text(path).split())
         mark = f"({path.rpartition('/')[2]})"
         start = len(mark) if text.startswith(mark) else 0
-        found = re.search(r"\((?:a|1|i|A)\)", text[start:])
-        yield text[: start + found.start()] if found else text
+        found = _FIRST_PARAGRAPH.search(text[start:])
+        yield _words(text[: start + found.start()] if found else text)
         path += f"/{step}"
 
 

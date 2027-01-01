@@ -313,6 +313,37 @@ def test_the_words_that_lead_to_a_named_paragraph_count(tmp_path, lead, carries,
     assert _carries(verdict) is carries, verdict
 
 
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "Subject to section 7(a), income {}:",
+        "Except in paragraph (i)(4), income {}:",
+        "Under clause (1) of this section, income {}:",
+    ],
+)
+def test_a_paragraph_that_the_lead_names_does_not_end_it(tmp_path, lead):
+    def rows(word):
+        own = f"(a) {lead.format(word)} (1) wages;"
+        return {INCOME: own, f"{INCOME}/a": own, f"{INCOME}/a/1": "(1) wages;"}
+
+    text = "See section 62(a)(1) of title 26."
+    verdict = _verdict(tmp_path, text, rows("includes"), rows("does not include"))
+    assert not _carries(verdict)
+
+
+@pytest.mark.parametrize("marks", ["a1", "1a", "iA", "Ai"])
+def test_each_first_mark_of_a_level_ends_the_lead(tmp_path, marks):
+    top, step = marks
+
+    def rows(end):
+        own = f"({top}) Income ({step}) wages; {end}"
+        path = f"{INCOME}/{top}"
+        return {INCOME: f"Terms. {own}", path: own, f"{path}/{step}": "wages;"}
+
+    text = f"See section 62({top})({step}) of title 26."
+    assert _carries(_verdict(tmp_path, text, rows("tips."), rows("gifts.")))
+
+
 @pytest.mark.parametrize("own_row", [True, False])
 @pytest.mark.parametrize(
     "extra, carries",
@@ -615,9 +646,16 @@ def test_without_the_texts_nothing_carries(tmp_path, side, missing):
         ("section 62(a) to (c)", "62"),
         ("section 62(a) and paragraph (b)", "62"),
         ("section 62(a) and clause (b)", "62"),
-        ("section 1396 o of this title", "1396o"),
-        ("sections 1395 l(b) and 1397\u00a0ll of title 42", "1395l/b 1397ll@42"),
-        ("42 U.S.C. 1396 o-1", "1396o-1@42"),
+        ("section 1396 o of this title", "1396 1396o"),
+        ("See section 62\no Income counts.", "62 62o"),
+        (
+            "sections 1395 l(b) and 1397\u00a0ll of title 42",
+            "1395 1395l/b 1397ll@42",
+        ),
+        ("42 U.S.C. 1396 o-1", "1396@42 1396o-1@42"),
+        ("sections 61 and 62 U.S. citizens", "61 62"),
+        ("section 61 and 42 U.S. Code 62", "61 62"),
+        ("section 61 and 42 USC 62", "61 62@42"),
         ("$1396 o of pay", ""),
         ("section 62 or other terms", "62"),
         ("7 CFR 273.12(c)", "273.12/c@7"),
@@ -627,6 +665,15 @@ def test_without_the_texts_nothing_carries(tmp_path, side, missing):
         ("Pub. L. No. 99-272, div. A, title II, section 62", "62@law"),
         ("section 62(a) of Public Law 99-272", "62/a@law"),
         ("section 62 of title 26, Pub. L. 99-272", "62"),
+        ("Pub. L. 117-2, section 62 of the Internal Revenue Code of 1986", "62"),
+        ("Public Law 119-21, section 62(a)(1) of such Code", "62/a/1"),
+        ("Public Law 119-21, section 62 of this title", "62"),
+        ("Public Law 119-21, section 62 of title 26", "62@26"),
+        ("Public Law 119-21, section 62 of the Act. The Code", "62@law"),
+        ("Public Law 119-21, section 273.2", "273.2"),
+        ("Pub. L. 119-21, \u00a7 273.2(b)", "273.2/b"),
+        ("Public Law 119-21, section 1396a(a)", "1396a/a"),
+        ("26 U.S.C. 62 of Public Law 119-21", "62@26"),
         ("Pub. L. 99-272 and section 62", "62"),
     ],
 )
@@ -719,6 +766,11 @@ def _hashed(views, hashes):
         ({"": "x"}, {"": "x", "/b": "y"}, False),
         ({"": "x", "/b": "y"}, {"": "x"}, False),
         ({"": "x", "/b": "y"}, {"": "x", "/b": "y"}, True),
+        # A new row comes from the file of the row above it, or of another row.
+        ({"": "x", "/b": "y"}, {"": "x", "/b": "y", "/b/1": "y"}, True),
+        ({"": "x", "/b": "y"}, {"": "x", "/b": "y", "/c": "y"}, False),
+        # Without a row above it the words are compared: all of (b) is there.
+        ({"/b": "y"}, {"/b": "y", "/c": "y"}, True),
         # Each row has the file of the other one.
         ({"": "x", "/b": "y"}, {"": "y", "/b": "x"}, False),
         ({"": "x", "/b": "none"}, {"": "x", "/b": "none"}, False),
@@ -742,6 +794,39 @@ def test_every_row_rests_on_the_same_publisher_file(tmp_path, before, after, car
         change=lambda views: _hashed(views, {"x": "1", "y": "2"}),
     )
     assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize("file", ["x", "y"])
+def test_a_new_row_below_a_row_that_stays_rests_on_its_file(tmp_path, file):
+    """Of section 62 only (b), which is from an act, is in the replaced set."""
+
+    _write(tmp_path, MORE, {INCOME: {"body": OLD, "source_path": "x"}})
+    act = {f"{INCOME}/b": {"body": "(b) Pay.", "source_path": "y"}}
+    more = {f"{INCOME}/b/1": {"body": "(1) Tips.", "source_path": "y"}}
+    new = {f"{INCOME}/c": {"body": "(c) New terms.", "source_path": file}}
+    for added, expected in ((more, True), (new, False)):
+        verdict = _verdict(
+            tmp_path,
+            "See section 62.",
+            act,
+            {**act, **added},
+            both=(MORE,),
+            change=lambda views: _hashed(views, {"x": "1", "y": "2"}),
+        )
+        assert _carries(verdict) is expected, verdict
+
+
+def test_only_a_publisher_file_is_a_source(tmp_path):
+    """A row file is signed too, but no publisher gave it."""
+
+    path = "provisions/us/statute/2026-01-02-title-26.jsonl"
+    _write(tmp_path, TAX, {INCOME: OLD})
+    release = _signed(tmp_path, "rel", [TAX])
+    view = corpus_view(tmp_path, release, [TEST_RELEASE_PUBLIC_KEY])
+    signed = [row.path.removeprefix("data/corpus/") for row in release.artifacts]
+    assert path in signed
+    known = {name for name in signed if view.source_sha256(name)}
+    assert known and all(name.startswith("sources/") for name in known)
 
 
 def test_a_view_that_does_not_know_the_publisher_files_compares_the_words(tmp_path):
