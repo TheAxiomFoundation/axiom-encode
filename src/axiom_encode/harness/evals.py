@@ -468,6 +468,16 @@ class ValidationRetryCandidate:
             hashlib.sha256(tests_bytes).hexdigest() if self.tests is not None else None,
         )
 
+    # The prompt and staging judge the same immutable bytes. In particular, a
+    # long companion is checked as written, not in its shorter prompt form.
+    @functools.cached_property
+    def rulespec_overlay_issue(self) -> str | None:
+        return _repair_overlay_rulespec_issue(self.rulespec)
+
+    @functools.cached_property
+    def tests_overlay_issue(self) -> str | None:
+        return _repair_overlay_tests_issue(self.tests)
+
 
 IMPORT_ITEM_PATTERN = re.compile(r"^\s*-\s*(['\"]?)([^'\"]+?)\1\s*$")
 TABLE_BOUND_COMPARATOR_NUMBER_PATTERN = re.compile(
@@ -13960,14 +13970,13 @@ def _run_single_eval_once(
     )
     # Only a run that generates from a repair candidate takes short answers, and the
     # prompt offers none that the overlay would refuse whatever it says.
-    repair_starts = (
-        {"repair_starts": True}
-        if generate_from_candidate is not None
-        and not _candidate_shares_rules(
+    repair_options = {}
+    if generate_from_candidate is not None:
+        repair_options["require_whole_base"] = True
+        if not _candidate_shares_rules(
             validation_retry_candidate or generate_from_candidate
-        )
-        else {}
-    )
+        ):
+            repair_options["repair_starts"] = True
     prompt = _build_eval_prompt(
         citation,
         mode,
@@ -13985,7 +13994,7 @@ def _run_single_eval_once(
         validation_retry_candidate=validation_retry_candidate,
         repair_candidate_tests_only=repair_candidate_tests_only,
         required_import_targets=required_import_targets,
-        **repair_starts,
+        **repair_options,
     )
     generation_prompt_sha256 = _sha256_text(prompt)
     output_file = _contained_eval_output_file(output_root, runner.name, relative_output)
@@ -14205,6 +14214,7 @@ def _run_single_eval_once(
         )
     mark_encode_phase(PHASE_STAGE_CANDIDATE)
     overlay_validation_issue: str | None = None
+    replacement_feedback = ""
     answered_changes: tuple[str, ...] = ()
     if (
         wrote_artifact
@@ -14212,6 +14222,24 @@ def _run_single_eval_once(
         and not repair_candidate_tests_only
         and not retained_candidate_accepted
     ):
+        ordinary_retry = (
+            generate_from_candidate is None
+            and validation_retry_candidate.context_role == "rejected"
+        )
+        replace_rules = (
+            ordinary_retry
+            and validation_retry_candidate.rulespec_overlay_issue is not None
+        )
+        replace_tests = (
+            ordinary_retry
+            and validation_retry_candidate.tests_overlay_issue is not None
+        )
+        if replace_rules or replace_tests:
+            replacement_feedback = " ".join(
+                _retry_replacement_instructions(
+                    validation_retry_candidate, output_file.name
+                )
+            )
         try:
             overlay_repairs = _recorded_retry_candidate_overlay(
                 output_file,
@@ -14229,7 +14257,7 @@ def _run_single_eval_once(
             # attempt: repair prompts may emit partial artifacts. Retaining the
             # new output lets the next bounded attempt recover from a parseable
             # base, while the explicit feedback requires a complete replacement.
-            overlay_validation_issue = (
+            overlay_validation_issue = replacement_feedback or (
                 "Retained repair candidate is unusable; emit a complete "
                 f"replacement: {exc}"
             )
@@ -14247,23 +14275,26 @@ def _run_single_eval_once(
             )
             print(f"  repair_candidate_overlay_skipped:{exc}")
             restored = generate_from_candidate or validation_retry_candidate
-            _clear_eval_target_artifacts(output_file, artifact_root)
-            _write_eval_artifact_text(output_file, restored.rulespec, artifact_root)
-            _carry_candidate_pipeline_repairs(restored)
-            restored_paths = {output_file}
-            if restored.tests is not None:
-                restored_test_file = _rulespec_test_path(output_file)
+            restored_test_file = _rulespec_test_path(output_file)
+            if replace_rules or replace_tests:
+                # A bad edit of the usable file must never bring the broken
+                # file back. Keep its replacement and its staging record.
+                kept = output_file if replace_rules else restored_test_file
+                records = _PIPELINE_REPAIRS.get()
+                if records is not None:
+                    records[:] = [r for r in records if r["file"] == kept.name]
+            else:
+                _clear_eval_target_artifacts(output_file, artifact_root)
+                materialized_paths = materialized_paths - {restored_test_file}
+            if not replace_rules:
+                _write_eval_artifact_text(output_file, restored.rulespec, artifact_root)
+                _carry_candidate_pipeline_repairs(restored)
+            materialized_paths = materialized_paths | {output_file}
+            if restored.tests is not None and not replace_tests:
                 _write_eval_artifact_text(
                     restored_test_file, restored.tests, artifact_root
                 )
-                restored_paths.add(restored_test_file)
-            materialized_paths = frozenset(
-                (
-                    set(materialized_paths)
-                    - {output_file, _rulespec_test_path(output_file)}
-                )
-                | restored_paths
-            )
+                materialized_paths = materialized_paths | {restored_test_file}
         else:
             if overlay_repairs:
                 print("  repair_candidate_overlay:" + ",".join(overlay_repairs))
@@ -14271,17 +14302,13 @@ def _run_single_eval_once(
                 answered_changes = _repair_candidate_changes(
                     output_file, generate_from_candidate, repeated_candidate
                 )
-            materialized_paths = frozenset(
-                set(materialized_paths)
-                | {
-                    output_file,
-                    *(
-                        {_rulespec_test_path(output_file)}
-                        if validation_retry_candidate.tests is not None
-                        else set()
-                    ),
-                }
-            )
+            materialized_paths = materialized_paths | {output_file}
+            test_file = _rulespec_test_path(output_file)
+            if replace_tests:
+                if test_file not in materialized_paths:
+                    overlay_validation_issue = replacement_feedback
+            elif validation_retry_candidate.tests is not None:
+                materialized_paths = materialized_paths | {test_file}
     wrote_artifact = wrote_artifact and output_file in materialized_paths
     if wrote_artifact:
         eval_root = Path(output_root) / runner.name
@@ -14366,6 +14393,13 @@ def _run_single_eval_once(
     )
     if overlay_validation_issue is not None and validation_error is None:
         validation_error = "Generated RuleSpec failed CI validation"
+    if (
+        validation_error
+        and metrics is not None
+        and replacement_feedback
+        and replacement_feedback not in metrics.ci_issues
+    ):
+        metrics.ci_issues.append(replacement_feedback)
     outcome = _eval_result_outcome(
         response,
         wrote_artifact=wrote_artifact,
@@ -15711,12 +15745,37 @@ _SHORT_COMPANION_TESTS_NOTE = """\
 """
 
 
+def _retry_replacement_instructions(
+    candidate: ValidationRetryCandidate, target_file_name: str
+) -> tuple[str, ...]:
+    """Keep parser excerpts and untrusted item names out of the instructions."""
+
+    test_file_name = _rulespec_test_path(Path(target_file_name)).name
+    instructions = []
+    for name, issue in (
+        (target_file_name, candidate.rulespec_overlay_issue),
+        (test_file_name, candidate.tests_overlay_issue),
+    ):
+        if issue:
+            if "must be valid UTF-8 YAML:" in issue:
+                reason = "the prior file is invalid YAML"
+            elif "contains duplicate" in issue:
+                reason = "the prior file has duplicate item names"
+            else:
+                reason = issue.replace("preserved repair overlay ", "the prior ")
+            instructions.append(
+                f"Because {reason}, emit a complete replacement for `{name}`."
+            )
+    return tuple(instructions)
+
+
 def _format_validation_retry_candidate(
     candidate: ValidationRetryCandidate | None,
     *,
     target_file_name: str,
     tests_only: bool = False,
     repair_starts: bool = False,
+    require_whole_base: bool = False,
 ) -> str:
     """Render one rejected candidate as untrusted, editable retry context."""
 
@@ -15792,6 +15851,12 @@ No companion test file was present in the rejected candidate. Create the full
 companion test file required by the task and deterministic validation.
 """
     )
+    replacements = (
+        _retry_replacement_instructions(candidate, target_file_name)
+        if not (tests_only or passing or require_whole_base)
+        else ()
+    )
+    replace_tests = bool(replacements and candidate.tests_overlay_issue)
     repair_instruction = (
         "- The RuleSpec is hash-bound and immutable in this repair. Return only "
         "the complete companion test file. Preserve every existing named case "
@@ -15800,14 +15865,16 @@ companion test file required by the task and deterministic validation.
         else (
             "- Return syntactically complete RuleSpec and companion test YAML, but "
             "you may omit unchanged named units, named inputs, named rules, imports, deferred "
-            "outputs, `module.interpretations` entries, and named companion cases. "
+            "outputs, `module.interpretations` entries"
+            f"{'' if replace_tests else ', and named companion cases'}. "
             "The encoder overlays those omitted items from the hash-bound candidate "
             "before validation. "
             "A retained `module.proof_validation.required: true` is restored when "
             "omitted and cannot be disabled by the repair. Re-emit "
             "the complete item only when changing or replacing it. To remove an "
-            "obsolete named unit, input, rule, or companion case from this rejected "
-            "candidate, emit an exact YAML item containing only "
+            "obsolete named unit, input, "
+            f"{'or rule' if replace_tests else 'rule, or companion case'} "
+            "from this rejected candidate, emit an exact YAML item containing only "
             "`name: <existing name>` and `repair_remove: true`; input removal is "
             "accepted only after no repaired rule or companion case references "
             "it as an input. A same-named derived or parameter rule is not an "
@@ -15833,6 +15900,18 @@ companion test file required by the task and deterministic validation.
             "prose or patch syntax.\n"
         )
     )
+    if replacements:
+        if candidate.rulespec_overlay_issue:
+            repair_instruction = ""
+            if candidate.tests is not None and not replace_tests:
+                repair_instruction = (
+                    f"- In `{test_file_name}` you may omit unchanged named cases. "
+                    "Repeat a case in full to replace it or send only "
+                    "`name: <existing name>` and `repair_remove: true` to remove it.\n"
+                )
+        repair_instruction = (
+            "".join(f"- {line}\n" for line in replacements) + repair_instruction
+        )
     if repair_starts:
         repair_instruction += _REPAIR_START_INSTRUCTION
     if candidate.prompt_tests is not None:
@@ -15906,6 +15985,7 @@ def _build_rulespec_eval_prompt(
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
     repair_starts: bool = False,
+    require_whole_base: bool = False,
 ) -> str:
     """Build the RuleSpec authoring prompt used by current evals."""
     if validation_retry_feedback and validation_retry_candidate is None:
@@ -16794,6 +16874,7 @@ Preferred principal output:
         target_file_name=target_file_name,
         tests_only=repair_candidate_tests_only,
         repair_starts=repair_starts,
+        require_whole_base=require_whole_base,
     )
     required_import_section = ""
     if required_import_targets:
@@ -17996,6 +18077,7 @@ def _build_eval_prompt(
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
     repair_starts: bool = False,
+    require_whole_base: bool = False,
 ) -> str:
     """Build a prompt-only eval request with explicit provenance rules."""
     with _verified_context_copies(workspace, context_files, runner_backend):
@@ -18018,6 +18100,7 @@ def _build_eval_prompt(
             repair_candidate_tests_only=repair_candidate_tests_only,
             required_import_targets=required_import_targets,
             repair_starts=repair_starts,
+            require_whole_base=require_whole_base,
         )
 
 
@@ -25384,10 +25467,14 @@ def _normalize_repair_deferred_source_roots(
 def _repair_overlay_candidate_base_issue(
     candidate: ValidationRetryCandidate,
 ) -> str | None:
-    """Return why a retained candidate cannot safely receive partial overlays."""
+    """Return the first issue for callers that require the entire pair."""
 
+    return candidate.rulespec_overlay_issue or candidate.tests_overlay_issue
+
+
+def _repair_overlay_rulespec_issue(rulespec: str) -> str | None:
     try:
-        preserved = yaml.safe_load(candidate.rulespec)
+        preserved = yaml.safe_load(rulespec)
     except (UnicodeError, yaml.YAMLError, RecursionError) as exc:
         return f"preserved repair overlay RuleSpec must be valid UTF-8 YAML: {exc}"
     if not isinstance(preserved, dict):
@@ -25435,11 +25522,14 @@ def _repair_overlay_candidate_base_issue(
                     f"preserved deferred outputs contains duplicate output `{output}`"
                 )
             seen_outputs.add(output)
+    return None
 
-    if candidate.tests is None:
+
+def _repair_overlay_tests_issue(tests: str | None) -> str | None:
+    if tests is None:
         return None
     try:
-        preserved_tests = yaml.safe_load(candidate.tests)
+        preserved_tests = yaml.safe_load(tests)
     except (UnicodeError, yaml.YAMLError, RecursionError) as exc:
         return f"preserved repair overlay tests must be valid UTF-8 YAML: {exc}"
     if isinstance(preserved_tests, dict):
@@ -26030,38 +26120,15 @@ def _recorded_retry_candidate_overlay(
     return overlay_repairs
 
 
-@timed_phase(PHASE_REPAIR_OVERLAY)
-def _overlay_validation_retry_candidate(
+def _merge_repair_rulespec(
     rulespec_file: Path,
     *,
     artifact_root: Path,
     candidate: ValidationRetryCandidate,
-    target_ref_prefix: str | None = None,
-    keep_omitted: bool = False,
-    repair_starts: list[dict[str, str]] | None = None,
-) -> tuple[str, ...]:
-    """Overlay partial repair output onto its integrity-bound prior candidate.
-
-    With ``keep_omitted`` whatever the output leaves out stays, also a deferral
-    that is named like a rule, and only a stated removal takes something away. A
-    rule whose start alone changes can then come as a short answer; the list
-    ``repair_starts`` gets each start that such an answer moved, now or before.
-    """
-
-    try:
-        preserved_interpretation_issues = find_interpretation_yaml_issues(
-            candidate.rulespec
-        )
-    except (yaml.YAMLError, RecursionError):
-        preserved_interpretation_issues = []
-    if preserved_interpretation_issues:
-        raise _PreservedRepairOverlayError(
-            "preserved repair overlay has invalid interpretation syntax: "
-            + "; ".join(preserved_interpretation_issues)
-        )
-    base_issue = _repair_overlay_candidate_base_issue(candidate)
-    if base_issue is not None:
-        raise _PreservedRepairOverlayError(base_issue)
+    target_ref_prefix: str | None,
+    keep_omitted: bool,
+    repair_starts: list[dict[str, str]] | None,
+) -> tuple[dict, list[str], list[str]]:
     try:
         generated_content = rulespec_file.read_text(encoding="utf-8")
         generated_interpretation_issues = find_interpretation_yaml_issues(
@@ -26340,9 +26407,68 @@ def _overlay_validation_retry_candidate(
         else:
             generated_module.pop("deferred_outputs", None)
 
+    return generated, removed_inputs, repairs
+
+
+@timed_phase(PHASE_REPAIR_OVERLAY)
+def _overlay_validation_retry_candidate(
+    rulespec_file: Path,
+    *,
+    artifact_root: Path,
+    candidate: ValidationRetryCandidate,
+    target_ref_prefix: str | None = None,
+    keep_omitted: bool = False,
+    repair_starts: list[dict[str, str]] | None = None,
+    require_whole_base: bool = False,
+) -> tuple[str, ...]:
+    """Overlay partial repair output onto its integrity-bound prior candidate.
+
+    An ordinary retry can restore named items from either usable file. Reviewed
+    patches, replacement baselines and generation from a repair candidate need
+    the entire base.
+
+    With ``keep_omitted`` whatever the output leaves out stays, also a deferral
+    that is named like a rule, and only a stated removal takes something away. A
+    rule whose start alone changes can then come as a short answer; the list
+    ``repair_starts`` gets each start that such an answer moved, now or before.
+    """
+
+    try:
+        preserved_interpretation_issues = find_interpretation_yaml_issues(
+            candidate.rulespec
+        )
+    except (yaml.YAMLError, RecursionError):
+        preserved_interpretation_issues = []
+    if preserved_interpretation_issues:
+        raise _PreservedRepairOverlayError(
+            "preserved repair overlay has invalid interpretation syntax: "
+            + "; ".join(preserved_interpretation_issues)
+        )
+    strict = require_whole_base or keep_omitted or candidate.context_role != "rejected"
+    if strict and (issue := _repair_overlay_candidate_base_issue(candidate)):
+        raise _PreservedRepairOverlayError(issue)
+
+    use_tests = candidate.tests is not None and not candidate.tests_overlay_issue
+    if candidate.rulespec_overlay_issue:
+        if not use_tests:
+            # No usable base. Keep the existing refusal and stage the answer as sent.
+            raise _PreservedRepairOverlayError(candidate.rulespec_overlay_issue)
+        generated = None
+        removed_inputs = []
+        repairs = []
+    else:
+        generated, removed_inputs, repairs = _merge_repair_rulespec(
+            rulespec_file,
+            artifact_root=artifact_root,
+            candidate=candidate,
+            target_ref_prefix=target_ref_prefix,
+            keep_omitted=keep_omitted,
+            repair_starts=repair_starts,
+        )
+
     test_file = _rulespec_test_path(rulespec_file)
     merged_test_payload: object | None = None
-    if candidate.tests is not None:
+    if use_tests:
         try:
             generated_tests = (
                 yaml.safe_load(test_file.read_text(encoding="utf-8"))
@@ -26380,7 +26506,7 @@ def _overlay_validation_retry_candidate(
         repairs.extend(f"test:{name}" for name in restored_tests)
         repairs.extend(f"removed_test:{name}" for name in removed_tests)
 
-    if removed_inputs:
+    if generated is not None and removed_inputs:
         # A reading's prose may name a removed input. Its `affects` names rules only.
         checked = dict(generated)
         module = generated.get("module")
@@ -26406,7 +26532,7 @@ def _overlay_validation_retry_candidate(
             removed_inputs,
             computed_rule_names={
                 str(rule.get("name"))
-                for rule in rules
+                for rule in generated["rules"]
                 if isinstance(rule, dict)
                 and rule.get("kind") in {"derived", "parameter"}
                 and isinstance(rule.get("name"), str)
@@ -26425,12 +26551,12 @@ def _overlay_validation_retry_candidate(
             safe_dump_yaml(merged_test_payload, sort_keys=False, allow_unicode=True),
             artifact_root,
         )
-
-    _write_eval_artifact_text(
-        rulespec_file,
-        safe_dump_yaml(generated, sort_keys=False, allow_unicode=True),
-        artifact_root,
-    )
+    if generated is not None:
+        _write_eval_artifact_text(
+            rulespec_file,
+            safe_dump_yaml(generated, sort_keys=False, allow_unicode=True),
+            artifact_root,
+        )
     return tuple(repairs)
 
 
