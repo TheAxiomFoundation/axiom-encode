@@ -11,6 +11,7 @@ import copy
 import dataclasses
 import json
 import re
+import time
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -4082,6 +4083,327 @@ def test_a_year_that_only_names_an_act_is_no_stated_date(text):
     ev = evidence()
     assert ev.snapshot_barriers(text) == ()
     assert found(module("2026-08-01"), ev, text=text) == []
+
+
+# A page of a manual where the Act only identifies a thing.
+_IDENTIFIES = (
+    "Tenants of housing built under Section 202 of the Housing Act of 1959 can apply."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _IDENTIFIES,
+        "1. Residents of subsidized housing for the elderly, built under either "
+        "Section 202 of the Housing Act of 1959 or Section 236 of the National "
+        "Housing Act.",
+        "The training wages mandated by the Fair Labor Standards Act of 1989 shall be "
+        "substituted for the minimum wage.",
+        "Temporary leave from a paid position of employment pursuant to the provisions "
+        "of the Family Medical Leave Act of 1993.",
+        "The student is in one of these: a) A program under the W I A of 1998. b) A "
+        "program under Section 236 of the Trade Act of 1974.",
+        "A program under the WIA of 1998 counts.",
+        "Do not count payments made under the Claims Resolution Act of 2010.",
+    ],
+)
+def test_an_act_that_identifies_a_thing_in_a_manual_dates_nothing(text):
+    ev = evidence()
+    assert sde.text_prints_any_date(text)
+    assert ev.snapshot_barriers(text) == ()
+    assert found(module("2026-08-01"), ev, text=text) == []
+
+
+@pytest.mark.parametrize(
+    ("case", "policy"),
+    [
+        # The event of a case beside the same words about the policy.
+        ("He quit 30 days prior to the date of application.", "It paid prior to 2."),
+        ("The case closes until reapplication.", "This holds until revoked."),
+        (
+            "Apply for SSI prior to their release from a home.",
+            "This applies upon release.",
+        ),
+        (
+            "He was served at the time of the quit or cut.",
+            "It was set at the time of the Act.",
+        ),
+        (
+            "Upon determination that a household quit, act.",
+            "It counted prior to the determination.",
+        ),
+        ("Show proof before an exemption may be granted.", "Before 2 it was $20."),
+        ("Call them prior to adding the member back.", "Prior to it none counted."),
+        (
+            "Return it prior to the effective date of the adverse action.",
+            "Return it prior to the effective date of the adverse action policy.",
+        ),
+        (
+            "He cures it prior to the effective date of the disqualification, so pay.",
+            "The effective date of the disqualification rule is the first.",
+        ),
+        (
+            "The disqualification action is effective the month following the expiration of the notice.",
+            "The disqualification action is effective now.",
+        ),
+        ("Count ten days from the date the form was handed over.", "From the date on."),
+        (
+            "Count from the date the county department mailed the form.",
+            "The limit holds from the date the county department mailed the policy.",
+        ),
+        (
+            "Changes Not Required To Be Reported Those persons may wait.",
+            "Changes to the exclusion",
+        ),
+        (
+            "He lost it due to any change in circumstances.",
+            "This rule reflects a change in circumstances in the program.",
+        ),
+        ("Register when the change is reported.", "The change is in the limit."),
+        (
+            "The household member reporting the change acts.",
+            "The State is reporting the change.",
+        ),
+        (
+            "He takes new employment at a like wage.",
+            "The new employment, training and work rules apply to adults.",
+        ),
+        ("He loses the new job, the quit counts.", "The new job pay test applies."),
+        ("Work at the new site has not actually begun.", "The new site rule holds."),
+        (
+            "Ask the previous or current employer.",
+            "The previous employer verification policy asked for two pay stubs.",
+        ),
+        (
+            "Leaving the previous employment shall not count.",
+            "The previous employment rule counted these wages.",
+        ),
+        (
+            "The earlier quit will not count.",
+            "The earlier quit penalty lasted six months.",
+        ),
+        (
+            "He agrees to begin employment within 30 days.",
+            "The State will begin employment tests.",
+        ),
+        ("He has not yet begun to receive it.", "The exclusion has begun."),
+        ("Termination of a self-employment enterprise counts.", "It was terminated."),
+        ("The participant is being terminated.", "The program is being terminated."),
+        (
+            "Say that termination can be avoided.",
+            "The termination of the limit is set.",
+        ),
+        ("The case was denied or terminated.", "The limit was terminated."),
+        (
+            "The student eligibility shall begin with the month in which the school term begins or the month work study is approved, whichever is later. Once begun, the student eligibility shall continue until the end of the month in which the school term ends.",
+            "The exclusion applies when the school term begins.",
+        ),
+        ("The work study must be approved for the term.", "It must be approved."),
+        (
+            "He must anticipate actually working during this time.",
+            "It is law during this time.",
+        ),
+        ("If it becomes known that the student left, act.", "It becomes law."),
+        ("It lasts to the end of the leave period.", "It is the end of the program."),
+        (
+            "The individual becomes exempt from work registration which ends the disqualification.",
+            "The Act, which ends the disqualification for drug felons, applies here.",
+        ),
+        (
+            "Add him on a determination that the disqualification is no longer appropriate.",
+            "A lifetime disqualification is no longer appropriate.",
+        ),
+        ("He is no longer residing there.", "It is no longer countable income."),
+        (
+            "The child qualifies for another exemption at that time.",
+            "The exclusion counts at that time.",
+        ),
+        ("They apply at the same time they apply for SSI.", "It is of the same time."),
+        ("Care is available, but is not currently being provided.", "Currently $20."),
+        ("He lost it through no fault of his own.", "It is law through the Act."),
+        ("One natural, adoptive or stepparent lives there.", "The county adopted it."),
+        ("They get their meals through a meal plan.", "It is set through the Act."),
+        (
+            "He is in higher education through or in compliance with a plan.",
+            "He is in higher education through 2.",
+        ),
+    ],
+)
+def test_a_dating_word_counts_unless_it_speaks_of_a_case(case, policy):
+    ev = evidence()
+    assert ev.snapshot_barriers(f"{_IDENTIFIES} {case}") == ()
+    # Anywhere on the page: no sentence end or blank line shields the Act.
+    _bars_the_snapshot(f"{_IDENTIFIES} {policy}")
+    _bars_the_snapshot(f"{policy}\n\n{_IDENTIFIES}")
+    _bars_the_snapshot(f"{case} {policy} {_IDENTIFIES}")
+
+
+@pytest.mark.parametrize("years", ["2014-15", "1998/99", "2014 - 2015", "2014\u201315"])
+def test_a_range_of_years_behind_an_act_in_a_manual_still_bars(years):
+    text = f"Housing built under the Budget Act of {years} counts."
+    assert "the unit text prints a date" in evidence().snapshot_barriers(text)
+
+
+@pytest.mark.parametrize("path", ["us/statute/7/2015", "us-zz/regulation/1/2"])
+def test_an_act_that_identifies_a_thing_counts_outside_a_manual(path):
+    for paths in ((path,), (MANUAL, path), ()):
+        ev = evidence(unit_citation_paths=paths)
+        assert "the unit text prints a date" in ev.snapshot_barriers(_IDENTIFIES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Shapes of stored manual pages where the Act is the start of the rule or
+        # tells what it did.
+        "With passage of the Fostering Success Act of 2008, the old criteria for "
+        "redeterminations was eliminated.",
+        "Prior to the passage of the Protection Act of 2004, the agency had limited "
+        "authority to collect.",
+        "The Work Opportunity Act of 1996 provides that payments go to the person.",
+        "Under section 53103(b)(2) of the BBA of 2018 the requirement to count "
+        "winnings applies only to the person who won.",
+        "Under the Recovery Act of 2009, some veterans receive a payment.",
+        "Section 1002 of the Recovery Act of 2009 set up the fund.",
+        "The additional compensation of $25 a week enacted through the Recovery Act "
+        "of 2009.",
+        "Weekly additional payments authorized by the Recovery Act of 2009 are exempt.",
+        # The Act is the ground of the rule.
+        "Deny benefits to a fleeing felon, as required by the Work Opportunity Act of "
+        "1996.",
+        "The agency must verify citizenship as mandated by the Deficit Reduction Act "
+        "of 2005.",
+        "The limit, prescribed by the Balanced Budget Act of 1997, is $2,000.",
+        "The payments required by the Work Opportunity Act of 1996 count.",
+        "The benefit authorized under the Recovery Act of 2009 is exempt.",
+        "The benefit paid under the Recovery Act of 2009 is exempt.",
+        "The agency denies benefits pursuant to the Work Opportunity Act of 1996.",
+        "Members must leave the program pursuant to the Work Opportunity Act of 1996.",
+        "The limits provided under the Balanced Budget Act of 1997 apply.",
+        "The rules made under the Balanced Budget Act of 1997 apply.",
+        "The requirements funded under the Balanced Budget Act of 1997 apply.",
+        # A noun for a rule stands between the thing and its participle.
+        "The benefit limit provided under the Balanced Budget Act of 1997 is $50.",
+        "The payment standard provided under the Deficit Reduction Act of 2005 is $3.",
+        "Program rules made under the Work Opportunity Act of 1996 apply.",
+        "Deny assistance to a felon, a bar provided under the Work Opportunity Act of "
+        "1996.",
+        "Pursuant to Title VI of the Civil Rights Act of 1964, the agency serves all.",
+        # A verb stands between the thing and its participle.
+        "The program was created and funded under the Recovery Act of 2009.",
+        "The program was funded under the Recovery Act of 2009.",
+        "The benefit is one that was made under the Recovery Act of 2009.",
+        "Payments count. Those made under the Recovery Act of 2009 are exempt.",
+        "The benefit remains funded under the Recovery Act of 2009.",
+        "Benefits will go to those that funds provided under the Recovery Act of 2009 "
+        "reach not, but payments that must be made under the Recovery Act of 2009 do.",
+        "The payments a State must count and made under the Recovery Act of 2009 "
+        "count.",
+        "The payments that people like and made under the Recovery Act of 2009 count.",
+        # More than ten words stand between them.
+        "Benefits go to people in small homes in one town by one river on one side of "
+        "one hill in town funded under the Recovery Act of 2009.",
+        # The lead-in of a list, a blank line and an abbreviation shield nothing.
+        "The following are now excluded as income: 1. Payments received under the "
+        "Maine Indian Settlement Act of 1980. 2. Loans.",
+        "NEW POLICY\n\nPayments made under the Claims Resolution Act of 2010 are "
+        "excluded.",
+        "Since Chap. 7 took over, wages mandated by the Fair Labor Standards Act of "
+        "1989 count.",
+        # What another sentence says about the Act.
+        _IDENTIFIES + " The Act created this exclusion.",
+        _IDENTIFIES + " This exclusion was established by the Act.",
+        _IDENTIFIES + " The Act requires the State to exclude these payments.",
+        _IDENTIFIES + " The Claims Resolution Act requires the State to exclude them.",
+        _IDENTIFIES + " Under the Act, States exclude them.",
+        _IDENTIFIES + " Under this law, these payments do not count.",
+        _IDENTIFIES + " The State counted these payments prior to the application of "
+        "this rule.",
+        _IDENTIFIES + " The law allows States to exclude these payments.",
+        _IDENTIFIES + " Because of the Act, these payments do not count.",
+        _IDENTIFIES + " ARRA increased the weekly benefit by $25.",
+        _IDENTIFIES + " PRWORA replaced AFDC with TANF.",
+        _IDENTIFIES + " The Farm Bill raised the limit to $175.",
+        _IDENTIFIES + " The exclusion has applied ever since.",
+        # Another Act or another date on the page, a recent Act, a range.
+        _IDENTIFIES + " The Trade Act of 1974 sets the limit.",
+        _IDENTIFIES + " The 2025 limit is $50.",
+        _IDENTIFIES + " (October 1)",
+        _IDENTIFIES + " (10-98)",
+        _IDENTIFIES + " (Rev. 10/98)",
+        "Tenants of housing built under Section 202 of the Housing Act of 2021 apply.",
+        "A program under the WIA of 2014 counts.",
+        "Housing built under the Budget Act of 2014\u20132015 counts.",
+        # Letters that name no listed program.
+        "Benefits provided under the COLA of 2009 are $674.",
+        "Payments received under the VA of 1998 count.",
+        "Housing built under the Act of 1959 counts.",
+        "Housing built. Under the Housing Act of 1959 tenants can apply.",
+        "Housing built\n\nunder the Housing Act of 1959 counts.",
+    ],
+)
+def test_an_act_that_can_date_a_manual_page_still_bars(text):
+    _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "word",
+    """
+    created|establishes|introduced|implemented|implementation|instituted|approved
+    authorized by law|launched|expanded|extended|eliminated|abolished|rescinded
+    superseded|modified|updated|switched|formerly|former|originally|historically
+    recent|recently|currently|today|ever|initially|that time|that date|same year
+    restored|lowered|discontinued|revoked|deleted|lifted|rose|renamed|reauthorized
+    promulgated|used to be|used to count|following year|in the past|at first|old policy
+    was authorized to|made permanent|went up|took hold|came into|arose|dropped|stopped
+    cut to|converted|finalized|announced|published|Federal Register|policy was
+    this month|which day|such date|Congress|legislation|legislature
+    effective|enacted|passage|since|before|previously|until|begins|commenced|started
+    ended|no longer|expired|in force|operative|retroactively|amended|repealed|revised
+    replaced|changed|raised|increased|new|now
+    """.strip()
+    .replace("\n", "|")
+    .split("|"),
+)
+def test_each_word_that_can_date_counts_anywhere_on_a_manual_page(word):
+    _bars_the_snapshot(f"{_IDENTIFIES}\n\nCounted ({word.strip()}) by the county.")
+
+
+@pytest.mark.parametrize(
+    "noun",
+    """
+    limit|limits|limitation|rule|rules|bar|ban|option|standard|requirement|requirements
+    exclusion|exclusions|exemption|policy|policies|provision|provisions|restriction
+    disregard|rate|amount|test|cap|level|period|ceiling|criteria|formula|deduction
+    maximum|minimum|eligibility
+    """.strip()
+    .replace("\n", "|")
+    .split("|"),
+)
+def test_a_noun_for_a_rule_behind_a_thing_keeps_the_act_year(noun):
+    _bars_the_snapshot(
+        f"The benefit {noun.strip()} provided under the Budget Act of 1997 applies."
+    )
+
+
+def test_a_carried_start_still_sees_the_act_year():
+    assert sde.without_identifying_act_years(_IDENTIFIES) != _IDENTIFIES
+    assert [_IDENTIFIES[a:b] for a, b in sde.carry_date_spans(_IDENTIFIES)] == ["1959"]
+
+
+def test_the_manual_act_reader_is_fast_on_a_long_page():
+    for piece in (
+        "housing built under Section 202 of the National and Community ",
+        "housing for the elderly and others ",
+        "W I A of ",
+        "wages mandated by the Fair Labor Standards Act of ",
+        "prior to the effective date of the ",
+    ):
+        text = piece * (200_000 // len(piece))
+        started = time.perf_counter()
+        sde.without_identifying_act_years(text + _IDENTIFIES)
+        assert time.perf_counter() - started < 5
 
 
 _NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded."

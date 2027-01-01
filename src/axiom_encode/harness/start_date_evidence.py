@@ -1169,7 +1169,9 @@ class StartDateEvidence:
 
         The snapshot is a basis only when the body, the heading and the
         metadata state no date: the body prints none
-        (:func:`text_prints_any_date`), neither the witnessed heading nor the
+        (:func:`text_prints_any_date`; in a manual, the year of an Act that only
+        identifies a thing is none, :func:`without_identifying_act_years`),
+        neither the witnessed heading nor the
         heading recorded on the unit's row dates the text (it states no
         start, :func:`heading_effective_date`, and does not look dated,
         :func:`heading_looks_dated`), the row metadata was read and states
@@ -1185,9 +1187,12 @@ class StartDateEvidence:
                 + "; ".join(self.problems or ("source_as_of is missing",))
                 + ")"
             )
-        if text_prints_any_date(
-            without_manual_numbers(source_text, self.manual_prefixes)
+        body = without_manual_numbers(source_text, self.manual_prefixes)
+        if self.unit_citation_paths and all(
+            map(is_manual_citation, self.unit_citation_paths)
         ):
+            body = without_identifying_act_years(body)
+        if text_prints_any_date(body):
             barriers.append(TEXT_PRINTS_A_DATE)
         if self._heading_dates_the_text():
             barriers.append(
@@ -1681,6 +1686,171 @@ _CAN_DATE_WORDS = (
     r"(?:fiscal|calendar|tax|taxable|plan|program)\s+years?",
 )
 _CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNORECASE)
+
+
+# The year of an Act that identifies a thing in a manual page ("housing for the
+# elderly, built under either Section 202 of the Housing Act of 1959"). A manual
+# restates the policy in force, and an Act stands in it mostly to say which
+# program, payment or building is meant. Two readings must both hold.
+#
+# 1. The Act is the object of a listed thing: "<thing> under the ... Act",
+#    "<thing> ... built under", "leave from ... pursuant to", "wages mandated by".
+#    Between the thing and its participle stand up to ten words, and none of them
+#    is an auxiliary verb ("the program was created and funded under") or a noun
+#    for a rule ("the benefit limit provided under"). "Required by", "authorized
+#    by", another "pursuant to" and an Act without a thing give the ground of a
+#    rule and keep the year.
+# 2. No word on the page can date something. The words of
+#    :data:`_CAN_DATE_WORDS` and :data:`_MAKES_OR_CHANGES_POLICY` count anywhere,
+#    in every sentence, and one keeps every Act year. Only the phrases of
+#    :data:`_SPEAKS_OF_A_CASE` are read past: they name the event of a household's
+#    own case ("prior to the date of application") or only look like a date
+#    ("through no fault of his own"). A wording that is not in that
+#    list keeps the page closed.
+_GAP_WORD = (
+    r"(?!(?:is|are|was|were|be|been|being|am|has|have|had|do|does|did|not|gets?|got"
+    r"|will|shall|must|may|can|could|should|would|that|which|who|if|when|while"
+    r"|remains?|stays?|act|law"
+    # The Act gives the ground of these: "the limit provided under the ... Act".
+    r"|limits?|limitations?|rules?|bars?|bans?|options?|standards?|requirements?"
+    r"|exclusions?|exemptions?|policy|policies|provisions?|restrictions?"
+    r"|disregards?|rates?|amounts?|tests?|caps?|levels?|periods?|ceilings?"
+    r"|criteria|formulas?|deductions?|maximum|minimum|eligibility)\b)"
+    r"[A-Za-z'\u2019-]+"
+)
+_IDENTIFIED_THING = (
+    r"(?:[Pp]rograms?|[Pp]ayments?|[Bb]enefits?|[Aa]llowances?|[Aa]ssistance"
+    r"|[Cc]ompensation|[Hh]ousing|[Ll]eave|[Ff]unds?|[Gg]rants?|[Ll]oans?"
+    r"|[Ss]ervices?)"
+)
+_IDENTIFYING_ACT_YEAR = re.compile(
+    rf"(?<![\w-])(?:{_IDENTIFIED_THING}"
+    rf"(?:(?:,?{_SPACE}{_GAP_WORD}){{0,10}}?,?{_SPACE}"
+    rf"(?:built|funded|made|provided|received)(?={_SPACE}))?"
+    rf"{_SPACE}under"
+    rf"|[Ll]eave(?={_SPACE}(?:from|of)\b)(?:{_SPACE}{_GAP_WORD}){{1,10}}?"
+    rf"{_SPACE}pursuant{_SPACE}to"
+    rf"|[Ww]ages{_SPACE}mandated{_SPACE}by)"
+    rf"{_SPACE}(?:either{_SPACE})?"
+    rf"(?:the{_SPACE}provisions{_SPACE}of{_SPACE})?(?:the{_SPACE})?"
+    rf"(?:(?:{_ACT_LOCATOR})?{_ACT_NAME}"
+    # Two employment programs that manuals name by their letters.
+    rf"|(?:W[ ]?I[ ]?A|J[ ]?T[ ]?P[ ]?A){_SPACE}of{_SPACE}"
+    r"(?P<short_year>19\d{2}|200\d)(?!\d))"
+)
+_YEAR_RUNS_ON = re.compile(r"\s*[/\u2010-\u2015-]\s*\d")
+# "(10-98)", "(Rev. 10/98)": the stamp of an edition, which no date reader sees.
+_EDITION_STAMP = re.compile(r"\(\s*(?:[Rr]ev\w*\.?\s*)?\d{1,2}[-/]\d{2}\s*\)")
+_MAKES_OR_CHANGES_POLICY = re.compile(
+    r"\b(?:creat(?:ed|es|ing)|establish(?:ed|es|ing)|introduc\w*|implement\w*"
+    r"|institut(?:ed|es|ing)|approv\w*|authoriz(?:ed|es|ing)(?!\s+to\b)|launch\w*"
+    r"|expand\w*"
+    r"|extend\w*|eliminat\w*|abolish\w*|rescind\w*|supersed\w*|supplant\w*"
+    r"|modif\w*|updat\w*|switch\w*|formerly|former|originally|historically|recent(?:ly)?"
+    r"|currently|today|ever|initially"
+    r"|(?:that|same|this|which|such)\s+(?:time|date|day|month|year)"
+    r"|restor\w*|lower(?:ed|s|ing)|discontinu\w*|revok\w*|delet\w*|lifted|rose"
+    r"|renam\w*|reauthoriz\w*|promulgat\w*|used\s+to\s+(?:be|count)"
+    r"|(?:following|next|past|last)\s+year|in\s+the\s+past|at\s+first"
+    r"|old\s+(?:policy|rule|limit)|(?:was|were)\s+authorized|made\s+permanent"
+    r"|went\s+(?:up|down)|took\s+(?:hold|over)|came\s+in(?:to)?|arose|dropped"
+    r"|stopp(?:ed|ing)|cut\s+to|converted|finaliz\w*|announc\w*"
+    r"|publish\w*|Federal\s+Register"
+    # An Act that does something, or that is the cause of it.
+    r"|(?:the|this|that)\s+(?:act|law|statute|bill)\s+(?!(?:of|is|are)\b)[a-z]\w*"
+    r"|act\s+(?:requires?|provides?|allows?|permits?|prohibits?|excludes?|exempts?"
+    r"|required|provided|allowed|permitted|prohibited|excluded|exempted|made|gave"
+    r"|gives?|sets?)"
+    r"|under\s+(?:the|this|that)\s+(?:act|law|statute|bill)"
+    r"|(?:because\s+of|due\s+to|as\s+a\s+result\s+of)\s+(?:the|this|that)"
+    r"\s+(?:act|law|statute|bill)"
+    r"|Congress|Congressional|legislation|legislature|policy\s+(?:is|was|has))\b",
+    re.IGNORECASE,
+)
+_CASE_EVENT = (
+    r"(?:(?:the\s+)?date\s+of\s+)?(?:the\s+|an?\s+|his\s+|her\s+|their\s+)?"
+    r"(?:re-?application|application|(?<=their\s)release"
+    r"|determination(?=\s+that\s+a\s+household)|quit)"
+)
+_EFFECTIVE_ACTION = (
+    r"(?:(?:adverse|disqualification|case)\s+action|disqualification|sanction)"
+)
+_SPEAKS_OF_A_CASE = re.compile(
+    r"\b(?:"
+    # An event of the case.
+    rf"(?:prior\s+to|before|after|until|upon|(?:at\s+)?the\s+time\s+of)\s+{_CASE_EVENT}"
+    r"(?=\s*[,.;)]|\s+(?:that|from|or|unless|disposition|the)\b)"
+    r"|before\s+an\s+exemption\s+may\s+be\s+granted"
+    r"|prior\s+to\s+adding\s+the\s+member"
+    rf"|prior\s+to\s+the\s+effective\s+date\s+of\s+the\s+{_EFFECTIVE_ACTION}"
+    r"(?=\s*[,.;)])"
+    rf"|{_EFFECTIVE_ACTION}\s+is\s+effective\s+the\s+month\s+following\s+the"
+    r"\s+expiration\s+of\s+the\s+notice"
+    r"|(?:from|or)\s+the\s+date\s+the\s+(?:form\s+was\s+handed"
+    r"|county\s+department\s+mailed\s+the\s+form)"
+    # A report of the household.
+    r"|changes?\s+(?:not\s+)?required\s+to\s+be\s+reported(?=\s+(?:For|Those)\b)"
+    r"|due\s+to\s+(?:any|a)\s+change\s+in\s+circumstances|change\s+is\s+reported"
+    r"|household\s+member\s+reporting\s+the\s+change"
+    # A job, a school term, a leave, a penalty period.
+    r"|new\s+(?:employment|job)(?:\s+site)?(?=\s*[.;)]|,\s+the\b"
+    r"|\s+(?:at|which|pay\s+equal|has)\b)"
+    r"|new\s+site\s+has\s+not\s+actually\s+begun"
+    r"|previous\s+(?:or\s+current\s+)?(?:employment|employer)(?=\s*[.;]|\s+shall\b)"
+    r"|earlier\s+quit(?=\s+will\b)|begin\s+employment(?=\s*[.;]|\s+within\b)"
+    r"|(?:has|have)\s+not\s+yet\s+begun\s+to\s+receive"
+    r"|termination\s+of\s+a\s+self-employment\s+enterprise"
+    r"|participant\s+is\s+being\s+terminated|that\s+termination\s+can\s+be\s+avoided"
+    r"|case\s+was\s+denied\s+or\s+terminated"
+    r"|student\s+eligibility\s+shall\s+begin\s+with\s+the\s+month\s+in\s+which"
+    r"\s+the\s+school\s+term\s+begins\s+or\s+the\s+month\s+work\s+study\s+is"
+    r"\s+approved,\s+whichever\s+is\s+later\.\s+Once\s+begun,\s+the\s+student"
+    r"\s+eligibility\s+shall\s+continue\s+until\s+the\s+end\s+of\s+the\s+month\s+in"
+    r"\s+which\s+the\s+school\s+term\s+ends"
+    r"|work\s+study\s+must\s+be\s+approved"
+    r"|anticipate\s+actually\s+working\s+during\s+this\s+time"
+    r"|it\s+becomes\s+known\s+that\s+the\s+student"
+    r"|end\s+of\s+the\s+(?:leave|stated\s+penalty)\s+period"
+    r"|individual\s+becomes\s+exempt\s+(?:from|for)\s+work\s+registration\s+which"
+    r"\s+ends\s+the\s+disqualification"
+    r"|determination\s+that\s+the\s+disqualification\s+is\s+no\s+longer\s+appropriate"
+    r"|(?:he|she|he\s+or\s+she)\s+is\s+no\s+longer\s+residing"
+    r"|another\s+exemption\s+at\s+that\s+time|same\s+time\s+they\s+apply"
+    r"|care\s+is\s+available,\s+but\s+is\s+not\s+currently\s+being\s+provided"
+    # Words that only look like a date.
+    r"|through\s+no\s+fault|adoptive\s+(?:or|parents?)"
+    r"|meals\s+through\s+(?:a|either)\b"
+    r"|education\s+through\s+or\s+in\s+compliance\s+with"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def without_identifying_act_years(text: str) -> str:
+    """The text of a manual page with the year blanked of each Act that only
+    identifies a thing (:data:`_IDENTIFYING_ACT_YEAR`).
+
+    The text comes back unchanged when a word on the page can date something,
+    outside the phrases that speak of a household's case.
+    """
+
+    spans = [
+        match.span("year" if match["year"] else "short_year")
+        for match in _IDENTIFYING_ACT_YEAR.finditer(text)
+    ]
+    # "the Budget Act of 2014-15" names a range of years.
+    found = [span for span in spans if not _YEAR_RUNS_ON.match(text, span[1])]
+    if not found:
+        return text
+    policy = _SPEAKS_OF_A_CASE.sub(" # ", text)
+    if any(
+        reader.search(policy)
+        for reader in (_CAN_DATE, _MAKES_OR_CHANGES_POLICY, _EDITION_STAMP)
+    ):
+        return text
+    for start, end in reversed(found):
+        text = text[:start] + "#" * (end - start) + text[end:]
+    return text
 
 
 def _act_name_years(text: str) -> Iterator[tuple[int, int]]:
