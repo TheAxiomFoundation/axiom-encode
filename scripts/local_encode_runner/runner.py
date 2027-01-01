@@ -589,7 +589,8 @@ DEFAULTS = {
     "lock_file": "",
     "tmp_root": "",
     "max_attempts": 2,
-    "timeout_min": 15.0,
+    # Room for two encoder calls that stop after 900 silent seconds, and the checks.
+    "timeout_min": 45.0,
     "max_infra_retries_per_unit": 2,
     "abort_after_consecutive_infra": 3,
     "gap_seconds": 15.0,

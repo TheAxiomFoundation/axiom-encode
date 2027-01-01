@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import ast
+import dataclasses
+from pathlib import Path
+
 import pytest
 
+from axiom_encode.encode_queue.kit import KitConfig
 from axiom_encode.harness import evals
 
 SHORT = (600, 300)
@@ -83,3 +88,23 @@ def test_limits_of_the_environment_still_win(tmp_path, monkeypatch):
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_LONG_IDLE_TIMEOUT_SECONDS", "650")
     workspace = _workspace(tmp_path, "x" * LIMIT)
     assert evals._codex_prompt_timeouts(workspace) == (700, 650)
+
+
+def test_the_local_runner_leaves_room_for_two_silent_calls():
+    """A runner that stops the attempt first takes the second call away."""
+    path = Path(__file__).parents[1] / "scripts/local_encode_runner/runner.py"
+    defaults = next(
+        ast.literal_eval(value)
+        for node in ast.parse(path.read_text()).body
+        if isinstance(node, ast.Assign) and node.targets[0].id == "DEFAULTS"
+        for key, value in zip(node.value.keys, node.value.values, strict=True)
+        if key.value == "timeout_min"
+    )
+    kit = next(
+        field.default
+        for field in dataclasses.fields(KitConfig)
+        if field.name == "timeout_min"
+    )
+    two_calls = evals._EMPTY_ARTIFACT_MAX_ATTEMPTS * LONG[1]
+    assert defaults == kit
+    assert kit * 60 >= two_calls + 600

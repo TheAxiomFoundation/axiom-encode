@@ -236,7 +236,8 @@ class KitConfig:
     lease_seconds: int = 30 * 60
     heartbeat_seconds: int = 240
     model_name: str = "gpt-6.1-sol"
-    timeout_min: float = 15.0
+    # Room for two encoder calls that stop after 900 silent seconds, and the checks.
+    timeout_min: float = 45.0
     min_free_gb: float = 20.0
     min_battery: int = 30
     codex_auth_file: Path = Path("~/.codex/auth.json")

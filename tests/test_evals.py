@@ -9588,8 +9588,6 @@ def test_codex_prompt_timeouts_switch_to_long_limits_at_2500_chars(
 def test_codex_prompt_timeouts_count_the_review_findings(
     tmp_path, findings_chars, expected
 ):
-    # A source of 3,543 characters with a findings file lost both calls to the
-    # 300 s idle limit.
     findings = tmp_path / "findings.md"
     findings.write_text("y" * findings_chars)
     workspace = prepare_eval_workspace(
