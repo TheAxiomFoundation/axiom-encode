@@ -105,6 +105,12 @@ class _LawFile(_LIBYAML or yaml.SafeLoader):
         return made
 
 
+def load_strictly(text: bytes) -> Any:
+    """What a file says. No key may stand twice in one table."""
+
+    return yaml.load(text, Loader=_LawFile)  # noqa: S506 - a SafeLoader
+
+
 def _refuse_other_writing(text: bytes) -> None:
     file, inside = _LawFile(text), []
     while file.check_event():
@@ -142,7 +148,7 @@ def load_law_file(
     if _LIBYAML is None:
         raise NotRead("this PyYAML is built without libyaml, on which the engine reads")
     _refuse_other_writing(text)
-    data = yaml.load(text, Loader=_LawFile)  # noqa: S506 - a SafeLoader
+    data = load_strictly(text)
     shown = _other_forms(data, target) if isinstance(data, Mapping) else ()
     # An unresolved name can cite the first refusal of a file.
     return data, tuple(sorted(set(shown)))

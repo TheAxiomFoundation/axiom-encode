@@ -54,6 +54,10 @@ def _page(target: str, place: str = LAW, amount: str = "5", record: str = "law#g
     return _sets(f"{target}#amount", place, record=record), _usd("amount", amount)
 
 
+#: What a refusal adds if the request has a reason and the program no page.
+NO_REASON = ". A reason isn't enough while no other page is loaded for this rule"
+
+
 def _left_out(place: str, page: str, note: str = "It is about another group.") -> dict:
     return {"slot": place, "unit": page, "note": note}
 
@@ -99,13 +103,50 @@ def test_a_loaded_page_that_is_refused_is_a_loaded_page(program: Program) -> Non
 def test_no_reason_leaves_a_rule_without_a_page(program: Program) -> None:
     _state(program, *_page(f"{MANUAL}/page"))
     program.map(roots=("law",), unfilled=[_left_out(LAW, f"{MANUAL}/page")])
-    assert program.reasons() == [_omitted()]
+    assert program.reasons() == [_omitted() + NO_REASON]
+    # Nor does one for each of two pages.
+    program.file("other", *_page(f"{MANUAL}/other"), imports=("law",))
+    entries = [_left_out(LAW, f"{MANUAL}/{name}") for name in ("page", "other")]
+    program.map(roots=("law",), unfilled=entries)
+    [refused] = program.reasons()
+    assert "the program loads none of them: load one, and" in refused
+    assert refused.endswith(NO_REASON)
+    program.map(roots=("law",), unfilled=entries[:1])
+    assert program.reasons()[0].endswith(NO_REASON)
+    # A reason about another rule is none about this one.
+    program.map(roots=("law",), unfilled=[{"slot": "more", "unit": f"{MANUAL}/page"}])
+    assert not program.reasons()[0].endswith(NO_REASON)
+
+
+def test_an_entry_is_not_about_a_loaded_page(program: Program) -> None:
+    _state(program, *_page(f"{MANUAL}/page"))
+    program.file("other", *_page(f"{MANUAL}/other"), imports=("law",))
+    loaded = f"set {LAW}: unfilled names {MANUAL}/page for it, and the program loads "
+    loaded += "that page"
+    entry = _left_out(LAW, f"{MANUAL}/page")
+    program.map(roots=("law", "page"), unfilled=[entry])
+    assert program.reasons() == [loaded, _too(page="other")]
+    # Two loaded pages stay two, whatever the request says.
+    program.map(roots=("law", "page", "other"), unfilled=[entry])
+    both = f"{MANUAL}/other#says and {MANUAL}/page#says set it, and only one can: load "
+    refused = [one for one in program.reasons() if one.startswith("set ")]
+    assert loaded in refused and len(refused) == 2
+    assert any(both in one and "no request can do it" in one for one in refused)
+
+
+def test_a_page_has_one_record_for_a_rule(program: Program) -> None:
+    again = _sets(f"{MANUAL}/page#amount", name="says_again")
+    _state(program, *_page(f"{MANUAL}/page"), again)
+    page = f"{MANUAL}/page"
+    assert program.reasons() == [
+        f"set {LAW}: {page}#says and {page}#says_again set it, and only one can: have "
+        "that page encoded again with one record for this rule"
+    ]
 
 
 @pytest.mark.parametrize(
     ("place", "page", "days"),
     [
-        (LAW, "page", ("2026-01-01", None)),  # It is loaded.
         (LAW, "nowhere", ("2026-01-01", None)),
         (LAW, "other.yaml", ("2026-01-01", None)),
         (f"{MANUAL}/law#out", "other", ("2026-01-01", None)),
@@ -317,6 +358,46 @@ def test_each_year_of_the_program_has_the_record(
     _years(program, GIVES)
     program.map(roots=("law", "page"))
     assert program.reasons() == []
+
+
+@pytest.mark.parametrize("without", ["one", "two"])
+@pytest.mark.parametrize("about_another", [False, True])
+def test_each_year_of_a_page_sets_the_rule_itself(
+    program: Program, without: str, about_another: bool
+) -> None:
+    days = {"one": FIRST, "two": SECOND}
+    years = [(days[n], [f"table-{n}", f"page-{n}"]) for n in days]
+
+    def write(*names: str) -> None:
+        for n, span in days.items():
+            sets, _ = _page(f"{MANUAL}/page-{n}", record="table-one#gives")
+            amount = _since(_usd("amount", "5"), *span)
+            other = _sets(f"{MANUAL}/page-{n}#amount", f"{MANUAL}/law#more")
+            rules = (
+                (sets, amount) if n in names else ((other,) * about_another + (amount,))
+            )
+            program.file(f"page-{n}", *rules, imports=("law",))
+
+    _years(program, GIVES)
+    _declare(program.root, *years)
+    law = _usd("allowance", "0"), _usd("out", "allowance + part")
+    program.file("law", *law, imports=("table-one",))
+    write(*days)
+    program.map(roots=("law", "page-one"))
+    assert program.reasons() == []
+
+    [other] = days.keys() - {without}
+    write(other)
+    why = f"and the page's files for {' to '.join(days[without])} have no sets record"
+    program.map(roots=("law", "page-one"))
+    assert any(why in one for one in program.reasons())
+    # It counts on that year's days only.
+    if without == "one":
+        later = {"period": "2026-10", "until": "2027-09-30"}
+    else:
+        later = {"until": FIRST[1]}
+    program.map(roots=("law", "page-one"), **later)
+    assert not any(why in one for one in program.reasons())
 
 
 def test_a_record_of_this_name_about_another_rule_is_none(program: Program) -> None:
@@ -582,6 +663,22 @@ def test_what_the_request_leaves_open_is_said(program: Program) -> None:
         "request: unfilled asked, us-xx:statutes/1: Not encoded yet.",
         "request: acknowledged as incomplete: out",
     ]
+
+
+def test_a_reason_is_said_on_one_line(program: Program) -> None:
+    _state(program, *_page(f"{MANUAL}/page"))
+    program.file("other", *_page(f"{MANUAL}/other"), imports=("law",))
+    entry = _left_out(LAW, f"{MANUAL}/other", "First.\nSecond.\r\n  Third.")
+    program.map(roots=("law", "page"), unfilled=[entry])
+    [said] = (one for one in pa._said(program.assemble().report) if "unfilled" in one)
+    assert said == f"request: unfilled {LAW}, {MANUAL}/other: First. Second. Third."
+
+
+def test_no_key_of_the_request_stands_twice(program: Program) -> None:
+    text = program.slots.read_text()
+    program.slots.write_text(f"{text}period: 2026-02\n")
+    with pytest.raises(pa.AssembleError, match="a key that is there twice"):
+        pa.load_slot_map(program.slots)
 
 
 def test_an_unread_file_keeps_its_note_about_a_fact(program: Program) -> None:

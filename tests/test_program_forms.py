@@ -868,7 +868,9 @@ def test_a_page_setting_two_rules_is_named_for_both(program: Program) -> None:
         program.map(roots=("law", "a", "b")[::order], pool=pool)
         assert program.reasons() == [
             f"set {other}: {MANUAL}/a#second and {MANUAL}/b#third set it, and only one "
-            f"can: load one of these pages, and name each other one {LEFT_OUT}"
+            f"can: load one of these pages, and name each other one {LEFT_OUT}. If the "
+            "program needs more than one of them, no request can do it: each other one "
+            "has to be encoded again without its record for this rule"
         ]
 
 
