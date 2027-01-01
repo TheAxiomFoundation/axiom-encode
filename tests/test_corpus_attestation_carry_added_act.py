@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 
 import pytest
 
@@ -191,7 +192,25 @@ def test_a_target_that_is_not_surely_another_section_refuses(tmp_path, target):
         "Title IV is amended by striking “borrower”.",
         "Part D is amended by adding a new plan.",
         "For purposes of this title, a borrower is a parent.",
-        "Section 2-1 is amended.",  # not the act's own section 2
+        "Section 2(b) is amended.",  # the number of the act's own section
+        "Secs. 451-460 are repealed.",
+        "SECS. 455(q) ends.",
+        "The HIGHER EDUCATION ACT OF 1965 is repealed.",
+        "The Example act of 1965 is repealed.",
+        "455(q)(3) is repealed.",
+        "Section 401 of the Example Act of 1965 (20 U.S.C. 1070) and 455(q) end.",
+        "Section 455(q) of the Example Act of 1965 (20 U.S.C. 1087) ends.",
+        "Section 455(q) of the Example Act of 1965 (20 U.S.C. 1071) ends.",
+        "Section 401 of the plans of section 455 of the Act (20 U.S.C. 1070) ends.",
+        "Section 401 of the whole title and the Example Act (20 U.S.C. 1070) ends.",
+        "Pt. D is repealed.",
+        "Tit. IV is repealed.",
+        "Ch. 28 is repealed.",
+        "Article IV is repealed.",
+        "Ti- tle IV is repealed.",
+        "Title- IV is repealed.",
+        "Pub. L. 89-329 is repealed.",
+        "20 U.S.C. is amended.",
     ],
 )
 def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
@@ -208,6 +227,13 @@ def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
         {"title": "Amendments of title IV"},
         {"scope_note": "title 20, United States Code"},
         {"notes": [{"beside": "b", "text": ["Section 455(q) applies."]}]},
+        {"act_section": "455(q)"},
+        {"act_section": "455"},
+        {"act_section": 455},
+        {"scope_note": "Title"},
+        {"repeals": "us/statute/public-law/89-329-section-455"},
+        {"repeals": "us/statute/public-law/89-329/section-455/q"},
+        {"repeals": "us/statute/public-law/119-99-section-455"},
     ],
 )
 def test_metadata_that_names_the_section_refuses(tmp_path, metadata):
@@ -225,20 +251,52 @@ def test_an_act_on_a_section_that_the_module_cites_refuses(tmp_path):
 
 def test_the_section_of_the_unit_counts_when_the_module_does_not_cite_it(tmp_path):
     assert _verdict(tmp_path, _second_act(), cited=()).status is CarryStatus.CARRIED
-    _refused(_verdict(tmp_path, _second_act(amendment_target=UNIT), cited=()))
+    body = "Section 455(q)(3) of the Example Act of 1965 (20 U.S.C. 1087(q)(3)) ends."
+    act = _second_act(body=body, amendment_target=UNIT)
+    _refused(_verdict(tmp_path, act, cited=()))
 
 
 def test_a_target_outside_the_code_refuses(tmp_path):
-    targets = [GRANTS, ACT_1]
-    _refused(_verdict(tmp_path, _second_act(amendment_target=targets)))
+    guide = ("us", "guidance", "2026-01-05-guide")
+    rules = "us/guidance/loans/rules"
+    _write(tmp_path, guide, {rules: {"body": "A rule."}})
+    old = (LOANS, SIGNED_ACT, guide)
+    for key in ("amendment_target", "amends"):
+        for other in (ACT_1, rules):
+            act = _second_act(**{key: [GRANTS, other]})
+            _refused(_verdict(tmp_path, act, old=old))
 
 
 def test_the_act_can_name_its_own_section(tmp_path):
+    """In its metadata, as the real rows do; in its text the number is unclear."""
+
     act = _second_act(
-        title="Public Law 119-99, § 2(a)", note="Section 2(b) of it says when."
+        title="Public Law 119-99, § 2(a)",
+        note="Section 2(b) says that it starts on July 1, 2026.",
+        public_law="119-99",
+        section="2",
+        commencement_date="2026-07-01",
+        commencement_citation_path=ACT_2 + "/a",
+        statutes_at_large={"pages": [350], "volume": 139},
+        margin_notes=[{"beside": "b/2", "notes": ["20 USC 1070 note."]}],
+        source_url="https://www.govinfo.gov/content/pkg/PLAW-119publ99.xml",
     )
     verdict = _verdict(tmp_path, act)
     assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+@pytest.mark.parametrize("number", ["455", "1087"])
+def test_an_act_whose_own_number_is_that_of_a_section_refuses(tmp_path, number):
+    path = f"us/statute/public-law/119-99-section-{number}"
+    body = f"{AMENDS} Section {number}(q) is repealed."
+    _refused(_verdict(tmp_path, _second_act(body=body, path=path)))
+
+
+def test_a_long_text_is_read_in_a_short_time(tmp_path):
+    body = AMENDS + " section 1 of the " * 10_000
+    started = time.monotonic()
+    _refused(_verdict(tmp_path, _second_act(body=body)))
+    assert time.monotonic() - started < 10
 
 
 def test_an_act_in_the_scope_of_the_unit_that_names_its_target_in_words_refuses(
@@ -291,7 +349,7 @@ def test_one_added_act_on_the_unit_beside_a_harmless_one_refuses(tmp_path):
 
 
 def test_an_added_document_without_a_target_refuses(tmp_path):
-    """Also the commencement section that the added act names."""
+    """Also the commencement section of the added act."""
 
     when = "us/statute/public-law/119-99-section-9"
 
@@ -311,7 +369,7 @@ def test_an_added_document_without_a_target_refuses(tmp_path):
 
         return {**views, "view_b": dataclasses.replace(views["view_b"], unit=more)}
 
-    act = _second_act(commencement_citation_path=when)
+    act = _second_act()
     assert _verdict(tmp_path, act).status is CarryStatus.CARRIED
     _refused(_verdict(tmp_path, act, change=with_commencement))
 

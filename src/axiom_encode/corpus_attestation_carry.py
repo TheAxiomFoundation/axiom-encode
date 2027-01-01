@@ -107,11 +107,11 @@ release objects' signatures, and from them:
    - A holds no row at its citation, and the unit's provisions file stays;
    - it declares a target, and each one is in a section of the Code other than
      that of the unit and those that the module cites or looks up for imports;
-   - it names none of these sections and no range that holds one
-     (``amendment_reach.amend_other_provisions_only``);
-   - it names no title, chapter, part, act or code as a whole, and no section
-     by another number than that of the Code: 20 U.S.C. 1087e is also section
-     455 of its act (``_names_law_by_other_words``).
+   - neither its text nor its metadata name one of these sections or a range
+     that holds one (``amendment_reach.amend_other_provisions_only``);
+   - they name no law at all but the targets and, in the metadata, the act
+     itself (``_names_more_than_its_targets``): 20 U.S.C. 1087e is also section
+     455 of its act, and a title or an act as a whole holds it too.
 
    Everything else that the resolver gives for the unit, with every document
    of A, must be equal. An added document without a target of its own, as a
@@ -688,46 +688,92 @@ def _probe(view: CorpusView, path: str) -> tuple[object, ...]:
     return (resolved, status)
 
 
-# "Section 401(b)(1) of the Higher Education Act of 1965 (20 U.S.C. 1070a(b)(1))":
-# the number of the act, with that of the Code beside it.
-_SECTION_WITH_CODE_NUMBER = re.compile(
-    r"\bsection\s+\w+(?:\(\w+\))*(?:\s+of\s+the\s+[\w ]+\bAct(?:\s+of\s+\d{4})?)?"
-    r"\s+\(\d+\s+U\.S\.C\.\s+\w+(?:\(\w+\))*\)",
+_CODE_SECTION_PATH = re.compile(r"us/statute/(\d+[a-z]?)/(\d[\w-]*)(?:/\w+)*", re.I)
+_LAW_WORD = re.compile(
+    r"§|\b(?:sec(?:tion)?|(?:sub)?(?:tit(?:le)?|ch(?:ap(?:ter)?)?|p(?:ar)?t)|div(?:ision)?"
+    r"|art(?:icle)?|act|code|law|statute|u\.?\s*s\.?\s*c)s?\b",
     re.I,
 )
-_OTHER_WORDS_FOR_LAW = re.compile(
-    r"\bsec(?:tion|t|\.|\b)|§|\b(?:sub)?(?:title|chapter|part)s?\b|\bdivisions?\b"
-    r"|\b(?-i:Acts?|Codes?)\b",
+_LIST_MARK = r"(?:\s*\(\w{1,5}\))"
+_DATE = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|September|October"
+    r"|November|December)\s+\d{1,2},\s+\d{4}\b"
+    r"|\b(?:fiscal|calendar|academic|award)\s+years?\s+\d{4}\b|\b\d{4}-\d\d-\d\d\b",
     re.I,
 )
-# A citation path, an address or one lower-case word, as each metadata key is.
-_NO_SENTENCE = re.compile(r"(?:us/|https?://)\S+|[a-z_]+")
 
 
-def _names_law_by_other_words(document: Any) -> bool:
-    """Rule 7: whether an act names a law in a way that its Code number doesn't show.
+def _names_more_than_its_targets(document: Any) -> bool:
+    """Rule 7: whether an act can name a law besides the sections that it targets.
 
-    That is a title, a part or an act as a whole, or a section without its number
-    in the Code. The act's own section ("section 83001(b)(2)", "§ 83001(b)") is no such name.
+    Only known forms are read: a section of a named act with the Code number of
+    a target beside it ("section 401(b)(1) of the Higher Education Act of 1965 (20
+    U.S.C. 1070a(b)(1))"), a date and the mark of a list. In the metadata, these
+    are also the act's own number and section, a target's Code number, an address
+    and a path of a section of the Code, which ``amendment_reach`` reads. Any
+    other number, and any other word for a law or a part of one, counts as a yes.
     """
 
-    from axiom_encode.harness.amendment_reach import _leaves
+    from axiom_encode.harness.amendment_reach import _DASHES, _leaves
+    from axiom_encode.harness.evals import _AMENDMENT_TARGET_KEYS
 
-    own = re.search(r"-section-(\w+)", document.citation_path)
-    own_section = re.compile(
-        rf"(?:\bsection|§)\s+{re.escape(own[1])}(?:\(\w+\))*(?![\w(-])"
-        if own
-        else r"(?!)",
+    # Volume and pages of the act in print are numbers of no law.
+    fields = {
+        key: value
+        for key, value in document.metadata.items()
+        if key != "statutes_at_large"
+    }
+    leaves = [
+        (declared, str(value).translate(_DASHES).strip())
+        for declared, value in _leaves(fields, _AMENDMENT_TARGET_KEYS)
+    ]
+    targets = [_CODE_SECTION_PATH.fullmatch(text) for is_one, text in leaves if is_one]
+    if not targets or None in targets:
+        return True
+    numbers = "|".join(
+        {rf"{re.escape(t[1])}\s+U\.?S\.?C\.?\s+{re.escape(t[2])}" for t in targets if t}
+    )
+    section_of_act = re.compile(
+        rf"\bsection\s+\d\w*(?:-\w+)?{_LIST_MARK}*(?:\s+of\s+the\s+([A-Z][A-Za-z ,'’-]{{1,120}}?)"
+        rf"\s+Act(?:\s+of\s+\d{{4}})?)?\s+\((?:{numbers}){_LIST_MARK}*\)",
         re.I,
     )
-    # The metadata hold the title, or the heading in its place.
-    texts = [str(value) for _, value in _leaves(document.metadata, frozenset())]
-    return any(
-        _OTHER_WORDS_FOR_LAW.search(
-            own_section.sub(" ", _SECTION_WITH_CODE_NUMBER.sub(" ", text))
+
+    def cut(match: re.Match[str]) -> str:
+        return match[0] if _LAW_WORD.search(match[1] or "") else " "
+
+    def speaks(text: str) -> bool:
+        text = re.sub(rf"(?<!\w){_LIST_MARK}", " ", _DATE.sub(" ", text))
+        # A word can be parted at the end of a line: "ti- tle".
+        joined = re.sub(r"(?<=\w)-\s+(?=\w)", "", text)
+        return bool(
+            re.search(r"\d", text) or _LAW_WORD.search(text) or _LAW_WORD.search(joined)
         )
-        for text in (document.body, *texts)
-        if not _NO_SENTENCE.fullmatch(text)
+
+    if speaks(section_of_act.sub(cut, document.body.translate(_DASHES))):
+        return True
+    act = re.fullmatch(
+        r"(us/statute/public-law/(\d+-\d+))-section-(\w+)(?:/\w+)*",
+        document.citation_path,
+    )
+    known = [rf"(?:{numbers}){_LIST_MARK}*"]
+    if act:
+        known += [
+            rf"{re.escape(act[1])}(?:-section-{act[3]}(?:/\w+)*)?",
+            rf"(?:Public Law |Pub\. ?L\. )?{re.escape(act[2])}",
+            rf"(?:section |§ ?)?{act[3]}{_LIST_MARK}*",
+        ]
+    own = re.compile(rf"(?<![\w/-])(?:{'|'.join(known)})(?![\w(/-])", re.I)
+    # One lower-case word is the name of a field or of a kind; "b/2" is a place
+    # in the act.
+    skip = re.compile(
+        rf"(?-i:[a-z_]+|[a-z](?:/\w{{1,5}})+|https?://\S+)|{_CODE_SECTION_PATH.pattern}",
+        re.I,
+    )
+    return any(
+        speaks(own.sub(" ", section_of_act.sub(cut, text)))
+        for _, text in leaves
+        if not skip.fullmatch(text)
     )
 
 
@@ -747,8 +793,6 @@ def _without_added_acts(
     the whole unit, so a document of A that changed, left or moved refuses.
     """
 
-    from axiom_encode.harness.evals import _amendment_provision_targets
-
     if view_b.unit_with is None or view_b.amend_others_only is None:
         return None
 
@@ -761,13 +805,7 @@ def _without_added_acts(
     if not added:
         return None
     for document in added:
-        targets = [*_amendment_provision_targets(document.metadata)]
-        if not targets or _names_law_by_other_words(document):
-            return None
-        if any(
-            path[:2] != ("us", "statute") or not path[2][0].isdigit()
-            for path in targets
-        ):
+        if _names_more_than_its_targets(document):
             return None
         try:
             view_a.citation(document.citation_path)
