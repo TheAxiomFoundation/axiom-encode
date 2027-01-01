@@ -39,13 +39,14 @@ or has any other form leaves out nothing.
 
 - A new file may stand in the list before it exists. So the list can land first, in a pull
   request of its own, and the signed files follow without touching it.
-- An entry counts only while the old file has this digest. After that it belongs out of the
-  list.
+- An entry counts only while the old file has this digest. Who repairs the old file writes the
+  new digest into the entry in the same pull request, and compares the file with its
+  paragraphs again. If you can, repair it before the first new file lands.
 - The list changes no waiver. These two checks give an old file with a waiver the same findings
   as before; another check can still add one.
 
-No check knows which file is older, and a pull request's own list counts at once. Who reviews
-the list looks at both.
+Neither of the two checks knows which file is older, and a pull request's own list counts at
+once. Who reviews the list compares both.
 
 ## What no check sees
 
