@@ -2396,7 +2396,7 @@ def parse_args(argv=None):
     ap.add_argument("--policy-repo", help="clean rulespec-us worktree at current main")
     ap.add_argument("--model")
     ap.add_argument("--max-attempts", type=int, help="model attempts per unit (default 2)")
-    ap.add_argument("--timeout-min", type=float, help="wall timeout per attempt in minutes (default 15)")
+    ap.add_argument("--timeout-min", type=float, help="wall timeout per attempt in minutes (default 45)")
     ap.add_argument("--output-root")
     ap.add_argument("--run-name")
     ap.add_argument("--retry-refused", action="store_true",
