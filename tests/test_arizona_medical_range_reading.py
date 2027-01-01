@@ -167,6 +167,7 @@ def test_the_entry_and_its_evidence():
     [renewal] = [p for p in row["reviewer_must_verify"] if "renewal" in p]
     assert "more than $25" in renewal and "no reason to reject" in renewal
     assert "already gets the $160" in renewal
+    assert "At $35 or less the list says that nothing must be verified." in renewal
     assert sum("more than $25" in point for point in row["not_examined"]) == 1
 
 
