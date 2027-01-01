@@ -7,7 +7,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
 import yaml
 
@@ -826,15 +826,11 @@ def _matching_concept_output(
     match = None
     for output in outputs:
         name = _concept_words(output.name)
-        if name and (
-            name[-1] == _plural(words[-1]) or _plural(name[-1]) == words[-1]
-        ):
+        if name and (name[-1] == _plural(words[-1]) or _plural(name[-1]) == words[-1]):
             name[-1] = words[-1]
         # A description can explain an opaque name. When the name already
         # contains the term, a qualifier or transformation disqualifies it.
-        prefix, found, suffix = ("_" + "_".join(name) + "_").partition(
-            f"_{term_name}_"
-        )
+        prefix, found, suffix = ("_" + "_".join(name) + "_").partition(f"_{term_name}_")
         if found:
             if suffix or not _concept_prefix(prefix.lstrip("_"), jurisdiction):
                 continue

@@ -864,7 +864,9 @@ def test_memory_bound_refuses_a_value_larger_than_the_bound():
 def test_value_size_counts_nested_strings_and_dataclass_fields():
     facts = dependency_stubs._ConceptFileFacts(
         source_text="s" * 300,
-        principal=("n" * 50, "Person", "Year", "Boolean"),
+        outputs=(
+            dependency_stubs._ConceptOutput("n" * 50, "Person", "Year", "Boolean", ""),
+        ),
         terms=("t" * 70,),
     )
     assert scan_memo._value_chars(facts) > 300 + 50 + 70
@@ -1125,7 +1127,9 @@ def test_concept_facts_keep_the_docstring_fallback():
     # A module with neither a summary nor a docstring has no source text.
     bare = "format: rulespec/v1\nrules: []\n"
     assert dependency_stubs._concept_file_facts(bare).source_text == ""
-    assert not dependency_stubs._read_concept_file_facts(bare, memoized=False).source_text
+    assert not dependency_stubs._read_concept_file_facts(
+        bare, memoized=False
+    ).source_text
 
 
 def test_concept_facts_keep_all_complete_outputs(monkeypatch, tmp_path):
