@@ -288,10 +288,10 @@ def test_a_missing_or_swapped_generator_refuses(case, generator):
 # activation (decision F6).
 
 PROMOTION_PROMPT_SHA256 = (
-    "6ca652c755e4949dd0fbd196dbc57e1d3eb5ee87256319aa2acb2600254e38a0"
+    "2bbd2ff35ed05f6eadeaa0053b5afe055257b2e819cd9017f7a68573d1fc1ade"
 )
 CREATE_PROMPT_SHA256 = (
-    "0869686e23efe7dc1c121e9335c6676a28464c43e9e2a023c87ab98b9a16f399"
+    "762f97b158b6d5ac529333e700e4bdc910d50424a4fe812c5e69b3cc7eb037b2"
 )
 
 
