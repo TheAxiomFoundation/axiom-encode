@@ -42317,16 +42317,9 @@ def _nz_printed_division(text: str) -> _NZPrintedDivision | None:
 
 
 @functools.lru_cache(maxsize=4096)
-def _explicit_source_arithmetic_topology(text: str, *, nz: bool = False) -> Any | None:
-    """Parse the largest complete symbolic expression, including grouping.
+def _explicit_source_arithmetic_topology(text: str) -> Any | None:
+    """Parse the largest complete symbolic expression, including grouping."""
 
-    On a marked NZ row the expression can end before its own definitions.
-    It must still fill the text or the formula introduced on the preceding
-    line, so a partial name cannot make a fragment a separate demand.
-    """
-
-    if nz and (division := _nz_printed_division(text)):
-        return _formula_arithmetic_topology(division.expression, environment={})
     largest = _largest_source_arithmetic_expression(text)
     if largest is None:
         return None
@@ -42796,20 +42789,28 @@ def _formula_has_printed_arithmetic_shape(
 
     A whole printed formula must match as an algebraic identity. Its names
     and constants need exact bindings when the symbolic reader also finds
-    arithmetic. The New Zealand reading of ÷ applies only to the fallback
-    comparison, so it cannot tighten those bindings.
+    arithmetic. A New Zealand division read only by the fallback must also
+    match as an identity, but its letters need no matching rule names.
     """
 
     printed = _whole_printed_formula(printed_text)
-    topology = _explicit_source_arithmetic_topology(
-        printed_text, nz=nz and printed is None
-    )
-    # A reference that the cleaning took out of the formula may be part of a name.
-    if printed is None or printed.printed not in raw_text:
-        return topology is None or topology == _formula_arithmetic_topology(
-            formula, environment=environment
-        )
-    strict = topology is not None
+    if printed is None and nz and (division := _nz_printed_division(printed_text)):
+        expression_text = division.expression
+        strict = False
+        stated = {}
+    else:
+        topology = _explicit_source_arithmetic_topology(printed_text)
+        # A reference that the cleaning took out of the formula may be part of a name.
+        if printed is None or printed.printed not in raw_text:
+            return topology is None or topology == _formula_arithmetic_topology(
+                formula, environment=environment
+            )
+        expression_text = printed.expression
+        strict = topology is not None
+        # Only a whole source can state values. Other text may give a second
+        # value for some cases.
+        whole = _whole_printed_formula(source_text)
+        stated = dict(whole.values) if whole else {}
     try:
         rule = ast.parse(formula.strip(), mode="eval").body
     except SyntaxError:
@@ -42827,11 +42828,7 @@ def _formula_has_printed_arithmetic_shape(
         if any(names[table] > 1 for table in tables):
             return True
 
-    expression = ast.parse(printed.expression, mode="eval").body
-    # Values count only when the whole source is this formula and definitions:
-    # other text can give a second value for some cases.
-    whole = _whole_printed_formula(source_text)
-    stated = dict(whole.values) if whole else {}
+    expression = ast.parse(expression_text, mode="eval").body
     printed_names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
     numbers = {
         float(n.value) for n in ast.walk(expression) if isinstance(n, ast.Constant)
@@ -42842,7 +42839,7 @@ def _formula_has_printed_arithmetic_shape(
         for name in used
         if _rulespec_runtime_decimal(environment.get(name)) is not None
     }
-    links = _linked_printed_names(printed_names, used)
+    links = _linked_printed_names(printed_names, used) if printed else {}
 
     places = {name: _arithmetic_symbol("name", name) for name in printed_names}
     bound: dict[str, int] = {}

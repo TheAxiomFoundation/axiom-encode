@@ -249,14 +249,59 @@ WRONG = "a * (1 - (b + c + d)) / e"
 AREA_PATH = "nz/statute/act/public/2018/0032/schedule/3/part/2/clause/8"
 
 
+@pytest.mark.parametrize(
+    "clause,first,second,wrong",
+    [
+        pytest.param(
+            "3\nThe repayment obligation is calculated from the formula—\n"
+            "(x ÷ 365) × y.",
+            "full_year_amount * days / 365",
+            "days * (full_year_amount / 365)",
+            "full_year_amount * 365 / days",
+            id="student-loan-scheme-110-3",
+        ),
+        pytest.param(
+            "2\nThe deduction is calculated from the formula—\n"
+            "(days ÷ 365) × 62.",
+            "62 * days / 365",
+            "days * (62 / 365)",
+            "days * 365 / 62",
+            id="income-tax-dg-22-2",
+        ),
+        pytest.param(
+            "1\nThe share of the excess is calculated from the formula—\n"
+            "(a ÷ b) × c.",
+            "excess * own_earnings / all_earnings",
+            "(excess / all_earnings) * own_earnings",
+            "own_earnings * all_earnings * excess",
+            id="accident-compensation-172",
+        ),
+        pytest.param(
+            "1\nThe interest is calculated from the formula—\n"
+            "t × r ÷ 365.",
+            "tax * (rate / 365)",
+            "rate * tax / 365",
+            "tax * rate * 365",
+            id="tax-administration-120e",
+        ),
+    ],
+)
+def test_made_up_clauses_compare_printed_division_by_value(clause, first, second, wrong):
+    assert sc._whole_printed_formula(clause) is None
+    assert sc._nz_printed_division(clause) is not None
+    marks = operands.marks_of(clause)
+    for formula in (first, second):
+        assert labels.matches(clause, formula, path=operands.NZ, marks=marks)
+    assert not labels.matches(clause, wrong, path=operands.NZ, marks=marks)
+
+
 def test_division_shape_needs_a_marked_nz_row():
-    shape = sc._explicit_source_arithmetic_topology
     add = sc._formula_arithmetic_topology("b + c + d", environment={})
-    assert shape(AREA) == add
-    assert shape(AREA, nz=True) == sc._formula_arithmetic_topology(
-        RIGHT, environment={}
-    )
-    assert shape(AREA, nz=False) == add
+    assert sc._explicit_source_arithmetic_topology(AREA) == add
+    division = sc._nz_printed_division(AREA)
+    assert sc._formula_arithmetic_topology(
+        division.expression, environment={}
+    ) == sc._formula_arithmetic_topology(RIGHT, environment={})
 
     marks = marked(AREA, AREA_PATH, "b", "label")
     assert labels.matches(AREA, RIGHT, path=AREA_PATH, marks=marks)
@@ -337,8 +382,7 @@ def test_letter_definition_keeps_its_limit_and_other_amounts():
 )
 def test_where_needs_definitions_of_the_formulas_own_letters(tail):
     text = AREA + "\n" + tail
-    shape = sc._explicit_source_arithmetic_topology
-    assert shape(text, nz=True) == shape(text)
+    assert sc._nz_printed_division(text) is None
 
 
 PRORATION = (
@@ -454,11 +498,8 @@ def test_nz_division_compares_the_complete_formula(monkeypatch, text, rule):
     def matches():
         return labels.matches(text, rule, path=path, marks=marks, inputs=constants)
 
-    topology = sc._explicit_source_arithmetic_topology
     with monkeypatch.context() as patch:
-        patch.setattr(
-            sc, "_explicit_source_arithmetic_topology", lambda text, **_: topology(text)
-        )
+        patch.setattr(sc, "_nz_printed_division", lambda text: None)
         without_sign = matches()
     if text == UNIT_FACTOR:
         assert (without_sign, matches()) == (False, False)
@@ -481,8 +522,7 @@ def test_nz_division_compares_the_complete_formula(monkeypatch, text, rule):
     ],
 )
 def test_partial_expression_does_not_supply_a_division_shape(text):
-    shape = sc._explicit_source_arithmetic_topology
-    assert shape(text, nz=True) == shape(text)
+    assert sc._nz_printed_division(text) is None
 
 
 REFERENCE = "Section MB 2"

@@ -2362,8 +2362,10 @@ own letters. In Schedule 3, Part 2, clause 8(2)(b) of the Social Security Act
 present must start with a different letter from the formula and “is” or
 “means”. In a definition ending “is,— i if …, zero” the zero is a possible
 value of that letter. The formula need not repeat it as a literal. Other
-numbers and the condition keep their checks. This fallback compares
-the grouping of `a × (1 − ((b + c + d) ÷ e))` without binding the names.
+numbers and the condition keep their checks. This fallback accepts any order
+of multiplication and division that preserves the printed value, without
+requiring rule names to match the printed letters. Moving `÷ e` outside the
+subtraction in `a × (1 − ((b + c + d) ÷ e))` changes the value.
 It does not ask for the shape of `weeks × rate ÷ weeks` inside
 `weeks × rate ÷ weeks in the year`.
 
