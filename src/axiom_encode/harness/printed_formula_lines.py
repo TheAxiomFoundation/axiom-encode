@@ -32,27 +32,56 @@ _PART = re.compile(
 )
 # "a is", "a means", "a =", "a:" or "where" behind the formula, and a letter in quotes.
 _EXPLAINS = (
-    r"(?<![\w(])['\"“‘]?{letter}['\"”’]?\s*"
+    r"(?<!\w)['\"“‘]?{letter}['\"”’]?\s*"
     r"(?:[=:—–]|,?\s*\b(?:is|are|means?|equals?|represents?|stands?|denotes?|refers?)\b)"
     r"|['\"“‘]{letter}['\"”’]"
 )
 _WHERE = re.compile(r"^[ \t]*(?:\([^()\n]+\)[ \t]*)?where\b", re.MULTILINE | re.I)
 
+# "someone applying on the 31st of a month is the 30th", "as though it applied on the 30th"
+_ORDINAL = r"the\s+(\d{1,2})(?:st|nd|rd|th)\b"
+_DAY_AS_ANOTHER = re.compile(
+    rf"\bon\s+{_ORDINAL}(?:(?!\bthe\s+\d)[^.;:\n])*?"
+    rf"\b(?:is|(?:as\s+(?:if|though)\b[^.;:\n]*?|treated\s+as\s+)\bon)\s+{_ORDINAL}",
+    re.IGNORECASE,
+)
+
+
+def day_as_another(clause: str) -> int | None:
+    """The day that a sentence of the clause treats as another one."""
+    found = _DAY_AS_ANOTHER.search(clause)
+    return int(found[1]) if found and found[1] != found[2] else None
+
+
+def is_day(value: object, day: int) -> bool:
+    """Whether a fact of a case is this day of a month, as a number or in a date."""
+    return bool(re.fullmatch(rf"(?:\d{{4}}-\d\d-0?)?{day}(?:\.0)?", str(value)))
+
 
 def _expression(text: str) -> ast.expr | None:
-    """The expression of a whole text, each run of words as one name."""
+    """The expression of a whole text, each run of words as one name.
+
+    "fee (51 - day)" has no sign before the bracket, and an "x" between two words can be
+    one, so neither is read.
+    """
+    from .source_completeness import _is_supported_arithmetic_expression
+
     parts, at = [], 0
     while at < len(text):
         part = _PART.match(text, at)
-        if part is None or (part["name"] and _says_more(part["name"])):
+        words = (part["name"] or "").casefold() if part else ""
+        if part is None or (words and _says_more(words)):
             return None
-        name = re.sub(r"['’]", "", part["name"] or "").replace(" ", "_")
+        if " " in words and "x" in words.split():
+            return None
+        name = re.sub(r"['’]", "", words).replace(" ", "_")
         parts.append(name or part["number"] or part["sign"])
         at = part.end()
     try:
-        return ast.parse(" ".join(parts), mode="eval").body
+        expression = ast.parse(" ".join(parts), mode="eval").body
     except SyntaxError:
         return None
+    return expression if _is_supported_arithmetic_expression(expression) else None
 
 
 def _products(node: ast.expr) -> object:

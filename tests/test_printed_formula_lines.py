@@ -11,7 +11,11 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.printed_formula_lines import worded_formula
+from axiom_encode.harness.printed_formula_lines import (
+    day_as_another,
+    is_day,
+    worded_formula,
+)
 from scripts.replay_us_failure_bundles import ReplayCase, replay_case
 
 GENERAL = "Formula (ER07OC94.022, verified official image): X = (a * b) / c\n\n"
@@ -100,6 +104,20 @@ def test_another_formula_stays_refused(clause, formula):
     assert not matches(clause, formula)
 
 
+def test_a_name_is_the_same_in_small_and_capital_letters():
+    line = (
+        "Formula (AB1, verified official image): Full fee * (Days in season + 1 - day of "
+        "joining) / days in season = fee due"
+    )
+    assert matches(line, "full * (days + 1 - day) / days", line)
+    assert not matches(line, "full * (days + 1 - day) / other_days", line)
+
+
+def test_a_bracket_without_a_sign_leaves_the_formula_to_the_sentence_reader():
+    line = WORDS.replace("fee * (", "fee (")
+    assert matches(line, "full * (51 - day) / 50", line)
+
+
 LINE = "Formula (AB1, verified official image): "
 WORDS = f"{LINE}full fee * (51 - day of joining) / 50 = fee due"
 LETTERS = f"{LINE}X = (a * b) / c\n\n"
@@ -120,12 +138,14 @@ def test_a_line_with_words(above):
         f"The rule has the {WORDS}",
         f"{LEAD}{WORDS}, rounded down",
         f"{LEAD}{WORDS} rounded to the nearest dollar",
+        f"{LEAD}{WORDS}, in cash",
         f"{LEAD}{WORDS}\n= fee paid",
         # Only the general formula, two of them, or two lines with words.
         f"{LEAD}{LETTERS}",
         f"{LEAD}{LETTERS}{LETTERS}{WORDS}",
         f"{LEAD}{WORDS}\n\n{WORDS}",
         # Words between the two lines, and the general formula below.
+        f"{LEAD}{LETTERS}Or in words:\n\n{WORDS}",
         f"{LEAD}{LETTERS}For each member:\n\n{WORDS}",
         f"{LEAD}{WORDS}\n\n{LETTERS}",
         # Another multiplication or division, a letter twice, a number, a sum.
@@ -134,6 +154,9 @@ def test_a_line_with_words(above):
         f"{LEAD}{LINE}X = (a * b) / (c * d)\n\n{WORDS}",
         f"{LEAD}{LINE}X = (a * a) / c\n\n{WORDS}",
         f"{LEAD}{LINE}X = (a * b) / 50\n\n{WORDS}",
+        f"{LEAD}{LINE}X = (a * b) / 5\n\n{WORDS}",
+        f"{LEAD}{LINE}X = (fee * b) / c\n\n{WORDS}",
+        f"{LEAD}{LINE}fee = (a * b) / c\n\n{WORDS}",
         f"{LEAD}{LINE}X = (a * (b - d)) / c\n\n{WORDS}",
         f"{LEAD}{LETTERS}{WORDS.replace('51 -', '51 - 2 *')}",
         # A name that holds a step, one letter as a name, and signs that aren't read.
@@ -146,6 +169,9 @@ def test_a_line_with_words(above):
         f"{LEAD}{WORDS.replace('day of joining', 'joining-day')}",
         f"{LEAD}{WORDS.replace('(51', '[51')}",
         f"{LEAD}{WORDS.replace('(51', '51')}",
+        # A bracket without a sign before it, and an "x" that can be a sign.
+        f"{LEAD}{WORDS.replace('fee * (', 'fee (')}",
+        f"{LEAD}{WORDS.replace('full fee', 'full fee x rate')}",
         # One operation: nothing was asked for its shape before.
         f"{LEAD}{LINE}full fee / 50 = fee due",
         # More arithmetic beside the line.
@@ -168,6 +194,9 @@ def test_other_texts_are_read_as_before(clause):
         "b means the days that are left.",
         "The letter “c” stands for 50.",
         "X is the fee due.",
+        "The fee (a is the full fee) is due at once.",
+        "The fee (a = the full fee) is due at once.",
+        "where the letters follow the order of the words",
     ],
 )
 def test_explained_letters_keep_the_general_formula(explained):
@@ -196,7 +225,7 @@ RIGHT = {
 }
 
 
-def findings(formulas, text=CLUB, checks=(FORMULA,)):
+def findings(formulas, text=CLUB, checks=(FORMULA,), day=13):
     facts = {"season_fee": "Money", "joining_day": "Count", "season_days": "Count"}
     unit = {"Money": {"unit": "USD"}}
     monthly = {"entity": "Household", "period": "Month"}
@@ -240,7 +269,7 @@ def findings(formulas, text=CLUB, checks=(FORMULA,)):
         ],
     }
     cases = []
-    for fee, day, days in ((100, 1, 40), (200, 11, 40), (300, 21, 80), (77, 13, 64)):
+    for fee, day, days in ((100, 1, 40), (200, 11, 40), (300, 21, 80), (77, day, 64)):
         given = {"season_fee": fee, "joining_day": day, "season_days": days}
         cases.append(
             {
@@ -304,3 +333,57 @@ def test_a_file_with_one_other_formula_is_refused(wrong):
 
 def test_a_file_is_refused_if_the_text_explains_the_letters():
     assert findings(RIGHT, f"{CLUB}\n\n(c) a means the fee.") == [FORMULA] * 2
+
+
+LIMIT = "complete-source-unit:tests/boundary-unexercised"
+LAST = "someone joining on the 51st of a season is the 50th"
+AS_IF = "a member joining on the 51st is treated as though it joined on the 50th"
+
+
+@pytest.mark.parametrize(
+    ("sentence", "day"),
+    [
+        (STANDARD, 31),
+        (
+            "A household that applies on the 31st of a month will be treated as though it "
+            "applied on the 30th of the month",
+            31,
+        ),
+        (AS_IF, 51),
+        (EXACT, None),
+        ("The notice is due on the 10th of a month", None),
+        ("It is due on the 10th. The payment is the 15th", None),
+        ("on the 10th of a month, and the payment on the 15th", None),
+        ("applying on the 30th of a month is the 30th", None),
+        ("on the 10th of a month or the 12th of the next is the 15th", None),
+    ],
+)
+def test_a_day_that_counts_as_another(sentence, day):
+    assert day_as_another(sentence) == day
+
+
+def test_a_day_as_a_number_or_in_a_date():
+    assert all(is_day(value, 31) for value in (31, 31.0, "2026-10-31", "31"))
+    assert not any(is_day(value, 31) for value in (30, 131, True, "2026-10-30", None))
+    assert is_day("2026-10-02", 2) and not is_day("2026-10-12", 2)
+
+
+@pytest.mark.parametrize("sentence", [LAST, AS_IF])
+def test_one_case_has_the_day_that_counts_as_another(sentence):
+    """The check asks for the case. It doesn't ask for a rule, and it says no result."""
+    text = CLUB.replace(
+        "days the formula is", f"days, keeping in mind that {sentence}, the formula is"
+    )
+    assert text != CLUB
+    checks = FORMULA, LIMIT
+    assert findings(RIGHT, text, checks) == [LIMIT]
+    assert findings(RIGHT, text, checks, day=51) == []
+    assert findings(RIGHT, CLUB, checks) == []
+
+
+def test_the_day_is_asked_for_only_beside_such_a_line():
+    text = CLUB.replace(
+        "days the formula is", f"days, keeping in mind that {LAST}, the formula is"
+    )
+    sentence = text.replace("Formula (AB1", "The formula (AB1")
+    assert LIMIT not in findings(RIGHT, sentence, (FORMULA, LIMIT))

@@ -2043,40 +2043,50 @@ still needs a case of its own for each clause that it is evidence for.
 
 ## Formulas on a line of their own
 
-Where the official page prints a formula as a picture, the stored text gives it as a line:
-"Formula (ER25SE06.014, verified official image): full month's benefits * (31 - date of
-application) / 30 = allotment" (7 CFR 273.10(a)(1)(iii)(A)). The formula check
+Where the official page prints a formula as a picture and the corpus has a checked
+transcription, the stored text gives it as a line: "Formula (ER25SE06.014, verified
+official image): full month's benefits * (31 - date of application) / 30 = allotment"
+(7 CFR 273.10(a)(1)(iii)(A)). The formula check
 (`complete-source-unit:tests/formula-branch-unwitnessed`) reads such a line whole, from the
 colon to the equals sign, and the words between two signs are one name. So the file's formula
 needs each step of the line in its place, with the printed numbers. "Number of days in month",
 printed twice, is one name at both places. The checks on rounding (`tests/rounding-unwitnessed`)
 and on amounts below zero (`tests/negative-clamp-unwitnessed`) compare a formula with the clause
-in the same way. A sentence on rounding beside the line keeps its own demand
-(`tests/rounding-formula-absent`).
+in the same way, but look for an explained letter in the clause only. A sentence on rounding
+beside the line keeps its own demand (`tests/rounding-formula-absent`).
 
-The formula stands in one rule without `min`, `max` or `if` inside the steps; an outer `floor`
-or `ceil` is no step. If the page says more about one of the amounts, such as "the date of
-application for someone applying on the 31st of a month is the 30th", a rule of its own holds
-that amount, and the formula reads it.
+The formula stands in one rule without `min` or `max` inside or around it. It can be one
+branch of an `if`, and an outer `floor` or `ceil` is no step. If the page says more about one
+of the amounts, such as "the date of application for someone applying on the 31st of a month
+is the 30th", a rule of its own holds that amount, and the formula reads it.
 
 The page can print the general formula right above: "X = (a * b) / c". It asks for nothing
 of its own if all of this holds:
 
 - It stands directly above the line with words, in the same clause, and no other formula line
   does.
-- Its operands are different single letters, joined only by multiplication and division, in
-  the same order as in the line with words. There, a bracket such as "(31 - date of
-  application)" is one operand.
-- Nothing in the whole text explains a letter: no line that begins with "where", no "a is
-  the full fee", no "a = …" and no letter in quotes.
+- Its letters, the result's included, are different single letters. The operands are joined
+  only by multiplication and division, in the same order as in the line with words. There, a
+  bracket such as "(31 - date of application)" is one operand if it only adds or subtracts.
+- The text explains no letter in one of these ways: a line that begins with "where"; the
+  letter with "is", "are", "means", "equals", "represents", "stands", "denotes" or "refers"
+  behind it, or with "=", a colon or a dash, also inside a bracket; or a letter in quotes.
 
 The clause is read like any other sentence if the line goes on behind the result, has one
-letter as a name, a step in words ("half of the fee"), a percent sign, a comma in a number
+letter as a name before the equals sign, a step in words ("half of the fee"), an "x" among
+the words of a name, a percent sign, a comma in a number, a bracket without a sign before it
 or a sign other than `+ - * / ( )`, or only one operation. The same goes for a clause with
 two such lines in words, or with more arithmetic beside the line.
 
-The check doesn't compare the file's names with the printed ones. Whether `season_fee` is the
-"full month's benefits" is for the reviewer.
+If the clause with such a line also treats one day as another ("the 31st of a month is the
+30th", "as though it applied on the 30th"), at least one case of a rule for the clause needs a
+fact with that day, as a number or in a date (`tests/boundary-unexercised`). The check asks
+only for the case. It doesn't know what the result should be.
+
+Whoever reviews the file checks by hand that each name holds the amount printed at its place,
+that the rules behind these names add no step of their own, and that each sentence on an
+amount beside the formula, such as the 31st that counts as the 30th, has its rule and the
+right result in its case, because the check asks for none of this.
 
 ## Counts of rows
 

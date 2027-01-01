@@ -204,7 +204,7 @@ from .dated_poverty_share import (
     without_slash_dates,
 )
 from .physical_allowance_conditions import read_physical_allowance_condition
-from .printed_formula_lines import worded_formula
+from .printed_formula_lines import day_as_another, is_day, worded_formula
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
@@ -35034,6 +35034,23 @@ def _companion_test_issues(
                     label=f"{branch.label}={_boundary_value_text(boundary.value)}",
                 )
             )
+    for branch in formula_branches:
+        clause = branch.computation_text
+        day = day_as_another(clause) if worded_formula(clause, source_text) else None
+        covering = _rules_covering_branch(branch, principal_rule_paths) if day else ()
+        given = (
+            value
+            for name in covering
+            for case in asserted_by_rule.get(name, ())
+            for key, value in (case.get("input") or {}).items()
+            if _input_key_names(key)
+            & _rule_transitive_read_names(name, principal_rules)
+        )
+        if covering and not any(is_day(value, day) for value in given):
+            numbers = extract_numeric_occurrences(branch.text)
+            printed = [(branch, n) for n in numbers if n.value == day]
+            missing_boundaries += printed[:1]
+            first_missing_boundary = first_missing_boundary or next(iter(printed), None)
     if missing_boundaries:
         from .imported_existence_witness import repair_hint
 
