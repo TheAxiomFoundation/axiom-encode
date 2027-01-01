@@ -6207,6 +6207,237 @@ def test_codex_run_with_a_second_agent_message_is_unreadable(
     assert review_requirement_refusal(record) is not None
 
 
+def _codex_item(kind, **fields):
+    return json.dumps({"type": "item.completed", "item": {"type": kind, **fields}})
+
+
+_CODEX_COMMAND = _codex_item(
+    "command_execution", command="pwd", aggregated_output=_GENERALIST_FAIL, exit_code=0
+)
+
+# The shape of the first message in the stored Codex reviews with two messages.
+_CODEX_PROGRESS_NOTES = [
+    "I\u2019ll check the slice against its exact excerpt and use the surrounding "
+    "blocks only to assess any scope the encoding claims.",
+    "I\u2019ll compare each encoded rule against the embedded source and check "
+    "whether the tests exercise the material branches.",
+    "I'll assess the formulas against the supplied excerpt.",
+    "I will check whether the artifact claims only the atomic 10-day deadline.",
+    "I'll assess the branches against the embedded subsection (1) text, including "
+    "whether the \u201cwhile acting as A-Rep\u201d condition is represented.",
+]
+
+
+@pytest.mark.parametrize("note", _CODEX_PROGRESS_NOTES)
+@pytest.mark.parametrize(
+    ("verdict", "passed", "status"),
+    [(_GENERALIST_PASS, True, "passed"), (_GENERALIST_FAIL, False, "failed")],
+)
+def test_codex_reply_after_a_progress_note_and_a_command_is_the_last_message(
+    tmp_path, monkeypatch, caplog, note, verdict, passed, status
+):
+    lines = [
+        json.dumps({"type": "turn.started"}),
+        _codex_stream(note),
+        json.dumps({"type": "item.started", "item": {"type": "command_execution"}}),
+        _CODEX_COMMAND,
+        _codex_item("reasoning", text="x"),
+        _codex_stream("  " + verdict + "\n"),
+        json.dumps({"type": "turn.completed", "usage": {}}),
+    ]
+
+    assert validator_pipeline._extract_codex_text_output("\n".join(lines)) == verdict
+    assert f"a progress note of {len(note)} characters" in caplog.text
+    result, record = _codex_record(tmp_path, monkeypatch, lines)
+    assert result.passed is passed
+    assert record["status"] == status
+
+
+_CODEX_NOT_A_PROGRESS_NOTE = [
+    *_CODEX_EARLIER_MESSAGES,
+    # A judgment in the form of a plan.
+    "I'll assess this as incomplete against the source.",
+    "I'll assess this against the source, which it contradicts.",
+    "I'll check the rate against the text because it is wrong.",
+    "I'll check whether the test covers this, but the module must be refused.",
+    "I'll review this against the source and score it 2.",
+    "I'll compare the rule with the text and it doesn't match.",
+    "I will check the rule against the text and reject it.",
+    # A second statement.
+    "I'll check the rule against the text. The rate is too high.",
+    "I'll check the rule against the text; the rate is too high.",
+    "I'll check the rule against the text: the rate is too high.",
+    "I'll check the rule against the text \u2014 the rate is too high.",
+    "I'll check the rule against the text.\nThe rate is too high.",
+    "I'll check the rule against the text.\n" + _GENERALIST_FAIL,
+    "The rate is too high. I'll check the rule against the text.",
+    "I'll check the rule against the text, the rate is high.",
+    "I'll check the rule against the text, as the formula leaves one out.",
+    *(
+        f"I'll check the rule against the text{mark}the rate is high."
+        for mark in [
+            ". ",
+            ": ",
+            "; ",
+            " \u2014 ",
+            " }",
+            " ]",
+            " >",
+            "\n",
+            "\r",
+            "\x0b",
+            "\x0c",
+            "\x1e",
+            "\u0085",
+            "\u2028",
+            "\u2029",
+            "!",
+            "?",
+            "|",
+            " - ",
+            "- ",
+            "  ",
+            "\u2013",
+            "\u2015",
+            "\u2212",
+            "\u2026",
+            "\u3002",
+            " {",
+            " [",
+            " <",
+            " = ",
+            ' "',
+            " `",
+            "\\",
+        ]
+    ),
+    "I'll check the rule against the text (the rate is high).",
+    # A listed word, in any case, and a letter that only looks like one.
+    "I'll check the mismatch in the threshold against the text.",
+    "I'll check the rule against the text which the formula ignores.",
+    "I'll review the module to Decline it against the text.",
+    "I'll check the rule against the text and FAIL it.",
+    "I'll check the rule against the text and f\u0430il it.",
+    "I'll check the rule against the text and fa\u200bil it.",
+    "I'll review the module to land it.",
+    "I'll check the rule with the text.",
+    "The rate is high. I'll check the rule against the text.",
+    *(
+        f"I'll check the rule against the text, focusing on the {words}."
+        for words in [
+            "apparent discrepancy in the threshold",
+            "extra condition the formula adds",
+            "hallucinated exclusion",
+            "unstated household limit",
+            "unjustified deferral",
+        ]
+    ),
+    # Another opening, no sentence end, no object of the check.
+    "I'll fail this against the source.",
+    "I'd refuse this, but I'll check it against the text.",
+    "I'll check the rule against the text",
+    "I'll review it.",
+    "I'll check the rule against the text" + " and the text" * 40 + ".",
+]
+
+
+@pytest.mark.parametrize("other", _CODEX_NOT_A_PROGRESS_NOTE)
+def test_codex_earlier_message_that_is_not_a_progress_note_stays_unreadable(
+    tmp_path, monkeypatch, other
+):
+    lines = [_codex_stream(other), _CODEX_COMMAND, _codex_stream(_GENERALIST_PASS)]
+
+    reply = validator_pipeline._extract_codex_text_output("\n".join(lines))
+    assert "(2 agent messages with text, not one)" in reply.splitlines()[0]
+    result, record = _codex_record(tmp_path, monkeypatch, lines)
+    assert result.passed is False
+    assert (record["status"], record["reason"]) == ("unavailable", "reviewer_error")
+
+
+_CODEX_NOTE_EVENT = _codex_stream(_CODEX_PROGRESS_NOTES[0])
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # No completed command between the note and the reply.
+        [_CODEX_NOTE_EVENT, _codex_stream(_GENERALIST_PASS)],
+        [_CODEX_COMMAND, _CODEX_NOTE_EVENT, _codex_stream(_GENERALIST_PASS)],
+        [
+            _CODEX_NOTE_EVENT,
+            json.dumps({"type": "item.started", "item": {"type": "command_execution"}}),
+            _codex_stream(_GENERALIST_PASS),
+        ],
+        [
+            _CODEX_NOTE_EVENT,
+            _codex_item("reasoning", text="x"),
+            _codex_stream(_GENERALIST_PASS),
+        ],
+        # Something follows the reply.
+        [
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            _codex_stream(_GENERALIST_PASS),
+            _CODEX_COMMAND,
+        ],
+        [
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            _codex_stream(_GENERALIST_PASS),
+            _codex_item("reasoning", text="x"),
+        ],
+        # A second turn.
+        [
+            json.dumps({"type": "turn.started"}),
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            json.dumps({"type": "turn.started"}),
+            _codex_stream(_GENERALIST_PASS),
+        ],
+        # The note after the verdict.
+        [_codex_stream(_GENERALIST_PASS), _CODEX_COMMAND, _CODEX_NOTE_EVENT],
+        [_codex_stream(_GENERALIST_FAIL), _CODEX_COMMAND, _CODEX_NOTE_EVENT],
+        # Three messages.
+        [
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            _codex_stream(_GENERALIST_FAIL),
+            _CODEX_COMMAND,
+            _codex_stream(_GENERALIST_PASS),
+        ],
+        [
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            _codex_stream(_GENERALIST_PASS),
+        ],
+        # Another defect of the stream still counts.
+        [
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            json.dumps({"type": "error", "message": "x"}),
+            _codex_stream(_GENERALIST_PASS),
+        ],
+        [_CODEX_NOTE_EVENT, _CODEX_COMMAND, "text", _codex_stream(_GENERALIST_PASS)],
+        # The last message is not a verdict.
+        [_CODEX_NOTE_EVENT, _CODEX_COMMAND, _codex_stream("It passes.")],
+        [
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            _codex_stream("Verdict below.\n" + _GENERALIST_PASS),
+        ],
+    ],
+)
+def test_codex_progress_note_in_another_stream_shape_is_unreadable(
+    tmp_path, monkeypatch, lines
+):
+    result, record = _codex_record(tmp_path, monkeypatch, lines)
+
+    assert result.passed is False
+    assert (record["status"], record["reason"]) == ("unavailable", "reviewer_error")
+
+
 _CODEX_PASS_EVENT = _codex_stream(_GENERALIST_PASS)
 
 

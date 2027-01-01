@@ -420,10 +420,25 @@ is stripped from it: a stream whose events are separated by a lone carriage
 return, or a line that holds or is padded with another whitespace character
 (for example a form feed, U+00A0 or U+2028 outside a string), is unreadable. An object with no `type` or an unknown
 `type`, and an `item.completed` whose `item` is not an object, are ignored:
-the CLI writes these lines, not the reviewer. A reviewer run with a preamble message before its verdict is therefore
-unreadable by design: the reader cannot tell a harmless preamble from an
-earlier verdict in other words. This can be relaxed later with data; none of
-the 45 stored Codex reviews has more than one agent message. A
+the CLI writes these lines, not the reviewer. One stream with
+two agent messages is read, and its reply is the last message: the first is a
+progress note, a finished command (whatever its result) follows it in the same
+turn, and nothing follows the last message. A progress note is one sentence
+that starts with "I'll" or "I will" and assess, check, compare, evaluate,
+inspect or review, says "against" or "whether", uses only a fixed set of
+characters, and holds none of a fixed list of judgment words (for example fail,
+pass, wrong, omits, not). The list cannot be complete. The remaining case is a
+note with a judgment in other words before a passing verdict; the reply is then
+still the explicit verdict that the same reviewer gave last, after its command.
+The log says that a note came first, and its length.
+Data: 49 stored reviews were lost to a second message, and all 49 first
+messages are one sentence about the plan. The rule reads 41 of these notes; six
+hold a listed word, one uses another verb and one says neither "against" nor
+"whether". In 17 of the 49 the stored text is cut before a command. Any other
+earlier message could be a verdict in other words and makes the stream
+unreadable. No second reviewer call is made then: a new call would give a
+refusal another chance to pass.
+A
 run that exits non-zero has no reply for either backend, whatever it printed:
 the record says `unavailable`.
 Eval scoring keeps its older fallback from the score.
