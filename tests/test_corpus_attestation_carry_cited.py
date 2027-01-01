@@ -771,7 +771,7 @@ def test_a_changed_row_above_an_amendment_document_that_stays_refuses(tmp_path):
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
-# --- a replaced file that holds only rows above a text that moved ---------------
+# --- a replaced file that holds only titles above a reference -------------------
 
 TITLE = "us/statute/8"
 CHAPTER = TITLE + "/1641"
@@ -845,6 +845,15 @@ def _assert_title_refused(verdict, code: SuccessorRefusal):
     assert any(reason.startswith(_near(SECOND)) for reason in verdict.reasons)
 
 
+def _assert_title_carried(verdict, *others):
+    """The title's file has a successor, besides ``others``, and nothing refuses."""
+
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+    assert verdict.resolution_checked is True
+    title = (_file(SECOND), _file(SECOND_NEXT))
+    assert verdict.cited_successor_files == (*others, title)
+
+
 def _assert_only_near(verdict):
     """No proof is tried: the rule for replaced files decides."""
 
@@ -866,6 +875,7 @@ def test_a_title_above_a_cited_text_moves_with_it(tmp_path):
     )
 
 
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
 @pytest.mark.parametrize(
     "row",
     [
@@ -876,11 +886,11 @@ def test_a_title_above_a_cited_text_moves_with_it(tmp_path):
     ],
     ids=["words of its own", "words, no heading", "nothing", "blank"],
 )
-def test_a_row_above_a_cited_text_that_is_no_title_refuses(tmp_path, row):
+def test_a_row_above_a_cited_text_that_is_no_title_refuses(tmp_path, row, cited_moves):
     """A title has a heading and no text; any other row above refuses."""
 
     first = {TITLE: {**_title()[TITLE], **row}}
-    _assert_only_near(_titles(tmp_path, first, first))
+    _assert_only_near(_titles(tmp_path, first, first, cited_moves=cited_moves))
 
 
 def test_an_empty_text_makes_no_difference_to_a_title(tmp_path):
@@ -898,25 +908,26 @@ def test_a_title_beside_a_row_above_with_words_refuses(tmp_path):
     assert f"{_near(SECOND)}A: {TITLE}, {CHAPTER}" in verdict.reasons
 
 
-def test_a_title_above_a_cited_text_that_stays_refuses(tmp_path):
-    _assert_only_near(_titles(tmp_path, cited_moves=False))
+def test_a_title_above_a_cited_text_that_stays_carries(tmp_path):
+    _assert_title_carried(_titles(tmp_path, cited_moves=False))
 
 
 @pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
 @pytest.mark.parametrize("cited", [[CITED], [CITED, OTHER]], ids=["alone", "and more"])
-def test_a_title_above_the_units_own_text_refuses(tmp_path, cited, cited_moves):
+def test_a_title_above_the_units_own_text_carries(tmp_path, cited, cited_moves):
     """A module cites its own text too, and can cite another below the title."""
 
-    _assert_only_near(
-        _titles(tmp_path, unit=CITED, cited_moves=cited_moves, cited_paths=cited)
-    )
+    verdict = _titles(tmp_path, unit=CITED, cited_moves=cited_moves, cited_paths=cited)
+    _assert_title_carried(verdict)
+    assert verdict.successor_file == (_file(STATUTES_NEXT) if cited_moves else None)
 
 
-def test_a_title_above_a_text_that_moved_and_one_that_stays_refuses(tmp_path):
+def test_a_title_above_a_text_that_moved_and_one_that_stays_carries(tmp_path):
     stays = {"us/statute/8/1101": "A text in a file that stays."}
     _write_rows(tmp_path, THIRD, _rows(THIRD, stays))
     cited = [UNIT, CITED, *stays]
-    _assert_only_near(_titles(tmp_path, old=[THIRD], new=[THIRD], cited_paths=cited))
+    verdict = _titles(tmp_path, old=[THIRD], new=[THIRD], cited_paths=cited)
+    _assert_title_carried(verdict, (_file(STATUTES), _file(STATUTES_NEXT)))
 
 
 @pytest.mark.parametrize("below", [False, True], ids=["above", "above and below"])
@@ -935,13 +946,15 @@ def test_a_row_between_two_cited_texts_that_moved_refuses(tmp_path, below):
         assert verdict.status is CarryStatus.CARRIED, verdict.reasons
 
 
-def test_a_title_above_an_import_candidate_too_refuses(tmp_path):
+def test_a_title_above_an_import_candidate_too_carries(tmp_path):
     stays = {"us/statute/8/1101": "A text in a file that stays."}
     _write_rows(tmp_path, THIRD, _rows(THIRD, stays))
     options = {"dependency_paths": [*stays]}
-    _assert_only_near(_titles(tmp_path, old=[THIRD], new=[THIRD], **options))
+    verdict = _titles(tmp_path, old=[THIRD], new=[THIRD], **options)
+    _assert_title_carried(verdict, (_file(STATUTES), _file(STATUTES_NEXT)))
 
 
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
 @pytest.mark.parametrize(
     "changed",
     [
@@ -952,11 +965,12 @@ def test_a_title_above_an_import_candidate_too_refuses(tmp_path):
     ],
     ids=["word", "heading", "day", "status"],
 )
-def test_a_changed_title_above_a_cited_text_refuses(tmp_path, changed):
-    verdict = _titles(tmp_path, second=_title(**changed))
+def test_a_changed_title_above_a_cited_text_refuses(tmp_path, changed, cited_moves):
+    verdict = _titles(tmp_path, second=_title(**changed), cited_moves=cited_moves)
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
 @pytest.mark.parametrize("side", ["old", "new"])
 @pytest.mark.parametrize(
     "note",
@@ -967,17 +981,20 @@ def test_a_changed_title_above_a_cited_text_refuses(tmp_path, changed):
     ],
     ids=["targets", "amends", "type"],
 )
-def test_an_amendment_on_one_side_of_the_title_refuses(tmp_path, note, side):
+def test_an_amendment_on_one_side_of_the_title_refuses(
+    tmp_path, note, side, cited_moves
+):
     marked, plain = _title(metadata=note), _title(metadata={})
     first, second = (marked, plain) if side == "old" else (plain, marked)
-    verdict = _titles(tmp_path, first, second)
+    verdict = _titles(tmp_path, first, second, cited_moves=cited_moves)
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
-def test_a_title_that_the_new_release_lacks_refuses(tmp_path):
-    verdict = _titles(tmp_path, second={})
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+def test_a_title_that_the_new_release_lacks_refuses(tmp_path, cited_moves):
+    verdict = _titles(tmp_path, second={}, cited_moves=cited_moves)
     _assert_title_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
-    assert any(f"{TITLE}, above a cited text, is in no" in r for r in verdict.reasons)
+    assert any(f"{TITLE}, above a reference, is in no" in r for r in verdict.reasons)
 
 
 def test_one_of_two_rows_above_that_the_new_file_lacks_refuses(tmp_path):
@@ -1004,17 +1021,38 @@ def test_a_row_above_that_only_the_new_file_has_refuses(tmp_path):
     _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
-def test_a_second_file_that_holds_the_title_refuses(tmp_path):
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+def test_a_second_file_that_holds_the_title_refuses(tmp_path, cited_moves):
     """The second holder is in both releases, so no other rule looks at it."""
 
     _write_rows(tmp_path, THIRD, _rows(THIRD, _title()))
-    verdict = _titles(tmp_path, old=[THIRD], new=[THIRD])
+    verdict = _titles(tmp_path, old=[THIRD], new=[THIRD], cited_moves=cited_moves)
     _assert_title_refused(verdict, SuccessorRefusal.AMBIGUOUS)
 
 
-def test_another_source_document_of_the_title_refuses(tmp_path):
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+def test_a_title_in_two_new_files_refuses(tmp_path, cited_moves):
+    """Each of the two has the same row, and no one of them follows the old file."""
+
+    _write_rows(tmp_path, THIRD_NEXT, _rows(THIRD_NEXT, _title()))
+    verdict = _titles(tmp_path, new=[THIRD_NEXT], cited_moves=cited_moves)
+    _assert_title_refused(verdict, SuccessorRefusal.AMBIGUOUS)
+
+
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+def test_a_title_with_other_words_beside_it_refuses(tmp_path, cited_moves):
+    """A row with words above the text stands in the title's file, old and new."""
+
+    words = {**_title(), SECTION: {"body": "Terms used here.", "heading": "Terms"}}
+    verdict = _titles(tmp_path, words, words, cited_moves=cited_moves)
+    _assert_refused(verdict)
+    assert f"{_near(SECOND)}A: {TITLE}, {SECTION}" in verdict.reasons
+
+
+@pytest.mark.parametrize("cited_moves", [False, True], ids=["stays", "moves too"])
+def test_another_source_document_of_the_title_refuses(tmp_path, cited_moves):
     _source(tmp_path, SECOND_NEXT)
-    verdict = _titles(tmp_path)
+    verdict = _titles(tmp_path, cited_moves=cited_moves)
     _assert_title_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
 
 
@@ -1032,6 +1070,20 @@ def test_every_row_above_a_cited_text_needs_its_source_document(tmp_path):
         tmp_path, {SECOND: texts(SECOND)}, {SECOND_NEXT: texts(SECOND_NEXT)}
     )
     _assert_title_refused(verdict, SuccessorRefusal.SOURCE_DOCUMENT_DIFFERS)
+
+
+def test_a_changed_title_above_the_units_own_text_refuses(tmp_path):
+    for changed in ({"heading": "Another heading"}, {"body": "Words."}):
+        second = _title(**changed)
+        for cited_moves in (False, True):
+            verdict = _titles(
+                tmp_path,
+                second=second,
+                unit=CITED,
+                cited_moves=cited_moves,
+                cited_paths=[CITED],
+            )
+            _assert_refused(verdict, SuccessorRefusal.LINEAGE_ROWS_DIFFER)
 
 
 def test_a_row_of_another_class_at_the_title_s_path_does_not_matter(tmp_path):
@@ -1129,12 +1181,19 @@ def test_a_title_that_stays_and_stands_in_a_new_file_too_refuses(tmp_path):
     assert verdict.reasons == (f"{_near(SECOND_NEXT)}B: {TITLE}",)
 
 
-def test_the_title_of_an_import_candidate_alone_still_refuses(tmp_path):
+def test_the_title_of_an_import_candidate_alone_carries(tmp_path):
     options = {"cited_paths": [UNIT], "dependency_paths": [CITED]}
-    _assert_only_near(_titles(tmp_path, cited_moves=False, **options))
+    _assert_title_carried(_titles(tmp_path, cited_moves=False, **options))
 
 
-def test_the_title_of_an_amendment_document_alone_still_refuses(tmp_path):
+def test_a_title_that_is_itself_an_import_candidate_refuses(tmp_path):
+    """The proof is for a row above a reference, not for the reference."""
+
+    options = {"cited_paths": [UNIT, CITED], "dependency_paths": [TITLE]}
+    _assert_refused(_titles(tmp_path, cited_moves=False, **options))
+
+
+def test_the_title_of_an_amendment_document_alone_carries(tmp_path):
     _amended_world(tmp_path)
     law = {"us/statute/pl-119-99": {"body": None, "heading": "A law"}}
     for scope in (THIRD, SECOND_NEXT):
@@ -1147,8 +1206,8 @@ def test_the_title_of_an_amendment_document_alone_still_refuses(tmp_path):
         new=[SECOND, STATUTES, AMENDING, SECOND_NEXT],
         cited_paths=[AMENDED_UNIT, CITED],
     )
-    _assert_refused(verdict)
-    assert not _codes(verdict) & {code.value for code in SuccessorRefusal}
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+    assert verdict.cited_successor_files == ((_file(THIRD), _file(SECOND_NEXT)),)
 
 
 @pytest.mark.parametrize("beside", [{}, _title()], ids=["alone", "with the title"])
