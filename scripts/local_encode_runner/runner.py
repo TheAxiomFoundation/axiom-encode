@@ -28,7 +28,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 if sys.version_info < (3, 11):  # tomllib
     sys.exit("runner.py needs Python 3.11 or newer")
@@ -56,7 +56,7 @@ ALLOWED_FLAGS = frozenset({
     "--trusted-python-runtime-root", "--trusted-python-import-root", "--trusted-python-package-root", "--",
     "--backend", "--model", "--escalation-model", "--no-escalation", "--require-complete-source-unit", "--no-sync",
     "--corpus-path", "--axiom-rules-engine-path", "--axiom-rules-engine-ref", "--policy-repo-path", "--output",
-    "--db", "--emit-final-rejected-candidate", "--review-findings", "--help",
+    "--db", "--emit-final-rejected-candidate", "--review-findings", "--required-import-rulespec-path", "--help",
 })
 
 # Outcomes.
@@ -763,6 +763,96 @@ def select_units(rows: list[dict], selection: dict, only: list[str] | None) -> l
     return units
 
 
+# Required imports of a unit. The worklist column `required_imports` holds checkout-relative module paths,
+# separated by ";". The encoder checks the same rules again (`encode --required-import-rulespec-path`); the runner checks them
+# first, so that a wrong list stops the run before a model call.
+MAX_REQUIRED_IMPORTS = 16
+ATOMIC_MODULE_ROOTS = ("legislation", "policies", "regulations", "statutes")
+# The one form in which a findings file names a required import. A line that is almost this form is an error:
+# a findings file must never ask for an import that the encoder does not get.
+REQUIRED_IMPORT_LINE_RX = re.compile(r"Required import: (\S(?:.*\S)?)")
+REQUIRED_IMPORT_LIKE_RX = re.compile(r"[^A-Za-z]*required[\s_-]+imports?[^A-Za-z:]*:", re.I)
+
+
+def parse_required_imports(row: dict) -> tuple[list[str], list[str]]:
+    """(the well-formed module paths of the unit, problems). No column or an empty cell = ([], [])."""
+    text = (row.get("required_imports") or "").strip()
+    if not text:
+        return [], []
+    citation = row["citation_path"]
+    jurisdiction = citation.split("/")[0]
+    target = (row.get("target_path") or "").strip() or f"{jurisdiction}/{expected_candidate_tail(row)}"
+    good, problems = [], []
+    for item in (part.strip() for part in text.split(";")):
+        parts = item.split("/")
+        if not item:
+            reason = "is empty"
+        elif not item.isprintable() or str(PurePosixPath(item)) != item or item.startswith("/") or ".." in parts:
+            reason = "is not a plain checkout-relative path"
+        elif parts[0] != jurisdiction:
+            reason = f"is not in the unit's jurisdiction {jurisdiction!r}"
+        elif len(parts) < 3 or parts[1] not in ATOMIC_MODULE_ROOTS or not item.endswith(".yaml") \
+                or item.endswith(".test.yaml"):
+            reason = "is not a RuleSpec module path"
+        elif item == target:
+            reason = "is the unit's own target"
+        elif item in good:
+            reason = "is listed more than once"
+        else:
+            good.append(item)
+            continue
+        problems.append(f"{citation}: required import {item!r} {reason}")
+    if len(good) > MAX_REQUIRED_IMPORTS:
+        problems.append(f"{citation}: {len(good)} required imports (at most {MAX_REQUIRED_IMPORTS})")
+    return good, problems
+
+
+def untracked_required_imports(citation: str, imports: list[str], policy_repo: str) -> list[str]:
+    """Problems of listed modules that are not regular 0644 files of the policy repo's HEAD commit."""
+    problems = []
+    for path in imports:
+        try:
+            r = subprocess.run(["/usr/bin/git", "--literal-pathspecs", "-C", policy_repo, "ls-tree", "-z", "HEAD",
+                                "--", path], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            found = r.stdout if r.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            found = ""
+        if not (found.startswith("100644 blob ") and found.endswith(f"\t{path}\0")):
+            problems.append(f"{citation}: required import {path!r} is not a regular 0644 file at HEAD of the "
+                            f"policy repo")
+        elif not os.path.isfile(os.path.join(policy_repo, path)):
+            problems.append(f"{citation}: required import {path!r} is missing in the policy repo worktree")
+    return problems
+
+
+def findings_import_problems(citation: str, imports: list[str], files: list[str]) -> list[str]:
+    """Problems of `Required import: <path>` lines in the findings files that a person gave.
+
+    In each file that has such lines, the lines must name exactly the unit's list. Paths in other sentences
+    are never read: a findings text may name modules that the unit must not import."""
+    problems = []
+    for path in files:
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"{citation}: cannot read the findings file {path}: {type(exc).__name__}")
+            continue
+        named, wrong_form = [], []
+        for number, line in enumerate(text.splitlines(), 1):
+            match = REQUIRED_IMPORT_LINE_RX.fullmatch(line.rstrip())
+            if match:
+                named.append(match.group(1))
+            elif REQUIRED_IMPORT_LIKE_RX.match(line):
+                wrong_form.append(number)
+        if wrong_form:
+            problems.append(f"{citation}: findings file {path}: line(s) {wrong_form} must have the form "
+                            f"'Required import: <path>'")
+        if named and sorted(named) != sorted(imports):
+            problems.append(f"{citation}: findings file {path} names the required imports {sorted(named)}, but the "
+                            f"worklist column 'required_imports' has {sorted(imports)}")
+    return problems
+
+
 def expected_candidate_tail(row: dict) -> str:
     """Path of the candidate below generated/<runner>/, for example policies/des/faa5/<doc>/block-3.yaml."""
     target = (row.get("target_path") or "").strip()
@@ -810,7 +900,7 @@ def child_env(cfg: dict, tmpdir: str) -> dict:
 
 
 def build_command(cfg: dict, citation: str, attempt_dir: Path, engine_ref: str, review_findings: list[str],
-                  help_only: bool = False) -> list[str]:
+                  help_only: bool = False, required_imports: list[str] | tuple[str, ...] = ()) -> list[str]:
     p = cfg["runtime_prefix"]
     site = f"{p}/python/lib/python3.13/site-packages"
     cmd = [
@@ -840,6 +930,8 @@ def build_command(cfg: dict, citation: str, attempt_dir: Path, engine_ref: str, 
     ]
     for path in review_findings:
         cmd += ["--review-findings", path]
+    for path in required_imports:
+        cmd += ["--required-import-rulespec-path", path]
     return cmd
 
 
@@ -853,13 +945,16 @@ def missing_encode_flags(cmd: list[str], help_text: str) -> list[str]:
     return sorted({a for a in after if a.startswith("--") and a not in known})
 
 
-def refuse_missing_encode_flags(cfg: dict, root: Path, engine_ref: str, help_text: str, log_dir: Path) -> None:
+def refuse_missing_encode_flags(cfg: dict, root: Path, engine_ref: str, help_text: str, log_dir: Path,
+                                required_imports: bool = False) -> None:
     """Refuse a start when the runtime's `encode --help` lacks a flag that build_command passes.
+
+    `required_imports`: a selected unit has a list of required imports, so its flag is needed too.
 
     Both runners call this after a successful `encode --help`. A flag that the encode parser hides
     (`help=argparse.SUPPRESS`) and that build_command passes would refuse every start; a test runs
     this check against the real encode parser so that such a change fails in CI first."""
-    sample = build_command(cfg, "x", root, engine_ref, ["x"])
+    sample = build_command(cfg, "x", root, engine_ref, ["x"], required_imports=["x"] if required_imports else ())
     missing = missing_encode_flags(sample, help_text)
     if missing:
         raise StartRefused(f"preflight: the installed runtime's `encode` does not know {missing}, "
@@ -1170,7 +1265,13 @@ def unit_state(rows: list[dict], max_attempts: int, max_infra_retries: int, scop
 
 
 # --------------------------------------------------------------------------- runner
+class RequiredImportsError(RuntimeError):
+    """A unit's required imports are wrong, or a findings file names others. Raised before the encoder starts."""
+
+
 class Runner:
+    units: list[dict] = []
+
     def __init__(self, cfg: dict, args):
         self.cfg = cfg
         self.args = args
@@ -1339,6 +1440,9 @@ class Runner:
                 mode = "feedback retry" if cfg["feedback_retry"] else "review retry"
                 problems.append(f"{mode}: the policy repo worktree is not clean ({len(dirty)} paths, "
                                 f"first: {dirty[0]!r})")
+        for row in self.units:
+            if not self.state_for(row["citation_path"])["terminal"]:
+                problems += self.required_import_problems(row)
         for note in notes:
             self.log(f"preflight note: {note}")
         if problems and not report_only:
@@ -1417,7 +1521,22 @@ class Runner:
             raise StartRefused(f"preflight: supervised `encode --help` failed with exit {rc}: {last} "
                                f"(full text in {self.root}/preflight-encode-help.log; "
                                f"--skip-help-preflight skips this check)")
-        refuse_missing_encode_flags(self.cfg, self.root, self.pins["engine_ref"] or "", text, self.root)
+        refuse_missing_encode_flags(self.cfg, self.root, self.pins["engine_ref"] or "", text, self.root,
+                                    self.any_required_imports())
+
+    # -- required imports
+    def any_required_imports(self) -> bool:
+        return any(parse_required_imports(row)[0] for row in self.units)
+
+    def required_import_problems(self, row: dict, files: list[str] | None = None) -> list[str]:
+        """Problems of the unit's list and of the findings files that a person gave. `files` = the files of one
+        attempt; None = every file that an attempt of this unit could get."""
+        citation = row["citation_path"]
+        imports, problems = parse_required_imports(row)
+        problems += untracked_required_imports(citation, imports, self.cfg["policy_repo_path"])
+        if files is None:
+            files = [path for path in self.feedback_files(slugify(citation), 2) if os.path.isfile(path)]
+        return problems + findings_import_problems(citation, imports, files)
 
     # -- results
     def load_rows(self) -> None:
@@ -1611,6 +1730,8 @@ class Runner:
         attempt_dir = unit_dir / f"attempt-{attempt}"
         tmpdir = os.path.join(self.cfg["tmp_root"], f"a{len(self.rows) + 1:04d}-{attempt}")
         findings = self.feedback_files(slug, model_index)
+        authored_findings = list(findings)
+        required_imports = parse_required_imports(row)[0]
         feedback = state.get("feedback")
         feedback_path = str(attempt_dir / FEEDBACK_FILE_NAME) if feedback else None
         if feedback_path:
@@ -1619,13 +1740,15 @@ class Runner:
         review_path = str(attempt_dir / REVIEW_FEEDBACK_FILE_NAME) if review else None
         if review_path:
             findings.append(review_path)
-        cmd = build_command(self.cfg, citation, attempt_dir, self.pins.get("engine_ref") or "", findings)
+        cmd = build_command(self.cfg, citation, attempt_dir, self.pins.get("engine_ref") or "", findings,
+                            required_imports=required_imports)
         env = child_env(self.cfg, tmpdir)
         assert_safe(cmd, env, self.cfg)
         argv = [sys.executable, "-I", self.fake] + cmd if self.fake else cmd
         return {"citation": citation, "slug": slug, "attempt": attempt, "model_index": model_index,
                 "attempt_dir": attempt_dir, "tmpdir": tmpdir, "cmd": cmd, "argv": argv, "env": env,
-                "review_findings": findings, "feedback": feedback, "feedback_path": feedback_path,
+                "review_findings": findings, "authored_findings": authored_findings,
+                "required_imports": required_imports, "feedback": feedback, "feedback_path": feedback_path,
                 "review_feedback": review, "review_feedback_path": review_path}
 
     def discard_orphans(self, row: dict) -> None:
@@ -1643,6 +1766,12 @@ class Runner:
 
     def run_attempt(self, row: dict) -> dict:
         plan = self.plan_attempt(row)
+        # Checked again here: a findings file can appear or change after the preflight.
+        problems = self.required_import_problems(row, plan["authored_findings"])
+        if problems:
+            raise RequiredImportsError("required imports: " + "; ".join(problems))
+        required_imports_used = [{"path": path, "sha256": sha256_file(Path(self.cfg["policy_repo_path"]) / path)}
+                                 for path in plan["required_imports"]]
         attempt_dir: Path = plan["attempt_dir"]
         attempt_dir.mkdir(parents=True, exist_ok=False)
         feedback = plan["feedback"]
@@ -1754,6 +1883,8 @@ class Runner:
             "attempt_dir": str(attempt_dir), "console_log_path": str(attempt_dir / "console.log"),
             "review_findings_used": [{"path": path, "sha256": sha256_file(Path(path))}
                                      for path in plan["review_findings"]],
+            # The modules that the encoder got as required imports, with their bytes before the start.
+            "required_imports_used": required_imports_used,
             "feedback_source_attempt": feedback["source_attempt"] if feedback else None,
             "feedback_finding_ids": feedback["finding_ids"] if feedback else None,
             "feedback_check_registry_sha256": self.registry["sha256"] if feedback and self.registry else None,
@@ -2323,7 +2454,10 @@ class Runner:
                     if dirty:
                         return self.abort(f"the policy repo worktree is not clean before the review retry of "
                                           f"{citation}: {dirty[:3]}")
-                result = self.run_attempt(row)
+                try:
+                    result = self.run_attempt(row)
+                except RequiredImportsError as exc:
+                    return self.abort(str(exc))
                 self.write_summary()
                 outcome = result["outcome"]
                 if outcome == INTERRUPTED:

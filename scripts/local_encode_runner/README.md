@@ -32,6 +32,36 @@ counter. The totals in the summary (`totals.attempts`, attempts by outcome)
 count its record. The evidence copy also keeps `surrounding-context.txt`. The digests
 above are those of the first copy.
 
+Also changed here: the worklist column `required_imports`.
+
+## Required imports of a unit
+
+The optional worklist column `required_imports` lists the modules that the
+encoding of the unit must import: checkout-relative paths, separated by `;`,
+at most 16, for example `us-az/policies/des/faa5/x/block-3.yaml`. The runner
+passes each path as `encode --required-import-rulespec-path`. The encoder
+then shows the module to the model as a required import.
+
+- No column or an empty cell: the command is the same as before.
+- Each path must be a module in the unit's own jurisdiction, a regular 0644
+  file at the HEAD commit of the policy repo, and not the unit's own target.
+  The encoder has the same rule, so a State unit cannot list a federal module.
+- The result record has `required_imports_used`: each path with the SHA-256
+  of the file before the start of the encoder.
+- A findings file (`review_findings`, `feedback_dir`) can name the imports in
+  lines of the form `Required import: <path>`. If a file has such lines, they
+  must name exactly the unit's list. A line that is almost this form is
+  refused too. The runner never reads a path out of another sentence, and it
+  does not check the findings files that it writes itself. A file without
+  such lines states no list and is accepted.
+
+The preflight checks this for every pending unit, and each attempt checks it
+again. A problem stops the run before a model call.
+
+The encoder checks that the result imports the listed modules only with
+`--apply`, which this runner never uses. So a clean candidate of this runner
+can lack a listed import (issue #3499).
+
 From now on, a change to the runner lands here first, through a reviewed pull
 request; the live queue then copies it. The files are excluded from a few
 lint rules in `pyproject.toml` so that they stay identical to the live copy.

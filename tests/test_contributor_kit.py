@@ -3012,7 +3012,9 @@ def _sample_encode_command(runner) -> list[str]:
         "policy_repo_path": "rulespec",
         "output_root": "out",
     }
-    return runner.build_command(cfg, "x", Path("attempt"), "ref", ["findings"])
+    return runner.build_command(
+        cfg, "x", Path("attempt"), "ref", ["findings"], required_imports=["module"]
+    )
 
 
 def test_the_runner_names_an_encode_flag_an_older_runtime_lacks() -> None:
