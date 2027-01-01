@@ -1,4 +1,4 @@
-"""Whether a sentence states its result for a unit, not for a member of one.
+"""Whether the subject of a sentence's result is a unit, not a member of one.
 
 "An EU with a member who is disqualified for trafficking cannot be eligible"
 names a person, and the person's disqualification is only a condition. The
@@ -21,8 +21,9 @@ _UNIT = (
     # assistance group, eligibility determination group.
     r"|(?-i:(?:AU|EU|AG|EDG)s?|SNAP\s+case))"
 )
+# Not `must`, `may`, `can` or `has`: "The household must report the change" is a duty.
 _VERB = (
-    r"(?:is|are|was|has|have|does|do|may|must|shall|will|can|cannot|becomes?"
+    r"(?:is|are|was|does|do|will|cannot|becomes?"
     r"|remains?|loses?|meets?|continues?|qualif(?:y|ies)|fails?)\b"
 )
 # "household with a member who ...": what describes the unit before its verb.
@@ -40,7 +41,8 @@ _RESULT_FOR_THE_UNIT = re.compile(
     rf"|(?:do\s+not\s+)?consider\s+{_UNIT}(?:{_DESCRIPTION}(?=\s+as\b))?"
     r"(?:\s+as)?(?:\s+categorically)?\s+eligible\b"
     # "Expanded eligibility exists when the budgetary unit has ..."
-    r"|(?:[\w()-]+\s+){0,6}eligibility(?:\s*\([^()]*\)){0,2}"
+    r"|(?:(?:NA|basic|expanded|categorical|\([^()]*\))\s+){0,4}"
+    r"eligibility(?:\s*\([^()]*\)){0,2}"
     r"\s+(?:exists|does\s+not\s+exist)\s+(?:when|if)\s+"
     rf"(?:{_UNIT_AND_ITS_VERB}"
     rf"|(?:all|any|one)\s+of\s+the\s+following\s+appl(?:y|ies)\s+to\s+{_UNIT}:))",
@@ -53,6 +55,14 @@ _CONDITION_FIRST = re.compile(
 _RESULT_AFTER_THE_CONDITION = re.compile(
     rf",\s+(?:then\s+)?{_UNIT_AND_ITS_VERB}", re.IGNORECASE
 )
+# ", the individual is ineligible": such a clause makes the sentence one about a person.
+_RESULT_FOR_A_PERSON = re.compile(
+    r",\s+(?:(?:and|then)\s+)?(?:an?|the|that|this|such|each|every|no)\s+(?:\w+\s+){0,2}"
+    r"(?:individual|person|member|participant|applicant|recipient|client|child|student"
+    r"|alien)s?\s+(?:is|are|was|has|have|does|do|may|must|shall|will|can|cannot"
+    r"|becomes?|remains?|loses?)\b",
+    re.IGNORECASE,
+)
 _SENTENCE_END = re.compile(r"(?<=[.;!?])\s+(?=[A-Z(\"“•])|\n[ \t]*\n")
 
 
@@ -62,7 +72,9 @@ def states_a_result_for_the_unit(text: str) -> bool:
     for part in _SENTENCE_END.split(text):
         sentence = " ".join(part.split())
         if _CONDITION_FIRST.match(sentence):
-            result = _RESULT_AFTER_THE_CONDITION.search(sentence)
+            result = _RESULT_AFTER_THE_CONDITION.search(
+                sentence
+            ) and not _RESULT_FOR_A_PERSON.search(sentence)
         else:
             result = _RESULT_FOR_THE_UNIT.match(sentence)
         if result:

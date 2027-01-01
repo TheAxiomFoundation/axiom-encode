@@ -79,6 +79,22 @@ PERSON = [
     "Expanded eligibility exists when a participant who applies to the household "
     "is eligible.",
     "Persons in the household are ineligible.",
+    # A description without an end is not read.
+    f"The household with {'a very ' * 40}old member is ineligible.",
+    # A duty or a right of the unit is no result.
+    "The household must report the change within 10 days.",
+    "The household shall report the change.",
+    "The household may appeal.",
+    "The household can show good cause.",
+    "The family has the right to a hearing.",
+    "For an individual to be eligible, the AG must meet the income limit.",
+    # The unit is one of the conditions, or the sentence has two results.
+    "If an individual quits a job, the AG is receiving benefits, and there is no "
+    "good cause, the individual is ineligible.",
+    "If a person is a felon, the person is ineligible, the AU is eligible.",
+    "If a person is a felon, the AU is eligible, and the disqualified AU member is not.",
+    # Words of a person before "eligibility".
+    "Individual eligibility exists when the AU is in need.",
     # A lower-case word is not a short name of a unit.
     "The ag is ineligible.",
     "",
@@ -93,9 +109,8 @@ WORDS = [
     ("{} is ineligible.", "A financial group|The filing group|The assistance groups"),
     ("{} household is ineligible.", "An|The|Any|Each|Every|No|All|Such|That"),
     ("The {} household is ineligible.", "entire|new|SNAP|WV WORKS"),
-    ("The household {}.", "is out|are out|was out|has income|have income|does not"),
-    ("The household {}.", "do not|may appeal|must report|shall report|will lose"),
-    ("The household {}.", "can appeal|cannot appeal|become eligible|becomes one"),
+    ("The household {}.", "is out|are out|was out|does not|do not|will lose"),
+    ("The household {}.", "cannot appeal|become eligible|becomes one"),
     ("The household {}.", "remain in|remains in|lose it|loses it|meet it|meets it"),
     ("The household {}.", "continue|continues|qualify|qualifies|fail|fails"),
     ("The household {} a disqualified member is ineligible.", "that has|which has"),
@@ -114,6 +129,8 @@ WORDS = [
     ("{} the EU as eligible.", "Consider|Do not consider"),
     ("Consider the EU {}eligible.", "|as |categorically |as categorically "),
     ("Eligibility {} the household is in.", "exists when|exists if"),
+    ("{} eligibility exists if the AU is in.", "NA|Basic|Expanded|(New)|Categorical"),
+    ("NA Expanded Categorical (ECE) {} if the AU is in.", "eligibility exists"),
     ("Eligibility {} the household is in.", "does not exist when|does not exist if"),
     ("Eligibility exists when {} to the AU: a", "all of the following apply"),
     ("Eligibility exists when {} to the AU: a", "any of the following applies"),
@@ -199,3 +216,36 @@ def test_a_person_rule_from_a_sentence_about_the_unit_is_still_refused():
     (issue,) = _issues("Person", "The household is ineligible for the benefit.")
 
     assert "is declared on `Person`" in issue
+
+
+# One sentence for each word of a second result, about a person.
+PERSON_RESULTS = [
+    ("If a member leaves, the AU is in, {} person is out.", "a|an|the|that|this"),
+    ("If a member leaves, the AU is in, {} person is out.", "such|each|every|no"),
+    ("If a member leaves, the AU is in, {} the person is out.", "and|then"),
+    ("If a member leaves, the AU is in, the {} is out.", "individual|person|member"),
+    ("If a member leaves, the AU is in, the {} is out.", "participant|applicant"),
+    ("If a member leaves, the AU is in, the {} is out.", "recipient|client|child"),
+    ("If a member leaves, the AU is in, the {} is out.", "student|alien|AU member"),
+    ("If a member leaves, the AU is in, the {} is out.", "other AU member"),
+    ("If a member leaves, the AU is in, the members {} out.", "are|has|have|do"),
+    ("If a member leaves, the AU is in, the member {} out.", "was|does|may|must"),
+    ("If a member leaves, the AU is in, the member {} out.", "shall|will|can"),
+    ("If a member leaves, the AU is in, the member {} out.", "cannot|becomes"),
+    ("If a member leaves, the AU is in, the members {} out.", "become|remain|lose"),
+    ("If a member leaves, the AU is in, the member {} out.", "remains|loses"),
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        frame.format(word)
+        for frame, words in PERSON_RESULTS
+        for word in words.split("|")
+    ],
+)
+def test_a_second_result_for_a_person_keeps_the_refusal(text):
+    assert not states_a_result_for_the_unit(text)
+    first, _second = text.split(" in, ")
+    assert states_a_result_for_the_unit(f"{first} in.")
