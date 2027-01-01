@@ -214,6 +214,7 @@ FINDINGS = {
     f"Use the income rule.\nRequired import: {INCOME}\n": True,
     f"The unit must not import {SPACED}.\n": True,
     f"The imports that it requires are in {SPACED}.\n": True,
+    "The required important limits are in paragraph 2.\n": True,
     f"Required import: {SPACED}\n": False,
     f"Required import: {INCOME}\nRequired import: {SPACED}\n": False,
     f"Required import: {INCOME}\nRequired import: {INCOME}\n": False,

@@ -775,7 +775,7 @@ ATOMIC_MODULE_ROOTS = ("legislation", "policies", "regulations", "statutes")
 # (any case, one or more, with Markdown marks) is an error, because it could ask for an import that the encoder
 # does not get. Other words for the same wish are not found.
 REQUIRED_IMPORT_LINE_RX = re.compile(r"Required import: (\S(?:.*\S)?)")
-REQUIRED_IMPORT_WORDS_RX = re.compile(r"\brequired[\s_-]+import", re.I)
+REQUIRED_IMPORT_WORDS_RX = re.compile(r"\brequired[\s_-]+imports?\b", re.I)
 MARKDOWN_MARKS_RX = re.compile(r"[*`|]+|(?<!\w)_+|_+(?!\w)")
 # The encoder's own refusal of a listed module, before a model call. It knows more rules than the runner (for
 # example a module that contains the unit's source, or that does not fit the context budget).

@@ -42,7 +42,9 @@ at most 16, for example `us-az/policies/des/faa5/x/block-3.yaml`. The runner
 passes each path as `encode --required-import-rulespec-path`. The encoder
 then shows the module to the model as a required import.
 
-- No column or an empty cell: the command is the same as before.
+- No column or an empty cell: the command is the same as before. A column with
+  the same words in another form (`required_import`, `Required Imports`) is
+  refused. Another name is not noticed.
 - Each path must be a module in the unit's own jurisdiction, a regular 0644
   file at the HEAD commit of the policy repo, and not the unit's own target.
   A State unit cannot list a federal module, because the encoder refuses it.
@@ -50,7 +52,9 @@ then shows the module to the model as a required import.
   module that contains the unit's source, or that does not fit the context
   budget. It does this before a model call. The attempt is then an
   `infra_error` of the kind `required_import`, and the run aborts with the
-  encoder's message.
+  encoder's message. It counts as an infrastructure attempt of the unit: after
+  more than `max_infra_retries_per_unit` of them, the unit is final
+  (`infra_gave_up`) and needs `--retry-refused` after the list is corrected.
 - The result record has `required_imports_used`: each path of the command
   with the SHA-256 of the file in the attempt's policy checkout, read just
   before the start of the encoder.
