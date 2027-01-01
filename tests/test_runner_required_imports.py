@@ -4,6 +4,7 @@ import csv
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import types
@@ -104,6 +105,9 @@ def started(runner, monkeypatch):
         def before_start(self, argv):
             """What another program does when the encoder starts."""
 
+        def wait(self, timeout=None):
+            return 2
+
     commands, real = Commands(), subprocess.Popen
 
     @hides_environment
@@ -114,7 +118,7 @@ def started(runner, monkeypatch):
         commands.before_start(argv)
         kwargs["stdout"].write(commands.console)
         kwargs["stdout"].flush()
-        return types.SimpleNamespace(wait=lambda timeout=None: 2, returncode=2)
+        return types.SimpleNamespace(wait=commands.wait, returncode=2)
 
     for name in runner.forbidden_env_names(Names(os.environ)):
         unset_variable(monkeypatch, name)
@@ -431,10 +435,107 @@ def test_a_login_error_stays_a_login_error(runner, tmp_path, policy, started):
 
 
 def test_the_messages_are_those_of_the_encoder(runner):
-    source = Path(evals.__file__).read_text(encoding="utf-8")
-    for words in ("Unavailable required import: ", "Cannot fit required import "):
-        assert f'f"{words}{{' in source
-        assert runner.required_import_refusal(f"ValueError: {words}x\n", 1)
+    """Each `raise ValueError` of the encoder about a required import is read as a refusal."""
+
+    found = []
+    for module in (evals, cli):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        found += re.findall(
+            r'raise ValueError\(\s*f?"([^"]*required import[^"]*)"', source
+        )
+    assert len(found) >= 8
+    for message in found:
+        assert runner.required_import_refusal(f"ValueError: {message}x\n", 1), message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "The module lacks a required import of the income rule.",
+        "  error=Unavailable required import: a reviewer wrote this",
+        "generalist: required import is not a tracked file",
+        "ValueError: the reviewer names a required import that is not used",
+    ],
+)
+def test_other_lines_with_the_words_are_no_refusal(runner, line):
+    assert runner.required_import_refusal(f"{line}\nRuntimeError: x\n", 1) is None
+
+
+def test_a_refusal_needs_a_failed_run_without_a_run_id(runner):
+    assert runner.required_import_refusal(REFUSALS[0], 1)
+    assert runner.required_import_refusal(REFUSALS[0], 0) is None
+    assert runner.required_import_refusal(REFUSALS[0], None) is None
+    assert runner.required_import_refusal(f"run_id=abc\n{REFUSALS[0]}", 1) is None
+
+
+def test_a_unit_without_a_list_has_no_import_refusal(runner, tmp_path, policy, started):
+    started.console = f"{REFUSALS[0]}\n".encode()
+    _serial(runner, tmp_path, policy, [_row()]).run()
+    assert _records(tmp_path)[0]["infra_kind"] == "setup"
+
+
+@pytest.mark.parametrize("cause", ["timeout", "interrupt"])
+def test_a_cut_off_attempt_is_no_import_refusal(
+    runner, tmp_path, policy, started, monkeypatch, cause
+):
+    started.console = f"{REFUSALS[0]}\n".encode()
+    run = _serial(runner, tmp_path, policy, [_row(INCOME)])
+
+    def wait(timeout=None):
+        if cause == "interrupt":
+            run.interrupted = True
+        else:
+            clock.append(10**9)
+        raise subprocess.TimeoutExpired("encoder", timeout)
+
+    clock, real = [], runner.time.monotonic
+    monkeypatch.setattr(started, "wait", wait)
+    monkeypatch.setattr(runner.time, "monotonic", lambda: real() + sum(clock))
+    monkeypatch.setattr(run, "kill_group", lambda _proc: None)
+    run.run()
+    record = _records(tmp_path)[0]
+    expected = {"timeout": "timeout", "interrupt": "interrupted"}[cause]
+    assert (record["outcome"], record["infra_kind"]) == (expected, None)
+
+
+def test_a_usage_limit_stays_a_usage_limit(
+    runner, tmp_path, policy, started, monkeypatch
+):
+    started.console = b"You've hit your usage limit.\n"
+    run = _serial(runner, tmp_path, policy, [_row(INCOME)])
+    # The run would wait for the limit to end. It stops here instead.
+    monkeypatch.setattr(run, "sleep", lambda *_args: setattr(run, "interrupted", True))
+    run.run()
+    assert _records(tmp_path)[0]["outcome"] == "rate_limited"
+
+
+def test_a_listed_file_must_be_in_the_worktree(runner, tmp_path, policy, started):
+    (policy / INCOME).rename(policy / "moved.yaml")
+    with pytest.raises(runner.StartRefused, match="missing in the policy repo"):
+        _serial(runner, tmp_path, policy, [_row(INCOME)]).run()
+    assert started == []
+
+
+def _worklist(tmp_path, text):
+    path = tmp_path / "list.csv"
+    path.write_text(text)
+    return str(path)
+
+
+def test_a_row_with_too_many_cells_is_refused(runner, tmp_path):
+    header = "citation_path,required_imports\n"
+    text = f"{header}{CITATION},{INCOME}\n{CITATION}x,{INCOME},{SPACED}\n"
+    with pytest.raises(runner.StartRefused, match="line 3: 3 cells for 2 columns"):
+        runner.load_worklist(_worklist(tmp_path, text))
+    quoted = f'{header}{CITATION},"{INCOME},{SPACED}"\n'
+    rows = runner.load_worklist(_worklist(tmp_path, quoted))
+    assert rows[0]["required_imports"] == f"{INCOME},{SPACED}"
+
+
+def test_a_column_twice_in_the_header_is_refused(runner, tmp_path):
+    text = f"citation_path,required_imports,required_imports\n{CITATION},{INCOME},\n"
+    with pytest.raises(runner.StartRefused, match="more than once.*required_imports"):
+        runner.load_worklist(_worklist(tmp_path, text))
 
 
 @pytest.fixture

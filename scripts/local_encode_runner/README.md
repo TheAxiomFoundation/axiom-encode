@@ -34,6 +34,10 @@ above are those of the first copy.
 
 Also changed here: the worklist column `required_imports`.
 
+From now on, a change to the runner lands here first, through a reviewed pull
+request; the live queue then copies it. The files are excluded from a few
+lint rules in `pyproject.toml` so that they stay identical to the live copy.
+
 ## Required imports of a unit
 
 The optional worklist column `required_imports` lists the modules that the
@@ -42,6 +46,9 @@ at most 16, for example `us-az/policies/des/faa5/x/block-3.yaml`. The runner
 passes each path as `encode --required-import-rulespec-path`. The encoder
 then shows the module to the model as a required import.
 
+- The worklist must be well formed: a header that names a column twice, or a
+  row with more cells than the header, stops the run at the start. A cell with
+  a comma needs quotes.
 - No column or an empty cell: the command is the same as before. A column with
   the same words in another form (`required_import`, `Required Imports`) is
   refused. Another name is not noticed.
@@ -80,7 +87,3 @@ call.
 The encoder checks that the result imports the listed modules only with
 `--apply`, which this runner never uses. So a clean candidate of this runner
 can lack a listed import (issue #3499).
-
-From now on, a change to the runner lands here first, through a reviewed pull
-request; the live queue then copies it. The files are excluded from a few
-lint rules in `pyproject.toml` so that they stay identical to the live copy.

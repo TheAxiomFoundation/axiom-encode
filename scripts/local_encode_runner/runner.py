@@ -719,7 +719,17 @@ def validate_runtime_prefix(prefix: str) -> tuple[str | None, list[str]]:
 # --------------------------------------------------------------------------- worklist
 def load_worklist(path: str) -> list[dict]:
     with open(path, newline="") as handle:
-        rows = list(csv.DictReader(handle))
+        reader = csv.DictReader(handle)
+        header = reader.fieldnames or []
+        double = sorted({column for column in header if column and header.count(column) > 1})
+        if double:
+            raise StartRefused(f"worklist {path}: the header names a column more than once: {double}")
+        rows = []
+        for row in reader:
+            if None in row:  # the cells after the last column of the header
+                raise StartRefused(f"worklist {path}, line {reader.line_num}: {len(header) + len(row[None])} cells "
+                                   f"for {len(header)} columns (a cell with a comma needs quotes)")
+            rows.append(row)
     if not rows or "citation_path" not in rows[0]:
         raise StartRefused(f"worklist {path} has no 'citation_path' column")
     for column in rows[0]:
@@ -779,7 +789,10 @@ REQUIRED_IMPORT_WORDS_RX = re.compile(r"\brequired[\s_-]+imports?\b", re.I)
 MARKDOWN_MARKS_RX = re.compile(r"[*`|]+|(?<!\w)_+|_+(?!\w)")
 # The encoder's own refusal of a listed module, before a model call. It knows more rules than the runner (for
 # example a module that contains the unit's source, or that does not fit the context budget).
-REQUIRED_IMPORT_REFUSAL_RX = re.compile(r"^(?:\w+: )?(.*\brequired import\b.*)$", re.M)
+# The line must open as a message of the encoder does.
+REQUIRED_IMPORT_REFUSAL_RX = re.compile(
+    r"^(?:[\w.]*Error: )?((?:Unavailable required import: |Cannot fit required import |at most \d+ required import "
+    r"|required import (?:RuleSpec\b|is not\b|jurisdiction\b|must\b|\S*/)|required imports need ).*)$", re.M)
 
 
 def parse_required_imports(row: dict) -> tuple[list[str], list[str]]:
