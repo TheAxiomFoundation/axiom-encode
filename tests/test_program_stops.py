@@ -16,6 +16,7 @@ import yaml
 
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_stops import Answer, People, program_entries
+from tests import program_stand_in
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.program_stand_in import without_the_tools  # noqa: F401
 from tests.test_program_assemble import _rule, write_facts
@@ -30,6 +31,8 @@ from tests.test_program_assemble_joins import (
     _usd,
     _yes,
 )
+
+with_filters = program_stand_in.with_filters
 
 STOP = "state_the_people_of_this_household_also_if_there_are_no_children"
 
@@ -340,6 +343,7 @@ SAYS_NOTHING = "is a list, and its file doesn't say which two it relates"
         {"arity": 2, "arguments": ["Person", "Household"], "predicate": "other"},
     ],
 )
+@pytest.mark.usefixtures("with_filters")
 def test_a_list_that_does_not_say_whom_it_relates_is_refused(
     program: Program, body: dict
 ) -> None:
@@ -425,6 +429,7 @@ def test_a_field_inside_len_is_no_read(program: Program) -> None:
     assert "member_of_home_is_stated == 1" in answer["formula"]
 
 
+@pytest.mark.usefixtures("with_filters")
 def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) -> None:
     # Nobody left after the filter is an answer; nobody stated is none.
     adults = {

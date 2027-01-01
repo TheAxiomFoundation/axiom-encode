@@ -1,0 +1,1 @@
+A reviewed entry for 26 USC 32(c)(1)(E)(ii), the spouse's number on the return: the outputs of subsections (m) and (d)(2)(A) decide the condition, and the pair of cases comes from the rules that hand them on.
