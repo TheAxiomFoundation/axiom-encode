@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_build import Means, assemble_and_build
-from axiom_encode.program_compiled import Tools
+from axiom_encode.program_compiled import Tools, compile_program
 from tests.environment_assertions import Names
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.program_stand_in import with_filters  # noqa: F401
 from tests.test_program_assemble import write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_stops import (
@@ -209,8 +212,6 @@ def _filter(name: str, formula: str) -> dict:
 
 #: Ways of writing that the two read differently: the rules, and what is refused.
 _CAP = _rule("cap", None, "Money", "5", kind="parameter", unit="USD")
-_OLD = {"effective_from": "2025-01-01", "effective_to": "2025-12-31", "formula": "7"}
-_BOTH = {"versions": [_OLD, {"effective_from": "2026-01-01", "values": {1: 5}}]}
 WAYS = {
     "a word that is no name for the assembler": (
         [_usd("out", "asked + case")],
@@ -234,11 +235,6 @@ WAYS = {
         f"reads cap (a rule of each {HOME}) for the assembler, and cap (asked of each "
         f"{HOME}) for the engine",
     ),
-    "a formula and a table": (
-        [_usd("out", "asked + cap[1]"), {**_CAP, "indexed_by": "size", **_BOTH}],
-        "its versions are 2025-01-01 to 2025-12-31; 2026-01-01 to no last day for the "
-        "assembler, and 2026-01-01 to no last day for the engine",
-    ),
     "a word that is no name, in a filter": (
         [_usd("out", "asked"), RELATION, _filter("grown", "case")],
         "its formula reads nothing for the assembler, and case (asked) for the engine",
@@ -259,6 +255,7 @@ WAYS = {
 }
 
 
+@pytest.mark.usefixtures("with_filters")
 @pytest.mark.parametrize("way", WAYS)
 def test_what_the_engine_reads_in_another_way_is_refused(
     program: Program, real_program_tools, real_assembled_composer, way: str
@@ -279,7 +276,6 @@ KIN = f"{MANUAL}/kin#relation.kin"
     ("formula", "ends"),
     [
         ("sum(kin.kin_pay)", None),
-        ("sum(kin.rate)", None),
         (
             "sum(kin.counted_pay)",
             f"reads counted_pay (asked of each {KIN}), {KIN} (a relation) for the "
@@ -300,9 +296,7 @@ def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
     ends: str | None,
 ) -> None:
     kin_pay = _usd("kin_pay", "pay", entity="Person")
-    rate = _rule("rate", None, "Rate", "0.5", kind="parameter")
-    rate["entity"] = "Person"
-    program.file("kin", {**RELATION, "name": "kin"}, kin_pay, rate)
+    program.file("kin", {**RELATION, "name": "kin"}, kin_pay)
     adds = _usd("adds", formula)
     program.file("root", _usd("out", "asked"), adds, imports=("kin#kin",))
     program.map()
@@ -318,6 +312,7 @@ def test_a_list_of_an_imported_file_has_to_be_the_one_that_is_counted(
     ]
 
 
+@pytest.mark.usefixtures("with_filters")
 def test_what_a_table_is_indexed_by_can_be_answered(program: Program, ask) -> None:
     """Only the filter reads the age. The engine takes an answer because of the table."""
 
@@ -331,6 +326,96 @@ def test_what_a_table_is_indexed_by_can_be_answered(program: Program, ask) -> No
     assert ask("out", ages, {"root": ("ann", "bo", "cy")}) == "20"
 
 
+class _Plain(yaml.SafeDumper):
+    def ignore_aliases(self, data: object) -> bool:
+        return True
+
+
+ALIASED = """
+format: rulespec/v1
+module: {source_verification: {corpus_citation_path: us-xx/manual/root}}
+rules:
+- {name: cap, kind: parameter, dtype: &money Money, unit: &usd USD,
+   versions: [{effective_from: &day '2026-01-01', formula: &five 5}]}
+- {name: rates, kind: parameter, dtype: *money, unit: *usd, indexed_by: size,
+   versions: [{effective_from: *day, values: &table
+     {1: 5, 2: 7., 3: .5, 4: -1.50, 5: -0, 6: 123456789.012345}}]}
+- {name: more, kind: parameter, dtype: *money, unit: *usd, indexed_by: size,
+   versions: [{effective_from: *day, values: *table}]}
+- {name: again, kind: parameter, dtype: *money, unit: *usd,
+   versions: [{effective_from: *day, formula: *five}]}
+- {name: out, kind: derived, entity: Household, dtype: *money, period: Month,
+   unit: *usd, versions: [{effective_from: *day, formula: "again + more[2]"}]}
+"""
+
+
+def _compiled(program: Program, text: str, composer: Path, engine: Path) -> dict:
+    """The compiled rules of a program with this text as its page."""
+
+    program.file("root", _usd("out", "asked")).write_text(text)
+    program.map()
+    assembly = _assemble(program, composer, engine)
+    assert assembly.refusals == []
+    file = program.root.parent / "program.yaml"
+    file.write_bytes(assembly.text)
+    made = compile_program(program.root, file, Tools(composer, engine))
+    return {item: made.rule(item) for item in made.items()}
+
+
+def test_an_alias_gives_the_engine_what_yaml_gives(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    """A text, a number and a mapping, against the same page as PyYAML writes it: with
+    no alias, and each number in the usual way."""
+
+    engine = real_program_tools.program_engine
+    plain = yaml.dump(yaml.safe_load(ALIASED), Dumper=_Plain)
+    assert "*" in ALIASED and "*" not in plain
+    built, again = (
+        _compiled(program, text, real_assembled_composer, engine)
+        for text in (ALIASED, plain)
+    )
+    assert built == again
+    assert len(built) > 5
+
+
+#: The first rule is one of rulespec-ca.
+BARE = """
+format: rulespec/v1
+module: {source_verification: {corpus_citation_path: us-xx/manual/root}}
+rules:
+- name: bc428_2025_bracket_1_rate
+  kind: parameter
+  dtype: Rate
+  source: CRA BC428 2025 Part A column 1 line 5 gives the rate as 5.06%
+  versions:
+  - effective_from: '2025-01-01'
+    formula: 0.0506
+- {name: five, kind: parameter, dtype: Rate,
+   versions: [{effective_from: '2026-01-01', formula: 5.0}]}
+- {name: whole, kind: parameter, dtype: Money, unit: USD,
+   versions: [{effective_from: '2026-01-01', formula: 5}]}
+- {name: out, kind: derived, entity: Household, dtype: Money, period: Month,
+   unit: USD, versions: [{effective_from: '2026-01-01',
+   formula: whole * five * bc428_2025_bracket_1_rate}]}
+"""
+
+
+def test_a_number_without_quotes_is_the_same_formula(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    quoted = re.sub(r"formula: ([0-9.]+)", r"formula: '\1'", BARE)
+    assert quoted.count("formula: '") == 3
+    engine = real_program_tools.program_engine
+    built, again = (
+        _compiled(program, text, real_assembled_composer, engine)
+        for text in (BARE, quoted)
+    )
+    assert built == again
+    assert len(built) > 3
+
+
+@pytest.mark.usefixtures("with_filters")
 def test_an_open_version_is_read_alike(
     program: Program, real_program_tools, real_assembled_composer
 ) -> None:

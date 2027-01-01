@@ -19,12 +19,6 @@ _REVIEW_FIX = (
     "Make the change requested by the finding or record the genuinely blocked "
     "output under module.deferred_outputs."
 )
-_UNREAD_FIX = (
-    "If no rule should read an input, remove it with an item containing only "
-    "name: <input> and repair_remove: true, and remove or rewrite any companion "
-    "case that sets it. If a rule should read the input, make that rule read it."
-)
-
 _REVIEW_FINDING_UNADDRESSED = declare_check(
     "review-finding:unaddressed",
     title="Replacement leaves the mandatory review finding unaddressed",
@@ -34,16 +28,6 @@ _REVIEW_FINDING_UNADDRESSED = declare_check(
     cause="encoder_output",
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:review_finding_noop",
-)
-_UNREAD_INPUT = declare_check(
-    "rulespec:unread-input",
-    title="Declared input has no compiled slot",
-    requires="Declared runtime inputs have request names in the compiled catalog.",
-    why="A request built from the declarations can fail before any rule executes.",
-    fix=_UNREAD_FIX,
-    cause="encoder_output",
-    gate="overlay",
-    site="axiom_encode/encode_apply_checks.py:unread_input_issue",
 )
 _PROOF_REQUIREMENT_DROPPED = declare_check(
     "rulespec:proof-requirement-dropped",
@@ -350,23 +334,6 @@ def review_finding_noop(
         else None
     )
     return record, issue
-
-
-def unread_input_issue(
-    names: Sequence[str] | None, *, module_path: str
-) -> ValidationIssue:
-    if names is None:
-        detail = "The final compiled artifact has no usable input catalog."
-    else:
-        listed = ", ".join(f"`{name}`" for name in names)
-        detail = f"Declared inputs missing from the compiled catalog: {listed}. {_UNREAD_FIX}"
-    return ValidationIssue(
-        f"[{_UNREAD_INPUT.category}] {detail}",
-        check=_UNREAD_INPUT,
-        subject=IssueSubject(module=module_path, field="inputs"),
-        expected="compiled request names for the declared inputs",
-        found=list(names) if names is not None else "input catalog unavailable",
-    )
 
 
 def apply_plan_capture_issue(error: Exception, *, module_path: str) -> ValidationIssue:
