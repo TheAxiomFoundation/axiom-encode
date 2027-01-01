@@ -29662,6 +29662,102 @@ rules:
             "us:regulations/7-cfr/273/9",
         ]
 
+    @pytest.mark.parametrize(
+        "before", ["new", "another place", "another record", "right"]
+    )
+    def test_delegated_policy_setting_repair_names_the_record_of_each_allowance(
+        self, tmp_path, before
+    ):
+        federal = "us:regulations/7-cfr/273/9"
+        page = "us-nc:policies/dhhs/allowances"
+        allowances = {
+            kind: f"snap_{kind}_utility_allowance_state_option"
+            for kind in ("standard", "limited", "individual")
+        }
+
+        def rule(name, formula):
+            return {
+                "name": name,
+                "kind": "derived",
+                "entity": "Household",
+                "dtype": "Money",
+                "period": "Month",
+                "unit": "USD",
+                "versions": [{"effective_from": "2026-10-01", "formula": formula}],
+            }
+
+        federal_file = tmp_path / "rulespec-us/us/regulations/7-cfr/273/9.yaml"
+        federal_file.parent.mkdir(parents=True)
+        records = [
+            {
+                "name": f"{place}_delegation",
+                "kind": "source_relation",
+                "source_relation": {
+                    "type": "delegates",
+                    "target": f"{federal}#{place}",
+                },
+            }
+            for place in allowances.values()
+        ]
+        places = [rule(place, "0") for place in allowances.values()]
+        federal_file.write_text(
+            yaml.safe_dump({"format": "rulespec/v1", "rules": [*records, *places]})
+        )
+        amounts = {
+            "standard": "heating_cooling_standard_utility_allowance",
+            "limited": "basic_utility_allowance",
+            "individual": "telephone_utility_allowance",
+        }
+        rules = [
+            rule(name, str(amount)) for amount, name in enumerate(amounts.values())
+        ]
+        if before != "new":
+            for kind, place in allowances.items():
+                target = "snap_utility_allowance_for_shelter_costs"
+                record = f"{place}_delegation" if before == "right" else "another"
+                rules.append(
+                    {
+                        "name": f"sets_{kind}",
+                        "kind": "source_relation",
+                        "source_relation": {
+                            "type": "sets",
+                            "target": f"{federal}#"
+                            + (target if before == "another place" else place),
+                            "value": f"{page}#{amounts[kind]}",
+                            "basis": {"delegation": f"{federal}#{record}"},
+                        },
+                    }
+                )
+        output_root = tmp_path / "out"
+        rules_file = output_root / "runner/policies/dhhs/allowances.yaml"
+        rules_file.parent.mkdir(parents=True)
+        rules_file.write_text(
+            yaml.safe_dump(
+                {"format": "rulespec/v1", "imports": [federal], "rules": rules}
+            )
+        )
+        policy_repo = tmp_path / "rulespec-us/us-nc"
+        policy_repo.mkdir()
+
+        with _authoritative_rulespec_dependency_scope((tmp_path / "rulespec-us",)):
+            repaired = _try_repair_generated_delegated_policy_settings_for_apply(
+                SimpleNamespace(output_file=rules_file, runner="runner"),
+                output_root=output_root,
+                policy_repo_path=policy_repo,
+                issues=["Delegated policy setting missing source_relation"],
+            )
+
+        assert len(repaired) == (0 if before == "right" else 3)
+        found = {
+            body["target"]: body["basis"]["delegation"]
+            for one in yaml.safe_load(rules_file.read_text())["rules"]
+            if (body := one.get("source_relation"))
+        }
+        assert found == {
+            f"{federal}#{place}": f"{federal}#{place}_delegation"
+            for place in allowances.values()
+        }
+
     def test_delegated_policy_setting_repair_drops_unresolved_sets_edge(self, tmp_path):
         output_root = tmp_path / "out"
         policy_repo = tmp_path / "rulespec-us" / "us-co"

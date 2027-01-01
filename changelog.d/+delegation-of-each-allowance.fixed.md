@@ -1,0 +1,1 @@
+When the encoder adds or corrects the record with which a State's page sets a SNAP utility allowance, it names the `delegates` record that the federal file has for exactly that allowance. Before, it named one record for all three. A federal file without such records keeps the one for all.

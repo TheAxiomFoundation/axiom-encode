@@ -55139,6 +55139,12 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
             setting_target.target,
         )
         if existing_relation is not None:
+            if renamed := _correct_the_delegation_of_a_setting(
+                existing_relation,
+                setting_target.target,
+                policy_repo_path=policy_repo_path,
+            ):
+                repaired.append(renamed)
             existing_repair = _repair_delegated_setting_relation_value_kind(
                 existing_relation,
                 rules,
@@ -55201,7 +55207,9 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
                 "authority": "state",
                 "value": f"{target_anchor}#{value_name}",
                 "basis": {
-                    "delegation": "us:regulations/7-cfr/273/9#snap_state_standard_utility_allowance_delegation",
+                    "delegation": _delegation_of_a_setting(
+                        setting_target.target, policy_repo_path=policy_repo_path
+                    ),
                 },
             },
         }
@@ -55710,9 +55718,8 @@ def _repair_delegated_setting_relation_targets(
         if not isinstance(basis, dict):
             basis = {}
             source_relation["basis"] = basis
-        basis["delegation"] = (
-            "us:regulations/7-cfr/273/9#"
-            "snap_state_standard_utility_allowance_delegation"
+        basis["delegation"] = _delegation_of_a_setting(
+            setting_target.target, policy_repo_path=policy_repo_path
         )
         relation_name = str(rule.get("name") or f"sets_{relation_stem}").strip()
         if relation_name:
@@ -55720,6 +55727,41 @@ def _repair_delegated_setting_relation_targets(
         if _ensure_rulespec_payload_import(current_payload, setting_target.target):
             repaired.append(f"import:{setting_target.target.split('#', 1)[0]}")
     return wrapper_additions, repaired
+
+
+def _delegation_of_a_setting(target: str, *, policy_repo_path: Path | None) -> str:
+    """The record that leaves this allowance to the State.
+
+    That is the ``delegates`` record which the federal file has for exactly this target.
+    A file without one has a single record for all utility allowances.
+    """
+
+    return _source_relation_delegation_basis_for_target(
+        target, policy_repo_path=policy_repo_path
+    ) or ("us:regulations/7-cfr/273/9#snap_state_standard_utility_allowance_delegation")
+
+
+def _correct_the_delegation_of_a_setting(
+    rule: dict[str, Any], target: str, *, policy_repo_path: Path | None
+) -> str | None:
+    """Name the federal file's record for this target where a page names another one.
+
+    Returns the name of the changed rule.
+    """
+
+    record = _source_relation_delegation_basis_for_target(
+        target, policy_repo_path=policy_repo_path
+    )
+    source_relation = rule.get("source_relation")
+    if record is None or not isinstance(source_relation, dict):
+        return None
+    basis = source_relation.get("basis")
+    if not isinstance(basis, dict):
+        basis = source_relation["basis"] = {}
+    if _normalize_source_relation_target_ref(basis.get("delegation")) == record:
+        return None
+    basis["delegation"] = record
+    return str(rule.get("name") or target)
 
 
 def _delegated_setting_target_for_value_name(
