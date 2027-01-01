@@ -566,5 +566,4 @@ def test_one_sentence_with_amounts_in_words_shows_that_the_numbers_are_keys(one,
     source = "A. Time Out 1. The person is out for {}. 2. The person is out for {}."
     assert _listed(source.format(one, other)) == []
     assert _listed(source.format(one, f"{other} of pay")) == ["1", "2"]
-    source = "A. Time Out 1. {} are lost for good. 2. {} are lost for good."
-    assert _listed(source.format(one.capitalize(), other.capitalize())) == []
+    assert _listed(source.format(one.title(), other.title())) == []
