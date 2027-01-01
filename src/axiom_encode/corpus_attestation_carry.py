@@ -100,8 +100,8 @@ release objects' signatures, and from them:
    1078"). Each such section in a file that only one of the two releases has is
    read in both, and its words must be the same; white space and headings do not
    count. A section is the same law when its rows rest on publisher's files with
-   the same signed bytes in both releases, and a row that B adds on the file of
-   the nearest row above it. The paragraph, with the words that lead to it, is
+   the same signed bytes in both releases, and a row that only one release has on
+   the file of the nearest row above it in the other. The paragraph, with the words that lead to it, is
    compared when the text names one and both releases give it, the whole section
    otherwise; a number without a title counts in every title, and a section of a
    public law in none. Of a section that A has in part, every row that A has must
@@ -698,7 +698,10 @@ _JOINT = (
 )
 # "7 CFR 273.2 and 42 U.S.C. 1396a" has no section 42, "§ 1(a), 108 Stat. 1450" no
 # section 108.
-_NO_TITLE = r"(?!\d+\s*(?:U\.?\s*S\.?\s*C(?:ode)?(?![A-Za-z])|C\.?\s*F\.?\s*R(?![A-Za-z])|Stat\.))"
+_NO_TITLE = (
+    r"(?!\d+\s*(?:U\.?\s*S\.?\s*C(?:ode)?(?![A-Za-z])"
+    r"|C\.?\s*F\.?\s*R(?![A-Za-z])|Stat\.))"
+)
 _SECTIONS = re.compile(
     r"(?:§+|\bsec(?:tion|t)?s?(?![A-Za-z])\.?"
     r"|(?<![A-Za-z])(?:U\.?\s*S\.?\s*(?:Code\b|C\.?(?:\s*A\.?)?)"
@@ -715,10 +718,9 @@ _SECTIONS = re.compile(
 _LAW = r"Pub(?:lic|\.)\s*L(?:aw|\.)\s*(?:No\.\s*)?\d+-\d+"
 _TITLE_BEFORE = (
     r"(?:\b(\d+)\s*(?:U\.?\s*S\.?\s*C|C\.?\s*F\.?\s*R)\b\.?\s*(?:§+\s*)?"
-    rf"|\b({_LAW}),?\s*(?:(?:div(?:ision|\.)|title)\s+\w+,?\s*)*"
-    r"(?:§+|sec(?:tion|\.))\s*(?=\d+(?![\w-]|\.\d)"
-    r"(?!(?:\s?\(\w{1,5}\))*\s+of\s+(?:this\s+title|(?:the|such|that|this)\b[^.;]{0,60}?"
-    r"\bCode)\b)))?"
+    rf"|(?<!by )\b({_LAW}),?\s*(?:(?:div(?:ision|\.)|title)\s+\w+,?\s*)*"
+    r"(?:§+|sec(?:tion|\.))\s*(?=\d+(?![\w-]|\.\d)(?![^.;]{0,80}?"
+    r"\b(?:title\s+\d|this\s+title|Code\b|I\.?\s?R\.?\s?C\b))))?"
 )
 _PARAGRAPH = (
     r"(?:\s?((?:\(\w{1,5}\))+)"
@@ -938,16 +940,20 @@ class _ReplacedSections:
         before, after = self._sources[section]
         if None in before.values() or set(before.values()) != set(after.values()):
             return False
-        known = {**self._kept_rows(section)[1], **before}
+        kept = self._kept_rows(section)[1]
 
-        def old(row: str) -> str | None:
-            # A section can rest on several files: a row that is new in B must come
-            # from the file of the nearest row above it.
-            while row not in known and "/" in row:
+        def source(row: str, rows: Mapping[str, str | None]) -> str | None:
+            while row not in rows and "/" in row:
                 row = row.rpartition("/")[0]
-            return known.get(row)
+            return rows.get(row)
 
-        return all(old(row) == sha256 for row, sha256 in after.items())
+        # A section can rest on several files. A row that only one release has must
+        # come from the file of the nearest row above it in the other one.
+        return all(
+            source(row, {**kept, **other}) == sha256
+            for rows, other in ((after, before), (before, after))
+            for row, sha256 in rows.items()
+        )
 
     def _compare(self, section: str, paragraph: str) -> str | None:
         path = section + paragraph
@@ -1031,7 +1037,7 @@ def _words(text: str) -> str:
 # "paragraph (i)(4)", "(1) of this section").
 _FIRST_PARAGRAPH = re.compile(
     r"(?<![\w)])(?<!graph )(?<!graphs )(?<!section )(?<!sections )(?<!clause )"
-    r"(?<!clauses )\((?:a|1|i|A)\)(?!(?:\s?\(\w{1,5}\))*\s+(?:of|and|or|through)\b)",
+    r"(?<!clauses )(?<!item )(?<!\d )(?<!\bor )(?<!\band )\((?:a|1|i|A)\)(?!(?:\s?\(\w{1,5}\))*\s+(?:of|and|or|through)\b)",
     re.I,
 )
 

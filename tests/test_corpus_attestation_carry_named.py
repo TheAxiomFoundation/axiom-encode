@@ -251,6 +251,51 @@ def test_an_act_that_names_the_section_of_the_unit(tmp_path, name, carries):
     assert _carries(verdict) is carries, verdict
 
 
+@pytest.mark.parametrize(
+    "name, carries",
+    [("section 1087e", True), ("20 U.S.C. 1087e", True), ("section 1087f", False)],
+)
+def test_an_act_that_names_the_own_section_while_a_part_of_it_changes(
+    tmp_path, name, carries
+):
+    """The unit is (q)(4); another set has (z) of the section."""
+
+    row = {
+        "body": f"It adds (4) to {name}.",
+        "metadata": {"document_type": "amendment_act", "amendment_target": UNIT},
+    }
+    _write(tmp_path, MORE, {"us/statute/public-law/119-99-section-1": row})
+    parts = [f"{SECTION}/z", "us/statute/20/1087f"]
+    verdict = _verdict(
+        tmp_path,
+        "(4) A plain rule.",
+        dict.fromkeys(parts, OLD),
+        dict.fromkeys(parts, NEW),
+        beside={SECTION: "Income."},
+        both=(MORE,),
+    )
+    assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize("error", [ValueError, carry.CitationNotFound])
+def test_an_act_on_a_unit_whose_section_is_not_one_text(tmp_path, error):
+    row = {
+        "body": "It adds (4): income as in section 62.",
+        "metadata": {"document_type": "amendment_act", "amendment_target": UNIT},
+    }
+    _write(tmp_path, MORE, {"us/statute/public-law/119-99-section-1": row})
+    verdict = _verdict(
+        tmp_path,
+        "(4) A.",
+        {INCOME: OLD},
+        {INCOME: NEW},
+        beside={SECTION: "Income as in section 62."},
+        both=(MORE,),
+        change=lambda views: _without(views, ("view_a", "view_b"), SECTION, error),
+    )
+    assert not _carries(verdict)
+
+
 @pytest.mark.parametrize("after, carries", [(OLD, True), (NEW, False)])
 def test_an_act_on_a_unit_whose_section_has_no_row(tmp_path, after, carries):
     row = {
@@ -319,6 +364,17 @@ def test_the_words_that_lead_to_a_named_paragraph_count(tmp_path, lead, carries,
         "Subject to section 7(a), income {}:",
         "Except in paragraph (i)(4), income {}:",
         "Under clause (1) of this section, income {}:",
+        "Except in paragraph (1), income {}:",
+        "Except in paragraphs (1) and (2), income {}:",
+        "Except in section (a), income {}:",
+        "Except in sections (a), income {}:",
+        "Except in clause (i), income {}:",
+        "Except in clauses (i), (ii), income {}:",
+        "Except in item (1), income {}:",
+        "Subject to section 7 (a), income {}:",
+        "Except in paragraphs (b) or (1), income {}:",
+        "Except in paragraphs (b) and (i), income {}:",
+        "Under (1) of this section, income {}:",
     ],
 )
 def test_a_paragraph_that_the_lead_names_does_not_end_it(tmp_path, lead):
@@ -669,6 +725,11 @@ def test_without_the_texts_nothing_carries(tmp_path, side, missing):
         ("Public Law 119-21, section 62(a)(1) of such Code", "62/a/1"),
         ("Public Law 119-21, section 62 of this title", "62"),
         ("Public Law 119-21, section 62 of title 26", "62@26"),
+        ("Public Law 119-21, section 62, title 26", "62"),
+        ("Public Law 119-21, section 62 (as in effect) of title 26", "62"),
+        ("Public Law 119-21, section 62 of the IRC", "62"),
+        ("Public Law 119-21, section 62 of the I.R.C.", "62"),
+        ("as amended by Public Law 117-2, section 62 gives income", "62"),
         ("Public Law 119-21, section 62 of the Act. The Code", "62@law"),
         ("Public Law 119-21, section 273.2", "273.2"),
         ("Pub. L. 119-21, \u00a7 273.2(b)", "273.2/b"),
@@ -769,6 +830,9 @@ def _hashed(views, hashes):
         # A new row comes from the file of the row above it, or of another row.
         ({"": "x", "/b": "y"}, {"": "x", "/b": "y", "/b/1": "y"}, True),
         ({"": "x", "/b": "y"}, {"": "x", "/b": "y", "/c": "y"}, False),
+        # A row that is gone: its words can come from the file of the row above it.
+        ({"": "x", "/b": "y", "/c": "y"}, {"": "x", "/b": "y"}, False),
+        ({"": "x", "/b": "y", "/b/1": "y"}, {"": "x", "/b": "y"}, True),
         # Without a row above it the words are compared: all of (b) is there.
         ({"/b": "y"}, {"/b": "y", "/c": "y"}, True),
         # Each row has the file of the other one.
@@ -804,16 +868,16 @@ def test_a_new_row_below_a_row_that_stays_rests_on_its_file(tmp_path, file):
     act = {f"{INCOME}/b": {"body": "(b) Pay.", "source_path": "y"}}
     more = {f"{INCOME}/b/1": {"body": "(1) Tips.", "source_path": "y"}}
     new = {f"{INCOME}/c": {"body": "(c) New terms.", "source_path": file}}
-    for added, expected in ((more, True), (new, False)):
-        verdict = _verdict(
-            tmp_path,
-            "See section 62.",
-            act,
-            {**act, **added},
-            both=(MORE,),
-            change=lambda views: _hashed(views, {"x": "1", "y": "2"}),
-        )
-        assert _carries(verdict) is expected, verdict
+    for extra, expected in ((more, True), (new, False)):
+        for rows in ((act, {**act, **extra}), ({**act, **extra}, act)):
+            verdict = _verdict(
+                tmp_path,
+                "See section 62.",
+                *rows,
+                both=(MORE,),
+                change=lambda views: _hashed(views, {"x": "1", "y": "2"}),
+            )
+            assert _carries(verdict) is expected, verdict
 
 
 def test_only_a_publisher_file_is_a_source(tmp_path):
