@@ -6,11 +6,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.publisher_spans import parse_publisher_spans
+from axiom_encode.harness.publisher_spans import PublisherSpans, parse_publisher_spans
 from tests import test_formula_label_numbers as labels
 from tests import test_nz_label_operands as operands
 from tests import test_printed_formula_names as printed
@@ -1195,3 +1196,178 @@ def test_local_spans_require_exact_text_without_bare_labels():
     for initial in (" ", "X"):
         changed = replace(branch, text=initial + text[1:])
         assert not list(rr.local(changed, text, spans))
+
+
+FORMULA_INPUT = Path(__file__).parents[1] / "IN"
+MB4 = ITA + "mb-4"
+GROUND = vp.extract_typed_numeric_occurrences_from_text
+
+
+def formula_row(path):
+    for line in (FORMULA_INPUT / "rows.jsonl").read_text(encoding="utf8").splitlines():
+        row = json.loads(line)
+        if row["citation_path"] == path:
+            return row["body"]
+    raise AssertionError(path)
+
+
+def formula_operands(text, marks=None, start=0):
+    branch = sc.SourceStructureBranch(
+        (),
+        "formula-clause",
+        "amount",
+        text,
+        start,
+        start + len(text),
+        publisher_spans=marks,
+    )
+    # Companion cases use the grounding stream. Recall omits the small ordinals.
+    return sc._formula_branch_computation_occurrences(
+        branch, interval=None, extract_numeric_occurrences=GROUND
+    )
+
+
+@pytest.mark.parametrize("section", ["em-5b", "em-7", "ez-4b", "mb-4", "mb-7", "yd-5"])
+def test_formula_heading_operands(section):
+    path = ITA + section
+    text = formula_row(path)
+    marks = marked(text, path, text.splitlines()[0], "heading")
+    before = formula_operands(text)
+    words = [n for n in before if n.raw in {"First", "Second"}]
+    assert [(n.raw, n.value) for n in words] == [("First", 1), ("Second", 2)]
+    assert formula_operands(text, marks) == tuple(n for n in before if n not in words)
+
+
+@pytest.mark.parametrize(
+    "draft,missing",
+    [
+        ("a", None),
+        ("p1", "dependent child interest ÷ relevant major shareholders"),
+        ("p2", "income − dividends"),
+    ],
+)
+def test_formula_heading_drafts(draft, missing):
+    body = formula_row(MB4)
+    # The export has no marks. Supply the ranges of the standalone labels.
+    # Label 4 shares a line with a definition, so these form no full outline.
+    ranges = tuple(m.span() for m in re.finditer(r"(?m)^[1-9]$", body))
+    marks = PublisherSpans(MB4, body, ranges, ())
+    file = FORMULA_INPUT / "drafts" / draft
+    result = sc.analyze_complete_source_unit(
+        file.with_suffix(".yaml").read_text(encoding="utf8"),
+        body,
+        corpus_citation_path=MB4,
+        publisher_spans=marks,
+        test_cases=yaml.safe_load(
+            file.with_suffix(".test.yaml").read_text(encoding="utf8")
+        ),
+        extract_numeric_occurrences=EXTRACT,
+        extract_numeric_grounding_occurrences=GROUND,
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    if missing is None:
+        assert not result.issues
+    else:
+        messages = [
+            issue
+            for issue in result.issues
+            if issue.check == sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id
+        ]
+        assert len(messages) == 1 and missing in messages[0]
+        assert "No matching formula value" not in messages[0]
+
+
+FIRST_FORMULA = "First formula\n3\nThe formula is—\nincome × share."
+SECOND_FORMULA = "Second formula\n5\nThe formula is—\ninterest ÷ people."
+TWO_FORMULAS = FIRST_FORMULA + "\n" + SECOND_FORMULA
+
+
+@pytest.mark.parametrize("path,kind", [("us/test", "heading"), (MB4, None), (MB4, "")])
+def test_formula_heading_needs_marks(path, kind):
+    text = TWO_FORMULAS
+    marks = marked(text, path, "First formula", kind) if kind else None
+    if kind == "":
+        marks = parse_publisher_spans([], body=text, citation_path=path)
+    words = [n for n in formula_operands(text, marks) if n.raw.isalpha()]
+    assert [(n.raw, n.value) for n in words] == [("First", 1), ("Second", 2)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            TWO_FORMULAS + "\nThird formula\n6\nSee subsection (3).", id="too-many"
+        ),
+        pytest.param(TWO_FORMULAS + "\n6\nThe formula is—\na + b.", id="too-few"),
+        pytest.param(TWO_FORMULAS.replace("Second", "First"), id="repeat"),
+        pytest.param(SECOND_FORMULA + "\n" + FIRST_FORMULA, id="reversed"),
+        pytest.param(TWO_FORMULAS.replace("Second", "Third"), id="gap"),
+        pytest.param("Use the " + TWO_FORMULAS, id="mid-line"),
+        pytest.param(TWO_FORMULAS.replace("formula", "formula applies", 1), id="tail"),
+        pytest.param(TWO_FORMULAS.replace("formula", "formula:", 1), id="empty-title"),
+        pytest.param(
+            TWO_FORMULAS.replace("formula", "tax formula", 1), id="gap-before-formula"
+        ),
+        pytest.param(TWO_FORMULAS.replace("\n3\n", "\n3 applies\n"), id="label"),
+        pytest.param(TWO_FORMULAS.replace("\n3\n", "\n\n3\n"), id="blank-line"),
+        pytest.param(TWO_FORMULAS.replace("\n3\n", "\n5\n"), id="same-label"),
+        pytest.param(
+            TWO_FORMULAS.replace("income × share", "income"), id="no-expression"
+        ),
+        pytest.param(
+            TWO_FORMULAS.replace("\n3\n", "\n3\nSee below.\n4\n"), id="wrong-owner"
+        ),
+        pytest.param(FIRST_FORMULA, id="alone"),
+    ],
+)
+def test_formula_heading_requires_complete_count(text):
+    marks = marked(text, MB4, "formula", "heading")
+    before = formula_operands(text)
+    assert any(n.raw in {"First", "Second"} for n in before)
+    assert formula_operands(text, marks) == before
+
+
+def test_formula_heading_only_removes_the_word_in_place():
+    intro = "The first $1,000 goes to the second child if the first formula applies.\n"
+    text = intro + TWO_FORMULAS.replace("formula", "formula: income over $450", 1)
+    marks = marked(text, SSA + "16", "Second formula", "heading")
+    before = formula_operands(text)
+    assert [n.raw for n in before if n.raw.isalpha()] == [
+        "first",
+        "second",
+        "first",
+        "First",
+        "Second",
+    ]
+    assert any(n.value == 450 for n in before)
+    assert formula_operands(text, marks) == tuple(
+        n for n in before if n.raw not in {"First", "Second"}
+    )
+    start = text.index("Second formula")
+    clause = text[start:]
+    assert formula_operands(clause, marks, start) == tuple(
+        n for n in formula_operands(clause) if n.raw != "Second"
+    )
+    assert formula_operands(clause, marks, start - 1) == formula_operands(clause)
+    changed = clause.replace("Second", "Fourth")
+    assert formula_operands(changed, marks, start) == formula_operands(changed)
+
+
+def test_formula_heading_recall_of_fourth():
+    text = (
+        TWO_FORMULAS + "\nThird formula\n6\nThe formula is—\na + b."
+        "\nFourth formula: fourth child\n7\nThe formula is—\na − b."
+    )
+    marks = marked(text, MB4, "First formula", "heading")
+    words = [n.raw for n in EXTRACT(text) if n.raw.lower() == "fourth"]
+    assert words == ["Fourth", "fourth"]
+    operands = formula_operands(text, marks)
+    assert [n.raw for n in operands if n.raw.isalpha()] == ["fourth"]
+    kept = sc.complete_source_numeric_recall_occurrences(
+        text,
+        corpus_citation_path=MB4,
+        publisher_spans=marks,
+        extract_numeric_occurrences=EXTRACT,
+    )
+    assert [n.raw for n in kept if n.raw.lower() == "fourth"] == ["fourth"]

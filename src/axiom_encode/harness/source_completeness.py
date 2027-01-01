@@ -3728,26 +3728,80 @@ def _nz_section_title_spans(
     )
 
 
+def _local_nz_spans(
+    branch: SourceStructureBranch,
+    marks: PublisherSpans | None,
+    spans: Collection[tuple[int, int]],
+) -> tuple[tuple[int, int], ...]:
+    """Keep only words that still stand at their printed position in this branch."""
+    if not spans or marks is None:
+        return ()
+    body = marks.body.strip()
+    return tuple(
+        (start - branch.start, end - branch.start)
+        for start, end in spans
+        if branch.start <= start < end <= branch.end
+        and branch.text.startswith(body[start:end], start - branch.start)
+    )
+
+
 def _without_nz_section_titles(
     branch: SourceStructureBranch, marks: PublisherSpans | None
 ) -> SourceStructureBranch:
     """Blank only the title at its printed position, preserving branch offsets."""
 
-    spans = _nz_section_title_spans(marks)
-    if not spans:
-        return branch
-    body = marks.body.strip()
-    local = [
-        (start - branch.start, end - branch.start)
-        for start, end in spans
-        if branch.start <= start < end <= branch.end
-        and branch.text.startswith(body[start:end], start - branch.start)
-    ]
+    local = _local_nz_spans(branch, marks, _nz_section_title_spans(marks))
     return (
         replace(branch, text=_mask_numeric_spans(branch.text, local))
         if local
         else branch
     )
+
+
+_NZ_FORMULA_HEADING = re.compile(
+    r"^(?P<word>[A-Za-z]+(?:-[A-Za-z]+)?)[ \t]+formula"
+    r"(?::(?=[^\r\n]*\w)[^\r\n]*)?[ \t]*\r?\n",
+    re.MULTILINE,
+)
+# A numbered subsection prints an expression directly or after a lead such
+# as "The formula referred to in subsection (8) is—". Definitions and
+# cross-references to a formula supply no expression.
+_NZ_PRINTED_FORMULA_SUBSECTION = re.compile(
+    r"^(?P<label>[1-9][0-9]*[A-Z]*)[ \t]*\r?\n"
+    r"(?:[^\r\n]*[—:][ \t]*\r?\n)?"
+    r"[^\r\n]*[\w)](?:[ \t]*[+−×÷*][ \t]*|[ \t]+[–/-][ \t]+)[\w($]",
+    re.MULTILINE,
+)
+
+
+@functools.lru_cache(maxsize=1)
+def _nz_formula_heading_spans(
+    marks: PublisherSpans | None,
+) -> frozenset[tuple[int, int]]:
+    """Ordinals that count every printed formula subsection in the row."""
+    if not marks or not marked_nz_row(marks.citation_path, marks):
+        return frozenset()
+    text = marks.body.strip()
+    if "formula" not in text:
+        return frozenset()
+    headings = []
+    for heading in _NZ_FORMULA_HEADING.finditer(text):
+        number = _english_ordinal_value(heading["word"].lower().split("-"))
+        if number is None:
+            continue
+        if number != len(headings) + 1:
+            return frozenset()
+        headings.append(heading)
+    if len(headings) < 2:
+        return frozenset()
+    # Compare positions as well as counts. A formula elsewhere in the row
+    # cannot make up for a heading with no formula below it.
+    formulas = list(_NZ_PRINTED_FORMULA_SUBSECTION.finditer(text))
+    if [m.end() for m in headings] != [m.start() for m in formulas]:
+        return frozenset()
+    if len({m["label"] for m in formulas}) != len(formulas):
+        return frozenset()
+    return frozenset(m.span("word") for m in headings)
 
 
 # How often `_publisher_recall_view` may read one body. A reading shows one more
@@ -3780,6 +3834,7 @@ def _publisher_recall_view(
     - it is a label joined to the next line's word "An", or a reference
       number joined to "an" or "An" on the same or the next line;
     - it is the 1 in "1 of the following" introducing a marked list;
+    - it numbers a complete sequence of formula headings;
     - it lies in a worked example or the title of a marked Income Tax Act section;
     - it starts a temporal preface; or
     - it is, as a whole span, a reference that the New Zealand word lists or
@@ -3797,6 +3852,7 @@ def _publisher_recall_view(
 
     corpus_citation_path = publisher_spans.citation_path
     list_digits = _nz_one_of_the_following_spans(publisher_spans)
+    formula_headings = _nz_formula_heading_spans(publisher_spans)
     title_spans = _nz_section_title_spans(publisher_spans)
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
@@ -3818,6 +3874,7 @@ def _publisher_recall_view(
             publisher_spans.covers(*span)
             or publisher_spans.is_label_read_with_an(source_text, *span)
             or span in list_digits
+            or span in formula_headings
             or publisher_spans.is_reference_read_with_an(source_text, *span)
             or _in_example_span(span, title_spans)
             or _in_example_span(span, example_spans)
@@ -39331,6 +39388,10 @@ _METHOD_SEQUENCE_FIRST = re.compile(
 def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
     """Locate the `first` of a two-step method (`_METHOD_SEQUENCE_FIRST`)."""
 
+    # The method requires lowercase "first". Skip the full pattern on
+    # clauses with no such word, including a bare "First formula" heading.
+    if "first" not in text:
+        return ()
     return tuple(
         match.span("adverb") for match in _METHOD_SEQUENCE_FIRST.finditer(text)
     )
@@ -39398,6 +39459,14 @@ def _formula_branch_computation_occurrences(
         if branch.start <= e.start < e.end <= branch.end
         and branch.text[e.start - branch.start : e.end - branch.start] == str(e.year)
     )
+    # Blanking "First" before extraction changes how often the extractor
+    # reads the next line's number. Keep the text and trace just the printed
+    # words through recall, which can shorten earlier references.
+    marks = branch.publisher_spans
+    headings = _local_nz_spans(branch, marks, _nz_formula_heading_spans(marks))
+    source_map = (
+        _NumericRecallSourceMap(list(range(len(branch.text)))) if headings else None
+    )
     recall_text = authoritative_numeric_recall_text(
         _mask_numeric_spans(
             _mask_numeric_spans(
@@ -39409,13 +39478,20 @@ def _formula_branch_computation_occurrences(
                 *_nonnumeric_ordinal_spans(branch.text),
                 *list_digits,
             ),
-        )
+        ),
+        _source_map=source_map,
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
     fractional_spans = tuple(
         (occurrence.start, occurrence.end) for occurrence in fractional_percentages
     )
     extracted_occurrences = tuple(extract_numeric_occurrences(recall_text))
+    if source_map is not None:
+        extracted_occurrences = tuple(
+            occurrence
+            for occurrence in extracted_occurrences
+            if source_map.source_span(occurrence.start, occurrence.end) not in headings
+        )
     # The extractor reads "2 6/7 per cent" as one rate and also yields the 2, 6
     # and 7 inside it. Those components state no computation of their own, so
     # the gate drops every occurrence nested in one that covers the numeral. The

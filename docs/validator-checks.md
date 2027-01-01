@@ -2320,7 +2320,7 @@ Both recall and the check of a calculation also set aside the unqualified 1 in
 to a line ending in a colon or dash and a marked label comes next.
 Each result that a test case asserts counts for one clause only.
 
-The six readings below share one condition (`marked_nz_row`). The path starts
+The seven readings below share one condition (`marked_nz_row`). The path starts
 with `nz/` and the same row has at least one publisher mark. An empty list
 supplies no mark. Rows without marks and all other jurisdictions are read as
 before. The two Income Tax Act readings also require the path to start with
@@ -2351,6 +2351,16 @@ parentheses starting with “if”, “unless”, “other than”, “except”
 “but”, “as”, “to the extent”, “when”, “where”, “only”, “up to”, “less”, “more”,
 “for” or “after”, regardless of case. It reads any limit after the closing
 parenthesis in its own place.
+
+**Numbered formula headings.** Number recall and the formula check set aside
+the ordinal in “First formula” or “Second formula: attributed interest” when
+the headings count every subsection that prints a formula. Each heading
+occupies a line, with optional words after a colon. The next line holds
+the subsection label alone. The headings start at “First” and run in order
+through “Second” and any further formulas, without gaps or repeats. Each
+must lead to its own printed expression. Only the ordinal at that position
+is set aside. A number in the rest of the heading keeps its value, as does
+“first” in “the first formula applies”.
 
 **Printed division.** A whole printed formula uses the comparison of names,
 values and operations. When that reader cannot parse the formula, the
