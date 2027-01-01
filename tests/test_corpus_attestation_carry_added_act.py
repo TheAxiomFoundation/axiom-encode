@@ -43,6 +43,8 @@ UNIT = SECTION + "/q/3"
 MORE_PATH = "us/statute/public-law/119-99-section-7"
 GRANTS = "us/statute/20/1070"
 NEXT_DOOR = "us/statute/20/1099"
+PLAN = SECTION + "/q/4"
+INCOME = "(4) Income has the meaning in section 62 of title 26, or 60 through 65."
 ACT_1 = "us/statute/public-law/119-99-section-1"
 ACT_2 = "us/statute/public-law/119-99-section-2"
 AMENDS = (
@@ -372,17 +374,18 @@ def test_how_a_text_names_a_section_with_other_words(tmp_path, words, path, coun
 @pytest.mark.parametrize(
     "cited, words, carries",
     [
-        ((UNIT, ACT_1), {}, True),
-        ((UNIT, ACT_1), {UNIT: "(3) Income as in section 62 of title 26."}, False),
-        ((UNIT, SECTION + "/q"), {SECTION + "/q": "As in section 62."}, False),
+        ((UNIT, ACT_1), {SECTION: INCOME}, True),
+        ((UNIT, ACT_1), {}, False),
+        ((UNIT, ACT_1), {SECTION: INCOME, UNIT: f"(3) {INCOME}"}, False),
+        ((UNIT, PLAN), {PLAN: INCOME}, False),
     ],
-    ids=["the-act-only", "the-unit-too", "another-cited-text"],
+    ids=["the-section-prints-it", "the-act-only", "the-unit-too", "a-cited-text"],
 )
 def test_a_signed_act_names_more_than_the_module_reads(tmp_path, cited, words, carries):
     """An act quotes the whole subsection that it adds, a module one paragraph."""
 
     act = _first_act()
-    act[ACT_1]["body"] += " (4) Income has the meaning in section 62 of title 26."
+    act[ACT_1]["body"] += f" {INCOME}"
     held, more = ("us", "statute", "2026-01-06-held"), MORE
     _write(tmp_path, held, {NAMED: {"body": "(a) Income."}})
     _write(tmp_path, more, {NAMED: {"body": "(a) Other income."}})
@@ -390,21 +393,6 @@ def test_a_signed_act_names_more_than_the_module_reads(tmp_path, cited, words, c
     verdict = _verdict(
         tmp_path, _second_act(), old=old, new=new, cited=cited, first=act, texts=words
     )
-    assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
-
-
-@pytest.mark.parametrize(
-    "path, carries",
-    [
-        ("us/statute/recovery/release-scope-of-2026/block-1", True),
-        ("us/statute/public-law/119-22-section-1", False),
-    ],
-)
-def test_a_copy_of_the_code_under_another_path_is_no_act(tmp_path, path, carries):
-    _write(tmp_path, MORE, {path: {"body": "Loans under section 1060 of title 20."}})
-    new = (LOANS, SIGNED_ACT, ADDED, MORE)
-    texts = {UNIT: "(3) Loans as in section 1060 of this title."}
-    verdict = _verdict(tmp_path, _second_act(), new=new, texts=texts)
     assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
 
 

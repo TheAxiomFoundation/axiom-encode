@@ -121,8 +121,10 @@ release objects' signatures, and from them:
      and no target lies in a range of sections named there;
    - no row that B adds stands at a section that one of these texts names, when
      the words of that section differ: 20 U.S.C. 1087e(q)(4)(A) takes its income
-     from section 62 of title 26. The text of a signed act does not count here: it
-     quotes all of subsection (q), and a module cites it for one paragraph.
+     from section 62 of title 26. A name in the text of a signed act does not
+     count here when the section of the unit prints it too: section 82001(d) of
+     Pub. L. 119-21 quotes all of subsection (q), and a module cites it for one
+     paragraph. A defined term is not followed to its definition.
 
    Everything else that the resolver gives for the unit, with every document
    of A, must be equal. An added document without a target of its own, as a
@@ -928,8 +930,7 @@ def _is_act(row: Mapping[str, Any]) -> bool:
     """Whether a row is an act or has a field for an amendment that it makes.
 
     An act is a statute without the number of a title ("us/statute/public-law/...",
-    ".../bills/..."); the rows below ".../recovery" are copies of the Code. Such
-    fields are "amends", "target_act", "repeals" and
+    ".../bills/..."). Such fields are "amends", "target_act", "repeals" and
     "changes_other_sections". A section of the Code with a "later_amendment_note"
     is no act.
     """
@@ -947,7 +948,7 @@ def _is_act(row: Mapping[str, Any]) -> bool:
 
     metadata = row.get("metadata") or {}
     return bool(
-        re.match(r"us/statute/(?!\d|recovery/)", str(row.get("citation_path")), re.I)
+        re.match(r"us/statute/(?!\d)", str(row.get("citation_path")), re.I)
         or "amendment" in str(metadata.get("document_type")).casefold()
         or any(
             _CHANGES_A_LAW.fullmatch(field)
@@ -987,12 +988,12 @@ class _ReadNames:
     """The ranges of sections that the texts name."""
     named_numbers: frozenset[str]
     named_ranges: tuple[tuple[int, int | None], ...]
-    """Those of the texts without the signed acts. An act quotes all that it adds
-    to a section, also the sections that other parts of it name."""
+    """Those without what a signed act only quotes: a name that the section of the
+    unit prints too. What the unit reads of it is in its own and cited texts."""
 
     def names(self, number: str) -> bool:
-        """Whether a text that is no signed act names a section, also in a range
-        that has an end."""
+        """Whether the texts name a section for the unit, also in a range that has
+        an end."""
 
         plain = re.match(r"\d+(?!\.)", number)
         return number in self.named_numbers or any(
@@ -1016,8 +1017,8 @@ def _new_rows_name(
     holds it. None of an act (``_is_act``) may have one of ``names.named`` or a
     range that holds one of the sections. A row that A held too counts when a
     field has a name that the same field did not have with the same words. A
-    section that the texts name counts also when B changes its words, if a text
-    names it that is no signed act.
+    section that the texts name for the unit (``names.names``) counts also when B
+    changes its words.
     """
 
     first_numbers = {int(re.match(r"\d+", n).group()) for n in names.numbers}
@@ -1136,9 +1137,15 @@ def _names_of_what_is_read(
             continue
         named |= found
         ranges += between
-        if path not in documents:
-            named_numbers |= found
-            named_ranges += between
+        if path in documents:
+            # 1087e prints all that section 82001(d) adds to it, and (q)(3) reads
+            # one paragraph. What 1087e does not print yet counts.
+            section = "/".join(requested.split("/")[:4])
+            printed, printed_ranges = _sections_named(view.text(section))
+            found = found - printed
+            between = [span for span in between if span not in printed_ranges]
+        named_numbers |= found
+        named_ranges += between
 
     def pattern(numbers: Iterable[str], paths: Iterable[str] = ()) -> re.Pattern[str]:
         parts = [rf"(?<!\d){number}(?![0-9A-Za-z])" for number in numbers]
