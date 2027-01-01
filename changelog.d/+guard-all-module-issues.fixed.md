@@ -1,0 +1,1 @@
+`guard-generated --all` now reports each RuleSpec file without a valid manifest also when a manifest has an issue. One standing manifest issue used to hide them all, so a comparison of a base and a head result missed a new file without a manifest. A file whose own manifest could not be verified has one fixed text.

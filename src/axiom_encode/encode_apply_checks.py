@@ -13,17 +13,12 @@ from .harness.validator_pipeline import (
     RuleSpecCompanionActuals,
     _safe_load_unique_keys,
 )
+from .yaml_serialization import safe_dump_yaml
 
 _REVIEW_FIX = (
     "Make the change requested by the finding or record the genuinely blocked "
     "output under module.deferred_outputs."
 )
-_UNREAD_FIX = (
-    "If no rule should read an input, remove it with an item containing only "
-    "name: <input> and repair_remove: true, and remove or rewrite any companion "
-    "case that sets it. If a rule should read the input, make that rule read it."
-)
-
 _REVIEW_FINDING_UNADDRESSED = declare_check(
     "review-finding:unaddressed",
     title="Replacement leaves the mandatory review finding unaddressed",
@@ -34,15 +29,21 @@ _REVIEW_FINDING_UNADDRESSED = declare_check(
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:review_finding_noop",
 )
-_UNREAD_INPUT = declare_check(
-    "rulespec:unread-input",
-    title="Declared input has no compiled slot",
-    requires="Declared runtime inputs have request names in the compiled catalog.",
-    why="A request built from the declarations can fail before any rule executes.",
-    fix=_UNREAD_FIX,
+_PROOF_REQUIREMENT_DROPPED = declare_check(
+    "rulespec:proof-requirement-dropped",
+    title="Replacement drops the strict-proof requirement",
+    requires=(
+        "A replacement keeps `module.proof_validation.required: true` when the "
+        "module that it replaces has it."
+    ),
+    why=(
+        "Without the flag the test-input check skips the module, and its own "
+        "repository no longer asks for a proof on each policy rule."
+    ),
+    fix="Add `required: true` under `module.proof_validation`.",
     cause="encoder_output",
     gate="overlay",
-    site="axiom_encode/encode_apply_checks.py:unread_input_issue",
+    site="axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
 )
 _APPLY_PLAN_VALIDATION_BINDING = declare_check(
     "apply-plan:validation-binding",
@@ -54,6 +55,71 @@ _APPLY_PLAN_VALIDATION_BINDING = declare_check(
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
 )
+
+
+def proof_requirement_preservation_issues(
+    existing_content: str,
+    generated_content: str,
+) -> list[str]:
+    """Return an issue when generated content drops the strict-proof requirement.
+
+    Without `module.proof_validation.required: true` the test-input check skips the
+    module, and the default proof validation of its repository no longer asks for a
+    proof on each policy rule. It still checks the proofs that are there.
+    """
+    generated = _loaded_mapping(generated_content)
+    # A generated file that is no mapping is refused where it is validated. One
+    # without rules has nothing to prove: apply refuses it for that, and adding
+    # the requirement would not help.
+    if generated is None or not generated.get("rules"):
+        return []
+    if _requires_proof_validation(generated) or not _requires_proof_validation(
+        _loaded_mapping(existing_content)
+    ):
+        return []
+    return [
+        ValidationIssue(
+            "Generated RuleSpec dropped `module.proof_validation.required: true`, "
+            "which the module that it replaces has. Regenerate with the requirement "
+            "under `module`; without it the test-input check skips the module and "
+            "its policy rules need no proof in its repository.",
+            check=_PROOF_REQUIREMENT_DROPPED,
+            subject=IssueSubject(field="module.proof_validation.required"),
+            expected="true",
+        )
+    ]
+
+
+def with_proof_requirement(content: str) -> str:
+    """The module with the requirement set, or unchanged when it cannot be rewritten."""
+    try:
+        payload = _safe_load_unique_keys(content)
+        module = payload.get("module") if isinstance(payload, dict) else None
+        if not isinstance(module, dict):
+            return content
+        proof = module.get("proof_validation")
+        module["proof_validation"] = {
+            **(proof if isinstance(proof, dict) else {}),
+            "required": True,
+        }
+        # Writing can fail too: Python refuses to print a very large integer.
+        return safe_dump_yaml(payload, sort_keys=False, allow_unicode=True)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return content
+
+
+def _loaded_mapping(content: str) -> dict[str, Any] | None:
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _requires_proof_validation(payload: dict[str, Any] | None) -> bool:
+    module = payload.get("module") if payload is not None else None
+    proof = module.get("proof_validation") if isinstance(module, dict) else None
+    return isinstance(proof, dict) and proof.get("required") is True
 
 
 def _named_items(items: object, key: str) -> list[dict[str, Any]]:
@@ -268,23 +334,6 @@ def review_finding_noop(
         else None
     )
     return record, issue
-
-
-def unread_input_issue(
-    names: Sequence[str] | None, *, module_path: str
-) -> ValidationIssue:
-    if names is None:
-        detail = "The final compiled artifact has no usable input catalog."
-    else:
-        listed = ", ".join(f"`{name}`" for name in names)
-        detail = f"Declared inputs missing from the compiled catalog: {listed}. {_UNREAD_FIX}"
-    return ValidationIssue(
-        f"[{_UNREAD_INPUT.category}] {detail}",
-        check=_UNREAD_INPUT,
-        subject=IssueSubject(module=module_path, field="inputs"),
-        expected="compiled request names for the declared inputs",
-        found=list(names) if names is not None else "input catalog unavailable",
-    )
 
 
 def apply_plan_capture_issue(error: Exception, *, module_path: str) -> ValidationIssue:

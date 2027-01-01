@@ -30,12 +30,12 @@ from .scorecard import (
     validation,
 )
 from .units import (
-    citing_modules,
     classify,
     program_modules,
     program_scoped_documents,
     read_release,
     scope_rows,
+    split_citing_modules,
     under,
     unit_states,
 )
@@ -197,9 +197,11 @@ def build(args: argparse.Namespace) -> dict:
     scope_basis["container_rows"] = sum(1 for c in containers if under(documents, c))
     heads = sorted({d.split("/", 1)[0] for d in documents}) or [jurisdiction]
     attempts = _attempts_by_unit(args.attempts)
+    cites, no_rule_cites = split_citing_modules(repo, heads)
     states = unit_states(
         classify(rows),
-        cites=citing_modules(repo, heads),
+        cites=cites,
+        no_rule_cites=no_rule_cites,
         in_program=closure,
         reach=reach,
         provision_read=provision_modules(reach, facts),

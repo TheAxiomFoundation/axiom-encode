@@ -16,6 +16,7 @@ import pytest
 from axiom_encode.harness import evals
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.evals import EvalWorkspace
+from tests.reviewed_row_fixtures import duty_rows
 
 STATUTE = "tw/statute/j0040051/10-1"
 
@@ -256,10 +257,14 @@ RUNTIME_SOURCE = _doc(
 
 
 @pytest.mark.parametrize(
-    ("citation", "binds"),
-    [("tw/statute/j0040051/10-1(2)", True), ("第10條之1第2項", False)],
+    ("citation", "reviewed"),
+    [
+        ("tw/statute/j0040051/10-1(2)", True),
+        ("tw/statute/j0040051/10-1(2)", False),
+        ("第10條之1第2項", False),
+    ],
 )
-def test_a_runtime_gap_deferral_binds_only_through_the_path_form(citation, binds):
+def test_a_duty_deferral_binds_only_through_its_reviewed_row(citation, reviewed):
     payload = {
         "format": "rulespec/v1",
         "module": {
@@ -282,12 +287,14 @@ def test_a_runtime_gap_deferral_binds_only_through_the_path_form(citation, binds
         corpus_citation_path=STATUTE,
         source_text=RUNTIME_SOURCE,
         branches=branches,
+        reviewed_duty_rows=duty_rows(STATUTE, RUNTIME_SOURCE, ("2",), branches=branches)
+        if reviewed
+        else None,
     )
 
-    if binds:
+    if reviewed:
         assert (covered, issues) == ({("2",)}, [])
     else:
-        # Review round 4: a reason reads no Chinese-form citation.
         assert covered == set()
         assert [issue.check for issue in issues] == [
             sc.CHECK_DEFERRAL_REASON_IMPRECISE.id

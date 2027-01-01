@@ -11,7 +11,9 @@ A promotable candidate carries the source pin of its generation input::
 replaces only their lines inside ``module.source_verification`` (it creates the
 block when the module has none) and keeps every other byte: comments, block
 scalars, key order, indentation and line endings. It never loads and re-dumps
-the document.
+the document. A value that is the attested one, but in a form that the
+promotion lane does not read (a hash without quotes that starts with ``0b`` or
+has digits only), is written again as for a missing line.
 
 The edit is proven before it is returned:
 
@@ -282,6 +284,11 @@ class _Document:
             "a line break other than LF or CRLF next to module.source_verification"
         )
 
+    def written(self, node: yaml.Node) -> str:
+        """The text of a node: its value with quotes, escapes and a tag."""
+
+        return self.text[node.start_mark.index : node.end_mark.index]
+
     def block_mapping(self, node: yaml.Node, label: str) -> yaml.MappingNode:
         if node.start_mark.index in self.anchored:
             raise SourceBindingShapeError(f"an anchor or alias on {label}")
@@ -316,14 +323,23 @@ class _Document:
 def _single_line_string(
     document: _Document, key: yaml.ScalarNode, value: yaml.Node, label: str
 ) -> str | None:
-    """The string value of a one-line entry, or ``None`` when it is no string."""
+    """The string value of a one-line entry, or ``None`` when it is no string.
+
+    YAML takes a hash of digits only for a number. Such a value is given as it
+    stands in the text, never as the number: that has lost leading zeros and
+    the base. A tag is part of the text, so a tagged number is never a hash.
+    """
 
     if value.start_mark.index in document.anchored:
         raise SourceBindingShapeError(f"an anchor or alias on {label}")
     if value.start_mark.index < key.end_mark.index:
         raise SourceBindingShapeError(f"an alias as the value of {label}")
-    if not isinstance(value, yaml.ScalarNode) or value.tag != _STR_TAG:
+    if not isinstance(value, yaml.ScalarNode):
         return None
+    if value.tag != _STR_TAG:
+        if value.style is not None or key.start_mark.line != value.start_mark.line:
+            return None
+        return document.written(value)
     if (
         value.style not in (None, "'", '"')
         or value.start_mark.line != value.end_mark.line
@@ -331,6 +347,19 @@ def _single_line_string(
     ):
         raise SourceBindingShapeError(f"a multi-line or block-scalar {label}")
     return value.value
+
+
+def _form_edits(
+    document: _Document, node: yaml.Node, value: str, name: str
+) -> list[_Edit]:
+    """Write an attested value again when only its form is not the plain one."""
+
+    written, rendered = document.written(node), _render_scalar(value)
+    if written in (rendered, f"'{value}'", f'"{value}"'):
+        return []
+    return [
+        _Edit(f"rewrite_{name}", node.start_mark.index, node.end_mark.index, rendered)
+    ]
 
 
 def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
@@ -392,6 +421,7 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
     path_entry = document.entry(block, _PATH_KEY, f"module.{_BLOCK}.{_PATH_KEY}")
     pin_entry = document.entry(block, _PIN_KEY, f"module.{_BLOCK}.{_PIN_KEY}")
 
+    edits: list[_Edit] = []
     if pin_entry is not None:
         declared_pin = _single_line_string(
             document, *pin_entry, f"module.{_BLOCK}.{_PIN_KEY}"
@@ -401,8 +431,8 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
                 f"module.{_BLOCK}.{_PIN_KEY} is present and differs from the "
                 "attested source_sha256; the candidate claims another source"
             )
+        edits += _form_edits(document, pin_entry[1], pin, _PIN_KEY)
 
-    edits: list[_Edit] = []
     if path_entry is not None:
         path_key, path_value = path_entry
         label = f"module.{_BLOCK}.{_PATH_KEY}"
@@ -422,6 +452,8 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
                     _render_scalar(requested),
                 )
             )
+        else:
+            edits += _form_edits(document, path_value, requested, _PATH_KEY)
         if pin_entry is None:
             end = document.line_end(path_value.end_mark.index)
             newline = document.break_before(
@@ -457,7 +489,7 @@ def _plan(text: str, requested: str, resolved: str, pin: str) -> list[_Edit]:
     if pin_entry is None:
         inserted += f"{block_indent}{pin_line}{newline}"
         name += f"+{_PIN_KEY}"
-    return [_Edit(name, position, position, inserted)]
+    return [*edits, _Edit(name, position, position, inserted)]
 
 
 def _expected_document(text: str, requested: str, pin: str) -> object:
@@ -558,7 +590,7 @@ def check_source_verification(module: bytes, attestation: Mapping[str, object]) 
         error = SourceBindingError(
             f"module.{_BLOCK} is not bound to the attested source: "
             + " and ".join(missing)
-            + " is missing or not the attested value"
+            + " is missing, not the attested value or not in the plain form"
         )
         error.kind = "unbound"
         raise error

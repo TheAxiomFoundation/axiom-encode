@@ -1352,9 +1352,9 @@ def test_us_statute_hierarchy_rejects_punctuation_advancing_reference(
         [{"citation_path": parent, "body": body}],
     )
 
-    paragraph_one = resolve_local_corpus_source(f"{parent}/a/1", _release(tmp_path))
-
-    assert "(2) of section 5 applies." in paragraph_one.body
+    # The text does not settle whether (2) is a citation or the next paragraph.
+    with pytest.raises(CorpusSourceSliceError, match="does not settle"):
+        resolve_local_corpus_source(f"{parent}/a/1", _release(tmp_path))
     with pytest.raises(CorpusSourceSliceError, match="Could not isolate"):
         resolve_local_corpus_source(f"{parent}/a/2", _release(tmp_path))
 
@@ -1399,9 +1399,9 @@ def test_us_statute_hierarchy_rejects_heading_prefix_sentence_reference(
     body = f"(a)\n\n(1) Target paragraph. Compare prior. (2) {reference}.\n\n(b) End."
     _write_rows(tmp_path, version, [{"citation_path": parent, "body": body}])
 
-    paragraph_one = resolve_local_corpus_source(f"{parent}/a/1", _release(tmp_path))
-
-    assert f"(2) {reference}." in paragraph_one.body
+    # The text does not settle whether (2) is a citation or the next paragraph.
+    with pytest.raises(CorpusSourceSliceError, match="does not settle"):
+        resolve_local_corpus_source(f"{parent}/a/1", _release(tmp_path))
     with pytest.raises(CorpusSourceSliceError, match="Could not isolate"):
         resolve_local_corpus_source(f"{parent}/a/2", _release(tmp_path))
 
@@ -1890,9 +1890,9 @@ def test_us_statute_hierarchy_rejects_weak_reference_with_real_later_sibling(
     )
     _write_rows(tmp_path, version, [{"citation_path": parent, "body": body}])
 
-    actual_a = resolve_local_corpus_source(f"{parent}/a/1/A", _release(tmp_path))
-
-    assert "(B) of section 5 applies." in actual_a.body
+    # The text does not settle whether (B) is a citation or the next unit.
+    with pytest.raises(CorpusSourceSliceError, match="does not settle"):
+        resolve_local_corpus_source(f"{parent}/a/1/A", _release(tmp_path))
     with pytest.raises(CorpusSourceSliceError, match="Could not isolate"):
         resolve_local_corpus_source(f"{parent}/a/1/B", _release(tmp_path))
 

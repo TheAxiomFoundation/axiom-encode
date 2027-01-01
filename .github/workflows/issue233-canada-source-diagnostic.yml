@@ -92,7 +92,31 @@ jobs:
         test "${origin%.git}" = https://github.com/TheAxiomFoundation/axiom-corpus
         git -C axiom-corpus fetch --no-tags origin main
         git -C axiom-corpus merge-base --is-ancestor d24cbde7e6d125a6f859f43c188b0ffbd115b835 FETCH_HEAD
+    - name: Set up uv, first try
+      id: uv-try-1
+      continue-on-error: true
+      uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+      with:
+        version: 0.11.7
+
+    - name: Wait for the uv download host
+      if: steps.uv-try-1.outcome == 'failure'
+      run: sleep 15
+
+    - name: Set up uv, second try
+      id: uv-try-2
+      if: steps.uv-try-1.outcome == 'failure'
+      continue-on-error: true
+      uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+      with:
+        version: 0.11.7
+
+    - name: Wait longer for the uv download host
+      if: steps.uv-try-2.outcome == 'failure'
+      run: sleep 45
+
     - name: Set up uv
+      if: steps.uv-try-2.outcome == 'failure'
       uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
       with:
         version: 0.11.7

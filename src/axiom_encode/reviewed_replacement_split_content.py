@@ -2135,8 +2135,14 @@ def _verify(admission, selector, fetch: Callable[[str], object]) -> dict:
         if collision is not None:
             raise refuse(collision)
         coverage, others = admission.owner_coverage(
-            owner["raw"], layout=owner["layout"], primary=primary
+            owner["raw"],
+            layout=owner["layout"],
+            primary=primary,
+            citation=selector.citation,
+            tree_paths=base_entries,
         )
+        if coverage == admission.COVERAGE_AMBIGUOUS:
+            raise refuse(admission.ambiguous_owner_refusal(owner["path"], others))
         if coverage == admission.COVERAGE_UNRELATED:
             ignored.append(
                 {key: owner[key] for key in admission._IGNORED_KEYS - {"coverage"}}

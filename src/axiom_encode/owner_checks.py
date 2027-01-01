@@ -45,6 +45,47 @@ SINGLE_SIGNED_OWNER_CHECK = declare_check(
     site="axiom_encode/cli.py:_guard_single_signed_owner_issues",
 )
 
+UNVERIFIED_OWNER_CHECK = declare_check(
+    "guard:owner/unverified",
+    title="No verified manifest covers the file; an unverified one stands for it",
+    requires=(
+        "In a full-tree guard run, every protected RuleSpec file has a verified "
+        "owner manifest that lists it."
+    ),
+    why=(
+        "A base and a head result are compared. Without this line one standing "
+        "manifest issue hides a file that no verified manifest covers."
+    ),
+    fix=(
+        "Repair the manifest that the line names through a signing lane (a fresh "
+        "encode, a refresh or a retirement); never edit it by hand."
+    ),
+    cause="encoder_output",
+    gate="guard-generated",
+    site="axiom_encode/cli.py:_guard_generated_change_issues",
+)
+
+REGULAR_FILES_CHECK = declare_check(
+    "guard:files/regular-only",
+    title="Protected folders hold regular files only",
+    requires=(
+        "No symbolic link and no submodule at a jurisdiction folder, at a "
+        "protected root or anywhere below one, in the head and in the index."
+    ),
+    why=(
+        "The guard compares the bytes of each protected file with the manifest "
+        "that lists it. A link or a submodule entry holds no such bytes of its own."
+    ),
+    fix=(
+        "Replace the link or submodule with the regular files themselves, with each "
+        "rule module and its companion test listed in the module's encoder "
+        "manifest, or move it out of the protected folder."
+    ),
+    cause="encoder_output",
+    gate="guard-generated",
+    site="axiom_encode/cli.py:_guard_provenance_inventory_git_issues",
+)
+
 OLD_LAYOUT_OWNER_CHECK = declare_check(
     "guard:owner/old-layout",
     title="No stale old-layout owner beside a module the change touches",

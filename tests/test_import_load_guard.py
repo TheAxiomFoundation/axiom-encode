@@ -411,6 +411,51 @@ def test_engine_detail_is_bounded_and_has_no_machine_paths():
     )
 
 
+def test_bounded_engine_detail_keeps_the_error_after_long_warnings(tmp_path):
+    warnings = "\n".join(
+        f"warning[unknown_key]: RuleSpec file `a.yaml`: {index} " + "w" * 200
+        for index in range(4)
+    )
+    error = "failed to load RuleSpec module `us:a`: invalid field"
+    assert len(warnings) > guard.MAX_ENGINE_DETAIL_CHARS
+
+    module = tmp_path / "m.yaml"
+    module.write_text(PARENT)
+    verdict = guard.probe_module_loads(
+        module,
+        engine_identity="warnings",
+        roots=(tmp_path,),
+        compile_module=lambda path: (1, f"{warnings}\n{error}\n"),
+    )
+    assert verdict == guard.LoadProbe(False, error)
+
+    # The printed line and the repair manifest hold the same bounded text.
+    issue = f"Axiom rules engine compile failed: {warnings}\n{error}"
+    assert cli._eval_compile_issue_lines(_failed_result([issue])) == [
+        f"Axiom rules engine compile failed: {error}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "",
+        "invalid formula",
+        "invalid formula\n",
+        "a line that names warning[x]: is not a warning",
+        "warning[a]: one\nwarning[b]: two\n",
+        "Axiom rules engine compile failed: warning[a]: one\nwarning[b]: two",
+    ],
+)
+def test_output_without_a_warning_or_without_an_error_is_unchanged(output):
+    assert guard.without_engine_warnings(output) == output
+
+
+def test_warnings_after_the_error_are_left_out_too():
+    output = "warning[a]: one\n\ninvalid formula\nwarning[b]: two\nsecond line\n"
+    assert guard.without_engine_warnings(output) == "invalid formula\nsecond line"
+
+
 def test_excluded_import_note_lists_reasons_and_names():
     descriptions = guard.exported_rule_descriptions(_module("us/x", "alpha"))
     assert descriptions == ["alpha (entity Person, dtype Judgment, period Month)"]
@@ -525,6 +570,119 @@ def test_context_exclusions_leave_out_ancestors_and_unloadable_modules(tmp_path)
     assert "contains this unit's source" in excluded["us:regulations/1-cfr/1/1"][0]
     assert excluded["us:regulations/1-cfr/1/1"][1] == ["base_amount (dtype Money)"]
     assert "does not load" in excluded["us:regulations/1-cfr/1/2"][0]
+
+
+def test_context_ancestor_exclusion_runs_without_the_probe_arm(tmp_path):
+    # With the load-probe arm off (no probe), the ancestor module is still left
+    # out, because corpus containment alone decides it; a sibling module and a
+    # module that might not load are kept (no probe, no load verdict).
+    root = _tree(tmp_path)
+    section = root / "regulations/1-cfr/1"
+    expanded = [
+        (section / "1.yaml", "implementation_precedent"),
+        (section / "2.yaml", "implementation_dependency"),
+        (section / "3.yaml", "implementation_precedent"),
+    ]
+    workspace = evals.prepare_eval_workspace(
+        citation="us/regulation/1/1/1/a",
+        runner=evals.parse_runner_spec("openai:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text="the base amount applies.",
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload={
+            "source_attestation": {
+                "requested_corpus_citation_path": "us/regulation/1/1/1/a"
+            }
+        },
+        extra_context_paths=[path for path, _kind in expanded],
+    )
+    manifest = json.loads(workspace.manifest_file.read_text())
+    assert list(manifest["excluded_import_modules"]) == ["us:regulations/1-cfr/1/1"]
+    kept, excluded = evals._context_import_exclusions(
+        expanded,
+        root,
+        Path("regulations/1-cfr/1/1/a.yaml"),
+        probe=None,
+        source_citation_path="us/regulation/1/1/1/a",
+    )
+    assert [path.name for path, _kind in kept] == ["2.yaml", "3.yaml"]
+    assert list(excluded) == ["us:regulations/1-cfr/1/1"]
+    assert "contains this unit's source" in excluded["us:regulations/1-cfr/1/1"][0]
+
+
+def test_context_exclusion_keeps_everything_for_a_non_descendant(tmp_path):
+    # Known-bad guard: a unit outside the module's source keeps every module.
+    root = _tree(tmp_path)
+    section = root / "regulations/1-cfr/1"
+    expanded = [
+        (section / "1.yaml", "implementation_precedent"),
+        (section / "3.yaml", "implementation_precedent"),
+    ]
+    kept, excluded = evals._context_import_exclusions(
+        expanded,
+        root,
+        Path("regulations/1-cfr/1/4/a.yaml"),
+        probe=None,
+        source_citation_path="us/regulation/1/1/4/a",
+    )
+    assert kept == expanded and excluded == {}
+
+
+def test_context_exclusion_reads_the_file_that_the_gate_reads(tmp_path):
+    # An ancestor module of another checkout: the gate resolves its import in
+    # the active root. Without a source there the gate accepts the import, so
+    # the module stays; with the containing source there it is left out.
+    root = _tree(tmp_path)
+    other = _tree(tmp_path / "other") / "regulations/1-cfr/1/1.yaml"
+    own = root / "regulations/1-cfr/1/1.yaml"
+
+    def exclude():
+        return evals._context_import_exclusions(
+            [(other, "implementation_external")],
+            root,
+            Path("regulations/1-cfr/1/1/a.yaml"),
+            probe=None,
+            source_citation_path="us/regulation/1/1/1/a",
+        )
+
+    assert list(exclude()[1]) == ["us:regulations/1-cfr/1/1"]
+    own.write_text("format: rulespec/v1\nrules: []\n")
+    kept, excluded = exclude()
+    assert kept == [(other, "implementation_external")] and excluded == {}
+    own.unlink()
+    assert list(exclude()[1]) == ["us:regulations/1-cfr/1/1"]
+
+
+def test_excluded_import_note_lists_every_name_and_ranks_the_name_rules():
+    names = [f"amount_{index}" for index in range(30)]
+    note = guard.format_excluded_import_note({"us:x/y": ("contains it", names)})
+    assert all(f"`{name}`" in note for name in names) and "more" not in note
+    assert "A value that this source states, encode as a rule" in note
+    assert "from a paragraph, subsection or section pointer" in note
+    assert "does not state, exactly the quantity" in note
+    assert "covers a result that this source states does not name that" in note
+    many = [f"amount_{index}" for index in range(guard.MAX_NOTE_NAMES + 3)]
+    assert "and 3 more" in guard.format_excluded_import_note({"us:x/y": ("r", many)})
+
+
+def test_context_exclusion_survives_a_rule_name_that_cannot_become_text(tmp_path):
+    root = _tree(tmp_path)
+    section = root / "regulations/1-cfr/1"
+    (section / "1.yaml").write_text(
+        (section / "1.yaml")
+        .read_text()
+        .replace("name: base_amount", "name: 0x" + "F" * 5000, 1)
+    )
+    kept, excluded = evals._context_import_exclusions(
+        [(section / "1.yaml", "implementation_precedent")],
+        root,
+        Path("regulations/1-cfr/1/1/a.yaml"),
+        probe=None,
+        source_citation_path="us/regulation/1/1/1/a",
+    )
+    assert kept == []
+    assert excluded["us:regulations/1-cfr/1/1"][1] == []
 
 
 def test_context_probe_failure_is_not_an_exclusion(tmp_path):

@@ -56,6 +56,7 @@ from axiom_encode.repo_routing import (
     jurisdiction_subdir_names,
     monorepo_checkout_name,
 )
+from axiom_encode.reviewed_unit_rows import CLASSIFICATION_ROOT
 from axiom_encode.scan_memo import ParseOutcome
 from axiom_encode.validation_waiver_existence_trace import (
     AddedPath,
@@ -166,7 +167,9 @@ AUDIT_UNREAD_ROOT_FILES = frozenset(
         "oracle-coverage-pending.yaml",
     }
 )
-AUDIT_UNREAD_TREES = frozenset({"bulk", "tests"})
+# `unit-classification/` holds the reviewed unit rows (JSON). The complete-source
+# check and `guard-generated` read them; no waiver audit runs either one.
+AUDIT_UNREAD_TREES = frozenset({"bulk", "tests", CLASSIFICATION_ROOT})
 _YAML_SUFFIXES = frozenset({".yaml", ".yml"})
 
 
@@ -429,11 +432,13 @@ PLAIN_MODULE_DEPTH_LIMIT = 32
 def plain_module_reason(raw: bytes) -> str | None:
     """Return why a module's bytes are not plain YAML, or ``None``.
 
-    The validator's placement index parses every module of a search root at
-    its own, deeper, call stack, with the locale's encoding and universal
-    line endings. A module that nests deeply parses here and raises
-    ``RecursionError`` there, and that error changes the result of every
-    waiver that searches the module. So nothing is concluded from a module
+    The validator's placement check reads every module of a search root with
+    the locale's encoding and universal line endings. It parses a module, at
+    its own, deeper, call stack, when the text can hold the name of a rule of
+    the waived module, and every module when the scan memos are off. A module
+    that nests deeply parses here and can raise ``RecursionError`` there, and
+    that error changes the result of each waiver that the module is parsed
+    for. So nothing is concluded from a module
     unless its parse cannot depend on the stack, the memory, the reader or
     the loader. Not plain is: a size over the limit, bytes that are not
     UTF-8 (or not ASCII when the locale is not UTF-8), a byte order mark, a

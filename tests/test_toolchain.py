@@ -321,6 +321,12 @@ def test_production_validator_constructors_choose_release_binding_explicitly():
         ("src/axiom_encode/cli.py", "_reviewed_replacement_universe_tools"),
         ("src/axiom_encode/reviewed_replacement_universe.py", "run_companion_tests"),
         ("src/axiom_encode/reviewed_replacement_universe.py", "composition_owners"),
+        # The same owner lookup for every composition module of a tree in
+        # one walk (whole-tree run time); it reads no corpus either.
+        (
+            "src/axiom_encode/reviewed_replacement_universe.py",
+            "composition_owner_index",
+        ),
     }
 
     for path in source_paths:

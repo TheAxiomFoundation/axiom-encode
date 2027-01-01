@@ -1,0 +1,1 @@
+Two findings that waivers hold keep their earlier text: a derived rule that outlasts a local rule that it reads, and a companion case that begins before its rule starts. The better hints for the next try stand in the feedback beside the text.

@@ -120,7 +120,7 @@ DEFAULT_UNKNOWN_CONSECUTIVE_LIMIT = 3
 DEFAULT_UNKNOWN_TOTAL_LIMIT = 5
 # A result of one of these outcomes proves that the encoder ran to a result that the runner can read; it
 # ends a row of unknown results. Infrastructure errors, limits and timeouts do not.
-READABLE_OUTCOMES = (R.CLEAN, R.REFUSED, R.DEFERRED, INCOMPLETE)
+READABLE_OUTCOMES = (R.CLEAN, R.REFUSED, R.DEFERRED, R.NON_COMPUTATIONAL, INCOMPLETE)
 COMPLETE_WITH_UNKNOWNS = "complete_with_unknowns"
 
 # --- 0.2.1: stale policy commit warning (no network call)
@@ -972,6 +972,8 @@ class ParallelRunner(R.Runner):
             raise R.StartRefused(f"preflight: supervised `encode --help` failed with exit {rc}: {last} "
                                  f"(full text in {self.root}/preflight-encode-help.log; "
                                  f"--skip-help-preflight skips this check)")
+        R.refuse_missing_encode_flags(view.cfg, view.root, self.pins["engine_ref"] or "", text, self.root,
+                                      self.any_required_imports())
 
     def foreign_pids(self) -> list[int]:
         """The serial "no other supervisor alive" rule, made exact for N workers: no supervisor process that
@@ -1641,6 +1643,9 @@ class ParallelRunner(R.Runner):
             return None, None
         if outcome == R.INFRA:
             self.consecutive_infra += 1
+            if result["infra_kind"] == "required_import":
+                return (f"the encoder refused a required import of {citation}: {result['outcome_detail']} "
+                        f"(correct the worklist)"), None
             if result["infra_kind"] == "auth":
                 return (f"auth failure on {citation}: {result['outcome_detail']} "
                         f"(operator: run `codex login`; the runner never touches credentials)"), None
@@ -1650,6 +1655,12 @@ class ParallelRunner(R.Runner):
             auth = self.auth_check("after infrastructure error")
             if not auth["ok"]:
                 return "subscription auth pre-check failed: " + "; ".join(auth["problems"]), None
+            return None, None
+        if outcome == R.CONTEXT_INCOMPLETE:
+            # The gate stopped the unit before any model call. It is final and uses no attempt. It is no proof
+            # that the login works, so the infra, pause and unknown counters stay as they are.
+            self.log(f"{citation}: {R.CONTEXT_INCOMPLETE} (no model call, no attempt used): "
+                     f"{result['outcome_detail']}")
             return None, None
         self.consecutive_infra = 0
         if outcome in READABLE_OUTCOMES:

@@ -21,7 +21,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any, Mapping
@@ -55,6 +55,12 @@ def _review_date(value: str) -> date:
     if parsed < _FIRST_REVIEW_DATE:
         raise ValueError(f"reviewed_at is before {_FIRST_REVIEW_DATE.isoformat()}")
     return parsed
+
+
+def utc_today() -> date:
+    """The day that a review's date is compared with: the UTC day, on every machine."""
+
+    return datetime.now(UTC).date()
 
 
 def scanned_source_text(source_text: str) -> str:
@@ -321,14 +327,16 @@ def owner_review_is_required(environ: Mapping[str, str] | None = None) -> bool:
     return draft is not True
 
 
-def registry_code_owners(codeowners_text: str) -> frozenset[str]:
+def registry_code_owners(
+    codeowners_text: str, registry_path: str = REGISTRY_PATH
+) -> frozenset[str]:
     """Return the logins on the registry file's CODEOWNERS line.
 
     The result is empty when the file has no line for the registry, so that no
     reviewer can then count as an owner.
     """
 
-    path = "/src/axiom_encode/harness/" + REGISTRY_PATH
+    path = "/src/axiom_encode/harness/" + registry_path
     owners: frozenset[str] = frozenset()
     for line in codeowners_text.splitlines():
         fields = line.split("#", 1)[0].split()
@@ -346,6 +354,7 @@ def owner_review_problems(
     codeowners_text: str,
     today: date,
     review_required: bool,
+    registry_path: str = REGISTRY_PATH,
 ) -> list[str]:
     """List what is wrong with the owner reviews of the entries.
 
@@ -354,7 +363,7 @@ def owner_review_problems(
     problem only when ``review_required`` is true.
     """
 
-    owners = registry_code_owners(codeowners_text)
+    owners = registry_code_owners(codeowners_text, registry_path)
     problems = []
     for entry in entries:
         if entry.reviewer == PENDING_REVIEWER:

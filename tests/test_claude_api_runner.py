@@ -346,7 +346,9 @@ def test_pre_output_refusal_cost_matches_existing_billing_policy(
 
 @settings(max_examples=60, deadline=None)
 @given(
-    model=st.sampled_from(["claude-opus-5-5", "claude-sonnet-5-5"]),
+    model=st.sampled_from(
+        ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-6", "claude-sonnet-5-6"]
+    ),
     category=st.one_of(
         st.none(),
         st.sampled_from(
@@ -503,7 +505,9 @@ def test_missing_key_does_not_construct_a_client():
 
 @settings(max_examples=60, deadline=None)
 @given(
-    model=st.sampled_from(["claude-opus-5-5", "claude-sonnet-5-5"]),
+    model=st.sampled_from(
+        ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-6", "claude-sonnet-5-6"]
+    ),
     counts=st.lists(st.integers(0, 100_000), min_size=5, max_size=5),
     coordinate=st.integers(0, 4),
     increase=st.integers(0, 100_000),
@@ -536,7 +540,9 @@ def test_cost_is_nonnegative_zero_and_monotone_for_disjoint_token_counts(
 
 @settings(max_examples=30, deadline=None)
 @given(
-    model=st.sampled_from(["claude-opus-5-5", "claude-sonnet-5-5"]),
+    model=st.sampled_from(
+        ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-6", "claude-sonnet-5-6"]
+    ),
     counts=st.lists(st.integers(0, 100_000), min_size=5, max_size=5),
     coordinate=st.integers(0, 4),
     increase=st.integers(1, 100_000),

@@ -1,0 +1,1 @@
+EncodeBench reference schema v2 (panels, selection, labels, State statute and regulation, CHIP and unemployment insurance) and a start audit: `encodebench_cli reference` now checks each `effective_from` of a gate pass against the start-basis rule and the listed dates, and reports `correct_v2` beside the unchanged `correct` (`docs/encodebench-reference-v2.md`).

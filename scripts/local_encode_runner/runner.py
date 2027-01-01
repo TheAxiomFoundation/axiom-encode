@@ -28,7 +28,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 if sys.version_info < (3, 11):  # tomllib
     sys.exit("runner.py needs Python 3.11 or newer")
@@ -56,7 +56,7 @@ ALLOWED_FLAGS = frozenset({
     "--trusted-python-runtime-root", "--trusted-python-import-root", "--trusted-python-package-root", "--",
     "--backend", "--model", "--escalation-model", "--no-escalation", "--require-complete-source-unit", "--no-sync",
     "--corpus-path", "--axiom-rules-engine-path", "--axiom-rules-engine-ref", "--policy-repo-path", "--output",
-    "--db", "--emit-final-rejected-candidate", "--review-findings", "--help",
+    "--db", "--emit-final-rejected-candidate", "--review-findings", "--required-import-rulespec-path", "--help",
 })
 
 # Outcomes.
@@ -66,10 +66,21 @@ INFRA = "infra_error"
 TIMEOUT = "timeout"
 RATE_LIMITED = "rate_limited"
 UNKNOWN = "unknown"
-# Validated module with `status: deferred`, `rules: []` and so no companion tests.
+# Validated module with `status: deferred`, `rules: []` and so no companion tests, or a
+# validated deferral-only module (encode status `standalone_deferred_only`).
 # Terminal, never counted as a clean candidate.
 DEFERRED = "deferred_module"
+# `outcome.status` of a validated deferral-only encode without apply
+# (axiom_encode.harness.non_computational.DEFERRED_ONLY_STATUS). A tuple, not an outcome name.
+DEFERRED_ONLY_STATUSES = ("standalone_deferred_only",)
+# A gate-clean module that proves the unit encodes nothing (encode status
+# `standalone_non_computational`, exit 1 because it is not a pass). Terminal, never clean.
+NON_COMPUTATIONAL = "non_computational"
+NON_COMPUTATIONAL_STATUSES = ("standalone_non_computational",)
 INTERRUPTED = "interrupted"
+# The encoder's pre-encode gate stopped the unit before any model call: its page has more text around the
+# unit than the input may hold. Terminal for the unit, uses no attempt; it waits for a page split.
+CONTEXT_INCOMPLETE = "context_incomplete"
 # A RuleSpec module in the policy repo already cites the unit's exact corpus citation path.
 # Terminal for the unit, no encoder call. A person decides if the main module covers the block.
 CITED = "already_cited_on_main"
@@ -102,6 +113,7 @@ DEFAULT_FEEDBACK_ALLOW = [
     "complete-source-unit:tests/output-unasserted",
     "compile:rules-engine/failed",
     "untyped:fixture_execution",
+    "tests:period/before-start",  # was untyped:fixture_execution
     "untyped:test_case_output_is_not_a",
     "untyped:test_case_input_invalid_input_does",
 ]
@@ -710,6 +722,9 @@ def load_worklist(path: str) -> list[dict]:
         rows = list(csv.DictReader(handle))
     if not rows or "citation_path" not in rows[0]:
         raise StartRefused(f"worklist {path} has no 'citation_path' column")
+    for column in rows[0]:
+        if column and column != "required_imports" and re.fullmatch(r"\W*required[\s_-]*imports?\W*", column, re.I):
+            raise StartRefused(f"worklist {path}: column {column!r} must be named 'required_imports'")
     return rows
 
 
@@ -749,6 +764,109 @@ def select_units(rows: list[dict], selection: dict, only: list[str] | None) -> l
         seen.add(citation)
         units.append(row)
     return units
+
+
+# Required imports of a unit. The worklist column `required_imports` holds checkout-relative module paths,
+# separated by ";". The encoder (`encode --required-import-rulespec-path`) checks the list too. The runner
+# checks it first, so that a wrong list stops the run at the start.
+MAX_REQUIRED_IMPORTS = 16
+ATOMIC_MODULE_ROOTS = ("legislation", "policies", "regulations", "statutes")
+# The one form in which a findings file names a required import. Any other line with the words "required import"
+# (any case, one or more, with Markdown marks) is an error, because it could ask for an import that the encoder
+# does not get. Other words for the same wish are not found.
+REQUIRED_IMPORT_LINE_RX = re.compile(r"Required import: (\S(?:.*\S)?)")
+REQUIRED_IMPORT_WORDS_RX = re.compile(r"\brequired[\s_-]+imports?\b", re.I)
+MARKDOWN_MARKS_RX = re.compile(r"[*`|]+|(?<!\w)_+|_+(?!\w)")
+# The encoder's own refusal of a listed module, before a model call. It knows more rules than the runner (for
+# example a module that contains the unit's source, or that does not fit the context budget).
+REQUIRED_IMPORT_REFUSAL_RX = re.compile(r"^(?:\w+: )?(.*\brequired import\b.*)$", re.M)
+
+
+def parse_required_imports(row: dict) -> tuple[list[str], list[str]]:
+    """(the well-formed module paths of the unit, problems). No column or an empty cell = ([], [])."""
+    text = (row.get("required_imports") or "").strip()
+    if not text:
+        return [], []
+    citation = row["citation_path"]
+    jurisdiction = citation.split("/")[0]
+    target = (row.get("target_path") or "").strip() or f"{jurisdiction}/{expected_candidate_tail(row)}"
+    good, problems = [], []
+    for item in (part.strip() for part in text.split(";")):
+        parts = item.split("/")
+        if not item:
+            reason = "is empty"
+        elif not item.isprintable() or str(PurePosixPath(item)) != item or item.startswith("/") or ".." in parts:
+            reason = "is not a plain checkout-relative path"
+        elif parts[0] != jurisdiction:
+            reason = f"is not in the unit's jurisdiction {jurisdiction!r}"
+        elif len(parts) < 3 or parts[1] not in ATOMIC_MODULE_ROOTS or not item.endswith(".yaml") \
+                or item.endswith(".test.yaml"):
+            reason = "is not a RuleSpec module path"
+        elif item == target:
+            reason = "is the unit's own target"
+        elif item in good:
+            reason = "is listed more than once"
+        else:
+            good.append(item)
+            continue
+        problems.append(f"{citation}: required import {item!r} {reason}")
+    if len(good) > MAX_REQUIRED_IMPORTS:
+        problems.append(f"{citation}: {len(good)} required imports (at most {MAX_REQUIRED_IMPORTS})")
+    return good, problems
+
+
+def required_import_refusal(console_text: str, exit_code: int | None) -> str | None:
+    """The encoder's message when it refused a listed module. Such a refusal ends before the run id is printed."""
+    if not exit_code or parse_console(console_text)["run_id"]:
+        return None
+    found = REQUIRED_IMPORT_REFUSAL_RX.findall(console_text)
+    return found[-1].strip()[:300] if found else None
+
+
+def untracked_required_imports(citation: str, imports: list[str], policy_repo: str) -> list[str]:
+    """Problems of listed modules that are not regular 0644 files of the policy repo's HEAD commit."""
+    problems = []
+    for path in imports:
+        try:
+            r = subprocess.run(["/usr/bin/git", "--literal-pathspecs", "-C", policy_repo, "ls-tree", "-z", "HEAD",
+                                "--", path], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            found = r.stdout if r.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            found = ""
+        if not (found.startswith("100644 blob ") and found.endswith(f"\t{path}\0")):
+            problems.append(f"{citation}: required import {path!r} is not a regular 0644 file at HEAD of the "
+                            f"policy repo")
+        elif not os.path.isfile(os.path.join(policy_repo, path)):
+            problems.append(f"{citation}: required import {path!r} is missing in the policy repo worktree")
+    return problems
+
+
+def findings_import_problems(citation: str, imports: list[str], files: list[str]) -> list[str]:
+    """Problems of `Required import: <path>` lines in the findings files that a person gave.
+
+    In each file that has such lines, the lines must name exactly the unit's list. Paths in other sentences
+    are never read: a findings text may name modules that the unit must not import."""
+    problems = []
+    for path in files:
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"{citation}: cannot read the findings file {path}: {type(exc).__name__}")
+            continue
+        named, wrong_form = [], []
+        for number, line in enumerate(text.splitlines(), 1):
+            match = REQUIRED_IMPORT_LINE_RX.fullmatch(line.rstrip())
+            if match:
+                named.append(match.group(1))
+            elif REQUIRED_IMPORT_WORDS_RX.search(MARKDOWN_MARKS_RX.sub("", line)):
+                wrong_form.append(number)
+        if wrong_form:
+            problems.append(f"{citation}: findings file {path}: line(s) {wrong_form} have the words "
+                            f"'required import' but not the exact form 'Required import: <path>'")
+        if named and sorted(named) != sorted(imports):
+            problems.append(f"{citation}: findings file {path} names the required imports {sorted(named)}, but the "
+                            f"worklist column 'required_imports' has {sorted(imports)}")
+    return problems
 
 
 def expected_candidate_tail(row: dict) -> str:
@@ -798,7 +916,7 @@ def child_env(cfg: dict, tmpdir: str) -> dict:
 
 
 def build_command(cfg: dict, citation: str, attempt_dir: Path, engine_ref: str, review_findings: list[str],
-                  help_only: bool = False) -> list[str]:
+                  help_only: bool = False, required_imports: list[str] | tuple[str, ...] = ()) -> list[str]:
     p = cfg["runtime_prefix"]
     site = f"{p}/python/lib/python3.13/site-packages"
     cmd = [
@@ -828,7 +946,36 @@ def build_command(cfg: dict, citation: str, attempt_dir: Path, engine_ref: str, 
     ]
     for path in review_findings:
         cmd += ["--review-findings", path]
+    for path in required_imports:
+        cmd += ["--required-import-rulespec-path", path]
     return cmd
+
+
+def missing_encode_flags(cmd: list[str], help_text: str) -> list[str]:
+    """The `--flags` after `encode` in cmd that the runtime's `encode --help` does not name.
+
+    The kit lets a runtime be older than this runner (CONTRIBUTOR_RUNTIME_FLOOR), so a flag
+    that main added to build_command may be unknown to the installed runtime."""
+    known = set(re.findall(r"(?<![\w-])--[A-Za-z0-9][A-Za-z0-9-]*", help_text))
+    after = cmd[cmd.index("encode") + 1:] if "encode" in cmd else []
+    return sorted({a for a in after if a.startswith("--") and a not in known})
+
+
+def refuse_missing_encode_flags(cfg: dict, root: Path, engine_ref: str, help_text: str, log_dir: Path,
+                                required_imports: bool = False) -> None:
+    """Refuse a start when the runtime's `encode --help` lacks a flag that build_command passes.
+
+    `required_imports`: a pending unit has a list of required imports, so its flag is needed too.
+
+    Both runners call this after a successful `encode --help`. A flag that the encode parser hides
+    (`help=argparse.SUPPRESS`) and that build_command passes would refuse every start; a test runs
+    this check against the real encode parser so that such a change fails in CI first."""
+    sample = build_command(cfg, "x", root, engine_ref, ["x"], required_imports=["x"] if required_imports else ())
+    missing = missing_encode_flags(sample, help_text)
+    if missing:
+        raise StartRefused(f"preflight: the installed runtime's `encode` does not know {missing}, "
+                           f"which this runner passes; install a newer runtime "
+                           f"(full text in {log_dir}/preflight-encode-help.log)")
 
 
 def assert_safe(cmd: list[str], env: dict, cfg: dict) -> None:
@@ -979,6 +1126,16 @@ def locate_candidate(attempt_dir: Path, console: dict, tail: str) -> tuple[Path 
     return None, None
 
 
+def _is_deferred_only_module(candidate) -> bool:
+    """True only for a module whose text has an empty rule list and a `deferred_outputs` entry."""
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, AttributeError):
+        return False
+    return (re.search(r"(?m)^rules:\s*\[\]\s*$", text) is not None
+            and re.search(r"(?m)^\s+deferred_outputs:\s*$", text) is not None)
+
+
 def _is_deferred_module_without_rules(candidate) -> bool:
     """True only for a module whose text declares `status: deferred` and an empty rule list."""
     try:
@@ -988,6 +1145,23 @@ def _is_deferred_module_without_rules(candidate) -> bool:
     return (re.search(r"(?m)^  status: deferred\s*$", text) is not None
             and re.search(r"(?m)^rules: \[\]\s*$", text) is not None
             and re.search(r"(?m)^rules:\s*\n\s*-", text) is None)
+
+
+def context_incomplete_reason(db_row: dict | None) -> str | None:
+    """The gate's reason when the database row proves a `context_incomplete` stop without a model call."""
+    outcome = (db_row or {}).get("outcome")
+    if not isinstance(outcome, dict) or outcome.get("status") != "pre_encode_blocked":
+        return None
+    count = db_row.get("generation_attempt_count")
+    if isinstance(count, bool) or count != 0:   # an absent count is no proof
+        return None
+    gate = outcome.get("pre_encode_gate")
+    findings = gate.get("findings") if isinstance(gate, dict) else None
+    for finding in findings if isinstance(findings, list) else []:
+        if (isinstance(finding, dict) and finding.get("check") == CONTEXT_INCOMPLETE
+                and finding.get("enforce") is True):
+            return str(finding.get("reason") or CONTEXT_INCOMPLETE)
+    return None
 
 
 def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, console_text: str,
@@ -1015,6 +1189,10 @@ def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, conso
     if timed_out:
         result["outcome"] = TIMEOUT
         return result
+    incomplete = context_incomplete_reason(db_row) if exit_code != 0 else None
+    if incomplete:
+        result.update(outcome=CONTEXT_INCOMPLETE, outcome_detail=incomplete)
+        return result
     infra = find_infra(console, db_row, console_text)
     if infra:
         kind, sample = infra
@@ -1023,6 +1201,26 @@ def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, conso
     if exit_code != 0 and not console["run_id"] and db_row is None:
         tail_lines = [line for line in console_text.strip().splitlines() if line.strip()]
         result.update(outcome=INFRA, infra_kind="setup", outcome_detail=(tail_lines[-1][:300] if tail_lines else ""))
+        return result
+    status = outcome_json.get("status")
+    if exit_code == 0 and status in DEFERRED_ONLY_STATUSES:
+        if outcome_json.get("final_success") is not True:
+            result["outcome_detail"] = f"exit 0, status {status} but final_success is not true"
+        elif not _is_deferred_only_module(candidate):
+            result["outcome_detail"] = (f"exit 0, status {status} but generated/*/{tail} is not a module "
+                                        f"with no rules and deferred outputs")
+        else:
+            result["outcome"] = DEFERRED
+            result["outcome_detail"] = f"validated deferral-only module ({status})"
+        return result
+    if status in NON_COMPUTATIONAL_STATUSES:
+        if outcome_json.get("standalone_validation_success") is not True:
+            result["outcome_detail"] = f"exit {exit_code}, status {status} but the gate did not pass"
+        elif candidate is None or candidate.stat().st_size == 0:
+            result["outcome_detail"] = f"exit {exit_code}, status {status} but no candidate file generated/*/{tail}"
+        else:
+            result["outcome"] = NON_COMPUTATIONAL
+            result["outcome_detail"] = f"gate-clean module that encodes nothing ({status})"
         return result
     if exit_code == 0:
         missing = []
@@ -1069,6 +1267,10 @@ def unit_state(rows: list[dict], max_attempts: int, max_infra_retries: int, scop
         state.update(terminal=True, result=CLEAN)
     elif any(r["outcome"] == DEFERRED for r in rows):
         state.update(terminal=True, result=DEFERRED)
+    elif any(r["outcome"] == NON_COMPUTATIONAL for r in rows):
+        state.update(terminal=True, result=NON_COMPUTATIONAL)
+    elif counted and counted[-1]["outcome"] == CONTEXT_INCOMPLETE:
+        state.update(terminal=True, result=CONTEXT_INCOMPLETE)
     elif len(model) >= max_attempts:
         state.update(terminal=True, result=model[-1]["outcome"])
     elif len(infra) > max_infra_retries:
@@ -1079,7 +1281,13 @@ def unit_state(rows: list[dict], max_attempts: int, max_infra_retries: int, scop
 
 
 # --------------------------------------------------------------------------- runner
+class RequiredImportsError(RuntimeError):
+    """A unit's required imports are wrong, or a findings file names others. Raised before the encoder starts."""
+
+
 class Runner:
+    units: list[dict] = []
+
     def __init__(self, cfg: dict, args):
         self.cfg = cfg
         self.args = args
@@ -1248,6 +1456,9 @@ class Runner:
                 mode = "feedback retry" if cfg["feedback_retry"] else "review retry"
                 problems.append(f"{mode}: the policy repo worktree is not clean ({len(dirty)} paths, "
                                 f"first: {dirty[0]!r})")
+        for row in self.units:
+            if not self.state_for(row["citation_path"])["terminal"]:
+                problems += self.required_import_problems(row)
         for note in notes:
             self.log(f"preflight note: {note}")
         if problems and not report_only:
@@ -1326,6 +1537,23 @@ class Runner:
             raise StartRefused(f"preflight: supervised `encode --help` failed with exit {rc}: {last} "
                                f"(full text in {self.root}/preflight-encode-help.log; "
                                f"--skip-help-preflight skips this check)")
+        refuse_missing_encode_flags(self.cfg, self.root, self.pins["engine_ref"] or "", text, self.root,
+                                    self.any_required_imports())
+
+    # -- required imports
+    def any_required_imports(self) -> bool:
+        return any(parse_required_imports(row)[0] for row in self.units
+                   if not self.state_for(row["citation_path"])["terminal"])
+
+    def required_import_problems(self, row: dict, files: list[str] | None = None) -> list[str]:
+        """Problems of the unit's list and of the findings files that a person gave. `files` = the files of one
+        attempt; None = every file that an attempt of this unit could get."""
+        citation = row["citation_path"]
+        imports, problems = parse_required_imports(row)
+        problems += untracked_required_imports(citation, imports, self.cfg["policy_repo_path"])
+        if files is None:
+            files = [path for path in self.feedback_files(slugify(citation), 2) if os.path.isfile(path)]
+        return problems + findings_import_problems(citation, imports, files)
 
     # -- results
     def load_rows(self) -> None:
@@ -1519,6 +1747,8 @@ class Runner:
         attempt_dir = unit_dir / f"attempt-{attempt}"
         tmpdir = os.path.join(self.cfg["tmp_root"], f"a{len(self.rows) + 1:04d}-{attempt}")
         findings = self.feedback_files(slug, model_index)
+        authored_findings = list(findings)
+        required_imports = parse_required_imports(row)[0]
         feedback = state.get("feedback")
         feedback_path = str(attempt_dir / FEEDBACK_FILE_NAME) if feedback else None
         if feedback_path:
@@ -1527,13 +1757,15 @@ class Runner:
         review_path = str(attempt_dir / REVIEW_FEEDBACK_FILE_NAME) if review else None
         if review_path:
             findings.append(review_path)
-        cmd = build_command(self.cfg, citation, attempt_dir, self.pins.get("engine_ref") or "", findings)
+        cmd = build_command(self.cfg, citation, attempt_dir, self.pins.get("engine_ref") or "", findings,
+                            required_imports=required_imports)
         env = child_env(self.cfg, tmpdir)
         assert_safe(cmd, env, self.cfg)
         argv = [sys.executable, "-I", self.fake] + cmd if self.fake else cmd
         return {"citation": citation, "slug": slug, "attempt": attempt, "model_index": model_index,
                 "attempt_dir": attempt_dir, "tmpdir": tmpdir, "cmd": cmd, "argv": argv, "env": env,
-                "review_findings": findings, "feedback": feedback, "feedback_path": feedback_path,
+                "review_findings": findings, "authored_findings": authored_findings,
+                "required_imports": required_imports, "feedback": feedback, "feedback_path": feedback_path,
                 "review_feedback": review, "review_feedback_path": review_path}
 
     def discard_orphans(self, row: dict) -> None:
@@ -1551,6 +1783,12 @@ class Runner:
 
     def run_attempt(self, row: dict) -> dict:
         plan = self.plan_attempt(row)
+        # Checked again here: a findings file can appear or change after the preflight.
+        problems = self.required_import_problems(row, plan["authored_findings"])
+        if problems:
+            raise RequiredImportsError("required imports: " + "; ".join(problems))
+        required_imports_used = [{"path": path, "sha256": sha256_file(Path(self.cfg["policy_repo_path"]) / path)}
+                                 for path in plan["required_imports"]]
         attempt_dir: Path = plan["attempt_dir"]
         attempt_dir.mkdir(parents=True, exist_ok=False)
         feedback = plan["feedback"]
@@ -1609,6 +1847,10 @@ class Runner:
         tail = expected_candidate_tail(row)
         verdict = classify(timed_out=timed_out, interrupted=interrupted, exit_code=exit_code,
                            console_text=console_text, db_row=db_row, issues=issues, attempt_dir=attempt_dir, tail=tail)
+        refusal = required_import_refusal(console_text, exit_code) if plan["required_imports"] else None
+        if refusal and db_row is None and not interrupted and not timed_out:
+            # Before the other infrastructure patterns: a module path such as 401.yaml is no login error.
+            verdict.update(outcome=INFRA, infra_kind="required_import", outcome_detail=refusal)
         evidence = self.copy_evidence(attempt_dir, verdict, tail)
         candidate = Path(verdict["candidate_file"]) if verdict["candidate_file"] else None
         tests = Path(verdict["tests_file"]) if verdict["tests_file"] else None
@@ -1662,6 +1904,8 @@ class Runner:
             "attempt_dir": str(attempt_dir), "console_log_path": str(attempt_dir / "console.log"),
             "review_findings_used": [{"path": path, "sha256": sha256_file(Path(path))}
                                      for path in plan["review_findings"]],
+            # The modules that the command named as required imports, with their bytes before the start.
+            "required_imports_used": required_imports_used,
             "feedback_source_attempt": feedback["source_attempt"] if feedback else None,
             "feedback_finding_ids": feedback["finding_ids"] if feedback else None,
             "feedback_check_registry_sha256": self.registry["sha256"] if feedback and self.registry else None,
@@ -1737,7 +1981,9 @@ class Runner:
             copy(workspace / "source-metadata.json", "source/source-metadata.json", "source_metadata")
             copy(workspace / "context-manifest.json", "source/context-manifest.json")
             copy(workspace / "provision-metadata.txt", "source/provision-metadata.txt")
+            copy(workspace / "publisher-history-notes.txt", "source/publisher-history-notes.txt")
             copy(workspace / "source.txt", "source/source.txt")
+            copy(workspace / "surrounding-context.txt", "source/surrounding-context.txt")
             break
         return out
 
@@ -2229,7 +2475,10 @@ class Runner:
                     if dirty:
                         return self.abort(f"the policy repo worktree is not clean before the review retry of "
                                           f"{citation}: {dirty[:3]}")
-                result = self.run_attempt(row)
+                try:
+                    result = self.run_attempt(row)
+                except RequiredImportsError as exc:
+                    return self.abort(str(exc))
                 self.write_summary()
                 outcome = result["outcome"]
                 if outcome == INTERRUPTED:
@@ -2243,6 +2492,9 @@ class Runner:
                                       f"{result['outcome_detail']}")
                 if outcome in (INFRA, RATE_LIMITED):
                     consecutive_infra += 1
+                    if result["infra_kind"] == "required_import":
+                        return self.abort(f"the encoder refused a required import of {citation}: "
+                                          f"{result['outcome_detail']} (correct the worklist)")
                     if result["infra_kind"] == "auth":
                         return self.abort(f"auth failure on {citation}: {result['outcome_detail']} "
                                           f"(operator: run `codex login`; the runner never touches credentials)")
@@ -2264,7 +2516,7 @@ class Runner:
                     auth = self.auth_check("after infrastructure error")
                     if not auth["ok"]:
                         return self.abort("subscription auth pre-check failed: " + "; ".join(auth["problems"]))
-                else:
+                elif outcome != CONTEXT_INCOMPLETE:   # that stop made no model call: it proves nothing on the login
                     consecutive_infra = 0
                     rate_streak = 0
                 reason = self.sleep(float(cfg["gap_seconds"]))

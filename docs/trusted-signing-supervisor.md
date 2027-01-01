@@ -278,9 +278,27 @@ in ordered chunks, so the reviewer still sees the whole content:
   entry: a top-level key, one rule, one test case. The positions come from the
   YAML parser. The source excerpt is cut after a blank line, and a paragraph
   larger than one chunk is cut after a line break. A cut is never inside a
-  line, a rule or a test case.
-- A chunk has at most 24,000 characters. One call shows one module chunk, at
-  most one source chunk and at most one companion chunk, each between two
+  line, a rule or a recorded reading.
+- A test case larger than one chunk is cut inside, at the start of one of its
+  own entries: a key or a list item, such as a row of a table. The outermost
+  entries that give parts within a chunk are used. Each call that shows a part
+  of such a file says in which case and entry the part starts or stops, by
+  number, which input, table, output and refusal keys the whole case has, and that an
+  input or output in another part is not a defect. When the inputs and the
+  expected output are in different parts, no call can check one against the
+  other. A file whose cases all fit keeps the cuts between cases.
+- When those cuts give no plan, the module may also be cut at the start of an
+  item of `module.interpretations`. Each item is one recorded reading of the
+  law. A module with an alias, a merge key or the same key written twice gets no
+  such cut. Two spellings of one key, such as `1` and `0x1`, are not caught here:
+  the calls are made, and the record is then `unavailable`.
+  When a module is cut this way, each call says which readings it shows, by
+  number, and that the outline does not list them. A module that has a plan
+  without these cuts keeps its chunks, calls and prompts.
+- When those cuts give no plan either, a module of at most 56,000 characters is
+  shown whole in every call, if each prompt stays within the byte limit below.
+- Any other chunk has at most 24,000 characters. One call shows one module
+  chunk, at most one source chunk and at most one companion chunk, each between two
   marker lines that carry the SHA-256 of that chunk. The calls together show
   every module chunk beside every source chunk, and every companion chunk
   once.
@@ -292,7 +310,7 @@ in ordered chunks, so the reviewer still sees the whole content:
   can still be a mistake. The outline comes from the candidate, so it stands
   in a marked data block of its own. A name or attribute that is not a plain
   identifier is shown as `[not-an-identifier sha256=...]`, never as text. A
-  module whose root names one key twice gets no outline and no chunk plan. The
+  module whose root names one key twice gets no outline, so it is not cut. The
   companion chunks of a module with several chunks are judged against the
   outline, not against the rule bodies.
 - Each call names the texts it shows whole and the texts it shows in part. A
@@ -306,13 +324,15 @@ in ordered chunks, so the reviewer still sees the whole content:
   calls.
 
 The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
-calls for one unit. Above a cap, with one rule, test case or source line
-larger than a chunk, with a file the YAML parser cannot read, or with a prompt
-above 120,000 bytes, the reviewer makes the one call on the start of each
-file, as before. A pass then makes the record `partial` at best
-(`review_saw_truncated_file`, or `review_saw_truncated_source` when only the
-source excerpt was cut). Any other verdict makes it `failed` or `unavailable`,
-as in every review. The flag refuses all three.
+calls for one unit. Above a cap, with a text that cannot be cut into chunks, or
+with a prompt above 120,000 bytes, the review is incomplete: no reviewer call is
+made. The encode prints `generalist_review=incomplete` and the reason, and the
+record is `unavailable` (`reviewer_error`). That is no pass and no refusal of
+the candidate. The flag refuses it. An eval suite counts it as an artifact
+without a pass, like a reviewer that could not start. Until December 2026 the reviewer got the
+start of each file in that case, and could refuse a correct module as truncated;
+such records say `partial` (`review_saw_truncated_file`, or
+`review_saw_truncated_source` when only the source excerpt was cut).
 
 These counts are from November 2026, when this repository had 65
 replay-benchmark candidates. It has gained more since, and the counts were not
@@ -345,10 +365,13 @@ binds the reviewed file to the applied file, as described below.
 
 Limits of a chunked review, to weigh before a lane requires it. A call judges
 what it shows, so a defect that needs two parts at once can pass every call:
-a test case against a rule body in another chunk, or, when the source excerpt
-itself is split, a rule that no part of the source supports. The measured
-effect of chunking on review verdicts is unknown: no model call was made to
-build or test this.
+a test case against a rule body in another chunk, a rule against its recorded
+reading in another chunk, or, when the source excerpt itself is split, a rule
+that no part of the source supports. The second case is common in a module cut
+between readings: the readings can fill the first chunks and the rules the later
+ones, so that no call shows a rule beside its reading. The measured effect of
+chunking on review verdicts is unknown: no model call was made to build or test
+this.
 
 A verdict is exactly one JSON object that is the whole reviewer reply. Two
 shapes are read: the object alone, or one code fence (plain or marked `json`,

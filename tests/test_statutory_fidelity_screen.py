@@ -594,7 +594,7 @@ def test_recorded_clean_original_passes_with_no_findings(monkeypatch):
 def test_recorded_planted_amount_flags_with_probability_and_no_locators(monkeypatch):
     event = _screen(monkeypatch, RECORDED_PLANTED_AMOUNT, rule_path="co/4.803.1.yaml")
     assert event.verdict == Verdict.FLAG
-    # Only the two pilot-validated kinds report; both crossed the placeholder.
+    # Only the two kinds with a default threshold report; both crossed it.
     assert [f.kind for f in event.findings] == ["boundary_direction", "amount_mismatch"]
     amount = event.findings[1]
     assert amount.probability == 0.97
@@ -614,8 +614,8 @@ def test_recorded_planted_amount_flags_with_probability_and_no_locators(monkeypa
 
 
 def test_record_only_kinds_never_report_unless_configured(monkeypatch):
-    # unrepresented_clause scored 0.56 here, above the placeholder, but the
-    # pilot could not validate that kind, so by default it is recorded only.
+    # unrepresented_clause scored 0.56 here, above the placeholder, but that
+    # kind has no default threshold, so it is recorded only.
     event = _screen(monkeypatch, RECORDED_PLANTED_AMOUNT)
     assert "unrepresented_clause" not in [f.kind for f in event.findings]
     assert event.extra["screen"]["probabilities"]["unrepresented_clause"] == 0.56

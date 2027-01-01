@@ -19,7 +19,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import textwrap
 import tracemalloc
 import zlib
@@ -34,7 +33,10 @@ import scripts.enforce_attempt_budget as budget_mod
 import scripts.expand_source_bundle_input as expand_mod
 from axiom_encode import dispatched_source_bundle as dsb
 from axiom_encode import retired_source_metadata_workflow as rsm_workflow
-from axiom_encode.retired_source_metadata import PLAN_SCHEMA, PLAN_SCHEMAS
+from axiom_encode.retired_source_metadata import (
+    PLAN_SCHEMA,
+    RECEIPT_SCHEMA_BY_PLAN,
+)
 from axiom_encode.retired_source_metadata_workflow import (
     EXCLUSIVE_ARRAY_INPUTS,
     EXCLUSIVE_INPUTS,
@@ -588,7 +590,7 @@ def test_refuses_compact_schema_in_non_json_text(raw, tmp_path, monkeypatch) -> 
 
 
 def test_migration_plan_schemas_match_plan_module() -> None:
-    assert expand_mod.MIGRATION_PLAN_SCHEMAS == set(PLAN_SCHEMAS)
+    assert expand_mod.MIGRATION_PLAN_SCHEMAS == set(RECEIPT_SCHEMA_BY_PLAN)
     assert PLAN_SCHEMA in expand_mod.MIGRATION_PLAN_SCHEMAS
 
 
@@ -1009,7 +1011,7 @@ def test_workflow_lists_every_other_raw_input_reader() -> None:
     assert readers == set(RAW_INPUT_READERS)
 
 
-def test_failure_diagnostics_record_the_verified_input() -> None:
+def test_failure_diagnostics_record_the_verified_input(tmp_path) -> None:
     step = next(
         step
         for _, _, step in _all_steps()
@@ -1024,7 +1026,7 @@ def test_failure_diagnostics_record_the_verified_input() -> None:
     namespace = {"hashlib": hashlib, "os": os, "Path": Path}
     exec(textwrap.dedent(body), namespace)  # noqa: S102 - the step's own code
     read = namespace["dispatched_source_input"]
-    tmp = Path(tempfile.mkdtemp())
+    tmp = tmp_path
     data = '{"a":"\u00e9"}\r\n\n '.encode()
     (tmp / "in.json").write_bytes(data)
     good = {

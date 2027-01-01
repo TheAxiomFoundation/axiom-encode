@@ -8,7 +8,9 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 10
+import re
+
+__version__ = 15
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -278,6 +280,10 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
   (`corpus_citation_path` and verbatim `excerpt`), adopted `reading`, non-empty
   `alternatives` (`id`, `reading`, optional `effect`), `basis`, and non-empty `affects`
   naming local `rules[].name`; never name deferred outputs.
+- A `reading`, a `basis`, a deferral's `reason`, `module.summary` and a rule's
+  `description` rest on the law's own words. They name no note, instruction,
+  finding or review from the drafting of this file. Where the law itself speaks
+  of a review finding or a note, quote it as printed.
 - Every alternative requires a non-blank string `id` matching
   `^[a-z0-9]+(-[a-z0-9]+)*$`, unique within its interpretation. Its only allowed
   keys are `id`, `reading`, and `effect`; all strings must be non-blank.
@@ -290,6 +296,47 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
 - Interpretation texts document the reading; they do not count as proof atoms
   or source coverage. A publisher-contradicted reading must be repaired: move
   the old reading into `alternatives` and set the new reading's status."""
+
+REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
+- If the page says that nobody gets a benefit without passing a test, write one
+  yes/no rule that holds for whoever passes, and mark it in its own `metadata`,
+  beside `proof`:
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "<the sentence>"
+- `puts_out` is `household` or `person`, as the sentence says. The marked rule is
+  `kind: derived`, `dtype: Judgment` and about that same entity (`Household` or
+  `Person`); a rule that holds for whoever is barred is not that rule. `quote` is
+  the sentence of this page, word for word. The only `benefit` is `snap`, the
+  Supplemental Nutrition Assistance Program under whatever name a State gives it;
+  a page on anything else gets no mark and no extra rule for one.
+- Don't mark a rule that only defines or verifies, or that a State may adopt but
+  need not. An exception on the page belongs in the rule; one from elsewhere is
+  imported or deferred.
+"""
+
+#: The corpus paths of the pages that get the instruction, each with everything below
+#: it. Only the path decides, not the program that the corpus names for the page. Some
+#: pages on SNAP are missing, and some that are on the list are on something else:
+#: docs/validator-checks.md names them.
+_SNAP_PAGE = re.compile(
+    r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
+    r"|us/regulation/7/273"
+    r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
+    r"|us-nh/manual/dhhs/fsm"
+    r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"
+    r"(?:/.*)?"
+)
+
+
+def requirement_mark_guidance(citation_path: str | None) -> str:
+    """The instruction on requirement marks for a page on the list, else ``""``."""
+    return (
+        REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(citation_path or "") else ""
+    )
+
 
 _REPOSITORY_CONTEXT = """
 Repository context:
@@ -857,8 +904,15 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   a formula needs a local true/false fact, reference a descriptive bare fact
   name in the formula, declare that fact in the RuleSpec document-root `inputs`
   list (a sibling of `module` and `rules`, never nested under `module`) with its
-  `entity`, `dtype`, and `period`, and put that fact in tests as
+  `entity`, `dtype`, `period`, and `description`, and put that fact in tests as
   `<jurisdiction>:<repo-path>#input.<fact>`.
+- Every input has a `description`, whatever its `dtype`. It says what counts, whose
+  fact it is, and for which day or month where that matters. Whoever enters the
+  fact doesn't see the page. Descriptions and labels rest on the page's own words
+  and add no condition that it doesn't state.
+- An input that a formula compares with a word also has `choices` in its entry: a
+  list of `value` and `label` with every word that a formula or a test uses, and no
+  other. The `label` says what belongs under the word.
 - If an upstream output is already executable, do not replace it with a local
   placeholder fact or compatibility alias.
 - If the current source computes an amount by reference to an ancestor section
@@ -970,6 +1024,9 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
 - Do not put source graph relationships in executable rule metadata. If a
   source `sets`, `amends`, `implements`, or `restates` another source, encode a
   separate `kind: source_relation` record in the same RuleSpec file.
+- When a State, county or city page repeats an amount from a federal rule named in context, import that rule and use it if a computed rule here uses the amount. Keep no second copy.
+- If no rule here uses it (for example, a printed table), give it a local `parameter` with a different name from the federal rule. Take its amounts, dates and proof from this page, and its `dtype`, `unit`, `indexed_by`, `period` and `entity` word for word from the federal parameter, leaving out any that the federal parameter lacks. Add a `restates` record with absolute references in `source_relation.target` (federal parameter) and `source_relation.value` (local parameter). If the page gives no last day and the federal parameter has one, use that last day.
+- Apart from that last day, never change an amount, date or target to make the two agree. If the page prints a different amount, unit or period, keep what it prints and omit the record.
 - If supplied context for this target or a same-program sibling contains a
   `kind: source_relation` record, preserve that legal/provenance edge unless
   the source text proves it wrong; executable formula changes are not a reason
@@ -1065,7 +1122,8 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 - Use `holds` and `not_holds` for actual `dtype: Judgment` rule keys in test
   inputs and outputs; do not use YAML booleans for Judgment rule values.
 - Use YAML booleans `true` and `false` for local factual `#input.<fact>` keys
-  referenced directly by formulas.
+  referenced directly by formulas where the fact is
+  true or false. A fact with `choices` gets one of its words.
 - Compute each expected `output:` value by evaluating the emitted RuleSpec
   formula against the case inputs step by step. Do not guess expected outputs
   from nearby statutory thresholds or caps. For formulas that combine a flat
@@ -1304,8 +1362,10 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   This overrides preservation of existing local input names: if a copied
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
-- Do not emit more than one `versions:` entry for `kind: derived`; the runtime
-  does not yet support period-selecting versioned formulas. Use a single
+- Give a `kind: derived` rule one `versions:` entry. The engine's explain mode,
+  which runs the companion tests, picks the version in force on the first day of
+  the case's period, but its dense mode refuses a derived rule with more than
+  one version. Use a single
   source-faithful conditional formula when the provision itself defines a
   temporal branch, or encode only the currently applicable provision after
   resolving the source context.
@@ -1313,6 +1373,10 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   additive adjustment changes over time, put the dated changes on named
   `parameter` or helper rules and keep the consuming `kind: derived` rule to
   one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
+  The only exception: when a law replaces the whole computation from a stated
+  date, so that dated parameters cannot express the change, give the derived
+  rule one version for each computation, dated from the source, and write
+  a companion case for each version whose period starts inside it.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==`, `and`, and `or`.
   Do not write `else if` or `elif`; chain branches as
   `if condition: value else: if next_condition: next_value else: fallback`.
@@ -1590,6 +1654,12 @@ rules:
 
 Indexed table shape:
 
+inputs:
+  - name: household_size
+    entity: Household
+    dtype: Integer
+    period: Month
+    description: How many people belong to the household in the month.
 rules:
   - name: example_amount_by_household_size
     kind: parameter
@@ -1614,6 +1684,17 @@ rules:
 
 Derived membership shape:
 
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived
@@ -1668,6 +1749,12 @@ rules:
 
 Indexed table shape:
 
+inputs:
+  - name: household_size
+    entity: Household
+    dtype: Integer
+    period: Month
+    description: How many people belong to the household in the month.
 rules:
   - name: example_amount_by_household_size
     kind: parameter
@@ -1692,6 +1779,17 @@ rules:
 
 Derived membership shape:
 
+inputs:
+  - name: member_has_required_status
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which status counts, for this member and the month>
+  - name: member_is_excluded_student
+    entity: Person
+    dtype: Judgment
+    period: Month
+    description: <which students are left out, for this member and the month>
 rules:
   - name: snap_member_eligible
     kind: derived
@@ -1903,6 +2001,17 @@ Complete-source-unit mode is enabled for this request:
 """
 
 
+def nz_branch_citation_guidance(citation_path: str | None) -> str:
+    """Show New Zealand units how to cite a branch in either field."""
+    if not (citation_path or "").startswith("nz/"):
+        return ""
+    return """- For a New Zealand branch, write the unit's path followed by the paragraph
+  markers in a rule's `source:` or a deferral's `reason`, for example
+  `nz/regulation/regulation/public/2018/0202/regulation/18(1)(a)`.
+  Keep `corpus_citation_path` at the unit path without the markers.
+"""
+
+
 def get_encoder_prompt(
     citation: str,
     output_path: str,
@@ -1931,6 +2040,9 @@ affected executable surface.
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
 """
+        corpus_section += nz_branch_citation_guidance(corpus_citation_path or citation)
+    if marks := requirement_mark_guidance(corpus_citation_path or citation):
+        corpus_section += f"\n{marks}"
 
     return f"""{ENCODER_PROMPT}
 

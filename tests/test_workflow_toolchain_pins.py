@@ -1710,11 +1710,168 @@ def test_setup_uv_takes_only_a_version():
     assert inputs == []
 
 
+def _uv_try_problems(steps) -> list[str]:
+    """What differs from the one form that installs uv in three tries.
+
+    The action reads its version list from raw.githubusercontent.com, and one
+    503 there failed a whole merge group. Two tries may fail, each followed by a
+    wait. The third has no ``continue-on-error``, so a job never goes on without
+    the pinned uv.
+    """
+
+    at = [
+        index
+        for index, step in enumerate(steps)
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    ]
+    if not at:
+        return []
+    first = at[0]
+    if at != [first, first + 2, first + 4]:
+        return [f"setup-uv steps at {at}"]
+    one, wait_one, two, wait_two, three = steps[first : first + 5]
+    failed = "steps.uv-try-{}.outcome == 'failure'"
+    action = {key: one.get(key) for key in ("uses", "with")}
+    name = three.get("name")
+    expected = [
+        {
+            "name": f"{name}, first try",
+            "id": "uv-try-1",
+            **({"if": one["if"]} if "if" in one else {}),
+            "continue-on-error": True,
+            **action,
+        },
+        {
+            "name": "Wait for the uv download host",
+            "if": failed.format(1),
+            "run": "sleep 15",
+        },
+        {
+            "name": f"{name}, second try",
+            "id": "uv-try-2",
+            "if": failed.format(1),
+            "continue-on-error": True,
+            **action,
+        },
+        {
+            "name": "Wait longer for the uv download host",
+            "if": failed.format(2),
+            "run": "sleep 45",
+        },
+        {"name": name, "if": failed.format(2), **action},
+    ]
+    found = [one, wait_one, two, wait_two, three]
+    return [
+        f"step {first + index} is {step}"
+        for index, (step, wanted) in enumerate(zip(found, expected, strict=True))
+        if step != wanted
+    ]
+
+
+def test_uv_is_installed_in_three_tries():
+    jobs = {
+        f"{name}:{job_name}": job.get("steps", [])
+        for name, workflow in _workflows()
+        for job_name, job in workflow["jobs"].items()
+    }
+    assert {
+        where: problems
+        for where, steps in jobs.items()
+        if (problems := _uv_try_problems(steps))
+    } == {}
+    # The condition of the first try, for each job that installs uv.
+    conditions = {
+        where: step.get("if")
+        for where, steps in jobs.items()
+        for step in steps
+        if step.get("id") == "uv-try-1"
+    }
+    assert len(conditions) == 22
+    assert {where: value for where, value in conditions.items() if value} == {
+        "snap-dispatch-queue.yml:queue": "env.ACTION == 'build'",
+        "validate-snap-queue-activation.yml:validate": (
+            "${{ steps.transition.outputs.initial == 'true' }}"
+        ),
+        "verifier-drift.yml:report": "steps.select.outputs.run == 'true'",
+    }
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda steps, at: steps.__delitem__(slice(at + 1, at + 5)),
+        lambda steps, at: steps.__delitem__(slice(at, at + 5)),
+        lambda steps, at: steps[at].update({"if": "false"}),
+        lambda steps, at: steps[at + 4].update({"continue-on-error": True}),
+        lambda steps, at: steps[at + 4].update({"if": "always()"}),
+        lambda steps, at: steps[at + 4].pop("if"),
+        lambda steps, at: steps[at + 2].pop("if"),
+        lambda steps, at: steps[at + 2].update({"with": {"version": "0.11.8"}}),
+        lambda steps, at: steps[at + 1].update({"run": "sleep 15; true"}),
+        lambda steps, at: steps[at + 3].update({"continue-on-error": True}),
+        lambda steps, at: steps[at].update({"env": {"UV_OFFLINE": "1"}}),
+    ],
+    ids=[
+        "one-try",
+        "no-install",
+        "first-never",
+        "third-may-fail",
+        "third-always",
+        "third-unconditional",
+        "second-unconditional",
+        "another-version",
+        "wait-runs-more",
+        "wait-may-fail",
+        "try-with-env",
+    ],
+)
+def test_another_way_to_install_uv_is_caught(monkeypatch, mutation):
+    workflows = copy.deepcopy(_workflows())
+    steps = dict(workflows)["ci.yml"]["jobs"]["test"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("id") == "uv-try-1")
+    mutation(steps, at)
+    monkeypatch.setattr(
+        "tests.test_workflow_toolchain_pins._workflows", lambda: workflows
+    )
+    with pytest.raises(AssertionError):
+        test_uv_is_installed_in_three_tries()
+
+
 def _environment_jobs():
     for name, workflow in _workflows():
         for job_name, job in workflow["jobs"].items():
             if job.get("environment") is not None:
                 yield name, job_name, job
+
+
+def _needed(job: dict) -> list[str]:
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def _feeding_jobs():
+    """Jobs without an environment that a job with one needs, also through others.
+
+    Such a job hands its outputs or artifacts to the job that holds the key.
+    """
+
+    for name, workflow in _workflows():
+        jobs = workflow["jobs"]
+        waiting = [
+            needed
+            for job in jobs.values()
+            if job.get("environment") is not None
+            for needed in _needed(job)
+        ]
+        seen: set[str] = set()
+        while waiting:
+            job_name = waiting.pop()
+            if job_name in seen:
+                continue
+            seen.add(job_name)
+            waiting += _needed(jobs[job_name])
+            if jobs[job_name].get("environment") is None:
+                yield name, job_name, jobs[job_name]
 
 
 def test_key_bearing_jobs_never_use_the_uv_cache():
@@ -1727,9 +1884,11 @@ def test_key_bearing_jobs_never_use_the_uv_cache():
     # no other step uses an Actions cache: no cache action (actions/cache,
     # Swatinem/rust-cache, anything named for caching) and no action told to
     # cache through a ``cache`` input (setup-python, setup-node, ...).
+    # The same holds for a job that such a job needs: what it computes from a
+    # poisoned cache reaches the job with the key.
     # Jobs that hold secrets without an environment are out of this check.
     offenders = []
-    for name, job_name, job in _environment_jobs():
+    for name, job_name, job in [*_environment_jobs(), *_feeding_jobs()]:
         for index, step in enumerate(job.get("steps", [])):
             uses = step.get("uses", "")
             action = uses.split("@")[0]
@@ -1755,6 +1914,36 @@ def test_key_bearing_jobs_are_found():
     jobs = {(name, job_name) for name, job_name, _ in _environment_jobs()}
     assert ("targeted-signed-reencode.yml", "encode") in jobs
     assert any(name == "finalize-signed-snap-queue.yml" for name, _ in jobs)
+    # And so is the job whose plan the review status App writes.
+    feeding = {(name, job_name) for name, job_name, _ in _feeding_jobs()}
+    assert ("candidate-review-publish.yml", "plan") in feeding
+    assert ("candidate-review-publish.yml", "settings") in feeding
+
+
+@pytest.mark.parametrize("attempt", [0, 1, 2])
+@pytest.mark.parametrize("value", [None, "true", "auto"])
+def test_a_job_that_feeds_a_key_bearing_job_and_uses_a_cache_is_caught(
+    monkeypatch, value, attempt
+):
+    workflows = copy.deepcopy(_workflows())
+    jobs = dict(workflows)["candidate-review-publish.yml"]["jobs"]
+    assert jobs["plan"].get("environment") is None
+    tries = [
+        step
+        for step in jobs["plan"]["steps"]
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    ]
+    assert len(tries) == 3
+    setup_uv = tries[attempt]
+    if value is None:
+        del setup_uv["with"]["enable-cache"]
+    else:
+        setup_uv["with"]["enable-cache"] = value
+    monkeypatch.setattr(
+        "tests.test_workflow_toolchain_pins._workflows", lambda: workflows
+    )
+    with pytest.raises(AssertionError):
+        test_key_bearing_jobs_never_use_the_uv_cache()
 
 
 @pytest.mark.parametrize(

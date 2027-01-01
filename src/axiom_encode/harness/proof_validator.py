@@ -44,9 +44,21 @@ from .amendment_timing import (
     normalize_proof_location,
 )
 from .leaf_paragraph_roman import (
+    LeafRomanItem,
     leaf_paragraph_roman_items,
     leaf_paragraph_unit_chain,
     rule_source_unit_scope,
+    rule_source_us_code_chains,
+    us_code_unit_chain,
+)
+from .unique_key_yaml import safe_load_unique_keys_with_position
+from .us_code_item_scope import (
+    cites_the_capital_letter_that_opens,
+    item_that_the_source_leaves_out,
+)
+from .us_regulation_item_scope import (
+    item_that_the_regulation_source_leaves_out,
+    stands_in_what_the_regulation_source_cites,
 )
 
 
@@ -58,6 +70,7 @@ class ProofValidationResult:
     issues: list[str]
     atoms_checked: int
     proof_required: bool
+    anchor_notes: list[str] = field(default_factory=list)
 
 
 PROOF_ATOM_KINDS = frozenset(
@@ -83,6 +96,9 @@ POLICY_RULE_KINDS = frozenset({"derived", "derived_relation", "parameter"})
 #: the cited corpus provision.
 PROOF_SOURCE_EVIDENCE_FIELDS = ("excerpt", "quote")
 _MISSING_INTERPRETATION_ID = object()
+#: What `yaml.safe_load` raises: a YAML error, or a plain Python error for a value
+#: that does not fit its explicit tag, such as `!!bool tru`.
+YAML_LOAD_ERRORS = (yaml.YAMLError, ValueError, KeyError, IndexError, AttributeError)
 
 
 def find_plural_corpus_citation_path_issues(payload: object) -> list[str]:
@@ -176,8 +192,8 @@ def proof_source_citation_paths(content: str) -> tuple[str, ...]:
     """
 
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError:
         return ()
     if not isinstance(payload, dict):
         return ()
@@ -240,15 +256,18 @@ def validate_rulespec_proofs(
     When strict mode is off, any proof blocks that are present are still checked.
     """
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError) as exc:
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError as exc:
         interpretation_yaml_issues = []
         with contextlib.suppress(yaml.YAMLError, ValueError):
             interpretation_yaml_issues = find_interpretation_yaml_issues(content)
         return ProofValidationResult(
             passed=False,
-            issues=interpretation_yaml_issues
-            or [f"RuleSpec proof YAML parse failed: {exc}"],
+            issues=[
+                *interpretation_yaml_issues,
+                *_unread_requirement_issues(content, exc),
+                f"RuleSpec proof YAML parse failed: {exc}",
+            ],
             atoms_checked=0,
             proof_required=False,
         )
@@ -269,6 +288,7 @@ def validate_rulespec_proofs(
         else ([], set())
     )
     issues = [
+        *_proof_requirement_issues(module),
         *find_plural_corpus_citation_path_issues(payload),
         *find_noncanonical_corpus_citation_path_issues(payload),
         *interpretation_yaml_issues,
@@ -293,13 +313,14 @@ def validate_rulespec_proofs(
         )
 
     atoms_checked = 0
+    anchor_notes: list[str] = []
     for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
         rule_name = str(rule.get("name") or f"rules[{index}]").strip() or (
             f"rules[{index}]"
         )
-        issues.extend(_version_proof_location_issues(rule, rule_name))
+        issues.extend(_version_proof_location_issues(rule, rule_name, anchor_notes))
         proof = _rule_proof(rule)
         if proof is None:
             if proof_required and _is_policy_bearing_rule(rule):
@@ -310,6 +331,7 @@ def validate_rulespec_proofs(
                 )
             continue
         rule_issues, rule_atom_count = _validate_rule_proof(
+            anchor_notes=anchor_notes,
             rule_name=rule_name,
             rule=rule,
             proof=proof,
@@ -323,6 +345,7 @@ def validate_rulespec_proofs(
         issues=issues,
         atoms_checked=atoms_checked,
         proof_required=proof_required,
+        anchor_notes=anchor_notes,
     )
 
 
@@ -752,6 +775,117 @@ def _validate_module_interpretations(
     return issues
 
 
+CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
+    "proof:requirement/malformed",
+    title="Proof requirement is not a real true or false",
+    requires=(
+        "`module.proof_validation`, when written, is a mapping that is empty or "
+        "holds only the key `required`, once, with a YAML true or false."
+    ),
+    why=(
+        "Only a real true makes a module ask for a proof on each policy rule. "
+        "Another value, a mistyped key or a repeated key can turn that off "
+        "without an error."
+    ),
+    fix="Write `required: true` under `module.proof_validation`, once.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
+)
+
+
+def _proof_requirement_issue(
+    field: str, message: str, found: str | None = None
+) -> ValidationIssue:
+    return ValidationIssue(
+        f"Proof requirement malformed: `{field}` {message}",
+        check=CHECK_PROOF_REQUIREMENT_MALFORMED,
+        subject=IssueSubject(field=field),
+        expected="true or false",
+        found=found,
+    )
+
+
+def _proof_requirement_issues(module: Any) -> list[ValidationIssue]:
+    """Refuse a written proof requirement that is not a real true or false."""
+    if not isinstance(module, dict) or "proof_validation" not in module:
+        return []
+    block = module["proof_validation"]
+    field = "module.proof_validation"
+    if not isinstance(block, dict):
+        found = _written_value(block)
+        return [
+            _proof_requirement_issue(
+                field,
+                "must be a mapping with `required: true` or `required: false`, "
+                f"not {found}.",
+                found,
+            )
+        ]
+    issues = [
+        # Such as `require: true`, or `{required:true}`, which YAML reads as one key.
+        _proof_requirement_issue(
+            field,
+            f"has the unknown key {_written_value(key)}. Its only key is `required`.",
+            _written_value(key),
+        )
+        for key in block
+        if key != "required"
+    ]
+    if "required" in block and not isinstance(block["required"], bool):
+        found = _written_value(block["required"])
+        issues.append(
+            _proof_requirement_issue(
+                f"{field}.required",
+                f"must be a YAML true or false, not {found}.",
+                found,
+            )
+        )
+    return issues
+
+
+def _unread_requirement_issues(
+    content: str, error: yaml.YAMLError
+) -> list[ValidationIssue]:
+    """Name the requirement beside a parse error when its line shows the field."""
+    mark = getattr(error, "problem_mark", None)
+    lines = content.splitlines()
+    if mark is None or mark.line >= len(lines):
+        return []
+    line = lines[mark.line]
+    indent = len(line) - len(line.lstrip())
+    parent = next(
+        (
+            above
+            for above in reversed(lines[: mark.line])
+            if above.strip() and len(above) - len(above.lstrip()) < indent
+        ),
+        "",
+    )
+    block = re.compile(r"\bproof_validation[\"']?\s*:")
+    if re.search(r"\brequired[\"']?\s*:", line) and (
+        block.search(line) or block.search(parent)
+    ):
+        field = "module.proof_validation.required"
+    elif block.search(line):
+        field = "module.proof_validation"
+    else:
+        return []
+    return [_proof_requirement_issue(field, "cannot be read: see the parse error.")]
+
+
+def _written_value(value: Any) -> str:
+    """A short text for the value: its type and, for a scalar, at most 40 characters."""
+    kind = "null" if value is None else type(value).__name__
+    # Python refuses to print a very large integer, also inside a container.
+    if not isinstance(value, (str, int, float, date)) or (
+        isinstance(value, int) and value.bit_length() > 64
+    ):
+        return kind
+    text = str(value)
+    return f"{kind} {text[:40]!r}" + (" (cut)" if len(text) > 40 else "")
+
+
 def _module_requires_proofs(module: Any) -> bool:
     if not isinstance(module, dict):
         return False
@@ -810,7 +944,9 @@ def _is_policy_bearing_rule(rule: dict[str, Any]) -> bool:
     return bool(rule.get("versions"))
 
 
-def _version_proof_location_issues(rule: dict[str, Any], rule_name: str) -> list[str]:
+def _version_proof_location_issues(
+    rule: dict[str, Any], rule_name: str, anchor_notes: list[str]
+) -> list[str]:
     """Check version-owned indices even when no rule-level proof is present."""
     versions = rule.get("versions")
     if not isinstance(versions, list):
@@ -822,22 +958,26 @@ def _version_proof_location_issues(rule: dict[str, Any], rule_name: str) -> list
         for atom_index, atom in enumerate(_proof_atoms(version)):
             if not isinstance(atom, dict):
                 continue
+            label = (
+                f"rule `{rule_name}` versions[{version_index}] proof atom {atom_index}"
+            )
+            path = normalize_proof_location(str(atom.get("path") or ""))
             issue = indexed_proof_path_issue(
-                str(atom.get("path") or ""),
+                path,
                 versions=versions,
-                label=(
-                    f"rule `{rule_name}` versions[{version_index}] "
-                    f"proof atom {atom_index}"
-                ),
+                label=label,
                 owner_version_index=version_index,
             )
             if issue is not None:
                 issues.append(issue)
+            elif note := _version_field_note(path, atom, rule, label):
+                anchor_notes.append(note)
     return issues
 
 
 def _validate_rule_proof(
     *,
+    anchor_notes: list[str],
     rule_name: str,
     rule: dict[str, Any],
     proof: dict[str, Any],
@@ -864,6 +1004,7 @@ def _validate_rule_proof(
         atoms_checked += 1
         issues.extend(
             _validate_proof_atom(
+                anchor_notes=anchor_notes,
                 atom=atom,
                 label=label,
                 rule=rule,
@@ -875,6 +1016,7 @@ def _validate_rule_proof(
 
 def _validate_proof_atom(
     *,
+    anchor_notes: list[str],
     atom: dict[str, Any],
     label: str,
     rule: dict[str, Any],
@@ -885,9 +1027,12 @@ def _validate_proof_atom(
     if not path:
         issues.append(f"Proof atom missing path: {label} must declare `path`.")
     else:
-        anchor_issue = _atom_anchor_issue(path=path, label=label, rule=rule)
+        normalized = normalize_proof_location(path)
+        anchor_issue = _atom_anchor_issue(path=normalized, label=label, rule=rule)
         if anchor_issue is not None:
             issues.append(anchor_issue)
+        elif note := _version_field_note(normalized, atom, rule, label):
+            anchor_notes.append(note)
 
     kind = str(atom.get("kind") or "").strip()
     if kind not in PROOF_ATOM_KINDS:
@@ -941,6 +1086,36 @@ def _validate_proof_atom(
 _ANCHOR_FIELD_PATTERN = re.compile(r"^versions\[(\d+)\]\.(values|formula)\b")
 
 
+def _version_field_note(
+    path: str, atom: dict[str, Any], rule: dict[str, Any], label: str
+) -> str | None:
+    """Check the first field after a validated version index."""
+    match = re.match(r"^versions\[(\d+)\]\.([^.\[]+)", path)
+    if not match:
+        return None
+    # The engine reads `from` and `to` as `effective_from` and `effective_to`.
+    alias = {"from": "effective_from", "to": "effective_to"}
+    version = {
+        alias.get(key, key): value
+        for key, value in rule["versions"][int(match[1])].items()
+    }
+    field = alias.get(match[2], match[2])
+    prefix = f"Proof atom anchor mismatch: {label} anchors `{path}`, but"
+    if field not in version:
+        return f"{prefix} that version declares no `{field}`."
+    if (
+        field == "effective_from"
+        and str(atom.get("kind") or "").strip() == "effective_period"
+        and str(version[field]) == "0001-01-01"
+    ):
+        return (
+            f"{prefix} 0001-01-01 is a fallback start, which no excerpt supports. "
+            "If the excerpt states when this version starts or ends, write that date "
+            "into the version and anchor this atom on it; otherwise remove the atom."
+        )
+    return None
+
+
 def _atom_anchor_issue(
     *,
     path: str,
@@ -953,13 +1128,12 @@ def _atom_anchor_issue(
     A ``.values`` anchor additionally requires a ``values`` table; a ``.formula``
     anchor requires a ``formula``. Bare fields remain available to other checks.
     """
-    normalized = normalize_proof_location(path)
     location_issue = indexed_proof_path_issue(
-        normalized, versions=rule.get("versions"), label=label
+        path, versions=rule.get("versions"), label=label
     )
     if location_issue is not None:
         return location_issue
-    match = _ANCHOR_FIELD_PATTERN.match(normalized)
+    match = _ANCHOR_FIELD_PATTERN.match(path)
     if match is None:
         return None
 
@@ -2300,6 +2474,10 @@ _DEEPER_ROMAN_COORDINATE_RE = re.compile(
     r"(?:\s*(?P<separator>[^\w\s])\s*"
     r"\((?P<end>[ivxlcdmIVXLCDM]+)\))?"
 )
+# One citation of a Roman item under an uppercase paragraph: (b)(1)(A)(i).
+_UPPERCASE_ROMAN_CITATION_RE = re.compile(
+    r"[^()]*\(([a-z])\)\s*\((\d+)\)\s*\(([A-Z])\)\s*\([ivxlcdm]+\)[^()]*"
+)
 _SUBSECTION_RANGE_SEPARATORS = frozenset(
     {
         "-",  # HYPHEN-MINUS
@@ -2422,6 +2600,11 @@ def _rule_source_deeper_roman_scope(
             current = scope.setdefault(chain, set())
             assert isinstance(current, set)
             current.update(markers)
+        item = re.match(r"\s*\(([ivxlcdm]+)\)", rule_source[match.end() :])
+        if match.group("start").isupper() and item is not None:
+            # In (b)(6)(I)(i), (I) can also be a paragraph with an item (i).
+            paragraph = (*chain, match.group("start"))
+            scope[paragraph] = (scope.get(paragraph) or set()) | {item.group(1)}
     return {
         chain: None if markers is None else frozenset(markers)
         for chain, markers in scope.items()
@@ -2756,13 +2939,49 @@ def _proof_excerpt_subsection_scope_issues(
     """Reject an explicit excerpt marker outside the rule citation."""
     if not isinstance(rule_source, str):
         return []
-    if _leaf_paragraph_roman_excerpt_is_in_scope(
-        source_text=source_text,
-        evidence_text=evidence_text,
-        rule_source=rule_source,
-        corpus_citation_path=corpus_citation_path,
+    if any(
+        in_scope(
+            source_text=source_text,
+            evidence_text=evidence_text,
+            rule_source=rule_source,
+            corpus_citation_path=corpus_citation_path,
+        )
+        for in_scope in (
+            _leaf_paragraph_roman_excerpt_is_in_scope,
+            _us_code_unit_excerpt_is_in_scope,
+            cites_the_capital_letter_that_opens,
+            stands_in_what_the_regulation_source_cites,
+        )
     ):
         return []
+    left_out = next(
+        filter(
+            None,
+            (
+                leaves_out(
+                    source_text=source_text,
+                    evidence_text=evidence_text,
+                    rule_source=rule_source,
+                    corpus_citation_path=corpus_citation_path,
+                )
+                for leaves_out in (
+                    item_that_the_source_leaves_out,
+                    item_that_the_regulation_source_leaves_out,
+                )
+            ),
+        ),
+        None,
+    )
+    if left_out is not None:
+        return [
+            _out_of_scope_issue(
+                label=label,
+                field=field,
+                rule_source=rule_source,
+                marker=left_out,
+                evidence_text=evidence_text,
+            )
+        ]
     scope = _rule_source_subsection_scope(rule_source)
     numeric_parent_alpha_scope = _rule_source_numeric_parent_alpha_scope(rule_source)
     declared = {
@@ -2847,6 +3066,24 @@ def _proof_excerpt_subsection_scope_issues(
         source_text=source_text,
         evidence_text=evidence_text,
     )
+    cited_owner = _UPPERCASE_ROMAN_CITATION_RE.fullmatch(rule_source)
+    if (
+        roman_evidence_marker is not None
+        and cited_owner is not None
+        and source_chain is not None
+        and source_chain[-1].isupper()
+        and source_chain != cited_owner.groups()
+    ):
+        # The text itself puts the item under another uppercase paragraph.
+        return [
+            _out_of_scope_issue(
+                label=label,
+                field=field,
+                rule_source=rule_source,
+                marker=roman_evidence_marker.group("marker"),
+                evidence_text=evidence_text,
+            )
+        ]
     verified_broad_alpha = independently_broad and (
         _source_text_is_exact_evidence_scalar(source_text, evidence_text)
         or _source_evidence_is_direct_alpha_header(
@@ -2975,30 +3212,20 @@ def _proof_excerpt_subsection_scope_issues(
     ]
 
 
-def _leaf_paragraph_roman_excerpt_owner(
+def _leaf_run_of_excerpt(
     *,
     source_text: str,
     evidence_text: str,
     corpus_citation_path: str,
-) -> tuple[tuple[str, ...], str, bool] | None:
-    """Return the owner chain, roman label and child flag of a roman excerpt.
+) -> tuple[tuple[LeafRomanItem, ...], int, int] | None:
+    """Return a leaf unit's run, the index of the item that the excerpt opens
+    with, and the excerpt's end.
 
-    The flag says whether the excerpt runs into one of the item's own
-    uppercase children.
-
-    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
-    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
-    run under that unit's root (``leaf_paragraph_roman``). The excerpt must
-    occur exactly once, as a bounded span, and the run is read only inside the
-    evidence record that holds it, so another record never lends it an owner.
+    The excerpt must occur exactly once, as a bounded span, and the run is read
+    only inside the evidence record that holds it, so another record never
+    lends it an owner.
     """
 
-    chain = leaf_paragraph_unit_chain(corpus_citation_path)
-    if chain is None:
-        return None
-    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
-    if opening is None:
-        return None
     words = re.split(r"\s+", evidence_text.strip())
     evidence_pattern = r"\s+".join(re.escape(word) for word in words)
     evidence_matches = [
@@ -3014,7 +3241,6 @@ def _leaf_paragraph_roman_excerpt_owner(
     if len(evidence_matches) != 1:
         return None
     evidence_start = evidence_matches[0].start()
-    evidence_end = evidence_matches[0].end()
     record_start = source_text.rfind(
         PROOF_EVIDENCE_SEGMENT_SEPARATOR, 0, evidence_start
     )
@@ -3029,31 +3255,99 @@ def _leaf_paragraph_roman_excerpt_owner(
         start=record_start,
         end=record_end,
     )
+    evidence_end = evidence_matches[0].end()
+    if evidence_end > record_end:
+        return None
     for index, item in enumerate(items):
-        if (
-            item.marker_start == evidence_start
-            and len(item.path) == 1
-            and item.label == opening.group("marker")
-        ):
-            # The excerpt stays inside its item and the item's own children:
-            # it ends before the next roman item of the run.
-            item_end = next(
-                (
-                    later.line_start
-                    for later in items[index + 1 :]
-                    if len(later.path) == 1
-                ),
-                record_end,
-            )
-            if evidence_end > item_end:
-                return None
-            holds_child = any(
-                len(later.path) == 2 and later.line_start < evidence_end
-                for later in items[index + 1 :]
-                if later.line_start < item_end
-            )
-            return chain, item.label, holds_child
+        if item.marker_start == evidence_start:
+            return items, index, evidence_end
     return None
+
+
+def _leaf_paragraph_roman_excerpt_owner(
+    *,
+    source_text: str,
+    evidence_text: str,
+    corpus_citation_path: str,
+) -> tuple[tuple[str, ...], str, bool] | None:
+    """Return the owner chain, roman label and child flag of a roman excerpt.
+
+    The flag says whether the excerpt runs into one of the item's own
+    uppercase children.
+
+    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
+    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
+    run under that unit's root (``leaf_paragraph_roman``), as
+    :func:`_leaf_run_of_excerpt` locates it.
+    """
+
+    chain = leaf_paragraph_unit_chain(corpus_citation_path)
+    if chain is None:
+        return None
+    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
+    if opening is None:
+        return None
+    located = _leaf_run_of_excerpt(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if located is None:
+        return None
+    items, index, evidence_end = located
+    item = items[index]
+    if len(item.path) != 1 or item.label != opening.group("marker"):
+        return None
+    # The excerpt stays inside its item and the item's own children: it ends
+    # before the next roman item of the run.
+    reached = [later for later in items[index + 1 :] if later.line_start < evidence_end]
+    if any(len(later.path) == 1 for later in reached):
+        return None
+    return chain, item.label, bool(reached)
+
+
+def _us_code_unit_excerpt_is_in_scope(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Admit a U.S. Code unit's list excerpt that the rule's own source covers.
+
+    The unit's address gives the excerpt's item its full chain, such as
+    ``(z)(1)(E)(ii)``. The rule's ``source`` must be one citation of the unit's
+    section (`rule_source_us_code_chains`) that names the unit or an ancestor,
+    the item, or a level under the item. The excerpt must end inside the cited
+    item. A citation of a listed item below it covers its lead text only: a
+    child that the run does not hold may stand inside that text.
+    """
+
+    unit_chain = us_code_unit_chain(corpus_citation_path)
+    chains = rule_source_us_code_chains(rule_source, corpus_citation_path)
+    if unit_chain is None or not chains:
+        return False
+    located = _leaf_run_of_excerpt(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if located is None:
+        return False
+    items, index, evidence_end = located
+    unit = tuple(level.lower() for level in unit_chain)
+    owner = (*unit, *items[index].path)
+    listed = {(*unit, *item.path) for item in items}
+    reached = [
+        (*unit, *later.path)
+        for later in items[index + 1 :]
+        if later.line_start < evidence_end
+    ]
+    return any(
+        all(path[: len(cited)] == cited for path in (owner, *reached))
+        or (cited[: len(owner)] == owner and cited in listed and not reached)
+        for cited in chains
+    )
 
 
 def _leaf_paragraph_roman_excerpt_is_in_scope(
@@ -3418,7 +3712,9 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
     indentation.  This pass recognizes only alphabetic parents established in
     ascending order and Roman children established in canonical ascending
     order.  Those constraints keep an isolated Roman-looking letter or a
-    numeric sibling from being assigned to the claimed parent.
+    numeric sibling from being assigned to the claimed parent.  An uppercase
+    paragraph, as in ``(b)(1)(A)(i)``, joins the chain when it stands before
+    any Roman item and the letters run in order from ``(A)``.
     """
     flat_coordinate_token = rf"(?:{_STRUCTURAL_COORDINATE_TOKEN}|[A-Z])"
     header_pattern = re.compile(
@@ -3443,12 +3739,12 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
         ]
         alpha_parent: str | None = None
         next_alpha = "a"
-        current_chain: tuple[str, str] | None = None
+        current_chain: tuple[str, ...] | None = None
         next_roman_value = 1
         roman_sequence_established = False
         alpha_sequence_started = False
         leading_numeric_owner_seen = False
-        suspended_chain: tuple[str, str] | None = None
+        suspended_chain: tuple[str, ...] | None = None
         suspended_next_roman_value = 1
         suspended_chain_tainted = False
         for header_index, header in enumerate(baseline_headers):
@@ -3508,6 +3804,7 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
             uppercase_roman_transition = (
                 token.isupper()
                 and current_chain is not None
+                and len(current_chain) == 2
                 and roman_value == next_roman_value
                 and (
                     len(token) > 1
@@ -3519,13 +3816,34 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
                 )
             )
             if token.isupper() and not uppercase_roman_transition:
+                if current_chain is not None and (
+                    token == chr(ord(current_chain[2]) + 1)
+                    if len(current_chain) == 3
+                    else token == "A" and not roman_sequence_established
+                ):
+                    # (A) before any Roman item is a paragraph; (B) follows it.
+                    current_chain = (*current_chain[:2], token)
+                    next_roman_value = 1
+                    roman_sequence_established = False
+                    continue
                 if current_chain is not None and suspended_chain is None:
                     suspended_chain = current_chain
                     suspended_next_roman_value = next_roman_value
-                    suspended_chain_tainted = False
+                    # Only a Roman list begun right under the number resumes.
+                    suspended_chain_tainted = (
+                        len(current_chain) == 3 or not roman_sequence_established
+                    )
                 current_chain = None
                 roman_sequence_established = False
                 continue
+            if (
+                token.isdigit()
+                and current_chain is not None
+                and len(current_chain) == 3
+                and not roman_sequence_established
+            ):
+                # A number right under (A) may open a deeper list.
+                alpha_parent = None
             if suspended_chain is not None and token.isdigit():
                 suspended_chain_tainted = True
                 current_chain = None
@@ -4990,7 +5308,7 @@ def find_missing_money_proof_atoms(content: str) -> MoneyAtomReport:
     """
     try:
         payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+    except YAML_LOAD_ERRORS:
         return MoneyAtomReport()
 
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":

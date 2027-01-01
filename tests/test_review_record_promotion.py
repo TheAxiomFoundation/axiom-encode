@@ -27,6 +27,7 @@ from axiom_encode import cli
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode.cli import main
 from tests.environment_assertions import unset_variable
+from tests.surrounding_context_fixtures import stub_surrounding_context
 from tests.test_candidate_review_record import CLEAN, FAIL, PASS, make_record
 from tests.test_generalist_review_promotion import RULE_PATH, _Promotion
 from tests.test_multi_unit_promotion_cli import (
@@ -384,9 +385,13 @@ def run_cli(*arguments) -> int:
 
 
 def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
-    source = SimpleNamespace(body="authoritative source text\r\n")
+    source = SimpleNamespace(
+        body="authoritative source text\r\n",
+        source_attestation={"requested_corpus_citation_path": CITATION},
+    )
     (tmp_path / "corpus").mkdir(exist_ok=True)
     with (
+        stub_surrounding_context(),
         patch("axiom_encode.cli.load_rulespec_local_corpus_release"),
         patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
         patch(
