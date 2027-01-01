@@ -101,10 +101,13 @@ release objects' signatures, and from them:
    read in both, and its words must be the same; white space and headings do not
    count. A section is the same law when its rows rest on publisher's files with
    the same signed bytes in both releases, and a row that only one release has on
-   the file of the nearest row above it in the other. The paragraph, with the words that lead to it, is
-   compared when the text names one and both releases give it, the whole section
-   otherwise; a number without a title counts in every title, and a section of a
-   public law in none. Of a section that A has in part, every row that A has must
+   the file of the nearest row above it in the other. Each paragraph that the
+   text names, with the words that lead to it, is compared when both releases give
+   it, or when it stands at the same place in an older release that holds the
+   section as one text only; the whole section otherwise. Two texts of a section
+   that are a pair of :mod:`axiom_encode.reviewed_section_changes` are the same
+   law. A number without a title counts in every title, and a section of a public
+   law in none. Of a section that A has in part, every row that A has must
    have its words in B; of one that A has but does not give as one text, B must
    have no new words either. A name in the text of an amending act counts when the
    unit's own section does not print the same section and title too: the act
@@ -171,6 +174,7 @@ from axiom_encode.corpus_selector_lineage import (
     LineageError,
     prove_earlier_release,
 )
+from axiom_encode.reviewed_section_changes import is_reviewed_change
 from axiom_encode.source_hash import RuleSpecScanError, _compose_bounded_yaml
 
 RELEASE_IDENTITY_FIELDS = (
@@ -710,8 +714,9 @@ _SECTIONS = re.compile(
     re.I,
 )
 # The title before a number ("42 U.S.C. 5304", "7 CFR § 273.2"), the paragraph
-# behind it ("273.2(i)(4)(iii)") and the title behind both ("of title 42"). With a
-# second paragraph ("273.2(i) and (j)") the whole section counts.
+# behind it ("273.2(i)(4)(iii)") or the list of them ("273.2(j)(2)(v) and
+# (4)(iii)(A)-(B)"), and the title behind both ("of title 42"). With a second
+# paragraph in other words ("273.2(i) and paragraph (j)") the whole section counts.
 # A section of a public law ("Pub. L. 103-286, § 1(a)") is none of the Code. "As
 # amended by Public Law 117-2, section 62 of the Internal Revenue Code" is, and a
 # public law has no section "273.2" or "1396a".
@@ -722,8 +727,10 @@ _TITLE_BEFORE = (
     r"(?:§+|sec(?:tion|\.))\s*(?=\d+(?![\w-]|\.\d)(?![^.;]{0,80}?"
     r"\b(?:title\s+\d|this\s+title|Code\b|I\.?\s?R\.?\s?C\b))))?"
 )
+_STEPS = r"(?:\(\w{1,5}\))+"
+_NEXT = r"(?:\s*(?:[,;/&-]|\b(?:and|n?or|through|thru|to)\b))+\s*"
 _PARAGRAPH = (
-    r"(?:\s?((?:\(\w{1,5}\))+)"
+    rf"(?:\s?({_STEPS}(?:{_NEXT}{_STEPS})*)"
     r"(?!(?:[,;/&\s-]|and|n?or|through|thru|to|of\s+this\s+title"
     r"|(?:sub)*(?:section|paragraph|clause)s?)*\())?"
 )
@@ -788,8 +795,9 @@ def _sections_named(
     """The sections that a text names, and its ranges of them.
 
     Each place of a number gives the number, the steps of the paragraph that is
-    named with it ("/i/4/iii") and the title that is printed beside it, or "", or
-    "law" for a section of a public law.
+    named with it ("/i/4/iii") or of the list of them ("/j/2/v,/4/iii/A-/B"), and
+    the title that is printed beside it, or "", or "law" for a section of a public
+    law.
 
     A number with a letter ("1098e") or with a dot ("273.2") counts wherever it
     stands, a plain one only after a word or a sign for a section. A letter that is
@@ -803,6 +811,32 @@ def _sections_named(
         more, between = _sections_printed(joined)
         named, ranges = named | more, ranges | between
     return named, ranges
+
+
+def _steps(paragraphs: str) -> str:
+    """ "/i/4/iii" for "(i)(4)(iii)", "/j/2/v,/4/iii/A-/B" for "(j)(2)(v) and
+    (4)(iii)(A)-(B)"."""
+
+    steps = ""
+    for between, paragraph in re.findall(rf"([^(]*)({_STEPS})", paragraphs):
+        if steps:
+            steps += "-" if re.search(rf"-|\b{_TO}", between, re.I) else ","
+        steps += "".join(f"/{step}" for step in re.findall(r"\w+", paragraph))
+    return steps
+
+
+def _kinds(step: str, level: int) -> set[str]:
+    """What the mark of a paragraph can be: a number, a letter or a Roman number.
+    The first level of a section has letters only."""
+
+    kinds = set()
+    if step.isdigit():
+        kinds.add("number")
+    elif len(step) == 1 or len({*step}) == 1 and step[0] not in "ivxIVX":
+        kinds.add("letter")
+    if level and re.fullmatch("[ivxIVX]+", step):
+        kinds.add("roman")
+    return {f"{kind}, capital" if step.isupper() else kind for kind in kinds}
 
 
 def _sections_printed(
@@ -849,7 +883,7 @@ def _sections_printed(
     named = set()
     for before, law, number, paragraph, behind, of_law in _PLACE.findall(shown):
         if number.casefold() in listed_numbers:
-            steps = re.sub(r"\((\w+)\)", r"/\1", paragraph)
+            steps = _steps(paragraph)
             title = before or behind or ("law" if law or of_law else "")
             named.add((number.casefold(), steps, title))
     # A number whose place has another form ("7CFR273.2").
@@ -901,7 +935,7 @@ class _ReplacedSections:
         ranges: Iterable[tuple[tuple[int, ...], ...]],
     ) -> set[tuple[str, str]]:
         """Each section with one of these numbers, in the title that is named or
-        else in any, or in a range, with the steps of the paragraph."""
+        else in any, or in a range, with the steps of its paragraphs."""
 
         found = {
             (section, paragraph)
@@ -921,13 +955,20 @@ class _ReplacedSections:
     def difference(self, section: str, paragraph: str) -> str | None:
         """How the words differ between the releases; None when they are the same.
 
-        White space and headings do not count. A paragraph that one release does
-        not give as a text of its own is compared with its section. Nothing differs
-        when both releases took the section from the same publisher's file.
+        White space and headings do not count. Each paragraph of a list is compared.
+        One that one release does not give as a text of its own, and that does not
+        stand in the older text of the whole section either, is compared with its
+        section. Nothing differs when both releases took the section from the same
+        publisher's file, or when its two texts are a reviewed pair
+        (:mod:`axiom_encode.reviewed_section_changes`).
         """
 
         if self._same_source(section):
             return None
+        if "," in paragraph or "-" in paragraph:
+            listed = self._listed(section, paragraph)
+            differences = (self.difference(section, one) for one in listed)
+            return next(filter(None, differences), None)
         key = section + paragraph
         if key not in self._differences:
             self._differences[key] = self._compare(section, paragraph)
@@ -955,6 +996,50 @@ class _ReplacedSections:
             for row, sha256 in rows.items()
         )
 
+    def _listed(self, section: str, paragraphs: str) -> set[str]:
+        """The paragraphs of a list: "/j/2/v" and "/j/4/iii/A" for
+        "/j/2/v,/4/iii/A", and the whole section when that is not clear.
+
+        A later paragraph takes the place of a mark of its own kind in the one
+        before it. Of a range the paragraph that holds both ends counts.
+        """
+
+        whole = {""}
+        marks = re.split("([,-])", paragraphs)
+        path = marks[0].split("/")[1:]
+        listed = {marks[0]}
+        for mark, paragraph in zip(marks[1::2], marks[2::2], strict=True):
+            steps = paragraph.split("/")[1:]
+            places = [
+                [*path[:level], *steps]
+                for level, step in enumerate(path)
+                if _kinds(step, level) & _kinds(steps[0], level)
+            ]
+            # "(i)" can be a letter and a Roman number: then each must be there.
+            if not places or (
+                len(places) > 1
+                and not all(
+                    self._gives(1, f"{section}/{'/'.join(place)}") for place in places
+                )
+            ):
+                return whole
+            if mark == "-":
+                if len(places) > 1 or places[0][:-1] != path[:-1]:
+                    return whole
+                listed.discard("".join(f"/{step}" for step in path))
+                listed.add("".join(f"/{step}" for step in path[:-1]))
+            else:
+                listed |= {"".join(f"/{step}" for step in place) for place in places}
+            # Behind a mark with two places the next one is not clear.
+            path = places[0] if len(places) == 1 else []
+        return listed
+
+    def _gives(self, side: int, path: str) -> bool:
+        try:
+            return bool(self._views[side].text(path))
+        except ValueError:
+            return False
+
     def _compare(self, section: str, paragraph: str) -> str | None:
         path = section + paragraph
         texts: list[str | None] = []
@@ -976,6 +1061,8 @@ class _ReplacedSections:
                 }
             )
         if paragraph and None in texts:
+            if not others[1] and self._stands_in_the_older_text(section, paragraph):
+                return None
             return self.difference(section, "")
         if texts[0] is None:
             # No text of the whole section: each row that the attested release has.
@@ -997,7 +1084,62 @@ class _ReplacedSections:
                 )
         else:
             same = texts[0] == texts[1] and others[0] == others[1]
-        return None if same else f"{path} has other words in the new release"
+        if same or self._is_reviewed(section):
+            return None
+        return f"{path} has other words in the new release"
+
+    def _is_reviewed(self, section: str) -> bool:
+        """Whether the two whole texts of the section are a reviewed pair, and hold
+        the words of every row of it."""
+
+        try:
+            old, new = (view.text(section) for view in self._views)
+        except ValueError:
+            return False
+        return is_reviewed_change(section, old, new) and all(
+            words in _words(text)
+            for text, rows in zip((old, new), self._all_rows(section), strict=True)
+            for words in rows.values()
+        )
+
+    def _stands_in_the_older_text(self, section: str, paragraph: str) -> bool:
+        """Whether an older release that holds the section as one text only has the
+        same words in the same place: the paragraph once, behind the words that lead
+        to it on each level, and each of these between the same words as in the new
+        text. So nothing stood before or behind it that is gone.
+        """
+
+        if {*self._all_rows(section)[0]} != {section}:
+            return False
+        old_view, new_view = self._views
+        try:
+            old, new = _words(old_view.text(section)), _words(new_view.text(section))
+            leads = [*_leads(new_view, section, paragraph)]
+            steps = paragraph.split("/")[1:]
+            texts = [
+                _words(new_view.text("/".join([section, *steps[:level]])))
+                for level in range(len(steps) + 1)
+            ]
+        except ValueError:
+            return False
+        start, end, behind = 0, len(new), 0
+        for level, text in enumerate(texts):
+            if new.count(text, start, end) != 1:
+                return False
+            start = new.index(text, start, end)
+            end = start + len(text)
+            part = leads[level] if level < len(leads) else text
+            if not part:
+                continue
+            if not text.startswith(part):
+                return False
+            if level == len(leads) and old.count(part) != 1:
+                return False
+            found = _places(old, new, start, start + len(part))
+            if len(found) != 1 or found[0] < behind:
+                return False
+            behind = found[0] + len(part)
+        return True
 
     def _all_rows(self, section: str) -> tuple[dict[str, str], dict[str, str]]:
         """The rows of a section in every file of each release."""
@@ -1031,6 +1173,23 @@ class _ReplacedSections:
 
 def _words(text: str) -> str:
     return re.sub(r"\s+", "", text)
+
+
+def _places(old: str, new: str, start: int, end: int) -> list[int]:
+    """Where ``new[start:end]`` stands in the older text between the same words as
+    in the new one, or at the same end of the text."""
+
+    before, part, behind = new[max(0, start - 40) : start], new[start:end], new[end:]
+    found = []
+    place = old.find(before + part)
+    while place >= 0:
+        rest = old[place + len(before) + len(part) :]
+        if (start > 40 or place == 0) and (
+            not rest or (behind and rest.startswith(behind[:40]))
+        ):
+            found.append(place + len(before))
+        place = old.find(before + part, place + 1)
+    return found
 
 
 # The first paragraph of a level, and not the name of one ("section 7(a)",
