@@ -1290,13 +1290,19 @@ Known limits of the rule:
      `commencing`, `as of`, `on and after`, `on or after`, `on or later than`
      (`_START_PHRASE`), with no negation or older rule in front of the word in the
      clause (`not`, `no longer`, `prior`, `previous`, `supersedes`, `replacing`,
-     `repealed`); also "not ... before" the day and "beginning after" it;
+     `repealed`) and no change of the page in front of it (`updated`, `revised`,
+     `changed`: "This section has been updated effective October 1, 2026, to
+     reflect ...", "Updated to show waivers in effect as of October 1, 2025"); also
+     "not ... before" the day and "beginning after" it. The text is folded with
+     NFKC first ("E\ufb00ective" is "Effective");
   2. `effective date` behind the day (`_EFFECTIVE_DATE_BEHIND`);
   3. an `Effective (Date)` label in front of the day, also the head of a table
-     column whose cell holds the day (the Nebraska deduction tables: no sentence and
-     no other date head between the head and the cell);
+     column whose cell holds the day (the Nebraska deduction tables, "Amount
+     Effective Date $405 11/01/11 $419 10/01/12": no sentence and no other date
+     head between the head and the cell);
   4. the day opens a period that the text states ("October 1, 2026 through
-     September 30, 2027", "FY 2027 (October 1, 2026 - September 30, 2027)");
+     September 30, 2027", "FY 2027 (October 1, 2026 - September 30, 2027)", also in
+     capitals with a comma: "OCTOBER 1, 2026, THROUGH SEPTEMBER 30, 2027");
   5. a sentence of a rule opens with the day, also behind "On", "Beginning",
      "Starting", "As of" or "Effective", with a comma and a word behind the day ("On
      10/28/98, P.L. 105-306 changed the rules", "Beginning January 1, 2011, we").
@@ -1309,7 +1315,10 @@ Known limits of the rule:
   either; a reader decides such a line elsewhere (decision of 2026-12-30). Statutes,
   regulations and rulemaking keep the reading without forms, and the `revision`,
   `heading`, `metadata`, `page_line`, `unchanged_since` and `snapshot` bases do not
-  change. A start-date proof text from outside the unit is read as before.
+  change. A start-date proof text from outside the unit is read as before. So a
+  row whose `manual_revision_date` is the printed revision day keeps the
+  `revision` basis (the Iowa pages), and a row with `effective_start` keeps the
+  `metadata` basis: this rule alone does not refuse them.
   Limits: a start word far in front of the day in the same clause counts ("effective
   for households on July 1, 2024"), and a sentence that opens with the day of an
   event ("On 5/16/80, the alien entered") counts unless the words deny it.

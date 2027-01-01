@@ -2395,9 +2395,13 @@ _START_AFTER = re.compile(
 )
 # A negation or an older rule in the clause in front of the start word: "no longer
 # effective", "the prior effective date", "supersedes ... effective".
+# A change of the text in front of the start word dates the change, not a rule: the
+# log of a page ("This section has been updated effective October 1, 2026, to
+# reflect ...", "Updated to show waivers in effect as of October 1, 2025", "Page
+# revised September 1, 2024, effective October 1, 2024").
 _CLAUSE_NEGATION = re.compile(
     r"\b(?:not|no\s+longer|never|cannot|prior|previous|former|supersed\w*|replac\w*"
-    r"|repeal\w*|rescind\w*)\b",
+    r"|repeal\w*|rescind\w*|updated|revised|changed)\b",
     re.IGNORECASE,
 )
 # The end of a clause on folded text: a blank line, ";", "!", "?", or a full stop
@@ -2686,7 +2690,8 @@ def _is_title_line(text: str, place: int) -> bool:
         # A full stop ends a sentence.
         and not re.search(r"\w|\.", tail)
         and all(_is_title(title.split()) for title in titles)
-        and not _SAYS_WHAT_THE_DATE_IS.search(line)
+        # Folded: "E\ufb00ective" is "Effective" (the stored text of North Carolina).
+        and not _SAYS_WHAT_THE_DATE_IS.search(unicodedata.normalize("NFKC", line))
         and (
             above.endswith(".")
             or not _HEAD_SAYS_WHAT_THE_DATE_IS.search(above[-_TITLE_LINE_LENGTH:])
@@ -2718,7 +2723,9 @@ def _is_notice_day(text: str, place: int) -> bool:
     # The last word of the sentence in front says nothing of the date: "The policy is
     # effective. Change #02-2024 October 01, 2024".
     ends = word.endswith(".") and word.lower() not in {"r.", "rev.", "eff."}
-    return ends or not _SAYS_WHAT_THE_DATE_IS.search(word)
+    return ends or not _SAYS_WHAT_THE_DATE_IS.search(
+        unicodedata.normalize("NFKC", word)
+    )
 
 
 def _says_nothing_of_the_date(text: str, place: int) -> bool:

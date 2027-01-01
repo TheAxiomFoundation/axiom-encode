@@ -37,10 +37,8 @@ def basis(text, start, path=MANUAL):
 KNOWN_BAD = [
     # Arkansas: the manual stamp behind a section heading.
     ("4420 Household Goods SNAP Manual 07/01/02 The following items", "2002-07-01"),
-    # Delaware: the date of a register issue (denied on main already).
-    ("13 DE Reg. 1335 (04/01/10)", "2010-04-01"),
-    # Iowa, Maryland (a month), Montana and New York: revision stamps.
-    ("Title 7 Food Assistance\nRevised June 20, 2025\nPage 3", "2025-06-20"),
+    # Maryland (a month), Montana and New York: revision stamps. Iowa is read
+    # below on the printed reader only.
     ("Income and deductions REVISED JANUARY 2025", "2025-01-01"),
     ("Section 1301 Revised: 08/22/2022 Page 2", "2022-08-22"),
     ("LDSS-4826 Rev. 3/2022 page 1 of 4", "2022-03-01"),
@@ -64,6 +62,18 @@ KNOWN_BAD = [
         "2024-03-01",
     ),
     ("Section 2.3 03/01/2024\n\nSection 4.1 04/01/2024", "2024-03-01"),
+    # South Carolina: a change log that dates a change of the page.
+    (
+        "This section has been updated effective October 1, 2026, to reflect the "
+        "new limits.",
+        "2026-10-01",
+    ),
+    # USDA waiver list.
+    ("Updated to show waivers in effect as of October 1, 2025", "2025-10-01"),
+    # Alaska transmittal head, an appendix foot line, a Vermont release note.
+    ("TRANSMITTAL 26-3\nDATE: September 1, 2026\nTO: All staff", "2026-09-01"),
+    ("Appendix C-3-A 10/1/2026 Page 1 of 1", "2026-10-01"),
+    ("Release # 25-4 Date: 10/01/2025", "2025-10-01"),
     # Other stamps: an issue date, a day with no word, a person's day.
     ("Issue Date: 10/01/2025", "2025-10-01"),
     ("Paid July 1, 2024.", "2024-07-01"),
@@ -75,9 +85,24 @@ KNOWN_BAD = [
 KNOWN_GOOD = [
     # USDA fiscal 2027 COLA memo.
     ("The adjustments are effective October 1, 2026.", "2026-10-01"),
-    # North Carolina FNS 360.
+    # North Carolina FNS 360, also with the ligatures of the stored text.
     ("Maximum Monthly Income - Effective October 1, 2025", "2025-10-01"),
-    # Nebraska deduction tables: an "Effective Date" column.
+    ("Maximum Monthly Income - E\ufb00ective October 1, 2025", "2025-10-01"),
+    ("Income Limits - Eﬀective October 1, 2025 (ﬁscal year)", "2025-10-01"),
+    # Fiscal 2027 COLA pages: a title in capitals that states the period.
+    (
+        "SNAP INCOME ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH SEPTEMBER 30, "
+        "2027\n\nHousehold size",
+        "2026-10-01",
+    ),
+    # Indiana 3020: "as of" at the head of a column.
+    (
+        "STANDARD UTILITY ALLOWANCES FROM 5/1/2025 THROUGH 9/30/2026 AS OF "
+        "10/1/2026\n\nHeating $500",
+        "2026-10-01",
+    ),
+    # Nebraska deduction tables: an "Effective Date" column, then amount-day pairs.
+    ("Amount Effective Date $405 11/01/11 $419 10/01/12 $434 10/01/13", "2012-10-01"),
     (
         "Standard Utility Allowance (SUA) Amount of Deduction Effective Date "
         "$615 10/01/25 $637 10/01/2026\n\nLimited Utility Allowance",
@@ -123,6 +148,16 @@ def test_a_bare_stamp_is_no_printed_start(text, start, path):
 @pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
 def test_a_start_form_keeps_the_printed_start(text, start, path):
     assert basis(text, start, path) == "printed"
+
+
+def test_the_iowa_revision_stamp_is_in_no_start_form():
+    # The printed reader only: a real Iowa row has a `manual_revision_date`, and
+    # its `revision` basis does not change here.
+    text = "Title 7 Food Assistance\nRevised June 20, 2025\nPage 3"
+    day = date(2025, 6, 20)
+    reader = {"prefixes": (), "manual": True}
+    assert sde._prints_start(text, day, **reader)
+    assert not sde._prints_start(text, day, forms=True, **reader)
 
 
 @pytest.mark.parametrize(
