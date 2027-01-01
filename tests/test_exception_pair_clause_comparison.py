@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import functools
 import re
+from decimal import Decimal
 
 import pytest
 
@@ -1281,3 +1282,406 @@ def test_second_numeric_condition_in_an_implication_effect_is_refused():
     assert PAIR in _checks(
         module, cases, citation=LIMIT_CITATION, source=_limit_source(clause)
     )
+
+
+# --- A clause that states a range -----------------------------------------
+
+OUTLAYS = "confirmed_monthly_outlays_of_household_members"
+WINDOW_CLAUSE = (
+    "When between $40.01 and $200, the $150 flat deduction is allowed when at least "
+    "$40.01 of outlays are confirmed."
+)
+IN_WINDOW = (
+    f"if {OUTLAYS} >= flat_minimum and {OUTLAYS} <= flat_upper: flat_amount\nelse: 0"
+)
+WINDOW_CASES = ((40, 0), (40.01, 150), (200, 150), (200.01, 0))
+
+
+def _window_checks(
+    formula=IN_WINDOW,
+    *,
+    clause=WINDOW_CLAUSE,
+    cases=WINDOW_CASES,
+    upper=200,
+    amount=150,
+    beside="",
+    selector=OUTLAYS,
+    more=({},) * 4,
+    case_fields=({},) * 4,
+):
+    """The checks for a formula that holds both ends of the range in ``clause``.
+
+    ``beside`` is a further sentence of the page, which the rule then quotes too.
+    """
+
+    target = _derived(
+        NET_CITATION, clause, TARGET, "Money", formula.replace(OUTLAYS, selector)
+    )
+    if beside:
+        target = target.replace(
+            "    versions:\n",
+            _atom(NET_CITATION, beside, "condition") + "    versions:\n",
+        )
+    module = (
+        _header(NET_CITATION)
+        + _inputs((selector, "Money"), (FLAG, "Boolean"))
+        + "rules:\n"
+        + "".join(
+            _parameter(NET_CITATION, clause, name, value, "Money")
+            for name, value in (
+                ("flat_minimum", 40.01),
+                ("flat_upper", upper),
+                ("flat_amount", amount),
+            )
+        )
+        + target
+        + _derived(
+            NET_CITATION, NET_NOTICE, "staff_note_kept", "Judgment", FLAG, "formula"
+        )
+    )
+    return _checks(
+        module,
+        [
+            *(
+                {
+                    **_net(
+                        f"case_{number}", {selector: value, **inputs}, {TARGET: result}
+                    ),
+                    **fields,
+                }
+                for number, ((value, result), inputs, fields) in enumerate(
+                    zip(cases, (*more, *more), (*case_fields, *case_fields))
+                )
+            ),
+            *SIDE_CASES,
+        ],
+        citation=NET_CITATION,
+        source=(f"Outlay deduction.\n\n\u25cf {clause}\n\n{beside}\n\n{NET_NOTICE}\n"),
+    )
+
+
+def test_a_formula_can_hold_both_ends_of_a_range():
+    outlays = WINDOW_CLAUSE.replace("When", "If the monthly outlays are")
+    for clause in (WINDOW_CLAUSE, outlays):
+        assert PAIR not in _window_checks(clause=clause)
+    assert PAIR not in _window_checks(cases=WINDOW_CASES[::-1])
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        WINDOW_CASES[:2],
+        WINDOW_CASES[:3],
+        (*WINDOW_CASES[:3], (201, 0)),
+        (*WINDOW_CASES[:2], (199.99, 150), (200, 150)),
+        (*WINDOW_CASES[:2], (200.01, 0), (200.02, 0)),
+        # Nothing shows the lower end.
+        WINDOW_CASES[2:],
+        ((20, 0), *WINDOW_CASES[1:]),
+    ],
+)
+def test_the_cases_must_show_both_ends(cases):
+    assert PAIR in _window_checks(cases=cases)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        IN_WINDOW.replace(" and ", " or "),
+        f"if {OUTLAYS} >= flat_minimum: flat_amount\nelse: 0",
+        f"if {OUTLAYS} > flat_upper: flat_amount\n"
+        f"elif {OUTLAYS} >= flat_minimum: flat_amount\nelse: 0",
+    ],
+)
+def test_a_rule_that_pays_the_same_above_the_range_is_refused(formula):
+    assert PAIR in _window_checks(formula, cases=(*WINDOW_CASES[:3], (200.01, 150)))
+
+
+def test_the_rule_must_pay_the_amount_of_the_page_in_the_range():
+    cases = tuple((value, result and 170) for value, result in WINDOW_CASES)
+    assert PAIR in _window_checks(amount=170, cases=cases)
+    outside = IN_WINDOW.replace("flat_amount", "0").replace("else: 0", "else: 150")
+    cases = tuple((value, 150 - result) for value, result in WINDOW_CASES)
+    assert PAIR in _window_checks(outside, cases=cases)
+
+
+@pytest.mark.parametrize(
+    ("change", "options"),
+    [
+        (("<= flat_upper", "< flat_upper"), {}),
+        (("<= flat_upper", "!= flat_upper"), {}),
+        (("<= flat_upper", "<= flat_upper + 0"), {}),
+        ((), {"upper": 450}),
+        ((), {"upper": 199.99}),
+    ],
+)
+def test_the_other_end_must_be_the_one_of_the_page(change, options):
+    formula = IN_WINDOW.replace(*change) if change else IN_WINDOW
+    cases = (*WINDOW_CASES, (450, 150), (450.01, 0), (199.99, 150))
+    assert PAIR in _window_checks(formula, cases=cases, **options)
+
+
+def test_an_end_that_is_also_the_amount_is_refused():
+    clause = WINDOW_CLAUSE.replace("$200", "$150")
+    cases = (*WINDOW_CASES[:2], (150, 150), (150.01, 0))
+    assert PAIR in _window_checks(clause=clause, cases=cases, upper=150)
+
+
+def test_a_computed_amount_takes_no_second_end():
+    """Above the range the page can pay more, and this rule pays nothing."""
+
+    computed = IN_WINDOW.replace("flat_amount", f"{OUTLAYS} - 35")
+    cases = ((185, 150), (40, 0), (40.01, 5.01), (200, 165), (200.01, 0))
+    assert PAIR in _window_checks(computed, cases=cases)
+    flat = IN_WINDOW.replace("flat_amount", f"flat_amount + 0 * {OUTLAYS}")
+    assert PAIR in _window_checks(flat)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("When", "When the rent is"),
+        ("When", "When outlays of a child are"),
+        ("When", "When outlays in Alaska are"),
+        ("When", "When yearly outlays are"),
+        ("When", "When outlays are not"),
+        ("When", "When the household pays and outlays are"),
+        ("When", "Unless outlays are"),
+        ("When", "For cash assistance, when"),
+        ("between", "not between"),
+        (" and $200", " or $200"),
+        (" and $200", " and 200"),
+        ("$200,", "$200 of rent,"),
+        ("$200,", "$200 and a child is present,"),
+        ("$200,", "$200 in May,"),
+        ("$200,", "$200 or $300,"),
+        ("the $150", "in Alaska the $150"),
+        ("the $150 flat", "150 percent of the flat"),
+        ("flat deduction", "flat rent deduction"),
+        ("flat deduction", "flat deduction for a child"),
+        ("is allowed", "is not allowed"),
+        ("is allowed", "is refused"),
+        ("is allowed", "is allowed once"),
+        ("at least", "more than"),
+        ("at least $40.01", "at least $60"),
+        ("at least $40.01", "at least 40.01"),
+        ("of outlays", "of rent"),
+        ("of outlays", "of excess outlays"),
+        ("of outlays", "of outlays over minimum"),
+        ("of outlays", "of outlaying costs"),
+        ("When", "When excess outlays are"),
+        ("flat deduction", "maximum flat deduction"),
+        ("flat deduction", "outlays"),
+        ("of outlays", "of outlays without bills"),
+        ("of outlays", "of child outlays"),
+        (" of outlays", ""),
+        ("confirmed.", "reported."),
+        ("confirmed.", "confirmed by a doctor."),
+        ("confirmed.", "confirmed and a child is present."),
+        ("confirmed.", "confirmed. This is for Alaska."),
+    ],
+)
+def test_a_clause_that_says_anything_more_is_refused(old, new):
+    assert WINDOW_CLAUSE.count(old) == 1
+    clause = WINDOW_CLAUSE.replace(old, new)
+    assert PAIR in _window_checks(clause=clause)
+    names = {"selector_name": OUTLAYS, "output_names": {TARGET, "flat_amount"}}
+    assert sc._range_clause(WINDOW_CLAUSE, **names)
+    assert sc._range_clause(clause, **names) is None
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "confirmed_monthly_income_of_household_members",
+        "reported_monthly_outlays_of_household_members",
+        "rent_paid_by_the_members_each_month",
+    ],
+)
+def test_the_input_must_be_what_the_page_names(selector):
+    assert PAIR in _window_checks(selector=selector)
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        "Outlays over $200 give a deduction of $180.",
+        "Outlays between $40.01 and $200 give a deduction of $150.",
+        "Resources over $200 are too high.",
+        "For a child, outlays over $200 give a deduction of $180.",
+        "In Alaska, outlays over $200 give a deduction of $180.",
+        "Staff ask a supervisor to review outlays over $200.",
+        "The deduction cannot exceed $200.",
+    ],
+)
+def test_another_sentence_gives_no_second_end(beside):
+    """Only the range of the clause itself states the other end."""
+
+    clause = "The $150 flat deduction is allowed when at least $40.01 of outlays are confirmed."
+    assert PAIR in _window_checks(clause=clause, beside=beside)
+
+
+RANGE_FORM = (
+    "\u25cf When bills are between $1,035.01 and $1,195, the $160 basic amount is allowed "
+    "when at least $1,035.01 of monthly bills are shown."
+)
+
+
+def _range_form(old="", new=""):
+    assert not old or RANGE_FORM.count(old) == 1
+    return sc._range_clause(
+        RANGE_FORM.replace(old, new) if old else RANGE_FORM,
+        selector_name="shown_monthly_bills",
+        output_names={"basic_amount", "monthly_flat_deduction"},
+    )
+
+
+def test_the_form_gives_the_amount_and_both_ends():
+    ends = ((1035.01, ">=", True), (1195, "<=", True))
+    assert _range_form() == (160, ends)
+    assert _range_form("When", "If") == _range_form("When", "where") == (160, ends)
+    assert _range_form("bills are between", "between") == (160, ends)
+    assert _range_form("\u25cf ", "") == (160, ends)
+    assert _range_form("bills are between", "the monthly bills are between")
+    assert _range_form("basic amount", "MFD") == (160, ends)
+    assert _range_form("basic amount", "FD") == (160, ends)
+    plain = RANGE_FORM.replace("$", "")
+    assert sc._range_clause(
+        plain, selector_name="shown_monthly_bills", output_names={"basic_amount"}
+    ) == (160, ((1035.01, ">=", False), (1195, "<=", False)))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("\u25cf ", "Alaska: "),
+        ("When", "Unless"),
+        ("When", "Whenever"),
+        ("bills are between", "basic bills are between"),
+        ("bills are between", "bills are not between"),
+        ("bills are between", "the are between"),
+        (" and $1,195", " or $1,195"),
+        ("$1,195", "1,195"),
+        ("$1,195", "$1,195 net"),
+        ("basic amount", "basic and amount"),
+        ("basic amount", "rent amount"),
+        ("basic amount", "maximum basic amount"),
+        ("basic amount", "basic monthly bills"),
+        ("basic amount", "basically amount"),
+        ("basic amount", "MD"),
+        ("basic amount", "M"),
+        ("basic amount", "the"),
+        ("is allowed", "is not allowed"),
+        ("at least $1,035.01", "at least $1,035"),
+        ("at least", "more than"),
+        ("monthly bills are shown", "basic bills are shown"),
+        ("monthly bills are shown", "excess monthly bills are shown"),
+        ("monthly bills are shown", "monthly bills over minimum are shown"),
+        ("monthly bills are shown", "monthly bills only are shown"),
+        ("monthly bills are shown", "month bills are shown"),
+        ("monthly bills are shown", "s m are shown"),
+        ("monthly bills are shown", "bills and monthly bills are shown"),
+        ("monthly bills are shown", "the are shown"),
+        ("are shown", "are basic"),
+        ("are shown", "are and"),
+        ("are shown", "are is"),
+        ("are shown.", "are shown. Not in May."),
+        ("are shown.", "are shown"),
+    ],
+)
+def test_any_other_form_gives_no_range(old, new):
+    assert _range_form(old, new) is None
+
+
+def _shown(*cases, amount=160):
+    results = {}
+    for number, result in cases:
+        results.setdefault(Decimal(str(number)), []).append(result)
+    ends = ((35.01, ">=", True), (195.0, "<=", True))
+    return sc._cases_show_range(amount, ends, results, step=0.01)
+
+
+LOW, HIGH = ((35, 0), (35.01, 160)), ((195, 160), (195.01, 0))
+
+
+def test_the_cases_show_the_amount_only_inside_the_range():
+    assert _shown(*LOW, *HIGH)
+    assert _shown(*HIGH, (100, 160), *LOW, (35, 0))
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        (),
+        LOW,
+        HIGH,
+        ((34.99, 0), (35.01, 160), *HIGH),
+        (*LOW, (195, 160), (195.02, 0)),
+        (*LOW, (194.99, 160), (195, 0)),
+        (*LOW, (195, 160), (195.01, 160)),
+        (*LOW, (195, 0), (195.01, 160)),
+        (*LOW, (195, 160), (195.01, 75)),
+        (*LOW, (195, 150), (195.01, 0)),
+        ((35, 75), (35.01, 160), *HIGH),
+        # Two cases with the same number do not agree.
+        (*LOW, *HIGH, (195, 0)),
+        (*LOW, *HIGH, (195.01, 160)),
+    ],
+)
+def test_cases_that_do_not_show_the_range(cases):
+    assert not _shown(*cases)
+    assert not _shown(*LOW, *HIGH, amount=150)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        f"if {FLAG} and {OUTLAYS} >= flat_minimum and {OUTLAYS} <= flat_upper: "
+        "flat_amount\nelse: 0",
+        f"if {OUTLAYS} >= flat_minimum and ({OUTLAYS} <= flat_upper or {FLAG}): "
+        "flat_amount\nelse: 0",
+        f"if ({FLAG} and {OUTLAYS} >= flat_minimum) or (not {FLAG} and {OUTLAYS} "
+        "<= flat_upper): flat_amount\nelse: 0",
+    ],
+)
+def test_a_rule_that_reads_another_input_takes_no_second_end(formula):
+    """The page names one input. Another one could lift or split the range."""
+
+    for lower in (True, False):
+        for upper in (True, False):
+            flags = {FLAG: lower}, {FLAG: lower}, {FLAG: upper}, {FLAG: upper}
+            assert PAIR in _window_checks(formula, more=flags)
+
+
+def test_another_amount_outside_the_range_is_refused():
+    formula = (
+        f"if {OUTLAYS} > flat_upper: 75\n"
+        f"elif {OUTLAYS} >= flat_minimum: flat_amount\nelse: 0"
+    )
+    assert PAIR in _window_checks(formula, cases=(*WINDOW_CASES[:3], (200.01, 75)))
+
+
+def test_only_the_results_of_the_rule_itself_count():
+    fields = [
+        {
+            "output": {
+                f"{NET_PREFIX}#{TARGET}": result,
+                f"{NET_PREFIX}#staff_note_kept": "holds",
+            }
+        }
+        for _value, result in WINDOW_CASES
+    ]
+    assert PAIR not in _window_checks(more=({FLAG: True},) * 4, case_fields=fields)
+
+
+def test_a_rule_that_reads_the_date_takes_no_second_end():
+    formula = IN_WINDOW.replace("if ", "if period_start >= date(2026, 1, 1) and ")
+    assert PAIR in _window_checks(formula)
+
+
+def test_both_ends_are_shown_in_one_period():
+    """A limit can be another number in the next year."""
+
+    for period in ("2026-08", "2027-08"):
+        fields = [{}, {}, {}, {"period": period}]
+        assert (PAIR in _window_checks(case_fields=fields)) is (period == "2027-08")

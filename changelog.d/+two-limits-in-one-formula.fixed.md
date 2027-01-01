@@ -1,0 +1,1 @@
+The exception-pair check now accepts a formula that holds both ends of a range when the whole clause of the page has the form "When between A and B, the N name is allowed when at least A of the input are shown", the formula reads that one input and parameters only, and the test cases show the amount N inside both ends and zero one step outside them.

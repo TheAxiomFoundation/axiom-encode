@@ -54805,6 +54805,118 @@ def _stated_bounds(
     return tuple(bounds)
 
 
+_RANGE_CLAUSE = re.compile(
+    r"(?:[\u25cf\u2022\u25aa\u25e6*-]\s+)?"
+    r"(?:when|if|where)\s+(?:(?P<subject>[a-z ]+?)\s+(?:is|are)\s+)?between\s+"
+    r"(?P<low>\$?\d[\d,]*(?:\.\d+)?)\s+and\s+(?P<high>\$?\d[\d,]*(?:\.\d+)?),\s+"
+    r"the\s+(?P<amount>\$?\d[\d,]*(?:\.\d+)?)\s+(?P<name>[a-z ]+?)\s+is\s+allowed\s+"
+    r"when\s+at\s+least\s+(?P<least>\$?\d[\d,]*(?:\.\d+)?)\s+of\s+"
+    r"(?P<noun>[a-z ]+?)\s+(?:is|are)\s+(?P<state>[a-z]+)\.",
+    flags=re.IGNORECASE,
+)
+
+
+def _range_clause(
+    clause: str, *, selector_name: str, output_names: set[str]
+) -> tuple[float, tuple[_StatedBound, _StatedBound]] | None:
+    """Return the amount and the two ends of a clause in one closed form.
+
+    The whole clause is "when between A and B, the $N NAME is allowed when at
+    least A of NOUN are STATE". Each word of NOUN, STATE and a subject in front
+    of "between" is a word of the selector's name. Each word of NAME is a word of
+    an output name, or the initials of words that follow each other there ("SMD").
+    The clause does not say whether A and B belong to the range, so both do.
+    """
+
+    match = _RANGE_CLAUSE.fullmatch(clause)
+    if match is None or match["least"] != match["low"]:
+        return None
+    is_dollar_amount = match["low"].startswith("$")
+    if match["high"].startswith("$") != is_dollar_amount:
+        return None
+    selector_words = set(selector_name.lower().split("_"))
+    output_words = {
+        word
+        for name in output_names
+        for tokens in [[token for token in name.lower().split("_") if token]]
+        for start in range(len(tokens))
+        for word in (
+            tokens[start],
+            *(
+                "".join(token[0] for token in tokens[start:end])
+                for end in range(start + 2, len(tokens) + 1)
+            ),
+        )
+    }
+    for group, names in (
+        ("subject", selector_words),
+        ("noun", selector_words),
+        ("state", selector_words),
+        ("name", output_words),
+    ):
+        words = (match[group] or "").lower().split()
+        if words[:1] == ["the"]:
+            words = words[1:]
+        if match[group] is not None and (not words or not set(words) <= names):
+            return None
+    low, high, amount = (
+        float(match[group].strip("$").replace(",", ""))
+        for group in ("low", "high", "amount")
+    )
+    return amount, (
+        (low, ">=", is_dollar_amount),
+        (high, "<=", is_dollar_amount),
+    )
+
+
+def _cases_show_range(
+    amount: float,
+    ends: Iterable[_StatedBound],
+    results: Mapping[Decimal, Sequence[Any]],
+    *,
+    step: float,
+) -> bool:
+    """Whether the cases show ``amount`` inside each end and zero outside it.
+
+    ``results`` holds the results of the rule for each number of its one input.
+    At each end two of the numbers are one step apart, one on each side.
+    """
+
+    def shows(number: Decimal, expected: float) -> bool:
+        return all(_same_formula_value(result, expected) for result in results[number])
+
+    numbers = sorted(results)
+    return all(
+        any(
+            float(right - left) <= step + 1e-9
+            and holds(float(left), value) != holds(float(right), value)
+            and all(
+                shows(number, amount if holds(float(number), value) else 0)
+                for number in (left, right)
+            )
+            for left, right in zip(numbers, numbers[1:])
+        )
+        for value, relation, _is_dollar_amount in ends
+        for holds in [_STATED_RELATION_HOLDS[relation]]
+    )
+
+
+def _bounds_outside_values(
+    bounds: Iterable[_StatedBound], values: Iterable[float]
+) -> tuple[_StatedBound, ...]:
+    """Leave out each bound whose number is one of ``values``."""
+
+    numbers = tuple(values)
+    return tuple(
+        bound
+        for bound in bounds
+        if not any(
+            math.isclose(bound[0], number, rel_tol=0.0, abs_tol=1e-9)
+            for number in numbers
+        )
+    )
+
+
 _NON_MONEY_NUMERIC_DTYPES = frozenset(
     {"integer", "int", "count", "decimal", "number", "float", "quantity"}
 )
@@ -55162,7 +55274,11 @@ def _clause_comparison_witness(
       keeps a stated bound in one direction or the other, and either the pair
       is a near pair (both values within one cent for Money or one for a
       count of the constant of the comparison that changes) or the output
-      reads the selector only through those comparisons;
+      reads the selector only through those comparisons. In a near pair, a
+      comparison that does not change may also keep the other end of a range,
+      when the clause has the one form of `_range_clause`, the formula reads
+      nothing but the selector and parameters, and the cases show the clause's
+      amount inside both ends and zero outside them;
     - polarity: that comparison keeps the stated bound in the source's
       direction, holds at the exception value and fails at the ordinary one,
       the exception side neither blocks nor zeroes the output, and the
@@ -55388,11 +55504,12 @@ def _clause_comparison_witness(
     # The same holds when the returned amount computes with the selector and
     # the bound reads as a cap ("up to", "at most") or the clause speaks of a
     # portion of the amount ("that portion of outlays in excess of $35").
-    if any(
+    amount_reads_selector = any(
         isinstance(inner, ast.Name) and inner.id in selector_carriers
         for node in returned_nodes
         for inner in _nodes_outside_comparisons(node)
-    ) and (
+    )
+    if amount_reads_selector and (
         any(relation in {"<", "<="} for _value, relation, _dollar in bounds)
         or _AMOUNT_PORTION_CUE.search(clause)
     ):
@@ -55405,14 +55522,7 @@ def _clause_comparison_witness(
         for node in _nodes_outside_comparisons(expression)
         for number in _constant_node_values(node, formula_environment=case_environment)
     }
-    bounds = tuple(
-        bound
-        for bound in bounds
-        if not any(
-            math.isclose(bound[0], number, rel_tol=0.0, abs_tol=1e-9)
-            for number in returned_values
-        )
-    )
+    bounds = _bounds_outside_values(bounds, returned_values)
     if not _effect_numbers_are_owned(
         clause_prefix,
         edges=interval_bounds | returned_values,
@@ -55511,12 +55621,70 @@ def _clause_comparison_witness(
     )
     if not (near_pair or read_only_in_comparisons):
         return False
+    # The clause can state a range ("when between $35.01 and $195, ..."), and the
+    # formula then holds both ends. In a near pair at one end, another comparison
+    # may keep the other end, if near pairs show the clause's amount inside both
+    # ends and zero outside them. A formula that reads anything but the selector
+    # and parameters stays out, and so does an amount that computes with the
+    # selector.
+    stated_bounds = bounds
+    names_read = {
+        node.id
+        for expression in expressions
+        for node in ast.walk(expression)
+        if isinstance(node, ast.Name)
+    }
+    range_clause = _range_clause(
+        clause,
+        selector_name=witness.selector_name,
+        output_names={witness.rule_name}
+        | {
+            node.id
+            for expression in expressions
+            for node in _nodes_outside_comparisons(expression)
+            if isinstance(node, ast.Name)
+        },
+    )
+    if (
+        range_clause is not None
+        and near_pair
+        and not amount_reads_selector
+        and names_read - {witness.selector_name}
+        <= case_environment.keys() - {"period_start"}
+    ):
+        amount, ends = range_clause
+        results: dict[Decimal, list[Any]] = {}
+        for case in asserted_cases:
+            number = _rulespec_runtime_decimal(
+                (_case_input_formula_environment(case) or {}).get(witness.selector_name)
+            )
+            if (
+                number is not None
+                and _formula_environment_for_case(dict(formula_environment), case)
+                == case_environment
+            ):
+                results.setdefault(number, []).extend(
+                    result
+                    for name, result in (case.get("output") or {}).items()
+                    if str(name).rsplit("#", 1)[-1] == witness.rule_name
+                )
+        if _cases_show_range(
+            amount,
+            ends,
+            {number: found for number, found in results.items() if found},
+            step=step,
+        ):
+            stated_bounds += _bounds_outside_values(ends, returned_values)
     if witness.selector_name not in input_declarations or not all(
-        _comparison_keeps_a_stated_bound(
-            predicate, constant, bounds, is_money=selector_is_money
-        )
-        or _comparison_keeps_a_stated_bound(
-            predicate, constant, bounds, is_money=selector_is_money, negated=True
+        any(
+            _comparison_keeps_a_stated_bound(
+                predicate,
+                constant,
+                stated_bounds,
+                is_money=selector_is_money,
+                negated=negated,
+            )
+            for negated in (False, True)
         )
         for predicate, constant in comparisons
     ):
