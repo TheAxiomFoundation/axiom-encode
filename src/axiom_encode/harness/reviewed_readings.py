@@ -709,8 +709,9 @@ def local(branch, text, spans):
 def annotate(branch, text, rows, extract, read):
     """Take the numbers inside accepted phrases out of what a formula has to use.
 
-    ``extract`` finds no number words. ``read``, the reader of that demand, does. One of
-    them goes too, as a whole, if a reviewed entry says that its phrase names a class.
+    ``extract`` doesn't find "one", "two" or "three" alone. ``read``, the reader of that
+    demand, does. Such a word goes too, as a whole, if a reviewed entry says that its
+    phrase names a class.
     """
     from dataclasses import replace
 

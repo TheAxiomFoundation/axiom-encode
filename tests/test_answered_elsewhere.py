@@ -1391,6 +1391,48 @@ def test_every_other_word_in_the_condition_keeps_the_demand(text):
     assert not answered_elsewhere.bare(text)
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        # Each mark of a second list.
+        "A reader may keep this: a card",
+        "A reader may keep a card; a book is given",
+        "A reader may keep a card \u2013 a green one",
+        "A reader may keep a card \u2014 a green one",
+        # Each word of a limit that the check for conditions doesn't read as one.
+        "After May 1, paragraph (2) shall not apply to a reader",
+        "A reader may keep a card after the move",
+        "A reader may keep a card before the move",
+        "A reader may keep a card during the move",
+        "A reader may keep a card once a year",
+        "A reader may keep only one card",
+        "A reader may keep a card provided by the town",
+        "A reader may keep a card that the town has made",
+        "A reader may keep a card until the move",
+        "A reader may keep a card where the town is",
+        "A reader may keep a card which the town has made",
+        "A reader may keep a card while in town",
+        "A reader may ask a clerk who is in town",
+        "A reader may ask a clerk whom the town has sent",
+        "A reader may ask a clerk whose desk is free",
+        "A reader may ask for a card within a week",
+        "A reader may ask for a card without a fee",
+        # The limit stands right before the condition.
+        "A reader may keep a card only",
+    ],
+)
+def test_each_mark_and_word_of_a_limit_keeps_the_demand(said):
+    assert not answered_elsewhere.bare(f"{said} if the reader is:")
+
+
+@pytest.mark.parametrize("end", ["", ".", ",", " \u2013", "-"])
+def test_the_condition_ends_in_a_colon_or_a_long_dash(end):
+    words = "A reader may keep a card if the reader is"
+    assert answered_elsewhere.bare(f"{words}:")
+    assert answered_elsewhere.bare(f"{words}\u2014")
+    assert not answered_elsewhere.bare(words + end)
+
+
 NAMED = "Paragraph (2) shall not apply to a reader if the reader is\u2014"
 PEOPLE = {
     "the reader has lost three books;": "a person who has lost three books;",

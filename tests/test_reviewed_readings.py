@@ -505,6 +505,51 @@ def test_a_number_word_goes_only_with_a_reviewed_class():
     assert taken(row | dict(reading="hypothetical")) == []
 
 
+def test_a_number_word_goes_only_in_the_phrase_of_its_own_entry():
+    other = "two of the groups"
+    text = f"The award is paid for {ONE} and for {other}."
+    branch = sc.SourceStructureBranch((), "formula-clause", "", text, 0, len(text))
+
+    def taken(*rows):
+        found = rr.annotate(
+            branch,
+            text,
+            rows,
+            vp.extract_typed_numeric_inventory_occurrences_from_text,
+            vp.extract_typed_numeric_occurrences_from_text,
+        )
+        return [text[a:b] for a, b in found.structural_numeric_spans]
+
+    replaced = named(text, other) | dict(reading="replaced_wording")
+    assert taken(named(text, ONE), replaced) == ["one"]
+    assert taken(named(text, ONE), named(text, other)) == ["one", "two"]
+
+
+def test_a_number_word_in_a_class_says_nothing_of_the_rounding(monkeypatch):
+    text = f"The award equals blue gain plus net cost for {ONE}, rounded up to the nearest dollar."
+    _text, payload, _cases = candidate(CLASS)
+    (rule,) = payload["rules"]
+    rule["metadata"]["proof"]["atoms"][0]["source"]["excerpt"] = text
+    rule["versions"][0]["formula"] = "ceil(blue_gain + net_cost)"
+    cases = [
+        dict(
+            period="2021",
+            input=dict(blue_gain=gain, net_cost=0, other=0),
+            output=dict(award=award),
+        )
+        for gain, award in ((0, 0), (10, 10), (10.4, 11))
+    ]
+    reader = vp.extract_typed_numeric_occurrences_from_text
+
+    def asked(row):
+        more = dict(extract_numeric_grounding_occurrences=reader)
+        found = findings(monkeypatch, text, payload, cases, row, **more)
+        return {issue.check.rpartition("/")[2] for issue in found}
+
+    assert "rounding-unwitnessed" in asked(None)
+    assert asked(named(text, ONE)) == set()
+
+
 def test_inventory(monkeypatch):
     text = CLASS + " and " + CLASS
     monkeypatch.setattr(rr, "load", lambda: [entry(text)])

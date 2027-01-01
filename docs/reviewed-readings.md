@@ -29,8 +29,8 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
   as a number here if it stands whole inside the phrase: in "twenty-one of the
   ways", a phrase that begins at "one" settles nothing. It doesn't examine
   whether the words are a class or whether the operand is that class.
-* `replaced_wording` makes the same exchange. Add `replaced_by` with
-  `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
+* `replaced_wording` makes the same exchange, but leaves "one", "two" and "three"
+  in the formula demand. Add `replaced_by` with `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
   (null for no end). Covering versions and asserted periods must fit, and every
   rule that covers the phrase needs a formula proof quoting the replacement. It
   doesn't examine whether the replacement applies to the taxpayer, any
@@ -439,7 +439,8 @@ list does to it when it is met.
   the clause's subject, with a verb such as "shall", "may" or "is" right behind it, or it stands
   alone between "shall not apply to" and the condition. An article can stand before it. The
   clause has no other colon, dash or semicolon, and before the condition no word such as
-  "before", "during", "until", "where" or "who". Any other word in the condition, such as "not"
+  "before", "during", "only", "until", "where" or "who": "only if the individual is:" keeps its
+  demand. Any other word in the condition, such as "not"
   or "studies and", keeps the demand.
 * Each name stands for one rule, fact or import of the file, and the formula language has no
   other use for it. The file has no `source_relation` of the type `sets` and imports no whole
