@@ -1337,8 +1337,8 @@ Known limits of the rule:
   allotment, deduction, income, allowance, level or threshold and opens with no
   possessive or older rule (`his`, `her`, `their`, `its`, `old`, `prior`,
   `former`, `previous`, `example`). Behind the day the clause ends, a colon
-  follows, or `is`, `are` or `will be` with an amount, a percent, a number, a
-  colon, "shown below", "listed below" or "as follows" ("Standard Deduction
+  follows, or `is`, `are` or `will be` with an amount, a percent, a number that
+  ends the clause, a colon, "shown below", "listed below" or "as follows" ("Standard Deduction
   amounts as of 10/1/2026 are $209"; not "The income level as of December 31,
   2013 is used"). A dash (U+2012 to U+2015) in front of the start word
   heads it ("Rates—Effective"); a hyphen or a soft hyphen glues it

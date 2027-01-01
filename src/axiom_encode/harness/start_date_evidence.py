@@ -2478,8 +2478,8 @@ _NOUN_PHRASE_START = re.compile(
 # effective October 1, 2026 are shown below". The phrase has at most three words,
 # no verb, ends in a noun of an amount, and opens with no possessive or older rule
 # (:data:`_OWNED_OR_OLDER_LEAD`). Behind the day the clause ends, or a colon
-# follows, or "is", "are" or "will be" with an amount, a percent, a number, a
-# colon, "shown below", "listed below" or "as follows".
+# follows, or "is", "are" or "will be" with an amount, a percent, a number that
+# ends the clause, a colon, "shown below", "listed below" or "as follows".
 _VALUE_NOUN_LAST = re.compile(
     r"\b(?i:amounts?|standards?|rates?|limits?|allotments?|deductions?|incomes?"
     r"|allowances?|levels?|thresholds?)\s+\Z"
@@ -2489,7 +2489,9 @@ _VALUE_START = re.compile(
 )
 _VALUE_BEHIND_DAY = re.compile(
     r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z)"
-    r"|,?\s*(?:is|are|will\s+be)\s*(?::|\$\s?\d|\d"
+    r"|,?\s*(?:is|are|will\s+be)\s*(?::|\$\s?\d|\d[\d,.]*\s?%"
+    # A bare number only where the clause ends behind it: "are 209.", "are 3,000".
+    r"|\d[\d,]*(?:\.\d+)?(?=[ \t]*(?:\Z|\n|[.;](?=\s|\Z)))"
     r"|(?:shown|listed)\s+below\b|as\s+follows\b))",
     re.IGNORECASE,
 )

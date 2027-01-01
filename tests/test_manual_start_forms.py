@@ -138,6 +138,10 @@ KNOWN_BAD = [
     ("Old limits effective 1/1/2010 are repealed.", "2010-01-01"),
     ("Prior income limits effective 1/1/2010 are shown.", "2010-01-01"),
     ("Example income beginning May 1, 2024 is $500.", "2024-05-01"),
+    # A bare number behind "are" that does not end the clause.
+    ("Income amounts as of 6/30/2024 are 3 times the old level.", "2024-06-30"),
+    ("Rates effective 7/1/2024 are 12 months old.", "2024-07-01"),
+    ("Resource limits as of 1/1/1997 are 2 times higher than today.", "1997-01-01"),
 ]
 
 # True starts that no form reads: known limits of the positive forms (#2941).
