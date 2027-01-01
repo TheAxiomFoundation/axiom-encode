@@ -1,0 +1,1 @@
+When the source texts of a signed RuleSpec file name a section of the U.S. Code or of a federal rule that the file does not cite, the attestation carry compares that section: the file carries to a new corpus release only if the section, or the paragraph that the text names, has the same words in both releases.
